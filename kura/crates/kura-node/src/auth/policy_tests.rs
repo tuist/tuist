@@ -2913,12 +2913,32 @@ async fn grpc_fast_allow_matches_policy_boundaries_and_falls_back_when_refresh_o
         Some("ios"),
         "artifact.read"
     ));
+    assert_eq!(
+        engine.try_fast_allow_http(
+            "Bearer opaque-token",
+            "acme",
+            Some("ios"),
+            "GET",
+            "artifact.read"
+        ),
+        Some(None)
+    );
     assert!(!engine.try_fast_allow_grpc(
         "Bearer opaque-token",
         "acme",
         Some("ios"),
         "artifact.write"
     ));
+    assert_eq!(
+        engine.try_fast_allow_http(
+            "Bearer opaque-token",
+            "acme",
+            Some("ios"),
+            "PUT",
+            "artifact.write"
+        ),
+        None
+    );
     // Non-normalized or empty inputs fall back to the full path.
     assert!(!engine.try_fast_allow_grpc(
         "Bearer opaque-token",
@@ -2927,6 +2947,10 @@ async fn grpc_fast_allow_matches_policy_boundaries_and_falls_back_when_refresh_o
         "artifact.read"
     ));
     assert!(!engine.try_fast_allow_grpc("   ", "acme", Some("ios"), "artifact.read"));
+    assert_eq!(
+        engine.try_fast_allow_http("   ", "acme", Some("ios"), "GET", "artifact.read"),
+        None
+    );
     // Account scope does not alias a project grant.
     assert!(!engine.try_fast_allow_grpc("Bearer opaque-token", "acme", None, "capabilities.read"));
 
@@ -2938,6 +2962,16 @@ async fn grpc_fast_allow_matches_policy_boundaries_and_falls_back_when_refresh_o
         Some("ios"),
         "artifact.read"
     ));
+    assert_eq!(
+        engine.try_fast_allow_http(
+            "Bearer opaque-token",
+            "acme",
+            Some("ios"),
+            "GET",
+            "artifact.read"
+        ),
+        None
+    );
 
     // Re-warm, then revoke via a cold sibling target: revocation must block
     // the fast path on `acme/ios` immediately.
@@ -2952,6 +2986,16 @@ async fn grpc_fast_allow_matches_policy_boundaries_and_falls_back_when_refresh_o
         Some("ios"),
         "artifact.read"
     ));
+    assert_eq!(
+        engine.try_fast_allow_http(
+            "Bearer opaque-token",
+            "acme",
+            Some("ios"),
+            "GET",
+            "artifact.read"
+        ),
+        Some(None)
+    );
     revoked.store(true, Ordering::SeqCst);
     let mut sibling = read.clone();
     sibling.namespace_id = Some("android".into());
@@ -2965,4 +3009,14 @@ async fn grpc_fast_allow_matches_policy_boundaries_and_falls_back_when_refresh_o
         Some("ios"),
         "artifact.read"
     ));
+    assert_eq!(
+        engine.try_fast_allow_http(
+            "Bearer opaque-token",
+            "acme",
+            Some("ios"),
+            "GET",
+            "artifact.read"
+        ),
+        None
+    );
 }

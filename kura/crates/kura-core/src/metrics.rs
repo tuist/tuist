@@ -105,6 +105,8 @@ pub struct MetricsInner {
     hot_read: Arc<HotReadMetrics>,
     hot_write: Arc<HotWriteMetrics>,
     reapi_latency: ReapiLatencyMetrics,
+    http_hot: HttpHotMetrics,
+    artifact_hot: ArtifactHotMetrics,
     grpc_write_admission: Arc<GrpcWriteAdmissionMetrics>,
     public_request_latency_ewma_ms: Gauge,
     segment_handles_cached: Gauge,
@@ -463,6 +465,136 @@ impl ReapiLatencyMetrics {
             family.get_or_create_owned(&PublicRequestLatencyLabels {
                 transport: "grpc".to_owned(),
                 route: route.to_owned(),
+            })
+        }))
+    }
+}
+
+const HTTP_HOT_ROUTE_COUNT: usize = 11;
+
+#[derive(Default)]
+struct HttpRouteHotSlots {
+    public_latency: OnceLock<Histogram>,
+    status_200: OnceLock<Counter>,
+    status_201: OnceLock<Counter>,
+    status_204: OnceLock<Counter>,
+    status_206: OnceLock<Counter>,
+    status_404: OnceLock<Counter>,
+}
+
+#[derive(Default)]
+struct HttpHotMetrics {
+    routes: [HttpRouteHotSlots; HTTP_HOT_ROUTE_COUNT],
+}
+
+impl HttpHotMetrics {
+    fn route_slot(&self, route: &str) -> Option<(&'static str, &HttpRouteHotSlots)> {
+        let (canonical, index) = match route {
+            "/api/cache/keyvalue/{cas_id}" => ("/api/cache/keyvalue/{cas_id}", 0),
+            "/api/cache/keyvalue" => ("/api/cache/keyvalue", 1),
+            "/api/cache/cas/{id}" => ("/api/cache/cas/{id}", 2),
+            "/api/cache/module/{id}" => ("/api/cache/module/{id}", 3),
+            "/api/cache/module/start" => ("/api/cache/module/start", 4),
+            "/api/cache/module/part" => ("/api/cache/module/part", 5),
+            "/api/cache/module/complete" => ("/api/cache/module/complete", 6),
+            "/api/cache/clean" => ("/api/cache/clean", 7),
+            "/api/cache/gradle/{cache_key}" => ("/api/cache/gradle/{cache_key}", 8),
+            "/v1/cache/{hash}" => ("/v1/cache/{hash}", 9),
+            "/api/metro/cache/{cache_key}" => ("/api/metro/cache/{cache_key}", 10),
+            _ => return None,
+        };
+        Some((canonical, &self.routes[index]))
+    }
+
+    fn latency_histogram<'a>(
+        &'a self,
+        family: &Family<PublicRequestLatencyLabels, Histogram>,
+        route: &str,
+    ) -> Option<&'a Histogram> {
+        let (canonical, slots) = self.route_slot(route)?;
+        Some(slots.public_latency.get_or_init(|| {
+            family.get_or_create_owned(&PublicRequestLatencyLabels {
+                transport: "http".to_owned(),
+                route: canonical.to_owned(),
+            })
+        }))
+    }
+
+    fn request_counter<'a>(
+        &'a self,
+        family: &Family<HttpRequestLabels, Counter>,
+        route: &str,
+        status: u16,
+    ) -> Option<&'a Counter> {
+        let (canonical, slots) = self.route_slot(route)?;
+        let slot = match status {
+            200 => &slots.status_200,
+            201 => &slots.status_201,
+            204 => &slots.status_204,
+            206 => &slots.status_206,
+            404 => &slots.status_404,
+            _ => return None,
+        };
+        Some(slot.get_or_init(|| {
+            family.get_or_create_owned(&HttpRequestLabels {
+                route: Cow::Borrowed(canonical),
+                status,
+            })
+        }))
+    }
+}
+
+const ARTIFACT_PRODUCER_COUNT: usize = 6;
+
+#[derive(Default)]
+struct ProducerHotSlots {
+    read_ok: OnceLock<Counter>,
+    read_ok_bytes: OnceLock<Counter>,
+    read_not_found: OnceLock<Counter>,
+    egress_ok_completions: OnceLock<Counter>,
+    egress_ok_bytes: OnceLock<Counter>,
+    egress_duration: OnceLock<Histogram>,
+    egress_throughput: OnceLock<Histogram>,
+}
+
+#[derive(Default)]
+struct ArtifactHotMetrics {
+    producers: [ProducerHotSlots; ARTIFACT_PRODUCER_COUNT],
+    serving_accelerated: OnceLock<Counter>,
+    serving_mmap: OnceLock<Counter>,
+    serving_reader: OnceLock<Counter>,
+}
+
+impl ArtifactHotMetrics {
+    fn producer_index(producer: ArtifactProducer) -> usize {
+        match producer {
+            ArtifactProducer::Xcode => 0,
+            ArtifactProducer::Gradle => 1,
+            ArtifactProducer::Module => 2,
+            ArtifactProducer::Reapi => 3,
+            ArtifactProducer::Nx => 4,
+            ArtifactProducer::Metro => 5,
+        }
+    }
+
+    fn slots(&self, producer: ArtifactProducer) -> &ProducerHotSlots {
+        &self.producers[Self::producer_index(producer)]
+    }
+
+    fn serving_path<'a>(
+        &'a self,
+        family: &Family<ArtifactServingPathLabels, Counter>,
+        path: &str,
+    ) -> Option<&'a Counter> {
+        let (canonical, slot) = match path {
+            "accelerated" => ("accelerated", &self.serving_accelerated),
+            "mmap" => ("mmap", &self.serving_mmap),
+            "reader" => ("reader", &self.serving_reader),
+            _ => return None,
+        };
+        Some(slot.get_or_init(|| {
+            family.get_or_create_owned(&ArtifactServingPathLabels {
+                path: canonical.to_owned(),
             })
         }))
     }
@@ -2048,6 +2180,8 @@ impl Metrics {
                 hot_read,
                 hot_write,
                 reapi_latency: ReapiLatencyMetrics::default(),
+                http_hot: HttpHotMetrics::default(),
+                artifact_hot: ArtifactHotMetrics::default(),
                 grpc_write_admission,
                 public_request_latency_ewma_ms,
                 segment_handles_cached,
@@ -2235,17 +2369,25 @@ impl Metrics {
         duration: Duration,
     ) {
         let route = route.into();
+        let status_code = status.as_u16();
         let record_public_duration = records_public_http_metrics(&route);
         let internal_backfill_route = route
             .starts_with(INTERNAL_BACKFILL_ROUTE_PREFIX)
             .then(|| route.clone());
         let exception_route = status.is_server_error().then(|| route.clone());
-        self.http_requests
-            .get_or_create(&HttpRequestLabels {
-                route,
-                status: status.as_u16(),
-            })
-            .inc();
+        if let Some(counter) =
+            self.http_hot
+                .request_counter(&self.http_requests, &route, status_code)
+        {
+            counter.inc();
+        } else {
+            self.http_requests
+                .get_or_create(&HttpRequestLabels {
+                    route,
+                    status: status_code,
+                })
+                .inc();
+        }
         if record_public_duration {
             self.http_request_duration.observe(duration.as_secs_f64());
         }
@@ -2304,6 +2446,44 @@ impl Metrics {
             }
             return;
         }
+        if result == "ok" {
+            let slots = self.artifact_hot.slots(producer);
+            slots
+                .read_ok
+                .get_or_init(|| {
+                    self.artifact_reads.get_or_create_owned(&ArtifactOpLabels {
+                        producer: producer.as_str().to_owned(),
+                        result: "ok".to_owned(),
+                    })
+                })
+                .inc();
+            if bytes > 0 {
+                slots
+                    .read_ok_bytes
+                    .get_or_init(|| {
+                        self.artifact_read_bytes
+                            .get_or_create_owned(&ArtifactOpLabels {
+                                producer: producer.as_str().to_owned(),
+                                result: "ok".to_owned(),
+                            })
+                    })
+                    .inc_by(bytes);
+            }
+            return;
+        }
+        if result == "not_found" && bytes == 0 {
+            let slots = self.artifact_hot.slots(producer);
+            slots
+                .read_not_found
+                .get_or_init(|| {
+                    self.artifact_reads.get_or_create_owned(&ArtifactOpLabels {
+                        producer: producer.as_str().to_owned(),
+                        result: "not_found".to_owned(),
+                    })
+                })
+                .inc();
+            return;
+        }
         let labels = ArtifactOpLabels {
             producer: producer.as_str().to_owned(),
             result: result.to_owned(),
@@ -2319,6 +2499,13 @@ impl Metrics {
     pub fn record_artifact_serving_path(&self, path: &str) {
         if path == "streaming" {
             self.hot_read.streaming_serves.inc();
+            return;
+        }
+        if let Some(counter) = self
+            .artifact_hot
+            .serving_path(&self.artifact_serving_paths, path)
+        {
+            counter.inc();
             return;
         }
         self.artifact_serving_paths
@@ -2374,43 +2561,78 @@ impl Metrics {
         bytes: u64,
         duration: Duration,
     ) {
-        let labels = ArtifactOpLabels {
-            producer: producer.as_str().to_owned(),
-            result: result.to_owned(),
-        };
-        self.artifact_egress_completions
-            .get_or_create(&labels)
-            .inc();
-        if bytes > 0 {
-            self.artifact_egress_bytes
-                .get_or_create(&labels)
-                .inc_by(bytes);
-        }
-        self.artifact_egress_duration
-            .get_or_create(&ArtifactRouteLabels {
+        let slots = self.artifact_hot.slots(producer);
+        if result == "ok" {
+            slots
+                .egress_ok_completions
+                .get_or_init(|| {
+                    self.artifact_egress_completions
+                        .get_or_create_owned(&ArtifactOpLabels {
+                            producer: producer.as_str().to_owned(),
+                            result: "ok".to_owned(),
+                        })
+                })
+                .inc();
+            if bytes > 0 {
+                slots
+                    .egress_ok_bytes
+                    .get_or_init(|| {
+                        self.artifact_egress_bytes
+                            .get_or_create_owned(&ArtifactOpLabels {
+                                producer: producer.as_str().to_owned(),
+                                result: "ok".to_owned(),
+                            })
+                    })
+                    .inc_by(bytes);
+            }
+        } else {
+            let labels = ArtifactOpLabels {
                 producer: producer.as_str().to_owned(),
-            })
-            .observe(duration.as_secs_f64());
+                result: result.to_owned(),
+            };
+            self.artifact_egress_completions
+                .get_or_create(&labels)
+                .inc();
+            if bytes > 0 {
+                self.artifact_egress_bytes
+                    .get_or_create(&labels)
+                    .inc_by(bytes);
+            }
+        }
         let seconds = duration.as_secs_f64();
+        slots
+            .egress_duration
+            .get_or_init(|| {
+                self.artifact_egress_duration
+                    .get_or_create_owned(&ArtifactRouteLabels {
+                        producer: producer.as_str().to_owned(),
+                    })
+            })
+            .observe(seconds);
         if bytes > 0 && seconds > 0.0 {
-            self.artifact_egress_throughput
-                .get_or_create(&ArtifactRouteLabels {
-                    producer: producer.as_str().to_owned(),
+            slots
+                .egress_throughput
+                .get_or_init(|| {
+                    self.artifact_egress_throughput
+                        .get_or_create_owned(&ArtifactRouteLabels {
+                            producer: producer.as_str().to_owned(),
+                        })
                 })
                 .observe(bytes as f64 / seconds);
         }
     }
 
     pub fn observe_public_request_latency(&self, transport: &str, route: &str, duration: Duration) {
+        let seconds = duration.as_secs_f64();
         match transport {
-            "http" => self.public_http_latency.observe(duration.as_secs_f64()),
-            "grpc" => self.public_grpc_latency.observe(duration.as_secs_f64()),
+            "http" => self.public_http_latency.observe(seconds),
+            "grpc" => self.public_grpc_latency.observe(seconds),
             _ => self
                 .public_latency_by_transport
                 .get_or_create(&PublicTransportLatencyLabels {
                     transport: transport.to_owned(),
                 })
-                .observe(duration.as_secs_f64()),
+                .observe(seconds),
         }
         if transport == "grpc" {
             let histogram = match route {
@@ -2423,23 +2645,30 @@ impl Metrics {
                 _ => None,
             };
             if let Some(histogram) = histogram {
-                histogram.observe(duration.as_secs_f64());
+                histogram.observe(seconds);
                 return;
             }
             if let Some(histogram) = self
                 .reapi_latency
                 .histogram(&self.public_request_latency, route)
             {
-                histogram.observe(duration.as_secs_f64());
+                histogram.observe(seconds);
                 return;
             }
+        } else if transport == "http"
+            && let Some(histogram) = self
+                .http_hot
+                .latency_histogram(&self.public_request_latency, route)
+        {
+            histogram.observe(seconds);
+            return;
         }
         self.public_request_latency
             .get_or_create(&PublicRequestLatencyLabels {
                 transport: transport.to_owned(),
                 route: route.to_owned(),
             })
-            .observe(duration.as_secs_f64());
+            .observe(seconds);
     }
 
     pub fn record_segment_refresh(

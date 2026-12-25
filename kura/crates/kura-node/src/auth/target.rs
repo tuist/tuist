@@ -106,23 +106,29 @@ pub(super) fn action_for_grpc_operation(operation: &str) -> Action {
 
 /// Read or write, from the operation when it says, and from the method when it
 /// does not.
-pub fn request_action(ctx: &RequestContext) -> Action {
-    if ends_with_ignore_ascii_case(&ctx.operation, b".read")
-        || ends_with_ignore_ascii_case(&ctx.operation, b".inspect")
+pub(super) fn action_for_http_request(method: &str, operation: &str) -> Action {
+    if ends_with_ignore_ascii_case(operation, b".read")
+        || ends_with_ignore_ascii_case(operation, b".inspect")
     {
         return Action::Read;
     }
-    if ends_with_ignore_ascii_case(&ctx.operation, b".write")
-        || ends_with_ignore_ascii_case(&ctx.operation, b".delete")
+    if ends_with_ignore_ascii_case(operation, b".write")
+        || ends_with_ignore_ascii_case(operation, b".delete")
     {
         return Action::Write;
     }
 
-    if ctx.method.eq_ignore_ascii_case("GET") || ctx.method.eq_ignore_ascii_case("HEAD") {
+    if method.eq_ignore_ascii_case("GET") || method.eq_ignore_ascii_case("HEAD") {
         Action::Read
     } else {
         Action::Write
     }
+}
+
+/// Read or write, from the operation when it says, and from the method when it
+/// does not.
+pub fn request_action(ctx: &RequestContext) -> Action {
+    action_for_http_request(&ctx.method, &ctx.operation)
 }
 
 fn ends_with_ignore_ascii_case(value: &str, suffix: &[u8]) -> bool {

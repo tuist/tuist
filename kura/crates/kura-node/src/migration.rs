@@ -631,6 +631,10 @@ async fn verify_feed_page(
 
 /// Also called for an already-running request: checking after its handler
 /// completes is what includes writes admitted before migration was armed.
+pub fn is_armed(state: &SharedState) -> bool {
+    state.runtime.migration.armed.load(Ordering::Acquire)
+}
+
 pub async fn acknowledge(state: &SharedState) -> Result<(), String> {
     acknowledge_with(state, false).await
 }

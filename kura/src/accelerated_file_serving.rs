@@ -1,4 +1,5 @@
 use std::{
+    borrow::Cow,
     collections::BTreeMap,
     io::Write,
     net::SocketAddr,
@@ -45,6 +46,9 @@ use crate::{
     usage::Usage,
     utils::{blob_key, module_key},
 };
+
+#[cfg(target_os = "linux")]
+use kura_core::segment::reader::range_is_cached;
 
 #[cfg(target_os = "linux")]
 mod file_range;
@@ -199,15 +203,56 @@ async fn serve_connection(
         )
         .await;
     }
-    let mut header_buffer = vec![0_u8; MAX_HEADER_BYTES];
+    let mut header_buffer: Option<Vec<u8>> = None;
     loop {
+        // Peek the first 4 bytes on the stack before allocating the 16 KiB
+        // header buffer so h2c/gRPC (`PRI `) and non-GET connections go
+        // straight to Hyper with zero buffer allocation.
+        if header_buffer.is_none() {
+            let mut prefix = [0_u8; 4];
+            // A draining node hands even a silent connection to Hyper, which
+            // owns closing it.
+            let peeked = if state.runtime.is_draining() {
+                0
+            } else {
+                tokio::select! {
+                    result = tokio::time::timeout(
+                        KEEP_ALIVE_IDLE_TIMEOUT,
+                        stream.peek(&mut prefix),
+                    ) => {
+                        match result {
+                            Ok(Ok(n)) => n,
+                            Ok(Err(_)) | Err(_) => return Ok(()),
+                        }
+                    }
+                    _ = shutdown.changed() => return Ok(()),
+                }
+            };
+            if peeked == 0 || !b"GET ".starts_with(&prefix[..peeked]) {
+                return serve_hyper(
+                    stream,
+                    router,
+                    configure_http2,
+                    accepted_at,
+                    shutdown,
+                    retirement,
+                )
+                .await;
+            }
+            header_buffer = Some(vec![0_u8; MAX_HEADER_BYTES]);
+        }
+
+        let buf = header_buffer
+            .as_mut()
+            .expect("header_buffer initialized before classify_route");
+
         // Bound the wait for the next request so idle keep-alive connections do
         // not pin a task and file descriptor forever, and close idle fast-path
         // connections promptly when the node drains.
         let classified = tokio::select! {
             classified = tokio::time::timeout(
                 KEEP_ALIVE_IDLE_TIMEOUT,
-                classify_route(&stream, &state, &mut header_buffer),
+                classify_route(&stream, &state, buf),
             ) => {
                 match classified {
                     Ok(classified) => classified,
@@ -224,7 +269,8 @@ async fn serve_connection(
         // Axum/Hyper path before request bytes are consumed and without
         // re-evaluating access twice. The peek does not consume bytes, so Hyper
         // re-reads the request from the start.
-        let Some((mut parsed, artifact)) = classified else {
+        let Some((parsed, artifact)) = classified else {
+            drop(header_buffer);
             return serve_hyper(
                 stream,
                 router,
@@ -240,6 +286,7 @@ async fn serve_connection(
             && !*retirement.borrow();
         let request_started_at = Instant::now();
         let Ok(permit) = semaphore.clone().try_acquire_owned() else {
+            drop(header_buffer);
             return serve_hyper(
                 stream,
                 router,
@@ -250,10 +297,7 @@ async fn serve_connection(
             )
             .await;
         };
-        let request_id = request_id(parsed.headers.get(REQUEST_ID_HEADER).map(String::as_str));
-        parsed
-            .headers
-            .insert(REQUEST_ID_HEADER.to_owned(), request_id.clone());
+        let request_id = request_id(parsed.request_id.as_deref());
         let tracing_active = trace_export_active();
         let request_span = if tracing_active {
             tracing::info_span!(
@@ -274,14 +318,16 @@ async fn serve_connection(
             tracing::Span::none()
         };
         if tracing_active {
-            attach_parent_context_from_map(&request_span, &parsed.headers);
+            if let Some(trace_headers) = parsed.trace_headers.as_ref() {
+                attach_parent_context_from_map(&request_span, trace_headers);
+            }
             record_trace_context(&request_span);
         }
         let request_context = RequestContext::new(
             request_started_at,
             request_id,
-            "GET".to_owned(),
-            artifact.route.to_owned(),
+            "GET",
+            artifact.route,
             RequestLogPolicy {
                 sample_rate: state.config.request_log_sample_rate,
                 slow_request_threshold: Duration::from_millis(
@@ -298,6 +344,7 @@ async fn serve_connection(
         if state.runtime.is_draining() {
             drop(request_guard);
             drop(permit);
+            drop(header_buffer);
             return serve_hyper(
                 stream,
                 router,
@@ -315,7 +362,10 @@ async fn serve_connection(
         .await;
         match classified {
             ClassifiedRequest::Accelerate(candidate) => {
-                consume_headers(&mut stream, candidate.header_len, &mut header_buffer).await?;
+                let buf = header_buffer
+                    .as_mut()
+                    .expect("header_buffer initialized before consume_headers");
+                consume_headers(&mut stream, candidate.header_len, buf).await?;
                 let reuse = serve_accelerated(
                     stream,
                     &state,
@@ -338,7 +388,10 @@ async fn serve_connection(
             }
             ClassifiedRequest::Deny(denial) => {
                 drop(permit);
-                consume_headers(&mut stream, denial.header_len, &mut header_buffer).await?;
+                let buf = header_buffer
+                    .as_mut()
+                    .expect("header_buffer initialized before consume_headers");
+                consume_headers(&mut stream, denial.header_len, buf).await?;
                 // The JSON body from main, with this denial's own headers: a
                 // 416 has to carry `Content-Range` so the client learns the
                 // artifact's real length rather than guessing at a new range.
@@ -383,6 +436,7 @@ async fn serve_connection(
             ClassifiedRequest::Fallback => {
                 drop(permit);
                 drop(request_guard);
+                drop(header_buffer);
                 return serve_hyper(
                     stream,
                     router,
@@ -398,30 +452,7 @@ async fn serve_connection(
 }
 
 fn request_wants_keep_alive(parsed: &ParsedRequest) -> bool {
-    // Only HTTP/1.1 GETs reach here. Default to keep-alive unless the client
-    // asked to close, or the request carries a body we did not consume, which
-    // would desync a reused connection.
-    if parsed
-        .headers
-        .get("connection")
-        .map(|value| {
-            value
-                .split(',')
-                .any(|token| token.trim().eq_ignore_ascii_case("close"))
-        })
-        .unwrap_or(false)
-    {
-        return false;
-    }
-    if parsed.headers.contains_key("transfer-encoding") {
-        return false;
-    }
-    if let Some(length) = parsed.headers.get("content-length")
-        && length.trim() != "0"
-    {
-        return false;
-    }
-    true
+    parsed.wants_keep_alive
 }
 
 // Which signal recycles a newly accepted connection. One open when the node
@@ -746,11 +777,17 @@ impl From<ArtifactRequest> for AcceleratedTransferMetadata {
 
 #[derive(Debug, PartialEq, Eq)]
 struct ParsedRequest {
-    method: String,
+    method: Cow<'static, str>,
     target: String,
     version: u8,
     header_len: usize,
-    headers: BTreeMap<String, String>,
+    authorization: Option<String>,
+    request_id: Option<String>,
+    range: Option<String>,
+    if_range: Option<String>,
+    accept_endpoint_redirect: bool,
+    wants_keep_alive: bool,
+    trace_headers: Option<BTreeMap<String, String>>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -764,7 +801,6 @@ struct ArtifactRequest {
     artifact_hash: Option<String>,
     route: &'static str,
     path: String,
-    query: BTreeMap<String, String>,
 }
 
 async fn classify_route(
@@ -783,12 +819,7 @@ async fn classify_route(
             return None;
         }
     };
-    if parsed.version != 1
-        || parsed.method != "GET"
-        || parsed
-            .headers
-            .contains_key("x-tuist-accept-endpoint-redirect")
-    {
+    if parsed.version != 1 || parsed.method != "GET" || parsed.accept_endpoint_redirect {
         return None;
     }
     let artifact = artifact_request(&parsed.target, &state.config.tenant_id)?;
@@ -859,80 +890,114 @@ async fn open_and_authorize(
     };
     let mut origin = None;
     if let Some(auth) = state.auth.as_ref() {
-        let mut access_context = request_context(state, &parsed, &artifact);
-        state.canonicalize_auth_context(&mut access_context);
-        let access_span = if trace_export_active() {
-            tracing::info_span!(
-                "kura.auth.access",
-                kura.auth.transport = "http",
-                kura.auth.route = artifact.route,
-                kura.auth.result = field::Empty,
-            )
-        } else {
-            tracing::Span::none()
-        };
-        let access = auth
-            .evaluate_access(&access_context)
-            .instrument(access_span.clone())
-            .await;
-        match access {
-            AccessDecision::Allow => {
-                access_span.record("kura.auth.result", "allow");
-                origin = access_context
-                    .authorization
-                    .as_deref()
-                    .and_then(|authorization| auth.origin(authorization));
+        let mut fast_allowed = false;
+        if !trace_export_active()
+            && let Some(auth_str) = parsed.authorization.as_deref()
+        {
+            let identity = state.account_identity.load();
+            let req_tenant = artifact.tenant_id.trim();
+            let tenant_matches = !req_tenant.is_empty()
+                && (req_tenant.eq_ignore_ascii_case(&identity.handle)
+                    || req_tenant.eq_ignore_ascii_case(&state.config.tenant_id)
+                    || identity
+                        .aliases
+                        .iter()
+                        .any(|alias| req_tenant.eq_ignore_ascii_case(alias)));
+            let namespace = if artifact.namespace_id.is_empty() {
+                None
+            } else {
+                Some(artifact.namespace_id.as_str())
+            };
+            if tenant_matches
+                && let Some(fast_origin) = auth.try_fast_allow_http(
+                    auth_str,
+                    &identity.handle,
+                    namespace,
+                    "GET",
+                    "artifact.read",
+                )
+            {
+                origin = fast_origin;
+                fast_allowed = true;
             }
-            AccessDecision::Deny(deny) => {
-                access_span.record("kura.auth.result", "deny");
-                return ClassifiedRequest::Deny(Denial {
-                    header_len: parsed.header_len,
-                    route: artifact.route,
-                    status: deny.status,
-                    reason: reason_for_status(deny.status),
-                    headers: BTreeMap::new(),
-                    body: deny.message,
-                });
+        }
+        if !fast_allowed {
+            let mut access_context = request_context(state, &parsed, &artifact);
+            state.canonicalize_auth_context(&mut access_context);
+            let access_span = if trace_export_active() {
+                tracing::info_span!(
+                    "kura.auth.access",
+                    kura.auth.transport = "http",
+                    kura.auth.route = artifact.route,
+                    kura.auth.result = field::Empty,
+                )
+            } else {
+                tracing::Span::none()
+            };
+            let access = auth
+                .evaluate_access(&access_context)
+                .instrument(access_span.clone())
+                .await;
+            match access {
+                AccessDecision::Allow => {
+                    access_span.record("kura.auth.result", "allow");
+                    origin = access_context
+                        .authorization
+                        .as_deref()
+                        .and_then(|authorization| auth.origin(authorization));
+                }
+                AccessDecision::Deny(deny) => {
+                    access_span.record("kura.auth.result", "deny");
+                    return ClassifiedRequest::Deny(Denial {
+                        header_len: parsed.header_len,
+                        route: artifact.route,
+                        status: deny.status,
+                        reason: reason_for_status(deny.status),
+                        headers: BTreeMap::new(),
+                        body: deny.message,
+                    });
+                }
             }
         }
     }
 
     // Resolved after access, so an unauthorized caller cannot learn an
     // artifact's size from a 416's `Content-Range`.
-    let etag = entity_tag(file.version_ms, file.size);
-    let range = match resolve_conditional_range(
-        RangeRequest::new(
-            parsed.headers.get("range").map(String::as_str),
-            parsed.headers.get("if-range").map(String::as_str),
-        ),
-        &etag,
-        file.size,
-    ) {
-        RangeOutcome::Full => ServedRange::full(file.size),
-        RangeOutcome::Partial(range) => range,
-        RangeOutcome::Unsatisfiable => {
-            // Counted here rather than in the Deny branch, which only knows
-            // about HTTP and would report this plane's 416s as an
-            // `kura_http_requests_total` entry with no matching artifact read.
-            // This is the plane that carries plain-HTTP artifact GETs on Linux,
-            // so leaving it out would hide the 416s most likely to happen.
-            state
-                .metrics
-                .record_artifact_read(artifact.producer, "range_not_satisfiable", 0);
-            return ClassifiedRequest::Deny(Denial {
-                header_len: parsed.header_len,
-                route: artifact.route,
-                status: 416,
-                reason: reason_for_status(416),
-                headers: BTreeMap::from([
-                    ("accept-ranges".to_owned(), "bytes".to_owned()),
-                    ("content-range".to_owned(), format!("bytes */{}", file.size)),
-                ]),
-                body: format!(
-                    "Requested range is not satisfiable for a {}-byte artifact",
-                    file.size
-                ),
-            });
+    let range = if parsed.range.is_none() {
+        ServedRange::full(file.size)
+    } else {
+        let etag = entity_tag(file.version_ms, file.size);
+        match resolve_conditional_range(
+            RangeRequest::new(parsed.range.as_deref(), parsed.if_range.as_deref()),
+            &etag,
+            file.size,
+        ) {
+            RangeOutcome::Full => ServedRange::full(file.size),
+            RangeOutcome::Partial(range) => range,
+            RangeOutcome::Unsatisfiable => {
+                // Counted here rather than in the Deny branch, which only knows
+                // about HTTP and would report this plane's 416s as an
+                // `kura_http_requests_total` entry with no matching artifact read.
+                // This is the plane that carries plain-HTTP artifact GETs on Linux,
+                // so leaving it out would hide the 416s most likely to happen.
+                state
+                    .metrics
+                    .record_artifact_read(artifact.producer, "range_not_satisfiable", 0);
+                return ClassifiedRequest::Deny(Denial {
+                    header_len: parsed.header_len,
+                    route: artifact.route,
+                    status: 416,
+                    reason: reason_for_status(416),
+                    headers: BTreeMap::from([
+                        ("accept-ranges".to_owned(), "bytes".to_owned()),
+                        ("content-range".to_owned(), format!("bytes */{}", file.size)),
+                    ]),
+                    body: format!(
+                        "Requested range is not satisfiable for a {}-byte artifact",
+                        file.size
+                    ),
+                });
+            }
         }
     };
 
@@ -985,15 +1050,26 @@ fn parse_request(bytes: &[u8]) -> Result<Option<ParsedRequest>, httparse::Error>
     let Some(version) = request.version else {
         return Ok(None);
     };
-    let mut headers = BTreeMap::new();
+
+    let collect_trace_headers = trace_export_active();
+    let mut trace_headers = collect_trace_headers.then(BTreeMap::new);
+    let mut authorization: Option<String> = None;
+    let mut seen_authorization = false;
+    let mut request_id: Option<String> = None;
+    let mut range: Option<String> = None;
+    let mut if_range: Option<String> = None;
+    let mut accept_endpoint_redirect = false;
+    let mut connection_close = false;
+    let mut has_transfer_encoding = false;
+    let mut has_nonzero_content_length = false;
+
     for header in request
         .headers
         .iter()
         .filter(|header| !header.name.is_empty())
     {
-        let name = header.name.to_ascii_lowercase();
-        if name == "authorization" {
-            let value = if headers.contains_key(&name) {
+        if header.name.eq_ignore_ascii_case("authorization") {
+            let value = if seen_authorization {
                 String::new()
             } else {
                 std::str::from_utf8(header.value)
@@ -1001,17 +1077,70 @@ fn parse_request(bytes: &[u8]) -> Result<Option<ParsedRequest>, httparse::Error>
                     .trim()
                     .to_owned()
             };
-            headers.insert(name, value);
-        } else if let Ok(value) = std::str::from_utf8(header.value) {
-            headers.insert(name, value.trim().to_owned());
+            seen_authorization = true;
+            authorization = Some(value);
+        } else if header.name.eq_ignore_ascii_case(REQUEST_ID_HEADER) {
+            if let Ok(value) = std::str::from_utf8(header.value) {
+                request_id = Some(value.trim().to_owned());
+            }
+        } else if header.name.eq_ignore_ascii_case("range") {
+            if let Ok(value) = std::str::from_utf8(header.value) {
+                range = Some(value.trim().to_owned());
+            }
+        } else if header.name.eq_ignore_ascii_case("if-range") {
+            if let Ok(value) = std::str::from_utf8(header.value) {
+                if_range = Some(value.trim().to_owned());
+            }
+        } else if header
+            .name
+            .eq_ignore_ascii_case("x-tuist-accept-endpoint-redirect")
+        {
+            if std::str::from_utf8(header.value).is_ok() {
+                accept_endpoint_redirect = true;
+            }
+        } else if header.name.eq_ignore_ascii_case("connection") {
+            if let Ok(value) = std::str::from_utf8(header.value) {
+                connection_close = value
+                    .split(',')
+                    .any(|token| token.trim().eq_ignore_ascii_case("close"));
+            }
+        } else if header.name.eq_ignore_ascii_case("transfer-encoding") {
+            if std::str::from_utf8(header.value).is_ok() {
+                has_transfer_encoding = true;
+            }
+        } else if header.name.eq_ignore_ascii_case("content-length")
+            && let Ok(value) = std::str::from_utf8(header.value)
+        {
+            has_nonzero_content_length = value.trim() != "0";
+        }
+
+        if let Some(map) = trace_headers.as_mut()
+            && let Ok(value) = std::str::from_utf8(header.value)
+        {
+            map.insert(header.name.to_ascii_lowercase(), value.trim().to_owned());
         }
     }
+
+    let method = if method == "GET" {
+        Cow::Borrowed("GET")
+    } else {
+        Cow::Owned(method.to_owned())
+    };
+    let wants_keep_alive =
+        !connection_close && !has_transfer_encoding && !has_nonzero_content_length;
+
     Ok(Some(ParsedRequest {
-        method: method.to_owned(),
+        method,
         target: target.to_owned(),
         version,
         header_len,
-        headers,
+        authorization,
+        request_id,
+        range,
+        if_range,
+        accept_endpoint_redirect,
+        wants_keep_alive,
+        trace_headers,
     }))
 }
 
@@ -1130,7 +1259,8 @@ async fn serve_accelerated(
         }
     };
     let response_status = StatusCode::from_u16(range.status().0).unwrap_or(StatusCode::OK);
-    let body_span = if trace_export_active() {
+    let tracing_active = trace_export_active();
+    let body_span = if tracing_active {
         let span = tracing::info_span!(
             parent: request_context.request_span(),
             "kura.http.response_body",
@@ -1150,99 +1280,154 @@ async fn serve_accelerated(
     } else {
         tracing::Span::none()
     };
-    let transfer_span = body_span.clone();
     let request_started_at = request_context.started_at();
-    let response_request_id = request_context.request_id().to_owned();
-    let artifact_size = file.size;
-    let etag = entity_tag(file.version_ms, file.size);
-    let result = tokio::task::spawn_blocking(
-        move || -> Result<(std::net::TcpStream, u64, Duration), (u64, std::io::Error)> {
-            let _entered = transfer_span.enter();
-            let _response_stream_permit = response_stream_permit;
-            let mut stream = stream.into_std().map_err(|error| (0, error))?;
-            let mut setup = || -> std::io::Result<Duration> {
-                stream.set_nonblocking(false)?;
-                stream.set_write_timeout(Some(IO_TIMEOUT))?;
-                let (status, reason) = range.status();
-                let content_type = sanitized_content_type(&file.content_type);
-                let head = format_headers(
-                    status,
-                    reason,
-                    content_type,
-                    range.length,
-                    range.content_range(artifact_size).as_deref(),
-                    Some(etag.as_str()),
-                    file.content_sha256.as_deref(),
-                    &response_request_id,
+
+    // A small response whose bytes are all in the page cache is sent from this
+    // worker, which saves the blocking-pool hand-off and taking the socket out
+    // of the reactor and back. `sendfile` waits for disk on a cold page even
+    // when the socket is non-blocking, so anything else keeps the hand-off.
+    #[cfg(target_os = "linux")]
+    let inline_sendfile = mode == AcceleratedFileServingMode::Sendfile
+        && range_is_cached(
+            &file.handle,
+            file.offset.saturating_add(range.start),
+            range.length,
+        );
+    #[cfg(not(target_os = "linux"))]
+    let inline_sendfile = false;
+
+    let result: Result<(Option<TcpStream>, u64, Duration), (u64, std::io::Error)> =
+        if inline_sendfile {
+            #[cfg(target_os = "linux")]
+            {
+                let transfer = serve_accelerated_inline_sendfile(
+                    stream,
+                    &file,
+                    chunk_bytes,
+                    range,
+                    request_started_at,
+                    request_context.request_id(),
                     keep_alive,
-                )?;
-                // Coalesce the response head with the first body segment via
-                // `MSG_MORE` only when body bytes actually follow; an empty
-                // response must flush immediately.
-                send_response_head(&mut stream, &head, range.length > 0)?;
-                // Time to first byte is measured once the headers are on the
-                // wire, before the body transfer, so large downloads do not
-                // inflate the responsiveness signal.
-                Ok(request_started_at.elapsed())
-            };
-            let time_to_first_byte = match setup() {
-                Ok(time_to_first_byte) => time_to_first_byte,
-                Err(error) => return Err((0, error)),
-            };
-            let mut cache_drop = AcceleratedReadCacheDrop::new(chunk_bytes, &file, range);
-            // `sent` is written through even when the transfer fails, so a
-            // response that dies mid-body still reports how much of the link
-            // it consumed for nothing.
-            let mut sent = 0_u64;
-            let transfer = transfer_file(
-                &mut stream,
-                &file,
-                mode,
-                chunk_bytes,
-                range,
-                &memory,
-                &mut cache_drop,
-                &mut sent,
-            );
-            cache_drop.finish(&file, &memory);
-            cache_drop.record(&metrics);
-            match transfer {
-                Ok(()) => Ok((stream, sent, time_to_first_byte)),
-                Err(error) => Err((sent, error)),
+                    &state.memory,
+                    &state.metrics,
+                    response_stream_permit,
+                );
+                let outcome = if tracing_active {
+                    transfer.instrument(body_span.clone()).await
+                } else {
+                    transfer.await
+                };
+                outcome.map(|(stream, sent, ttfb)| (keep_alive.then_some(stream), sent, ttfb))
             }
-        },
-    )
-    .await
-    .map_err(std::io::Error::other)?;
+            #[cfg(not(target_os = "linux"))]
+            unreachable!()
+        } else {
+            let transfer_span = body_span.clone();
+            let response_request_id = request_context.request_id().to_owned();
+            let artifact_size = file.size;
+            let blocking = tokio::task::spawn_blocking(
+                move || -> Result<(std::net::TcpStream, u64, Duration), (u64, std::io::Error)> {
+                    let _entered = transfer_span.enter();
+                    let _response_stream_permit = response_stream_permit;
+                    let mut stream = stream.into_std().map_err(|error| (0, error))?;
+                    let mut setup = || -> std::io::Result<Duration> {
+                        stream.set_nonblocking(false)?;
+                        stream.set_write_timeout(Some(IO_TIMEOUT))?;
+                        let (status, reason) = range.status();
+                        let content_type = sanitized_content_type(&file.content_type);
+                        let mut etag_buf = [0_u8; 48];
+                        let etag = format_etag_stack(&mut etag_buf, file.version_ms, artifact_size);
+                        let head = format_headers(
+                            status,
+                            reason,
+                            content_type,
+                            range.length,
+                            range.content_range(artifact_size).as_deref(),
+                            Some(etag),
+                            file.content_sha256.as_deref(),
+                            &response_request_id,
+                            keep_alive,
+                        )?;
+                        // Coalesce the response head with the first body segment via
+                        // `MSG_MORE` only when body bytes actually follow; an empty
+                        // response must flush immediately.
+                        send_response_head(&mut stream, &head, range.length > 0)?;
+                        // Time to first byte is measured once the headers are on the
+                        // wire, before the body transfer, so large downloads do not
+                        // inflate the responsiveness signal.
+                        Ok(request_started_at.elapsed())
+                    };
+                    let time_to_first_byte = match setup() {
+                        Ok(time_to_first_byte) => time_to_first_byte,
+                        Err(error) => return Err((0, error)),
+                    };
+                    let mut cache_drop = AcceleratedReadCacheDrop::new(chunk_bytes, &file, range);
+                    // `sent` is written through even when the transfer fails, so a
+                    // response that dies mid-body still reports how much of the link
+                    // it consumed for nothing.
+                    let mut sent = 0_u64;
+                    let transfer = transfer_file(
+                        &mut stream,
+                        &file,
+                        mode,
+                        chunk_bytes,
+                        range,
+                        &memory,
+                        &mut cache_drop,
+                        &mut sent,
+                    );
+                    cache_drop.finish(&file, &memory);
+                    cache_drop.record(&metrics);
+                    match transfer {
+                        Ok(()) => Ok((stream, sent, time_to_first_byte)),
+                        Err(error) => Err((sent, error)),
+                    }
+                },
+            )
+            .await
+            .map_err(std::io::Error::other)?;
+            match blocking {
+                Ok((std_stream, bytes, time_to_first_byte)) => {
+                    let reused = if keep_alive {
+                        std_stream.set_nonblocking(true)?;
+                        Some(TcpStream::from_std(std_stream)?)
+                    } else {
+                        None
+                    };
+                    Ok((reused, bytes, time_to_first_byte))
+                }
+                Err(error) => Err(error),
+            }
+        };
 
     match result {
-        Ok((std_stream, bytes, time_to_first_byte)) => {
+        Ok((reused, bytes, time_to_first_byte)) => {
             state.metrics.record_artifact_serving_path("accelerated");
             let total_duration = request_context.started_at().elapsed();
-            request_context
-                .request_span()
-                .record("http.response.status_code", response_status.as_u16());
-            body_span.record("http.response.body.size", bytes);
-            body_span.record(
-                "kura.request.time_to_first_byte_ms",
-                time_to_first_byte.as_secs_f64() * 1_000.0,
-            );
-            body_span.record(
-                "kura.request.duration_ms",
-                total_duration.as_secs_f64() * 1_000.0,
-            );
-            body_span.record("kura.response.result", "ok");
+            if tracing_active {
+                request_context
+                    .request_span()
+                    .record("http.response.status_code", response_status.as_u16());
+                body_span.record("http.response.body.size", bytes);
+                body_span.record(
+                    "kura.request.time_to_first_byte_ms",
+                    time_to_first_byte.as_secs_f64() * 1_000.0,
+                );
+                body_span.record(
+                    "kura.request.duration_ms",
+                    total_duration.as_secs_f64() * 1_000.0,
+                );
+                body_span.record("kura.response.result", "ok");
+            }
             state.runtime.record_public_request_latency(
                 &state.metrics,
                 "http",
                 route,
                 time_to_first_byte,
             );
-            state.metrics.record_http(
-                route,
-                StatusCode::from_u16(range.status().0).unwrap_or(StatusCode::OK),
-                time_to_first_byte,
-            );
+            state
+                .metrics
+                .record_http(route, response_status, time_to_first_byte);
             state.metrics.record_artifact_read(producer, "ok", bytes);
             state.metrics.record_artifact_egress(
                 producer,
@@ -1278,12 +1463,7 @@ async fn serve_accelerated(
                     error: None,
                 },
             );
-            if keep_alive {
-                std_stream.set_nonblocking(true)?;
-                Ok(Some(TcpStream::from_std(std_stream)?))
-            } else {
-                Ok(None)
-            }
+            Ok(reused)
         }
         Err((bytes, error)) => {
             let failure = TransferFailure::classify(&error);
@@ -1530,7 +1710,7 @@ fn artifact_kind_for_usage(producer: ArtifactProducer) -> &'static str {
 
 fn artifact_request(target: &str, tenant_id: &str) -> Option<ArtifactRequest> {
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
-    let params = parse_query_map(query)?;
+    let params = parse_query_params(query)?;
     if let Some(hash) = one_segment_after(path, "/v1/cache/") {
         return Some(ArtifactRequest {
             producer: ArtifactProducer::Nx,
@@ -1541,7 +1721,6 @@ fn artifact_request(target: &str, tenant_id: &str) -> Option<ArtifactRequest> {
             artifact_hash: Some(hash.to_owned()),
             route: "/v1/cache/{hash}",
             path: path.to_owned(),
-            query: params,
         });
     }
     if let Some(cache_key) = one_segment_after(path, "/api/metro/cache/") {
@@ -1554,7 +1733,6 @@ fn artifact_request(target: &str, tenant_id: &str) -> Option<ArtifactRequest> {
             artifact_hash: Some(cache_key.to_owned()),
             route: "/api/metro/cache/{cache_key}",
             path: path.to_owned(),
-            query: params,
         });
     }
     if let Some(id) = one_segment_after(path, "/api/cache/cas/") {
@@ -1568,7 +1746,6 @@ fn artifact_request(target: &str, tenant_id: &str) -> Option<ArtifactRequest> {
             artifact_hash: Some(id.to_owned()),
             route: "/api/cache/cas/{id}",
             path: path.to_owned(),
-            query: params,
         });
     }
     if let Some(cache_key) = one_segment_after(path, "/api/cache/gradle/") {
@@ -1582,27 +1759,22 @@ fn artifact_request(target: &str, tenant_id: &str) -> Option<ArtifactRequest> {
             artifact_hash: Some(cache_key.to_owned()),
             route: "/api/cache/gradle/{cache_key}",
             path: path.to_owned(),
-            query: params,
         });
     }
     if one_segment_after(path, "/api/cache/module/").is_some() {
         let (request_tenant_id, namespace_id) = namespace_from_params(&params, tenant_id)?;
-        let category = params
-            .get("cache_category")
-            .cloned()
-            .unwrap_or_else(|| "builds".to_owned());
-        let hash = non_empty_param(&params, "hash")?;
-        let name = non_empty_param(&params, "name")?;
+        let category = params.cache_category.as_deref().unwrap_or("builds");
+        let hash = params.hash.as_deref().filter(|value| !value.is_empty())?;
+        let name = params.name.as_deref().filter(|value| !value.is_empty())?;
         return Some(ArtifactRequest {
             producer: ArtifactProducer::Module,
             tenant_id: request_tenant_id,
             namespace_id,
-            key: module_key(&category, hash, name),
+            key: module_key(category, hash, name),
             analytics_key: None,
             artifact_hash: Some(hash.to_owned()),
             route: "/api/cache/module/{id}",
             path: path.to_owned(),
-            query: params,
         });
     }
     None
@@ -1615,7 +1787,7 @@ fn request_context(
 ) -> AuthRequestContext {
     AuthRequestContext {
         transport: "http".into(),
-        method: parsed.method.clone(),
+        method: parsed.method.as_ref().to_owned(),
         operation: "artifact.read".into(),
         server_tenant_id: state.config.tenant_id.clone(),
         tenant_id: Some(artifact.tenant_id.clone()),
@@ -1624,7 +1796,7 @@ fn request_context(
         } else {
             Some(artifact.namespace_id.clone())
         },
-        authorization: parsed.headers.get("authorization").cloned(),
+        authorization: parsed.authorization.clone(),
         headers: BTreeMap::new(),
     }
 }
@@ -1634,43 +1806,44 @@ fn one_segment_after<'a>(path: &'a str, prefix: &str) -> Option<&'a str> {
         .filter(|segment| !segment.is_empty() && !segment.contains('/'))
 }
 
+#[derive(Default)]
+struct ParsedArtifactQuery<'a> {
+    tenant_id: Option<Cow<'a, str>>,
+    account_handle: Option<Cow<'a, str>>,
+    namespace_id: Option<Cow<'a, str>>,
+    project_handle: Option<Cow<'a, str>>,
+    cache_category: Option<Cow<'a, str>>,
+    hash: Option<Cow<'a, str>>,
+    name: Option<Cow<'a, str>>,
+}
+
 fn namespace_from_params(
-    params: &BTreeMap<String, String>,
+    params: &ParsedArtifactQuery<'_>,
     tenant_id: &str,
 ) -> Option<(String, String)> {
-    let request_tenant_id = param_with_aliases(params, "tenant_id", &["account_handle"])?;
+    let request_tenant_id = params
+        .tenant_id
+        .as_deref()
+        .or(params.account_handle.as_deref())
+        .filter(|value| !value.is_empty())?;
     if request_tenant_id != tenant_id {
         return None;
     }
-    Some((
-        request_tenant_id.clone(),
-        param_with_aliases(params, "namespace_id", &["project_handle"])
-            .cloned()
-            .unwrap_or_else(|| TENANT_SCOPE_NAMESPACE_ID.to_owned()),
-    ))
-}
-
-fn non_empty_param<'a>(params: &'a BTreeMap<String, String>, key: &str) -> Option<&'a String> {
-    params.get(key).filter(|value| !value.is_empty())
-}
-
-fn param_with_aliases<'a>(
-    params: &'a BTreeMap<String, String>,
-    key: &str,
-    aliases: &[&str],
-) -> Option<&'a String> {
-    params
-        .get(key)
-        .or_else(|| aliases.iter().find_map(|alias| params.get(*alias)))
+    let namespace_id = params
+        .namespace_id
+        .as_deref()
+        .or(params.project_handle.as_deref())
         .filter(|value| !value.is_empty())
+        .unwrap_or(TENANT_SCOPE_NAMESPACE_ID);
+    Some((request_tenant_id.to_owned(), namespace_id.to_owned()))
 }
 
 /// Decodes the query as the router's `Query` extractor and authorization do,
 /// and declines (leaving the request to the router, which refuses it) a query
 /// that names the tenant, namespace or upload more than once, so both paths
 /// answer the same request the same way.
-fn parse_query_map(query: &str) -> Option<BTreeMap<String, String>> {
-    let mut params = BTreeMap::new();
+fn parse_query_params(query: &str) -> Option<ParsedArtifactQuery<'_>> {
+    let mut params = ParsedArtifactQuery::default();
     let mut seen_targets = [false; 3];
     for (key, value) in form_urlencoded::parse(query.as_bytes()) {
         let target = match key.as_ref() {
@@ -1684,7 +1857,16 @@ fn parse_query_map(query: &str) -> Option<BTreeMap<String, String>> {
         {
             return None;
         }
-        params.insert(key.into_owned(), value.into_owned());
+        match key.as_ref() {
+            "tenant_id" => params.tenant_id = Some(value),
+            "account_handle" => params.account_handle = Some(value),
+            "namespace_id" => params.namespace_id = Some(value),
+            "project_handle" => params.project_handle = Some(value),
+            "cache_category" => params.cache_category = Some(value),
+            "hash" => params.hash = Some(value),
+            "name" => params.name = Some(value),
+            _ => {}
+        }
     }
     Some(params)
 }
@@ -1712,6 +1894,75 @@ async fn write_response(
 /// Room for a response head with every optional header present.
 const RESPONSE_HEAD_CAPACITY_BYTES: usize = 512;
 
+// Intentionally stack-allocated for the common <= 512-byte response head,
+// spilling to `Heap` only if an oversized header list exceeds the inline capacity.
+#[allow(clippy::large_enum_variant)]
+enum ResponseHeadBuf {
+    Stack {
+        buf: [u8; RESPONSE_HEAD_CAPACITY_BYTES],
+        len: usize,
+    },
+    Heap(Vec<u8>),
+}
+
+impl ResponseHeadBuf {
+    fn new() -> Self {
+        Self::Stack {
+            buf: [0; RESPONSE_HEAD_CAPACITY_BYTES],
+            len: 0,
+        }
+    }
+
+    fn as_slice(&self) -> &[u8] {
+        match self {
+            Self::Stack { buf, len } => &buf[..*len],
+            Self::Heap(vec) => vec.as_slice(),
+        }
+    }
+}
+
+impl std::ops::Deref for ResponseHeadBuf {
+    type Target = [u8];
+
+    fn deref(&self) -> &Self::Target {
+        self.as_slice()
+    }
+}
+
+impl Write for ResponseHeadBuf {
+    fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+        match self {
+            Self::Stack { buf, len } => {
+                if *len + data.len() <= buf.len() {
+                    buf[*len..*len + data.len()].copy_from_slice(data);
+                    *len += data.len();
+                    return Ok(data.len());
+                }
+                let mut vec = Vec::with_capacity((*len + data.len()).max(1024));
+                vec.extend_from_slice(&buf[..*len]);
+                vec.extend_from_slice(data);
+                *self = Self::Heap(vec);
+                Ok(data.len())
+            }
+            Self::Heap(vec) => {
+                vec.extend_from_slice(data);
+                Ok(data.len())
+            }
+        }
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+fn format_etag_stack(buf: &mut [u8; 48], version_ms: u64, size: u64) -> &str {
+    let mut cursor = std::io::Cursor::new(&mut buf[..]);
+    write!(cursor, "\"{version_ms}-{size}\"").expect("etag always fits in 48 bytes");
+    let len = cursor.position() as usize;
+    std::str::from_utf8(&buf[..len]).expect("ASCII etag")
+}
+
 #[allow(clippy::too_many_arguments)]
 fn format_headers(
     status: u16,
@@ -1723,12 +1974,12 @@ fn format_headers(
     content_sha256: Option<&str>,
     request_id: &str,
     keep_alive: bool,
-) -> std::io::Result<Vec<u8>> {
+) -> std::io::Result<ResponseHeadBuf> {
     let connection = if keep_alive { "keep-alive" } else { "close" };
     // The socket is unbuffered and has `TCP_NODELAY` set, so formatting into
     // it sends every literal and argument as its own system call and segment.
-    // Build the head once and send it whole.
-    let mut head = Vec::with_capacity(RESPONSE_HEAD_CAPACITY_BYTES);
+    // Build the head once on the stack and send it whole.
+    let mut head = ResponseHeadBuf::new();
     // `accept-ranges` rides on the full response too: a client only knows it
     // may resume a download if the server said so before the download died.
     write!(
@@ -1750,8 +2001,173 @@ fn format_headers(
     {
         write!(head, "tuist-checksum-sha256: {content_sha256}\r\n")?;
     }
-    head.extend_from_slice(b"\r\n");
+    head.write_all(b"\r\n")?;
     Ok(head)
+}
+
+#[cfg(target_os = "linux")]
+#[allow(clippy::too_many_arguments)]
+async fn serve_accelerated_inline_sendfile(
+    stream: TcpStream,
+    file: &AcceleratedArtifactFile,
+    chunk_bytes: usize,
+    range: ServedRange,
+    request_started_at: Instant,
+    request_id: &str,
+    keep_alive: bool,
+    memory: &MemoryController,
+    metrics: &crate::metrics::Metrics,
+    response_stream_permit: crate::memory::ResponseStreamMemoryPermit,
+) -> Result<(TcpStream, u64, Duration), (u64, std::io::Error)> {
+    use std::os::fd::AsRawFd;
+    use tokio::io::Interest;
+
+    let _response_stream_permit = response_stream_permit;
+    let artifact_size = file.size;
+    let (status, reason) = range.status();
+    let content_type = sanitized_content_type(&file.content_type);
+    let mut etag_buf = [0_u8; 48];
+    let etag = format_etag_stack(&mut etag_buf, file.version_ms, artifact_size);
+    let content_range = range.content_range(artifact_size);
+    let head = format_headers(
+        status,
+        reason,
+        content_type,
+        range.length,
+        content_range.as_deref(),
+        Some(etag),
+        file.content_sha256.as_deref(),
+        request_id,
+        keep_alive,
+    )
+    .map_err(|error| (0, error))?;
+
+    let out_fd = stream.as_raw_fd();
+    let head_flags = if range.length > 0 {
+        libc::MSG_MORE | libc::MSG_NOSIGNAL
+    } else {
+        libc::MSG_NOSIGNAL
+    };
+    let head_bytes = head.as_slice();
+    let mut head_written = 0_usize;
+    while head_written < head_bytes.len() {
+        let remaining = &head_bytes[head_written..];
+        let res = stream.try_io(Interest::WRITABLE, || {
+            loop {
+                let sent = unsafe {
+                    libc::send(
+                        out_fd,
+                        remaining.as_ptr().cast::<libc::c_void>(),
+                        remaining.len(),
+                        head_flags,
+                    )
+                };
+                if sent < 0 {
+                    let error = std::io::Error::last_os_error();
+                    if error.kind() == std::io::ErrorKind::Interrupted {
+                        continue;
+                    }
+                    return Err(error);
+                }
+                return Ok(sent as usize);
+            }
+        });
+        match res {
+            Ok(0) => {
+                return Err((
+                    0,
+                    std::io::Error::new(
+                        std::io::ErrorKind::WriteZero,
+                        "failed to write accelerated response headers",
+                    ),
+                ));
+            }
+            Ok(n) => head_written += n,
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                match tokio::time::timeout(IO_TIMEOUT, stream.writable()).await {
+                    Ok(Ok(())) => continue,
+                    Ok(Err(err)) => return Err((0, err)),
+                    Err(_) => {
+                        return Err((
+                            0,
+                            std::io::Error::new(
+                                std::io::ErrorKind::TimedOut,
+                                "timed out writing accelerated response headers",
+                            ),
+                        ));
+                    }
+                }
+            }
+            Err(error) => return Err((0, error)),
+        }
+    }
+    let time_to_first_byte = request_started_at.elapsed();
+
+    let (start, end) = file_range::bounds(
+        file.offset,
+        range.start,
+        range.length,
+        libc::off_t::MAX as u64,
+    )
+    .ok_or_else(|| {
+        (
+            0,
+            std::io::Error::new(std::io::ErrorKind::InvalidData, "file range exceeds off_t"),
+        )
+    })?;
+    let mut offset = start as libc::off_t;
+    let in_fd = file.handle.as_std().as_raw_fd();
+    let length = end - start;
+    let mut cache_drop = AcceleratedReadCacheDrop::new(chunk_bytes, file, range);
+    let mut sent_total = 0_u64;
+
+    let transfer: std::io::Result<()> = async {
+        while (offset as u64) < end {
+            let chunk = file_range::chunk(offset as u64, end, chunk_bytes as u64) as usize;
+            let res = stream.try_io(Interest::WRITABLE, || {
+                loop {
+                    let sent = unsafe { libc::sendfile(out_fd, in_fd, &mut offset, chunk) };
+                    if sent < 0 {
+                        let error = std::io::Error::last_os_error();
+                        if error.kind() == std::io::ErrorKind::Interrupted {
+                            continue;
+                        }
+                        return Err(error);
+                    }
+                    return Ok(sent as usize);
+                }
+            });
+            match res {
+                Ok(0) => break,
+                Ok(n) => {
+                    sent_total += n as u64;
+                    cache_drop.observe_progress(file, memory, sent_total, false);
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    match tokio::time::timeout(IO_TIMEOUT, stream.writable()).await {
+                        Ok(Ok(())) => continue,
+                        Ok(Err(err)) => return Err(err),
+                        Err(_) => {
+                            return Err(std::io::Error::new(
+                                std::io::ErrorKind::TimedOut,
+                                "timed out sending accelerated artifact body",
+                            ));
+                        }
+                    }
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        ensure_complete_transfer("sendfile", sent_total, length)
+    }
+    .await;
+
+    cache_drop.finish(file, memory);
+    cache_drop.record(metrics);
+    match transfer {
+        Ok(()) => Ok((stream, sent_total, time_to_first_byte)),
+        Err(error) => Err((sent_total, error)),
+    }
 }
 
 #[cfg(test)]
@@ -2145,7 +2561,6 @@ fn ensure_complete_transfer(operation: &str, sent: u64, expected: u64) -> std::i
 #[cfg(test)]
 mod tests {
     use std::{
-        collections::BTreeMap,
         sync::Arc,
         time::{Duration, Instant},
     };
@@ -2214,10 +2629,6 @@ mod tests {
             artifact_hash: Some("0123456789abcdef".into()),
             route: "/api/cache/cas/{id}",
             path: "/api/cache/cas/0123456789abcdef".into(),
-            query: BTreeMap::from([
-                ("tenant_id".into(), "account".into()),
-                ("namespace_id".into(), "ios".into()),
-            ]),
         }
     }
 
@@ -2349,8 +2760,8 @@ mod tests {
         RequestContext::new(
             Instant::now(),
             request_id.into(),
-            "GET".into(),
-            route.into(),
+            "GET",
+            route.to_owned(),
             RequestLogPolicy {
                 sample_rate: 0.0,
                 slow_request_threshold: Duration::from_secs(30),
@@ -2569,16 +2980,17 @@ mod tests {
     }
 
     fn parsed_with_headers(headers: &[(&str, &str)]) -> ParsedRequest {
-        ParsedRequest {
-            method: "GET".to_owned(),
-            target: "/api/cache/cas/hash".to_owned(),
-            version: 1,
-            header_len: 0,
-            headers: headers
-                .iter()
-                .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
-                .collect(),
+        let mut raw = String::from("GET /api/cache/cas/hash HTTP/1.1\r\n");
+        for (name, value) in headers {
+            raw.push_str(name);
+            raw.push_str(": ");
+            raw.push_str(value);
+            raw.push_str("\r\n");
         }
+        raw.push_str("\r\n");
+        parse_request(raw.as_bytes())
+            .expect("test headers should parse")
+            .expect("test headers should be complete")
     }
 
     #[test]
@@ -2733,7 +3145,6 @@ mod tests {
                 artifact_hash: Some("hash".into()),
                 route: "/api/cache/cas/{id}",
                 path: "/api/cache/cas/hash".into(),
-                query: BTreeMap::new(),
             }
             .into(),
             file,
@@ -2839,7 +3250,6 @@ mod tests {
                 artifact_hash: Some("hash".into()),
                 route: "/api/cache/module/{id}",
                 path: "/api/cache/module/hash".into(),
-                query: BTreeMap::new(),
             }
             .into(),
             file,
@@ -2926,7 +3336,6 @@ mod tests {
                 artifact_hash: Some("hash".into()),
                 route: "/api/cache/module/{id}",
                 path: "/api/cache/module/hash".into(),
-                query: BTreeMap::new(),
             }
             .into(),
             file,
@@ -3098,15 +3507,16 @@ mod tests {
     #[test]
     fn parses_http_request_without_consuming_body() {
         let parsed = parse_request(
-            b"GET /api/cache/cas/hash?tenant_id=acme HTTP/1.1\r\nHost: localhost\r\n\r\n",
+            b"GET /api/cache/cas/hash?tenant_id=acme HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer tok\r\n\r\n",
         )
         .expect("request should parse")
         .expect("request should be complete");
 
         assert_eq!(parsed.method, "GET");
         assert_eq!(parsed.version, 1);
-        assert_eq!(parsed.header_len, 68);
-        assert_eq!(parsed.headers.get("host"), Some(&"localhost".to_owned()));
+        assert_eq!(parsed.header_len, 95);
+        assert_eq!(parsed.authorization.as_deref(), Some("Bearer tok"));
+        assert!(parsed.wants_keep_alive);
     }
 
     #[tokio::test]
@@ -3420,7 +3830,6 @@ mod tests {
                         artifact_hash: Some(format!("hash-{idx}")),
                         route: "/api/cache/gradle/{cache_key}",
                         path: format!("/api/cache/gradle/key-{idx}"),
-                        query: BTreeMap::new(),
                     }
                     .into(),
                     file,

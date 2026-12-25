@@ -415,19 +415,66 @@ impl AuthEngine {
         namespace_id: Option<&str>,
         operation: &str,
     ) -> bool {
+        self.try_fast_allow_inner(
+            authorization,
+            canonical_account,
+            namespace_id,
+            super::target::action_for_grpc_operation(operation),
+        )
+        .is_some()
+    }
+
+    /// Zero-allocation steady-state fast path for HTTP requests whose
+    /// canonical account and optional namespace already hold a fresh,
+    /// non-revoked, non-refresh-due `Allow` entry in the access cache.
+    ///
+    /// Returns `Some(origin)` on a warm allow hit, avoiding a second credential
+    /// hash to look up the credential's signed origin. Returns `None` on any
+    /// miss, refusal, revocation, refresh-ahead window, non-normalized handle,
+    /// or oversized identifier so the caller falls back to
+    /// [`Self::evaluate_access`].
+    pub fn try_fast_allow_http(
+        &self,
+        authorization: &str,
+        canonical_account: &str,
+        namespace_id: Option<&str>,
+        method: &str,
+        operation: &str,
+    ) -> Option<Option<Arc<str>>> {
+        let credential_key = self.try_fast_allow_inner(
+            authorization,
+            canonical_account,
+            namespace_id,
+            super::target::action_for_http_request(method, operation),
+        )?;
+        let origin = if self.has_origins.load(Ordering::Acquire) {
+            self.origins.get(&credential_key)
+        } else {
+            None
+        };
+        Some(origin)
+    }
+
+    fn try_fast_allow_inner(
+        &self,
+        authorization: &str,
+        canonical_account: &str,
+        namespace_id: Option<&str>,
+        action: super::target::Action,
+    ) -> Option<CredentialKey> {
         let authorization = policy::trim_field_value(authorization);
         if authorization.is_empty() {
-            return false;
+            return None;
         }
         let account = canonical_account.trim();
         if account.is_empty() || !super::target::lowercase_is_identity(account) {
-            return false;
+            return None;
         }
         let namespace = namespace_id.map(str::trim).filter(|ns| !ns.is_empty());
         if let Some(ns) = namespace
             && !super::target::lowercase_is_identity(ns)
         {
-            return false;
+            return None;
         }
 
         let (scope, identifier, mut buf) = match namespace {
@@ -436,7 +483,7 @@ impl AuthEngine {
                 let total = account.len() + 1 + ns.len();
                 let mut buf = [0_u8; 128];
                 if total > buf.len() {
-                    return false;
+                    return None;
                 }
                 buf[..account.len()].copy_from_slice(account.as_bytes());
                 buf[account.len()] = b'/';
@@ -453,7 +500,7 @@ impl AuthEngine {
             identifier
         };
 
-        let required = Access::required(&super::target::action_for_grpc_operation(operation));
+        let required = Access::required(&action);
         let credential_key = fingerprint(authorization);
         let lookup = EntryKeyRef {
             credential: credential_key,
@@ -462,26 +509,24 @@ impl AuthEngine {
         };
 
         let start = Instant::now();
-        let Some(entry) = self.entries.get(&lookup as &dyn EntryKeyLookup) else {
-            return false;
-        };
+        let entry = self.entries.get(&lookup as &dyn EntryKeyLookup)?;
         if entry.access < required {
-            return false;
+            return None;
         }
         if self.has_revocations.load(Ordering::Acquire)
             && let Some(revoked_at) = self.revocations.get(&credential_key)
             && entry.evaluated_at < revoked_at
         {
-            return false;
+            return None;
         }
         let now = Instant::now();
         if !entry.serves(now) || entry.due_for_refresh(now) {
-            return false;
+            return None;
         }
         self.metrics.record_auth_cache("access", "hit");
         self.metrics
-            .record_auth_decision("decide", "allow", start.elapsed());
-        true
+            .record_auth_decision("decide", "allow", now.saturating_duration_since(start));
+        Some(credential_key)
     }
 
     pub async fn evaluate_access(self: &Arc<Self>, ctx: &RequestContext) -> AccessDecision {

@@ -1,4 +1,5 @@
 use std::{
+    borrow::Cow,
     future::Future,
     hash::{DefaultHasher, Hash, Hasher},
     sync::{
@@ -52,8 +53,8 @@ impl RequestLogLimiters {
 
 pub struct RequestContext {
     request_id: String,
-    method: String,
-    route: String,
+    method: Cow<'static, str>,
+    route: Cow<'static, str>,
     started_at: Instant,
     sampled: bool,
     slow_request_threshold: Duration,
@@ -72,16 +73,16 @@ impl RequestContext {
     pub fn new(
         started_at: Instant,
         request_id: String,
-        method: String,
-        route: String,
+        method: impl Into<Cow<'static, str>>,
+        route: impl Into<Cow<'static, str>>,
         policy: RequestLogPolicy,
         request_span: Span,
     ) -> Arc<Self> {
         let sampled = request_is_sampled(&request_id, policy.sample_rate);
         Arc::new(Self {
             request_id,
-            method,
-            route,
+            method: method.into(),
+            route: route.into(),
             started_at,
             sampled,
             slow_request_threshold: policy.slow_request_threshold,
@@ -120,11 +121,14 @@ pub fn request_id(candidate: Option<&str>) -> String {
         .unwrap_or_else(|| Uuid::now_v7().to_string())
 }
 
-pub async fn scope_request<F>(context: Arc<RequestContext>, future: F) -> F::Output
+pub fn scope_request<F>(
+    context: Arc<RequestContext>,
+    future: F,
+) -> tokio::task::futures::TaskLocalFuture<Arc<RequestContext>, F>
 where
     F: Future,
 {
-    CURRENT_REQUEST.scope(context, future).await
+    CURRENT_REQUEST.scope(context, future)
 }
 
 pub fn current_request() -> Option<Arc<RequestContext>> {
@@ -378,8 +382,8 @@ mod tests {
             let context = RequestContext::new(
                 Instant::now(),
                 "request-123".into(),
-                "GET".into(),
-                "/api/cache/module/{id}".into(),
+                "GET",
+                "/api/cache/module/{id}",
                 RequestLogPolicy {
                     sample_rate: 1.0,
                     slow_request_threshold: Duration::ZERO,
@@ -429,8 +433,8 @@ mod tests {
             let context = RequestContext::new(
                 Instant::now(),
                 "request-123".into(),
-                "GET".into(),
-                "/api/cache/module/{id}".into(),
+                "GET",
+                "/api/cache/module/{id}",
                 RequestLogPolicy {
                     sample_rate: 0.0,
                     slow_request_threshold: Duration::from_secs(30),
@@ -469,8 +473,8 @@ mod tests {
             let context = RequestContext::new(
                 Instant::now(),
                 "slow-request-123".into(),
-                "GET".into(),
-                "/api/cache/module/{id}".into(),
+                "GET",
+                "/api/cache/module/{id}",
                 RequestLogPolicy {
                     sample_rate: 0.0,
                     slow_request_threshold: Duration::from_millis(1),

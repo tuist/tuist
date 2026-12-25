@@ -1,6 +1,7 @@
 use std::{
     borrow::Cow,
     collections::{BTreeMap, HashMap},
+    future::Future,
     pin::Pin,
     sync::Arc,
     task::{Context, Poll},
@@ -17,10 +18,11 @@ use axum::{
     routing::{delete, get, head, post, put},
 };
 use bytes::Bytes;
-use futures_util::{Stream, StreamExt};
+use futures_util::{Stream, StreamExt, future::BoxFuture};
 use http_body::{Body as HttpBody, Frame, SizeHint};
 use serde::{Deserialize, Serialize};
 use tokio::io::AsyncWriteExt;
+use tower::{Layer, Service, ServiceBuilder};
 use tracing::{Instrument, field};
 
 use crate::{
@@ -138,37 +140,35 @@ const DYNAMIC_ROUTE_TEMPLATES: [&str; 7] = [
 
 pub fn public_router(state: SharedState) -> Router {
     public_routes()
-        .layer(middleware::from_fn_with_state(
-            state.clone(),
-            authorize_request,
-        ))
-        .layer(middleware::from_fn_with_state(
-            state.clone(),
-            reject_overloaded_public_writes,
-        ))
-        .layer(middleware::from_fn_with_state(
-            state.clone(),
-            reject_draining_public_requests,
-        ))
-        .layer(middleware::from_fn_with_state(
-            state.clone(),
-            track_http_metrics,
-        ))
-        .layer(middleware::map_response(guard_response_stream_transport))
+        .layer(
+            ServiceBuilder::new()
+                .layer(GuardResponseStreamTransportLayer)
+                .layer(TrackHttpMetricsLayer {
+                    state: state.clone(),
+                })
+                .layer(PublicAdmissionLayer {
+                    state: state.clone(),
+                })
+                .layer(AuthorizeRequestLayer {
+                    state: state.clone(),
+                }),
+        )
         .with_state(state)
 }
 
 pub fn internal_router(state: SharedState) -> Router {
     internal_routes()
-        .layer(middleware::from_fn_with_state(
-            state.clone(),
-            reject_overloaded_internal_writes,
-        ))
-        .layer(middleware::from_fn_with_state(
-            state.clone(),
-            track_http_metrics,
-        ))
-        .layer(middleware::map_response(guard_response_stream_transport))
+        .layer(
+            ServiceBuilder::new()
+                .layer(GuardResponseStreamTransportLayer)
+                .layer(TrackHttpMetricsLayer {
+                    state: state.clone(),
+                })
+                .layer(middleware::from_fn_with_state(
+                    state.clone(),
+                    reject_overloaded_internal_writes,
+                )),
+        )
         .with_state(state)
 }
 
@@ -176,25 +176,86 @@ pub fn internal_router(state: SharedState) -> Router {
 pub fn combined_router(state: SharedState) -> Router {
     public_routes()
         .merge(internal_routes())
-        .layer(middleware::from_fn_with_state(
-            state.clone(),
-            authorize_request,
-        ))
-        .layer(middleware::from_fn_with_state(
-            state.clone(),
-            track_http_metrics,
-        ))
-        .layer(middleware::map_response(guard_response_stream_transport))
+        .layer(
+            ServiceBuilder::new()
+                .layer(GuardResponseStreamTransportLayer)
+                .layer(TrackHttpMetricsLayer {
+                    state: state.clone(),
+                })
+                .layer(AuthorizeRequestLayer {
+                    state: state.clone(),
+                }),
+        )
         .with_state(state)
 }
 
-pub async fn guard_response_stream_transport(mut response: Response) -> Response {
+#[derive(Clone, Copy, Default)]
+pub struct GuardResponseStreamTransportLayer;
+
+impl<S> Layer<S> for GuardResponseStreamTransportLayer {
+    type Service = GuardResponseStreamTransportService<S>;
+
+    fn layer(&self, inner: S) -> Self::Service {
+        GuardResponseStreamTransportService { inner }
+    }
+}
+
+#[derive(Clone)]
+pub struct GuardResponseStreamTransportService<S> {
+    inner: S,
+}
+
+impl<S, Req> Service<Req> for GuardResponseStreamTransportService<S>
+where
+    S: Service<Req, Response = Response>,
+{
+    type Response = Response;
+    type Error = S::Error;
+    type Future = GuardResponseStreamTransportFuture<S::Future>;
+
+    fn poll_ready(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
+        self.inner.poll_ready(cx)
+    }
+
+    fn call(&mut self, req: Req) -> Self::Future {
+        GuardResponseStreamTransportFuture {
+            inner: self.inner.call(req),
+        }
+    }
+}
+
+pub struct GuardResponseStreamTransportFuture<F> {
+    inner: F,
+}
+
+impl<F, E> Future for GuardResponseStreamTransportFuture<F>
+where
+    F: Future<Output = Result<Response, E>>,
+{
+    type Output = Result<Response, E>;
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        // SAFETY: `inner` is structurally pinned to `self`.
+        let inner = unsafe { self.map_unchecked_mut(|this| &mut this.inner) };
+        match inner.poll(cx) {
+            Poll::Ready(Ok(response)) => Poll::Ready(Ok(wrap_response_stream_transport(response))),
+            Poll::Ready(Err(error)) => Poll::Ready(Err(error)),
+            Poll::Pending => Poll::Pending,
+        }
+    }
+}
+
+fn wrap_response_stream_transport(mut response: Response) -> Response {
     let Some(guard) = response.extensions_mut().remove::<ResponseTransportGuard>() else {
         return response;
     };
     let body = std::mem::take(response.body_mut());
     *response.body_mut() = Body::new(ResponseStreamTransportBody { body, guard });
     response
+}
+
+pub async fn guard_response_stream_transport(response: Response) -> Response {
+    wrap_response_stream_transport(response)
 }
 
 struct ResponseStreamTransportBody {
@@ -359,6 +420,43 @@ struct NamespaceQuery {
 }
 
 impl NamespaceQuery {
+    fn from_raw_query(query: Option<&str>) -> Result<Self, String> {
+        let mut tenant_id: Option<Cow<'_, str>> = None;
+        let mut account_handle: Option<Cow<'_, str>> = None;
+        let mut namespace_id: Option<Cow<'_, str>> = None;
+        let mut project_handle: Option<Cow<'_, str>> = None;
+        if let Some(query) = query {
+            for (key, value) in form_urlencoded::parse(query.as_bytes()) {
+                match key.as_ref() {
+                    "tenant_id" => tenant_id = Some(value),
+                    "account_handle" => account_handle = Some(value),
+                    "namespace_id" => namespace_id = Some(value),
+                    "project_handle" => project_handle = Some(value),
+                    _ => {}
+                }
+            }
+        }
+        let tenant_id = tenant_id
+            .or(account_handle)
+            .filter(|value| !value.is_empty())
+            .map(Cow::into_owned)
+            .ok_or_else(|| "Missing tenant_id".to_owned())?;
+        let namespace_id = namespace_id
+            .or(project_handle)
+            .filter(|value| !value.is_empty())
+            .map(Cow::into_owned)
+            .unwrap_or_else(|| TENANT_SCOPE_NAMESPACE_ID.to_owned());
+        Ok(Self {
+            tenant_id,
+            scope: if namespace_id.is_empty() {
+                NamespaceScope::Account
+            } else {
+                NamespaceScope::Project
+            },
+            namespace_id,
+        })
+    }
+
     fn from_params(params: &HashMap<String, String>) -> Result<Self, String> {
         let namespace_id = param_value(params, "namespace_id")
             .cloned()
@@ -391,6 +489,14 @@ impl NamespaceQuery {
             origin: origin.0,
         }
     }
+
+    fn into_usage_context(self, origin: RequestOrigin) -> UsageContext {
+        UsageContext {
+            tenant_id: self.tenant_id,
+            namespace_id: self.namespace_id,
+            origin: origin.0,
+        }
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -402,6 +508,65 @@ struct ModuleQuery {
 }
 
 impl ModuleQuery {
+    fn from_raw_query(query: Option<&str>) -> Result<Self, String> {
+        let mut tenant_id: Option<Cow<'_, str>> = None;
+        let mut account_handle: Option<Cow<'_, str>> = None;
+        let mut namespace_id: Option<Cow<'_, str>> = None;
+        let mut project_handle: Option<Cow<'_, str>> = None;
+        let mut cache_category: Option<Cow<'_, str>> = None;
+        let mut hash: Option<Cow<'_, str>> = None;
+        let mut name: Option<Cow<'_, str>> = None;
+        if let Some(query) = query {
+            for (key, value) in form_urlencoded::parse(query.as_bytes()) {
+                match key.as_ref() {
+                    "tenant_id" => tenant_id = Some(value),
+                    "account_handle" => account_handle = Some(value),
+                    "namespace_id" => namespace_id = Some(value),
+                    "project_handle" => project_handle = Some(value),
+                    "cache_category" => cache_category = Some(value),
+                    "hash" => hash = Some(value),
+                    "name" => name = Some(value),
+                    _ => {}
+                }
+            }
+        }
+        let tenant_id = tenant_id
+            .or(account_handle)
+            .filter(|value| !value.is_empty())
+            .map(Cow::into_owned)
+            .ok_or_else(|| "Missing tenant_id".to_owned())?;
+        let namespace_id = namespace_id
+            .or(project_handle)
+            .filter(|value| !value.is_empty())
+            .map(Cow::into_owned)
+            .unwrap_or_else(|| TENANT_SCOPE_NAMESPACE_ID.to_owned());
+        let namespace = NamespaceQuery {
+            tenant_id,
+            scope: if namespace_id.is_empty() {
+                NamespaceScope::Account
+            } else {
+                NamespaceScope::Project
+            },
+            namespace_id,
+        };
+        let hash = hash
+            .filter(|value| !value.is_empty())
+            .map(Cow::into_owned)
+            .ok_or_else(|| "Missing hash".to_owned())?;
+        let name = name
+            .filter(|value| !value.is_empty())
+            .map(Cow::into_owned)
+            .ok_or_else(|| "Missing name".to_owned())?;
+        Ok(Self {
+            namespace,
+            cache_category: cache_category
+                .map(Cow::into_owned)
+                .unwrap_or_else(|| "builds".into()),
+            hash,
+            name,
+        })
+    }
+
     fn from_params(params: &HashMap<String, String>) -> Result<Self, String> {
         Ok(Self {
             namespace: NamespaceQuery::from_params(params)?,
@@ -1137,11 +1302,59 @@ fn optional_u64_param(params: &HashMap<String, String>, key: &str) -> Result<Opt
         .transpose()
 }
 
-fn request_route(req: &Request) -> String {
-    req.extensions()
-        .get::<MatchedPath>()
-        .map(|path| path.as_str().to_owned())
-        .unwrap_or_else(|| route_template_for_path(req.uri().path()).to_owned())
+fn static_route_template(path: &str) -> Option<&'static str> {
+    match path {
+        ROUTE_UP => Some(ROUTE_UP),
+        ROUTE_READY => Some(ROUTE_READY),
+        ROUTE_ROLLOUT_STATUS => Some(ROUTE_ROLLOUT_STATUS),
+        ROUTE_STATUS_CLUSTER => Some(ROUTE_STATUS_CLUSTER),
+        ROUTE_METRICS => Some(ROUTE_METRICS),
+        ROUTE_V1_CACHE => Some(ROUTE_V1_CACHE),
+        ROUTE_API_METRO_CACHE => Some(ROUTE_API_METRO_CACHE),
+        ROUTE_API_CACHE_KEYVALUE_ID => Some(ROUTE_API_CACHE_KEYVALUE_ID),
+        ROUTE_API_CACHE_KEYVALUE => Some(ROUTE_API_CACHE_KEYVALUE),
+        ROUTE_API_CACHE_CAS => Some(ROUTE_API_CACHE_CAS),
+        ROUTE_API_CACHE_MODULE => Some(ROUTE_API_CACHE_MODULE),
+        ROUTE_API_CACHE_MODULE_START => Some(ROUTE_API_CACHE_MODULE_START),
+        ROUTE_API_CACHE_MODULE_PART => Some(ROUTE_API_CACHE_MODULE_PART),
+        ROUTE_API_CACHE_MODULE_COMPLETE => Some(ROUTE_API_CACHE_MODULE_COMPLETE),
+        ROUTE_API_CACHE_CLEAN => Some(ROUTE_API_CACHE_CLEAN),
+        ROUTE_API_CACHE_GRADLE => Some(ROUTE_API_CACHE_GRADLE),
+        ROUTE_INTERNAL_STATUS => Some(ROUTE_INTERNAL_STATUS),
+        ROUTE_INTERNAL_BACKFILL_ENTRIES => Some(ROUTE_INTERNAL_BACKFILL_ENTRIES),
+        ROUTE_INTERNAL_BACKFILL_BODIES => Some(ROUTE_INTERNAL_BACKFILL_BODIES),
+        ROUTE_INTERNAL_BACKFILL_ARTIFACT => Some(ROUTE_INTERNAL_BACKFILL_ARTIFACT),
+        ROUTE_INTERNAL_REPLICATE_ARTIFACT => Some(ROUTE_INTERNAL_REPLICATE_ARTIFACT),
+        ROUTE_INTERNAL_REPLICATE_ARTIFACTS => Some(ROUTE_INTERNAL_REPLICATE_ARTIFACTS),
+        ROUTE_INTERNAL_REPLICATE_NAMESPACE => Some(ROUTE_INTERNAL_REPLICATE_NAMESPACE),
+        ROUTE_INTERNAL_SYNC_FORWARD => Some(ROUTE_INTERNAL_SYNC_FORWARD),
+        UNMATCHED_ROUTE => Some(UNMATCHED_ROUTE),
+        _ => None,
+    }
+}
+
+fn request_route(req: &Request) -> Cow<'static, str> {
+    if let Some(matched) = req.extensions().get::<MatchedPath>() {
+        let path = matched.as_str();
+        if let Some(static_route) = static_route_template(path) {
+            return Cow::Borrowed(static_route);
+        }
+        return Cow::Owned(path.to_owned());
+    }
+    Cow::Borrowed(route_template_for_path(req.uri().path()))
+}
+
+fn method_cow(method: &Method) -> Cow<'static, str> {
+    match *method {
+        Method::GET => Cow::Borrowed("GET"),
+        Method::HEAD => Cow::Borrowed("HEAD"),
+        Method::PUT => Cow::Borrowed("PUT"),
+        Method::POST => Cow::Borrowed("POST"),
+        Method::DELETE => Cow::Borrowed("DELETE"),
+        Method::PATCH => Cow::Borrowed("PATCH"),
+        Method::OPTIONS => Cow::Borrowed("OPTIONS"),
+        _ => Cow::Owned(method.as_str().to_owned()),
+    }
 }
 
 fn route_template_for_path(path: &str) -> &'static str {
@@ -1171,122 +1384,212 @@ fn one_segment_after_prefix(path: &str, prefix: &str) -> bool {
         .is_some_and(|segment| !segment.is_empty() && !segment.contains('/'))
 }
 
-async fn track_http_metrics(
-    State(state): State<SharedState>,
-    mut req: Request,
-    next: Next,
-) -> Response {
-    let started_at = Instant::now();
-    let route = request_route(&req);
-    let traffic_class = if is_public_load_route(&route) {
-        HttpTrafficClass::Public
-    } else {
-        HttpTrafficClass::Background
-    };
-    let _request_guard = state.start_http_request(traffic_class);
-    let method = req.method().to_string();
-    let is_head_request = req.method() == Method::HEAD;
-    let request_id = request_id(
-        req.headers()
-            .get(REQUEST_ID_HEADER)
-            .and_then(|value| value.to_str().ok()),
-    );
-    let request_id_header = HeaderValue::from_str(&request_id)
-        .expect("generated or validated request id should be a valid header value");
-    req.headers_mut()
-        .insert(REQUEST_ID_HEADER, request_id_header.clone());
-    let uri_path = req.uri().path().to_owned();
+#[derive(Clone)]
+struct TrackHttpMetricsLayer {
+    state: SharedState,
+}
 
-    let request_span = tracing::info_span!(
-        "http.request",
-        otel.name = %format!("{method} {route}"),
-        otel.kind = "server",
-        http.request.method = %method,
-        http.request.id = %request_id,
-        http.route = %route,
-        url.path = %uri_path,
-        http.response.status_code = field::Empty,
-        otel.status_code = field::Empty,
-        trace_id = field::Empty,
-        span_id = field::Empty,
-    );
-    attach_parent_context(&request_span, req.headers());
-    record_trace_context(&request_span);
+impl<S> Layer<S> for TrackHttpMetricsLayer {
+    type Service = TrackHttpMetricsService<S>;
 
-    let request_context = RequestContext::new(
-        started_at,
-        request_id,
-        method,
-        route.clone(),
-        RequestLogPolicy {
-            sample_rate: state.config.request_log_sample_rate,
-            slow_request_threshold: Duration::from_millis(state.config.slow_request_threshold_ms),
-            warning_log_interval: Duration::from_millis(state.config.warning_log_interval_ms),
-        },
-        request_span.clone(),
-    );
-    let mut response = scope_request(
-        request_context.clone(),
-        next.run(req).instrument(request_span.clone()),
-    )
-    .await;
-    request_span.record("http.response.status_code", response.status().as_u16());
-    if response.status().is_server_error() {
-        request_span.record("otel.status_code", "ERROR");
+    fn layer(&self, inner: S) -> Self::Service {
+        TrackHttpMetricsService {
+            inner,
+            state: self.state.clone(),
+        }
     }
-    response
-        .headers_mut()
-        .insert(REQUEST_ID_HEADER, request_id_header);
+}
 
-    let elapsed = request_context.started_at().elapsed();
-    if traffic_class == HttpTrafficClass::Public {
-        state
-            .runtime
-            .record_public_request_latency(&state.metrics, "http", &route, elapsed);
-    }
-    state.metrics.record_http(route, response.status(), elapsed);
+#[derive(Clone)]
+struct TrackHttpMetricsService<S> {
+    inner: S,
+    state: SharedState,
+}
 
-    if response
-        .extensions()
-        .get::<ObservedStreamingResponse>()
-        .is_none()
-    {
-        // A HEAD advertises the length it would have sent and sends none of
-        // it, so reading `Content-Length` here would log bytes that never
-        // reached the client.
-        let response_bytes = if is_head_request {
-            0
-        } else {
+struct TrackHttpMetricsFuture<F> {
+    inner: tokio::task::futures::TaskLocalFuture<
+        Arc<RequestContext>,
+        tracing::instrument::Instrumented<F>,
+    >,
+    state: SharedState,
+    route: Cow<'static, str>,
+    traffic_class: HttpTrafficClass,
+    _request_guard: InflightGuard,
+    is_head_request: bool,
+    request_id_header: Option<HeaderValue>,
+    request_span: tracing::Span,
+    request_context: Arc<RequestContext>,
+}
+
+impl<F, E> Future for TrackHttpMetricsFuture<F>
+where
+    F: Future<Output = Result<Response, E>>,
+{
+    type Output = Result<Response, E>;
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        // SAFETY: `inner` is structurally pinned to `self`.
+        let this = unsafe { self.get_unchecked_mut() };
+        let inner = unsafe { Pin::new_unchecked(&mut this.inner) };
+        let mut response = match inner.poll(cx) {
+            Poll::Pending => return Poll::Pending,
+            Poll::Ready(Err(error)) => return Poll::Ready(Err(error)),
+            Poll::Ready(Ok(response)) => response,
+        };
+        this.request_span
+            .record("http.response.status_code", response.status().as_u16());
+        if response.status().is_server_error() {
+            this.request_span.record("otel.status_code", "ERROR");
+        }
+        if let Some(request_id_header) = this.request_id_header.take() {
             response
-                .headers()
-                .get(axum::http::header::CONTENT_LENGTH)
-                .and_then(|value| value.to_str().ok())
-                .and_then(|value| value.parse::<u64>().ok())
-                .unwrap_or(0)
-        };
-        let observed_error = response.extensions().get::<ObservedHandlerError>();
-        let result = if let Some(error) = observed_error {
-            error.result
-        } else if response.status().is_server_error() {
-            "server_error"
-        } else {
-            "ok"
-        };
-        log_request_completion(
-            &request_context,
-            RequestCompletion {
-                status: response.status().as_u16(),
-                response_bytes,
-                time_to_first_byte: elapsed,
-                total_duration: elapsed,
-                serving_path: "handler",
-                result,
-                error: observed_error.map(|error| error.message.as_str()),
-            },
-        );
+                .headers_mut()
+                .insert(REQUEST_ID_HEADER, request_id_header);
+        }
+
+        let elapsed = this.request_context.started_at().elapsed();
+        let route = std::mem::replace(&mut this.route, Cow::Borrowed(""));
+        if this.traffic_class == HttpTrafficClass::Public {
+            this.state.runtime.record_public_request_latency(
+                &this.state.metrics,
+                "http",
+                &route,
+                elapsed,
+            );
+        }
+        this.state
+            .metrics
+            .record_http(route, response.status(), elapsed);
+
+        if response
+            .extensions()
+            .get::<ObservedStreamingResponse>()
+            .is_none()
+        {
+            // A HEAD advertises the length it would have sent and sends none of
+            // it, so reading `Content-Length` here would log bytes that never
+            // reached the client.
+            let response_bytes = if this.is_head_request {
+                0
+            } else {
+                response
+                    .headers()
+                    .get(axum::http::header::CONTENT_LENGTH)
+                    .and_then(|value| value.to_str().ok())
+                    .and_then(|value| value.parse::<u64>().ok())
+                    .unwrap_or(0)
+            };
+            let observed_error = response.extensions().get::<ObservedHandlerError>();
+            let result = if let Some(error) = observed_error {
+                error.result
+            } else if response.status().is_server_error() {
+                "server_error"
+            } else {
+                "ok"
+            };
+            log_request_completion(
+                &this.request_context,
+                RequestCompletion {
+                    status: response.status().as_u16(),
+                    response_bytes,
+                    time_to_first_byte: elapsed,
+                    total_duration: elapsed,
+                    serving_path: "handler",
+                    result,
+                    error: observed_error.map(|error| error.message.as_str()),
+                },
+            );
+        }
+
+        Poll::Ready(Ok(response))
+    }
+}
+
+impl<S> Service<Request> for TrackHttpMetricsService<S>
+where
+    S: Service<Request, Response = Response>,
+{
+    type Response = Response;
+    type Error = S::Error;
+    type Future = TrackHttpMetricsFuture<S::Future>;
+
+    fn poll_ready(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
+        self.inner.poll_ready(cx)
     }
 
-    response
+    fn call(&mut self, mut req: Request) -> Self::Future {
+        let started_at = Instant::now();
+        let route = request_route(&req);
+        let traffic_class = if is_public_load_route(&route) {
+            HttpTrafficClass::Public
+        } else {
+            HttpTrafficClass::Background
+        };
+        let request_guard = self.state.start_http_request(traffic_class);
+        let method = method_cow(req.method());
+        let is_head_request = req.method() == Method::HEAD;
+        let request_id = request_id(
+            req.headers()
+                .get(REQUEST_ID_HEADER)
+                .and_then(|value| value.to_str().ok()),
+        );
+        let request_id_header = HeaderValue::from_str(&request_id)
+            .expect("generated or validated request id should be a valid header value");
+        req.headers_mut()
+            .insert(REQUEST_ID_HEADER, request_id_header.clone());
+
+        // Created even when no traces are exported: the JSON logs take the
+        // request id and route of every event below from this span.
+        let request_span = tracing::info_span!(
+            "http.request",
+            otel.name = %format_args!("{method} {route}"),
+            otel.kind = "server",
+            http.request.method = %method,
+            http.request.id = %request_id,
+            http.route = %route,
+            url.path = %req.uri().path(),
+            http.response.status_code = field::Empty,
+            otel.status_code = field::Empty,
+            trace_id = field::Empty,
+            span_id = field::Empty,
+        );
+        if trace_export_active() {
+            attach_parent_context(&request_span, req.headers());
+            record_trace_context(&request_span);
+        }
+
+        let request_context = RequestContext::new(
+            started_at,
+            request_id,
+            method,
+            route.clone(),
+            RequestLogPolicy {
+                sample_rate: self.state.config.request_log_sample_rate,
+                slow_request_threshold: Duration::from_millis(
+                    self.state.config.slow_request_threshold_ms,
+                ),
+                warning_log_interval: Duration::from_millis(
+                    self.state.config.warning_log_interval_ms,
+                ),
+            },
+            request_span.clone(),
+        );
+        let inner = scope_request(
+            request_context.clone(),
+            self.inner.call(req).instrument(request_span.clone()),
+        );
+        TrackHttpMetricsFuture {
+            inner,
+            state: self.state.clone(),
+            route,
+            traffic_class,
+            _request_guard: request_guard,
+            is_head_request,
+            request_id_header: Some(request_id_header),
+            request_span,
+            request_context,
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -1296,31 +1599,102 @@ fn is_public_load_route(route: &str) -> bool {
     !is_probe_route(route) && !route.starts_with("/_internal/") && route != UNMATCHED_ROUTE
 }
 
-async fn reject_draining_public_requests(
-    State(state): State<SharedState>,
-    req: Request,
-    next: Next,
+/// Turns away draining requests and critical-pressure public writes at the door,
+/// runs migration acknowledgments on armed mutations, and closes HTTP/1
+/// connections when draining or retiring — all in one zero-boxing Tower layer.
+#[derive(Clone)]
+struct PublicAdmissionLayer {
+    state: SharedState,
+}
+
+impl<S> Layer<S> for PublicAdmissionLayer {
+    type Service = PublicAdmissionService<S>;
+
+    fn layer(&self, inner: S) -> Self::Service {
+        PublicAdmissionService {
+            inner,
+            state: self.state.clone(),
+        }
+    }
+}
+
+#[derive(Clone)]
+struct PublicAdmissionService<S> {
+    inner: S,
+    state: SharedState,
+}
+
+impl<S> Service<Request> for PublicAdmissionService<S>
+where
+    S: Service<Request, Response = Response>,
+{
+    type Response = Response;
+    type Error = S::Error;
+    type Future = PublicAdmissionFuture<S::Future>;
+
+    fn poll_ready(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
+        self.inner.poll_ready(cx)
+    }
+
+    fn call(&mut self, req: Request) -> Self::Future {
+        let route = request_route(&req);
+        let version = req.version();
+        let probe = is_probe_route(&route);
+
+        if !probe && self.state.runtime.is_draining() {
+            return PublicAdmissionFuture::Immediate(Some(draining_response(version)));
+        }
+
+        let mutation = is_write_method(req.method());
+        if mutation && !probe && self.state.memory.pressure() == MemoryPressure::Critical {
+            self.state
+                .metrics
+                .record_memory_action("write_rejected_critical");
+            return PublicAdmissionFuture::Immediate(Some(capacity_shed_response(
+                &self.state.metrics,
+                "memory_pressure_write",
+                "server is shedding writes due to memory pressure",
+            )));
+        }
+
+        let retirement = req
+            .extensions()
+            .get::<crate::runtime::ConnectionRetirement>()
+            .cloned();
+        PublicAdmissionFuture::Inner {
+            future: self.inner.call(req),
+            state: self.state.clone(),
+            version,
+            mutation,
+            retirement,
+        }
+    }
+}
+
+enum PublicAdmissionFuture<F> {
+    Immediate(Option<Response>),
+    Inner {
+        future: F,
+        state: SharedState,
+        version: Version,
+        mutation: bool,
+        retirement: Option<crate::runtime::ConnectionRetirement>,
+    },
+    Acknowledge {
+        ack: BoxFuture<'static, Result<(), String>>,
+        response: Option<Response>,
+        state: SharedState,
+        version: Version,
+        retirement: Option<crate::runtime::ConnectionRetirement>,
+    },
+}
+
+fn finalize_public_admission_response(
+    mut response: Response,
+    state: &SharedState,
+    version: Version,
+    retirement: Option<crate::runtime::ConnectionRetirement>,
 ) -> Response {
-    let route = request_route(&req);
-    let version = req.version();
-
-    if !is_probe_route(&route) && state.runtime.is_draining() {
-        return draining_response(version);
-    }
-
-    let mutation = is_write_method(req.method());
-    let retirement = req
-        .extensions()
-        .get::<crate::runtime::ConnectionRetirement>()
-        .cloned();
-    let mut response = next.run(req).await;
-    if mutation
-        && response.status().is_success()
-        && crate::migration::acknowledge(&state).await.is_err()
-    {
-        return draining_response(version);
-    }
-
     if (state.runtime.is_draining()
         || state.runtime.retiring_connections()
         || retirement.is_some_and(|retirement| retirement.retired()))
@@ -1334,34 +1708,88 @@ async fn reject_draining_public_requests(
     response
 }
 
-/// Turns away public writes at the door when the node is already known to be
-/// out of room, so a saturated pod spends nothing on a body it will not keep.
-///
-/// This is a fast path, **not** an admission guarantee: pressure can rise after
-/// a write is admitted here, so the persistence paths keep their own sheds.
-async fn reject_overloaded_public_writes(
-    State(state): State<SharedState>,
-    req: Request,
-    next: Next,
-) -> Response {
-    let method = req.method().clone();
-    let route = request_route(&req);
+impl<F, E> Future for PublicAdmissionFuture<F>
+where
+    F: Future<Output = Result<Response, E>>,
+{
+    type Output = Result<Response, E>;
 
-    if is_write_method(&method)
-        && !is_probe_route(&route)
-        && state.memory.pressure() == MemoryPressure::Critical
-    {
-        state
-            .metrics
-            .record_memory_action("write_rejected_critical");
-        return capacity_shed_response(
-            &state.metrics,
-            "memory_pressure_write",
-            "server is shedding writes due to memory pressure",
-        );
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        loop {
+            // SAFETY: `Inner.future` is pinned in place until it resolves and we
+            // replace the enum variant; `Acknowledge.ack` is `Unpin` (`BoxFuture`).
+            let this = unsafe { self.as_mut().get_unchecked_mut() };
+            match this {
+                Self::Immediate(response) => {
+                    return Poll::Ready(Ok(response
+                        .take()
+                        .expect("PublicAdmissionFuture polled after completion")));
+                }
+                Self::Inner {
+                    future,
+                    state,
+                    version,
+                    mutation,
+                    retirement,
+                } => {
+                    // SAFETY: `future` is structurally pinned while in `Self::Inner`.
+                    let future = unsafe { Pin::new_unchecked(future) };
+                    match future.poll(cx) {
+                        Poll::Pending => return Poll::Pending,
+                        Poll::Ready(Err(error)) => return Poll::Ready(Err(error)),
+                        Poll::Ready(Ok(response)) => {
+                            let version = *version;
+                            let mutation = *mutation;
+                            let retirement = retirement.take();
+                            if mutation
+                                && response.status().is_success()
+                                && crate::migration::is_armed(state)
+                            {
+                                let ack_state = state.clone();
+                                let state = state.clone();
+                                *this = Self::Acknowledge {
+                                    ack: Box::pin(async move {
+                                        crate::migration::acknowledge(&ack_state).await
+                                    }),
+                                    response: Some(response),
+                                    state,
+                                    version,
+                                    retirement,
+                                };
+                                continue;
+                            }
+                            return Poll::Ready(Ok(finalize_public_admission_response(
+                                response, state, version, retirement,
+                            )));
+                        }
+                    }
+                }
+                Self::Acknowledge {
+                    ack,
+                    response,
+                    state,
+                    version,
+                    retirement,
+                } => match ack.as_mut().poll(cx) {
+                    Poll::Pending => return Poll::Pending,
+                    Poll::Ready(Err(_)) => {
+                        return Poll::Ready(Ok(draining_response(*version)));
+                    }
+                    Poll::Ready(Ok(())) => {
+                        let response = response
+                            .take()
+                            .expect("PublicAdmissionFuture polled after completion");
+                        return Poll::Ready(Ok(finalize_public_admission_response(
+                            response,
+                            state,
+                            *version,
+                            retirement.take(),
+                        )));
+                    }
+                },
+            }
+        }
     }
-
-    next.run(req).await
 }
 
 /// Fast-fails the push receivers (PUT /_internal/replicate/artifact,
@@ -1440,106 +1868,278 @@ fn retry_after(response: &mut Response, seconds: u64) {
     }
 }
 
-async fn authorize_request(
-    State(state): State<SharedState>,
-    mut req: Request,
-    next: Next,
-) -> Response {
-    let route = request_route(&req);
-    if skips_authorization(&route) {
-        return next.run(req).await;
+#[derive(Clone)]
+struct AuthorizeRequestLayer {
+    state: SharedState,
+}
+
+impl<S> Layer<S> for AuthorizeRequestLayer {
+    type Service = AuthorizeRequestService<S>;
+
+    fn layer(&self, inner: S) -> Self::Service {
+        AuthorizeRequestService {
+            inner,
+            state: self.state.clone(),
+        }
+    }
+}
+
+#[derive(Clone)]
+struct AuthorizeRequestService<S> {
+    inner: S,
+    state: SharedState,
+}
+
+enum AuthorizeRequestFuture<F, E> {
+    Immediate(Option<Response>),
+    PassThrough(F),
+    Slow(BoxFuture<'static, Result<Response, E>>),
+}
+
+impl<F, E> Future for AuthorizeRequestFuture<F, E>
+where
+    F: Future<Output = Result<Response, E>>,
+{
+    type Output = Result<Response, E>;
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        // SAFETY: `PassThrough` inner future is structurally pinned; `Slow` is
+        // `Unpin` (`BoxFuture`).
+        let this = unsafe { self.get_unchecked_mut() };
+        match this {
+            Self::Immediate(response) => Poll::Ready(Ok(response
+                .take()
+                .expect("AuthorizeRequestFuture polled after completion"))),
+            Self::PassThrough(future) => {
+                // SAFETY: `future` is pinned in place for the lifetime of `Self::PassThrough`.
+                unsafe { Pin::new_unchecked(future) }.poll(cx)
+            }
+            Self::Slow(future) => future.as_mut().poll(cx),
+        }
+    }
+}
+
+fn fast_http_auth_target<'a>(
+    route: &str,
+    method: &Method,
+    query: &'a AuthorizationQuery<'a>,
+) -> Option<(&'static str, Option<&'a str>, Option<&'a str>)> {
+    let operation = match route {
+        ROUTE_API_CACHE_KEYVALUE_ID => "artifact.read",
+        ROUTE_API_CACHE_KEYVALUE | ROUTE_API_CACHE_MODULE_START => "artifact.write",
+        ROUTE_API_CACHE_CAS | ROUTE_API_CACHE_GRADLE => {
+            if *method == Method::GET {
+                "artifact.read"
+            } else {
+                "artifact.write"
+            }
+        }
+        ROUTE_API_CACHE_MODULE => {
+            if *method == Method::GET || *method == Method::HEAD {
+                "artifact.read"
+            } else {
+                "artifact.write"
+            }
+        }
+        ROUTE_API_CACHE_CLEAN => "namespace.delete",
+        ROUTE_V1_CACHE => {
+            let op = if *method == Method::GET {
+                "artifact.read"
+            } else {
+                "artifact.write"
+            };
+            return Some((op, Some("default"), Some(NX_NAMESPACE_ID)));
+        }
+        ROUTE_API_METRO_CACHE => {
+            let op = if *method == Method::GET {
+                "artifact.read"
+            } else {
+                "artifact.write"
+            };
+            return Some((op, Some("default"), Some(METRO_NAMESPACE_ID)));
+        }
+        // Multipart part/complete resolve the namespace from the stored upload,
+        // and unknown routes fall through to the full policy path.
+        _ => return None,
+    };
+    Some((operation, query.tenant_id(), query.namespace_id()))
+}
+
+impl<S> Service<Request> for AuthorizeRequestService<S>
+where
+    S: Service<Request, Response = Response> + Clone + Send + 'static,
+    S::Future: Send + 'static,
+    S::Error: Send + 'static,
+{
+    type Response = Response;
+    type Error = S::Error;
+    type Future = AuthorizeRequestFuture<S::Future, S::Error>;
+
+    fn poll_ready(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
+        self.inner.poll_ready(cx)
     }
 
-    let query = match AuthorizationQuery::parse(req.uri().query()) {
-        Ok(query) => query,
-        Err(message) => return error_response(StatusCode::BAD_REQUEST, message),
-    };
-    let Some(auth) = state.auth.as_ref() else {
-        drop(query);
-        return serve_endpoint_alias(&state, req, next).await;
-    };
+    fn call(&mut self, mut req: Request) -> Self::Future {
+        let route = request_route(&req);
+        if skips_authorization(&route) {
+            return AuthorizeRequestFuture::PassThrough(self.inner.call(req));
+        }
 
-    let method = req.method().to_string();
-    let authorization = req
-        .headers()
-        .get(axum::http::header::AUTHORIZATION)
-        .map(|value| {
-            if req
+        let query = match AuthorizationQuery::parse(req.uri().query()) {
+            Ok(query) => query,
+            Err(message) => {
+                return AuthorizeRequestFuture::Immediate(Some(error_response(
+                    StatusCode::BAD_REQUEST,
+                    message,
+                )));
+            }
+        };
+        let Some(auth) = self.state.auth.as_ref() else {
+            drop(query);
+            if let Some(redirect) = endpoint_alias_redirect(&self.state, &req) {
+                return AuthorizeRequestFuture::Immediate(Some(redirect));
+            }
+            return AuthorizeRequestFuture::PassThrough(self.inner.call(req));
+        };
+
+        if !trace_export_active()
+            && let Some(auth_value) = req.headers().get(axum::http::header::AUTHORIZATION)
+            && req
                 .headers()
                 .get_all(axum::http::header::AUTHORIZATION)
                 .iter()
                 .count()
                 == 1
+            && let Ok(auth_str) = auth_value.to_str()
+            && let Some((operation, req_tenant, req_namespace)) =
+                fast_http_auth_target(&route, req.method(), &query)
+            && let Some(req_tenant) = req_tenant.map(str::trim).filter(|t| !t.is_empty())
+        {
+            let identity = self.state.account_identity.load();
+            let tenant_matches = req_tenant.eq_ignore_ascii_case(&identity.handle)
+                || req_tenant.eq_ignore_ascii_case(&self.state.config.tenant_id)
+                || identity
+                    .aliases
+                    .iter()
+                    .any(|alias| req_tenant.eq_ignore_ascii_case(alias));
+            if tenant_matches
+                && let Some(origin) = auth.try_fast_allow_http(
+                    auth_str,
+                    &identity.handle,
+                    req_namespace,
+                    req.method().as_str(),
+                    operation,
+                )
             {
-                value.to_str().unwrap_or_default().to_owned()
+                drop(query);
+                if let Some(origin) = origin {
+                    req.extensions_mut().insert(RequestOrigin(Some(origin)));
+                }
+                if let Some(redirect) = endpoint_alias_redirect(&self.state, &req) {
+                    return AuthorizeRequestFuture::Immediate(Some(redirect));
+                }
+                return AuthorizeRequestFuture::PassThrough(self.inner.call(req));
+            }
+        }
+
+        drop(query);
+        let state = self.state.clone();
+        let auth = Arc::clone(auth);
+        let clone = self.inner.clone();
+        let mut inner = std::mem::replace(&mut self.inner, clone);
+        AuthorizeRequestFuture::Slow(Box::pin(async move {
+            let query = match AuthorizationQuery::parse(req.uri().query()) {
+                Ok(query) => query,
+                Err(message) => return Ok(error_response(StatusCode::BAD_REQUEST, message)),
+            };
+            let method = req.method().to_string();
+            let authorization = req
+                .headers()
+                .get(axum::http::header::AUTHORIZATION)
+                .map(|value| {
+                    if req
+                        .headers()
+                        .get_all(axum::http::header::AUTHORIZATION)
+                        .iter()
+                        .count()
+                        == 1
+                    {
+                        value.to_str().unwrap_or_default().to_owned()
+                    } else {
+                        String::new()
+                    }
+                });
+            let context = request_context_from_http(
+                &state,
+                HttpRequestFacts {
+                    route: &route,
+                    method: &method,
+                    query,
+                    authorization,
+                },
+            )
+            .await;
+
+            let access_span = if trace_export_active() {
+                tracing::info_span!(
+                    "kura.auth.access",
+                    kura.auth.transport = "http",
+                    kura.auth.route = %route,
+                    kura.auth.result = field::Empty,
+                )
             } else {
-                String::new()
+                tracing::Span::none()
+            };
+            let access = auth
+                .evaluate_access(&context)
+                .instrument(access_span.clone())
+                .await;
+            match access {
+                AccessDecision::Allow => {
+                    access_span.record("kura.auth.result", "allow");
+                    if let Some(origin) = context
+                        .authorization
+                        .as_deref()
+                        .and_then(|authorization| auth.origin(authorization))
+                    {
+                        req.extensions_mut().insert(RequestOrigin(Some(origin)));
+                    }
+                }
+                AccessDecision::Deny(deny) => {
+                    access_span.record("kura.auth.result", "deny");
+                    return Ok(error_response(status_from_u16(deny.status), deny.message));
+                }
             }
-        });
-    let context = request_context_from_http(
-        &state,
-        HttpRequestFacts {
-            route: &route,
-            method: &method,
-            query,
-            authorization,
-        },
-    )
-    .await;
 
-    let access_span = if trace_export_active() {
-        tracing::info_span!(
-            "kura.auth.access",
-            kura.auth.transport = "http",
-            kura.auth.route = %route,
-            kura.auth.result = field::Empty,
-        )
-    } else {
-        tracing::Span::none()
-    };
-    let access = auth
-        .evaluate_access(&context)
-        .instrument(access_span.clone())
-        .await;
-    match access {
-        AccessDecision::Allow => {
-            access_span.record("kura.auth.result", "allow");
-            if let Some(origin) = context
-                .authorization
-                .as_deref()
-                .and_then(|authorization| auth.origin(authorization))
-            {
-                req.extensions_mut().insert(RequestOrigin(Some(origin)));
+            if let Some(redirect) = endpoint_alias_redirect(&state, &req) {
+                return Ok(redirect);
             }
-        }
-        AccessDecision::Deny(deny) => {
-            access_span.record("kura.auth.result", "deny");
-            return error_response(status_from_u16(deny.status), deny.message);
-        }
+            inner.call(req).await
+        }))
     }
-
-    serve_endpoint_alias(&state, req, next).await
 }
 
 // Redirects are explicit capability negotiation: generic HTTP clients may drop
 // credentials across hosts or be unable to replay uploads. gRPC stays an alias.
-async fn serve_endpoint_alias(state: &SharedState, req: Request, next: Next) -> Response {
+fn endpoint_alias_redirect(state: &SharedState, req: &Request) -> Option<Response> {
     if req
         .headers()
         .get("x-tuist-accept-endpoint-redirect")
         .is_some_and(|value| value == "1")
-        && let Some(target) = endpoint_alias_target(state, &req)
+        && let Some(target) = endpoint_alias_target(state, req)
     {
-        return (
-            StatusCode::TEMPORARY_REDIRECT,
-            [
-                (axum::http::header::LOCATION, target.as_str()),
-                (axum::http::header::CACHE_CONTROL, "no-store"),
-            ],
-        )
-            .into_response();
+        return Some(
+            (
+                StatusCode::TEMPORARY_REDIRECT,
+                [
+                    (axum::http::header::LOCATION, target.as_str()),
+                    (axum::http::header::CACHE_CONTROL, "no-store"),
+                ],
+            )
+                .into_response(),
+        );
     }
-    next.run(req).await
+    None
 }
 
 fn endpoint_alias_target(state: &SharedState, req: &Request) -> Option<String> {
@@ -2010,21 +2610,30 @@ async fn metrics_handler(State(state): State<SharedState>) -> impl IntoResponse 
 async fn get_keyvalue(
     origin: RequestOrigin,
     AxumPath(cas_id): AxumPath<String>,
-    Query(params): Query<HashMap<String, String>>,
+    uri: Uri,
     State(state): State<SharedState>,
 ) -> Response {
-    let namespace = match NamespaceQuery::from_params(&params) {
+    let namespace = match NamespaceQuery::from_raw_query(uri.query()) {
         Ok(namespace) => namespace,
         Err(message) => return error_response(StatusCode::BAD_REQUEST, message),
     };
-    let usage = namespace.usage_context(origin);
+    let usage = namespace.into_usage_context(origin);
 
-    let key = action_cache_key(&cas_id);
-    match state.store.fetch_inline_artifact_bytes(
-        ArtifactProducer::Xcode,
-        &namespace.namespace_id,
-        &key,
-    ) {
+    const PREFIX: &str = "action_cache/";
+    let mut stack_key = [0_u8; 128];
+    let owned_key;
+    let key: &str = if PREFIX.len() + cas_id.len() <= stack_key.len() {
+        stack_key[..PREFIX.len()].copy_from_slice(PREFIX.as_bytes());
+        stack_key[PREFIX.len()..PREFIX.len() + cas_id.len()].copy_from_slice(cas_id.as_bytes());
+        std::str::from_utf8(&stack_key[..PREFIX.len() + cas_id.len()]).expect("UTF-8 key")
+    } else {
+        owned_key = action_cache_key(&cas_id);
+        &owned_key
+    };
+    match state
+        .store
+        .fetch_inline_artifact_bytes(ArtifactProducer::Xcode, &usage.namespace_id, key)
+    {
         Ok(Some(bytes)) => {
             let permit = match state
                 .memory
@@ -2292,12 +2901,12 @@ async fn put_keyvalue(
 async fn get_xcode(
     origin: RequestOrigin,
     AxumPath(id): AxumPath<String>,
-    Query(params): Query<HashMap<String, String>>,
+    uri: Uri,
     State(state): State<SharedState>,
     method: Method,
     headers: HeaderMap,
 ) -> Response {
-    let namespace = match NamespaceQuery::from_params(&params) {
+    let namespace = match NamespaceQuery::from_raw_query(uri.query()) {
         Ok(namespace) => namespace,
         Err(message) => return error_response(StatusCode::BAD_REQUEST, message),
     };
@@ -2355,12 +2964,12 @@ async fn put_xcode(
 async fn get_gradle(
     origin: RequestOrigin,
     AxumPath(cache_key): AxumPath<String>,
-    Query(params): Query<HashMap<String, String>>,
+    uri: Uri,
     State(state): State<SharedState>,
     method: Method,
     headers: HeaderMap,
 ) -> Response {
-    let namespace = match NamespaceQuery::from_params(&params) {
+    let namespace = match NamespaceQuery::from_raw_query(uri.query()) {
         Ok(namespace) => namespace,
         Err(message) => return error_response(StatusCode::BAD_REQUEST, message),
     };
@@ -2451,12 +3060,12 @@ async fn head_module(
 
 async fn get_module(
     origin: RequestOrigin,
-    Query(params): Query<HashMap<String, String>>,
+    uri: Uri,
     State(state): State<SharedState>,
     method: Method,
     headers: HeaderMap,
 ) -> Response {
-    let query = match ModuleQuery::from_params(&params) {
+    let query = match ModuleQuery::from_raw_query(uri.query()) {
         Ok(query) => query,
         Err(message) => return error_response(StatusCode::BAD_REQUEST, message),
     };

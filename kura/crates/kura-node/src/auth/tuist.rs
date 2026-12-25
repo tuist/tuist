@@ -775,8 +775,8 @@ mod tests {
         let context = crate::request_observability::RequestContext::new(
             Instant::now(),
             "request-123".into(),
-            "GET".into(),
-            "/api/cache/module/{id}".into(),
+            "GET",
+            "/api/cache/module/{id}",
             crate::request_observability::RequestLogPolicy {
                 sample_rate: 0.0,
                 slow_request_threshold: Duration::from_secs(30),

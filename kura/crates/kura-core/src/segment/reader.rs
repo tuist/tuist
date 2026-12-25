@@ -444,6 +444,61 @@ fn read_cached_chunk(file: &PersistentFile, offset: u64, len: usize) -> Result<V
 /// writes during the call.
 #[cfg(target_os = "linux")]
 unsafe fn read_cached(file: &PersistentFile, offset: u64, dst: *mut u8, len: usize) -> bool {
+    let iov = libc::iovec {
+        iov_base: dst.cast(),
+        iov_len: len,
+    };
+    // SAFETY: the caller vouches for the `len` bytes `iov` describes.
+    unsafe { read_cached_vectored(file, offset, &[iov], len) }
+}
+
+/// The longest range [`range_is_cached`] answers for.
+#[cfg(target_os = "linux")]
+pub const CACHED_RANGE_PROBE_MAX_BYTES: u64 = (PROBE_SCRATCH_BYTES * PROBE_MAX_VECTORS) as u64;
+#[cfg(target_os = "linux")]
+const PROBE_SCRATCH_BYTES: usize = 4096;
+#[cfg(target_os = "linux")]
+const PROBE_MAX_VECTORS: usize = 64;
+
+/// Whether every byte of the range is in the page cache right now, so an
+/// in-kernel copy such as `sendfile` can run on an async worker without
+/// waiting for disk. `false` also covers a range that is too long and a kernel
+/// or file system without `RWF_NOWAIT`.
+///
+/// One system call reads the whole range over the same scratch page, so the
+/// answer is exact and needs no buffer of the range's size. Like the `mincore`
+/// gate in `mmap`, it is point-in-time: a page evicted before the copy costs
+/// one blocking read, never wrong bytes.
+#[cfg(target_os = "linux")]
+pub fn range_is_cached(file: &PersistentFile, offset: u64, len: u64) -> bool {
+    if len > CACHED_RANGE_PROBE_MAX_BYTES {
+        return false;
+    }
+    let len = len as usize;
+    let mut scratch = std::mem::MaybeUninit::<[u8; PROBE_SCRATCH_BYTES]>::uninit();
+    let vectors: [libc::iovec; PROBE_MAX_VECTORS] = std::array::from_fn(|index| libc::iovec {
+        iov_base: scratch.as_mut_ptr().cast(),
+        iov_len: len
+            .saturating_sub(index * PROBE_SCRATCH_BYTES)
+            .min(PROBE_SCRATCH_BYTES),
+    });
+    let used = len.div_ceil(PROBE_SCRATCH_BYTES);
+    // SAFETY: every vector lies within `scratch`, which outlives the call and
+    // is never read.
+    unsafe { read_cached_vectored(file, offset, &vectors[..used], len) }
+}
+
+/// # Safety
+///
+/// Every vector must be valid for writes that nothing else reads or writes
+/// during the call, and their lengths must add up to `len`.
+#[cfg(target_os = "linux")]
+unsafe fn read_cached_vectored(
+    file: &PersistentFile,
+    offset: u64,
+    vectors: &[libc::iovec],
+    len: usize,
+) -> bool {
     use std::{os::fd::AsRawFd as _, sync::atomic::Ordering};
 
     if CACHED_READS_UNSUPPORTED.load(Ordering::Relaxed) || file.cached_reads_unsupported() {
@@ -462,17 +517,13 @@ unsafe fn read_cached(file: &PersistentFile, offset: u64, dst: *mut u8, len: usi
     {
         return false;
     }
-    let iov = libc::iovec {
-        iov_base: dst.cast(),
-        iov_len: len,
-    };
-    // SAFETY: the caller vouches for the `len` bytes `iov` describes; the
+    // SAFETY: the caller vouches for the bytes `vectors` describes; the
     // kernel writes at most that many.
     let read = unsafe {
         libc::preadv2(
             file.as_std().as_raw_fd(),
-            &iov,
-            1,
+            vectors.as_ptr(),
+            vectors.len() as libc::c_int,
             file_offset,
             libc::RWF_NOWAIT,
         )
@@ -667,6 +718,33 @@ mod tests {
             read_to_end(&mut reader, READ_CHUNK_BYTES).await.unwrap(),
             bytes
         );
+    }
+
+    // The gate for sending a range from an async worker: it must never call a
+    // partly cold range resident, wherever in the range the cold page is.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn only_fully_resident_ranges_count_as_cached() {
+        let max = CACHED_RANGE_PROBE_MAX_BYTES as usize;
+        let (_directory, file) = persistent_file(&patterned(2 * max)).await;
+        if !cached_reads_are_supported(&file) {
+            return;
+        }
+
+        for (offset, len) in [(0, 1), (4_099, 4_097), (4_099, max as u64), (max as u64, 0)] {
+            assert!(range_is_cached(&file, offset, len), "{offset}+{len}");
+        }
+        assert!(!range_is_cached(&file, 0, max as u64 + 1));
+        assert!(!range_is_cached(&file, 2 * max as u64 - 10, 11));
+
+        // The kernel may keep a page it was asked to drop, and a refused probe
+        // starts reading the page in, so the plain read has to come second.
+        for page in [0, 31, 63] {
+            drop_cached_pages(&file, page * 4_096, 4_096);
+            if range_is_cached(&file, 0, max as u64) {
+                assert!(read_cached_chunk(&file, 0, max).is_ok(), "page {page}");
+            }
+        }
     }
 
     // Pages the kernel has dropped take the blocking read, alternating with
