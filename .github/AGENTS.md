@@ -95,6 +95,16 @@ guard also lives in the workflow it protects. The `server-k8s-production`
 environment's main-only branch policy and required reviewers remain the
 control; those settings are not in the repository.
 
+Release workflows take a branch or commit input next to main-only environments
+too. Their `prepare` job checks out main, never the input, and passes on a SHA
+that main's code resolved. The `*-rc.yml` workflows and `cli-backport.yml`
+first require the component's `releases/` name and a protected branch, in the
+workflow itself. `scripts/main-only-secrets-check.py` rejects a checkout or a
+called workflow's `ref` taken straight from an input;
+`scripts/release-branch-source.test.sh` (`cli-release-tests.yml`) tests the
+guard and the resolvers. The build still runs the branch's code, so the
+repository's rulesets for `releases/**` remain the control on what it contains.
+
 Every branch's workflows can read repository secrets, including a
 repository-level `OP_SERVICE_ACCOUNT_TOKEN`, so never put a credential that can
 write to `main`, production or a public site behind one. A job that uses

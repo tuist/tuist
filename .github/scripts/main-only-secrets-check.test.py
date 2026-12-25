@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests main-only-secrets-check.py: layer caches of image builds, and runners of signing jobs."""
+"""Tests main-only-secrets-check.py: layer caches of image builds, runners of signing jobs, and dispatched sources."""
 
 import importlib.util
 import pathlib
@@ -204,6 +204,36 @@ class SigningRunners(unittest.TestCase):
         self.assertEqual(self.rejected("tuist-macos", job="app-device-build", file="app.yml"), [])
         self.assertTrue(any("job other " in e for e in self.rejected("tuist-macos", job="other", file="app.yml")))
         self.assertIn("no longer signs", self.rejected("macos-latest", job="app-device-build", file="app.yml")[0])
+
+
+class DispatchedSources(unittest.TestCase):
+    BUILD = "build:\n  needs: prepare\n  uses: ./.github/workflows/build.yml\n  with: {{ref: \"{ref}\"}}\n  secrets: inherit\n"
+
+    def rejected(self, body, on="{workflow_dispatch: {inputs: {branch: {}}}}"):
+        return [e for e in errors(body, on=on, permissions="{contents: read}") if "dispatch input" in e]
+
+    def prepare(self, ref, extra=""):
+        return f"prepare:\n{extra}  steps:\n    - uses: actions/checkout@v4\n      with: {{ref: \"{ref}\"}}\n"
+
+    def test_a_dispatch_input_never_chooses_the_commit_next_to_main_only_credentials(self):
+        resolved = self.BUILD.format(ref="${{ needs.prepare.outputs.sha }}")
+        for ref in (
+            "${{ inputs.branch }}",
+            "${{ github.event.inputs.branch }}",
+            "${{ inputs.branch == '' && 'main' || inputs.branch }}",
+            "refs/heads/${{ inputs.branch }}",
+        ):
+            self.assertTrue(self.rejected(self.prepare(ref) + resolved), ref)
+            self.assertTrue(self.rejected(self.BUILD.format(ref=ref)), ref)
+        self.assertTrue(self.rejected(self.prepare("${{ env.SOURCE }}", "  env: {SOURCE: \"${{ inputs.branch }}\"}\n") + resolved))
+        self.assertTrue(self.rejected(self.prepare("${{ inputs.branch }}", "  environment: github-automation\n")))
+        self.assertEqual(self.rejected(self.prepare("${{ github.event.repository.default_branch }}") + resolved), [])
+
+    def test_other_workflows_may_check_out_an_input(self):
+        checkout = self.prepare("${{ inputs.branch }}")
+        self.assertEqual(self.rejected(checkout), [])
+        self.assertEqual(self.rejected(self.prepare("${{ inputs.branch }}", "  environment: server-k8s-staging\n")), [])
+        self.assertEqual(self.rejected(self.prepare("${{ inputs.ref }}", "  environment: apple-signing\n"), on="{workflow_call: {inputs: {ref: {}}}}"), [])
 
 
 if __name__ == "__main__":

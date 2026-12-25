@@ -4,12 +4,18 @@ on:
   pull_request:
     paths:
       - .github/workflows/cli-*.yml
+      - .github/workflows/*-rc.yml
       - .github/scripts/cli-packslip.test.sh
+      - .github/scripts/release-branch-source.test.sh
+      - mise/tasks/*/release/channel-version.sh
   push:
     branches: [main]
     paths:
       - .github/workflows/cli-*.yml
+      - .github/workflows/*-rc.yml
       - .github/scripts/cli-packslip.test.sh
+      - .github/scripts/release-branch-source.test.sh
+      - mise/tasks/*/release/channel-version.sh
 
 permissions:
   contents: read
@@ -26,6 +32,8 @@ jobs:
         with:
           install_args: "--locked yq jq"
           cache: "false"
+      - name: Test which commit release candidates and backports build
+        run: bash .github/scripts/release-branch-source.test.sh
       - name: Read the production Packslip pin
         id: pin
         run: |

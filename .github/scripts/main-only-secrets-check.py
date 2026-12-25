@@ -49,6 +49,13 @@ read them:
   setup-qemu-action and setup-gradle restore one unless told not to. The check
   knows only the actions listed below: review any other action's caching, such
   as setup-node's or setup-python's `cache` input, by hand.
+- A dispatched workflow that enters a main-only environment, itself or in a
+  workflow it passes secrets to, never checks out or hands on a commit straight
+  from its inputs. The run is main's whatever the input names, so the
+  environment's branch policy passes and any branch's code would run next to the
+  credentials. A job running main's code resolves the input first and hands on
+  its output. The check cannot judge how well that job validates the input, and
+  leaves server-k8s-* deploys to production-source-guard-check.py.
 
 See infra/credential-rotation.md, "GitHub tokens in CI".
 
@@ -134,6 +141,8 @@ NOT_PULL_REQUEST = {
     "github.event_name == 'push'",
     MAIN_REF,
 }
+# Inputs of our reusable workflows that name the commit to build.
+SOURCE_INPUTS = {"ref", "sha", "commit_sha", "source_sha", "source-sha"}
 # Layer caches that never leave the job, or that no publishing job may read.
 UNSHARED_CACHE_EXPORT = re.compile(r"type=(?:gha|local|inline)\b.*")
 
@@ -328,6 +337,27 @@ def checkout_refs(steps):
     return refs
 
 
+def dispatched_source_errors(workflow, github):
+    """Yields (job, reason) for jobs that take the commit to build straight from
+    a dispatch input in a workflow that reaches a main-only environment."""
+    if "workflow_dispatch" not in events(workflow):
+        return
+    jobs = {job_id: job for job_id, job in (workflow.get("jobs") or {}).items() if isinstance(job, dict)}
+    if not any(job.get("secrets") or not str(environment_name(job) or "server-k8s-").startswith("server-k8s-") for job in jobs.values()):
+        return
+    for job_id, job in jobs.items():
+        variables = {**(workflow.get("env") or {}), **(job.get("env") or {})}
+        refs = checkout_refs(job_steps(job.get("steps"), github))
+        refs |= {expression(value) for name, value in (job.get("with") or {}).items() if name in SOURCE_INPUTS}
+        for ref in sorted(refs):
+            source = re.sub(r"\benv\.(\w+)", lambda match: expression(variables.get(match.group(1))), ref)
+            if re.search(r"\binputs\b", source):
+                yield job_id, (
+                    f"builds the commit a dispatch input names ({source}) in a workflow that reaches a main-only environment; "
+                    "resolve the input with main's code first and use that job's output"
+                )
+
+
 def builds_images(job, github):
     """Whether a job uses its runner's Docker daemon to build or push images."""
     for label, step in job_steps(job.get("steps"), github):
@@ -434,6 +464,8 @@ def check(root):
             errors.append(f"{name}: {op_token.group(0)} in workflow-level env")
         exempt = {job_id for workflow_name, job_id in SHARED_POOL_SIGNING_JOBS if workflow_name == path.name}
         for job_id, reason in shared_state_errors(workflow, github):
+            errors.append(f"{name}: job {job_id} {reason}")
+        for job_id, reason in dispatched_source_errors(workflow, github):
             errors.append(f"{name}: job {job_id} {reason}")
         for job_id, job in (workflow.get("jobs") or {}).items():
             if not isinstance(job, dict):
