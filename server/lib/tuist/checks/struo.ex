@@ -111,8 +111,24 @@ defmodule Tuist.Checks.Struo do
     struo_bin=$(find "$struo_dir" -type f -name struo | head -n 1)
     chmod +x "$struo_bin"
     export PATH="$(dirname "$struo_bin"):$PATH"
+    """ <> libraries(platform)
+  end
+
+  # Struo's Linux binary links ALSA for `--sound`, which the runner image
+  # doesn't have. Ubuntu 24.04 renamed the package. `grep -q` would end `ldd`
+  # early, which `pipefail` counts as a failure.
+  defp libraries(:linux) do
+    """
+    if ldd "$struo_bin" | grep 'libasound.so.2 => not found' >/dev/null; then
+      sudo apt-get update -qq >/dev/null
+      struo_asound=libasound2
+      if apt-cache show libasound2t64 >/dev/null 2>&1; then struo_asound=libasound2t64; fi
+      sudo apt-get install -y -qq --no-install-recommends "$struo_asound" >/dev/null
+    fi
     """
   end
+
+  defp libraries(:macos), do: ""
 
   # The script installs what the targets need; mise's shims make its tools
   # available to the command after it, as in remote builds.
