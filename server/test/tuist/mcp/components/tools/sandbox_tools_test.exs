@@ -813,7 +813,7 @@ defmodule Tuist.MCP.Components.Tools.SandboxToolsTest do
         {:error, :simulator_resuming}
       end)
 
-      assert %{"isError" => true, "content" => [%{"text" => "code: invalid_state\n" <> hint}]} =
+      assert %{"isError" => true, "content" => [%{"text" => "code: simulator_resuming\n" <> hint}]} =
                GetSandboxDeviceUI.call(conn, before_pause)
 
       assert hint =~ "about 2 minutes"

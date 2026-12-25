@@ -2014,14 +2014,23 @@ socket, the poller and the caller share a replica:
   (checked as `resume/1` claims the row, under the account's create lock;
   `pausing` and `resuming` count, since they hold a slot, and `paused` does
   not), the fleet cap, and packing onto a Mac the account is still booting
-  (`reserve/3`, then `await_host/2`). Never pause the Mac instead: its memory resumes only on the same
+  (`reserve/3`, then `await_host/2`). One refused for room places itself
+  again for 2 minutes (`place_restore/3`): after a deploy the Macs took about
+  45 s to reconnect, and four restores were refused meanwhile (production,
+  2026-12-24; the reconnect is the suspected cause). Every restore records
+  its outcome (`ready`, `failed`, `refused`) in ClickHouse
+  `simulator_restores` (730 days), which the "Cloud simulator restores
+  refused" alert reads. Never pause the Mac instead: its memory resumes only on the same
   host, where CI may have taken the slot, and a cold boot elsewhere left
   `ready` simulators whose device was not booted. The copy leaves out
   `MobileAsset` (3.7 of 4.8 GB; iOS downloads it again), which keeps it at
   320 to 500 MB. The restore's own work on a quiet Mac is about 25 s (unpack
   3, boot 11, AXe 11), plus the download, which varies most: a first restore
   in production took 116 s (2026-12-23), 1 s of it starting the Mac. So a
-  caller that waited 45 s (`wake/2`) is told to repeat its call. MCP device
+  caller that waited 45 s (`wake/2`) is told to repeat its call
+  (`simulator_resuming`, which `tuist simulator open` does by itself). A
+  caller that saw the restore under way and finds the simulator paused with
+  an `error_code` gets that error, never a new restore. MCP device
   tools find a restored simulator by `session`, since `sandbox_id` still
   names the Mac it had. No spare boots on a Mac that is saving or restoring. Keychain items
   (`ThisDeviceOnly` too), app data, cookies and settings survived a restore

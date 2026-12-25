@@ -36,6 +36,7 @@ defmodule Tuist.Application do
   alias Tuist.Sandboxes.SandboxEgressEvent
   alias Tuist.Sandboxes.SandboxEvent
   alias Tuist.Sandboxes.SimulatorCreate
+  alias Tuist.Sandboxes.SimulatorRestore
   alias Tuist.Sandboxes.UsageEvent, as: SandboxUsageEvent
   alias Tuist.Telemetry.QueryErrorContext
   alias Tuist.Tests.CrashReport
@@ -387,6 +388,7 @@ defmodule Tuist.Application do
           Supervisor.child_spec(CASEvent.Buffer, id: CASEvent.Buffer),
           Supervisor.child_spec(SandboxEvent.Buffer, id: SandboxEvent.Buffer),
           Supervisor.child_spec(SimulatorCreate.Buffer, id: SimulatorCreate.Buffer),
+          Supervisor.child_spec(SimulatorRestore.Buffer, id: SimulatorRestore.Buffer),
           Supervisor.child_spec(SandboxEgressEvent.Buffer, id: SandboxEgressEvent.Buffer),
           Supervisor.child_spec(SandboxUsageEvent.Buffer, id: SandboxUsageEvent.Buffer),
           Supervisor.child_spec(RemoteExecutionUsageEvent.Buffer, id: RemoteExecutionUsageEvent.Buffer),

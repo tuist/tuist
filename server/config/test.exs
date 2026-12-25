@@ -119,6 +119,7 @@ config :tuist, Tuist.Sandboxes.Commands, host_poll_ms: 10
 config :tuist, Tuist.Sandboxes.Concurrency, busy_wait_ms: 200, limit_poll_ms: 10
 config :tuist, Tuist.Sandboxes.Nodes, presence_wait_ms: 0
 config :tuist, Tuist.Sandboxes.Query, capacity_wait_ms: 100
+config :tuist, Tuist.Sandboxes.Simulators, restore_room_wait_ms: 300, restore_room_poll_ms: 10
 config :tuist, Tuist.Tasks, sync: true
 
 # Production splits an array parameter every 100,000 bytes; 2,000 bytes make

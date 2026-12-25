@@ -54,6 +54,7 @@ defmodule Tuist.Sandboxes.Simulators do
   alias Tuist.Sandboxes.SimulatorCreate
   alias Tuist.Sandboxes.SimulatorDevices
   alias Tuist.Sandboxes.SimulatorHelper
+  alias Tuist.Sandboxes.SimulatorRestore
   alias Tuist.Sandboxes.SimulatorWarmFloor
   alias Tuist.Sandboxes.Tasks
   alias Tuist.Sandboxes.Uploads
@@ -96,6 +97,11 @@ defmodule Tuist.Sandboxes.Simulators do
   # unpack, 6 s boot, production, 2026-12-22); one that boots a Mac takes
   # longer, and the caller is answered `resuming` meanwhile.
   @resume_wait_ms 45_000
+  # How long a restore every Mac refuses for room keeps placing itself. After
+  # a deploy the Macs took about 45 s to reconnect to the new servers, and
+  # four restores were refused meanwhile (production, 2026-12-24).
+  @restore_room_wait_ms 120_000
+  @restore_room_poll_ms 2_000
   # A warm emulator is replaced after an hour unclaimed: its command ends six
   # hours after its boot, so a claimed one keeps at least five.
   @warm_max_age_seconds 3600
@@ -1644,8 +1650,38 @@ defmodule Tuist.Sandboxes.Simulators do
   end
 
   defp create_outcome(simulator, {:error, reason}) do
+    {outcome, code, message} = error_outcome(reason)
+    {outcome, code, message, simulator, 0}
+  end
+
+  defp error_outcome(reason) do
     %{code: code, message: message} = Query.error(reason)
-    {if(code in @refusal_codes, do: "refused", else: "failed"), code, message, simulator, 0}
+    {if(code in @refusal_codes, do: "refused", else: "failed"), code, message}
+  end
+
+  # Records a restore's outcome in ClickHouse `simulator_restores`, for the
+  # alert on refused ones: the row only keeps its last error. A restore past
+  # the account's simulator limit never starts and is counted by
+  # `record_refusal/2`. The claim stamped `last_active_at`, so the duration
+  # covers a restore another server finished.
+  defp record_restore(%Simulator{} = simulator, started_at, result) do
+    {outcome, code, message} =
+      case result do
+        {:ok, _ready} -> {"ready", "", ""}
+        {:error, reason} -> error_outcome(reason)
+      end
+
+    SimulatorRestore.Buffer.insert(%{
+      id: UUIDv7.generate(),
+      account_id: simulator.account_id,
+      simulator_id: simulator.id,
+      sandbox_id: simulator.sandbox_id || @nil_uuid,
+      outcome: outcome,
+      error_code: code,
+      error_message: message,
+      duration_ms: max(DateTime.diff(now(), started_at, :millisecond), 0),
+      inserted_at: NaiveDateTime.utc_now()
+    })
   end
 
   defp platform_enabled(account, platform) do
@@ -2100,7 +2136,8 @@ defmodule Tuist.Sandboxes.Simulators do
     wake_until(simulator.id, deadline)
   end
 
-  defp wake_until(id, deadline) do
+  # `restoring?`: the caller has seen the restore under way.
+  defp wake_until(id, deadline, restoring? \\ false) do
     remaining = deadline - System.monotonic_time(:millisecond)
 
     case Repo.get(Simulator, id) do
@@ -2108,25 +2145,39 @@ defmodule Tuist.Sandboxes.Simulators do
         {:error, :simulator_not_found}
 
       %Simulator{state: :paused} = simulator ->
-        case resume(simulator) do
-          {:ok, task} -> await_resume(task, id, deadline)
-          # Another caller claimed it first.
-          :busy -> wake_until(id, deadline)
-          {:error, {:simulator_limit, _limit}} = refused -> refused
-        end
+        wake_paused(simulator, deadline, restoring?)
+
+      %Simulator{state: state} when state in [:pausing, :resuming] and remaining > 0 ->
+        Process.sleep(min(1000, remaining))
+        wake_until(id, deadline, state == :resuming)
 
       %Simulator{state: state} when state in [:pausing, :resuming] ->
-        if remaining > 0 do
-          Process.sleep(min(1000, remaining))
-          wake_until(id, deadline)
-        else
-          {:error, :simulator_resuming}
-        end
+        {:error, :simulator_resuming}
 
       simulator ->
         {:ok, simulator}
     end
   end
+
+  # The restore the caller waited on failed. Starting another one would keep
+  # the caller from ever learning that.
+  defp wake_paused(%Simulator{error_code: code} = simulator, _deadline, true) when is_binary(code),
+    do: {:error, restore_error(simulator)}
+
+  defp wake_paused(%Simulator{id: id} = simulator, deadline, _restoring?) do
+    case resume(simulator) do
+      {:ok, task} -> await_resume(task, id, deadline)
+      # Another caller claimed it first.
+      :busy -> wake_until(id, deadline, true)
+      {:error, {:simulator_limit, _limit}} = refused -> refused
+    end
+  end
+
+  # What the caller that started the restore was answered, from the row.
+  defp restore_error(%Simulator{error_code: "fleet_busy"}), do: :no_capacity
+  defp restore_error(%Simulator{error_code: "allowance_exhausted"}), do: :allowance_exhausted
+  defp restore_error(%Simulator{error_code: "invalid_input", error_message: message}), do: {:invalid_input, message}
+  defp restore_error(%Simulator{error_code: code}), do: {:simulator_restore_failed, code}
 
   defp await_resume(task, id, deadline) do
     remaining = max(deadline - System.monotonic_time(:millisecond), 0)
@@ -2134,7 +2185,7 @@ defmodule Tuist.Sandboxes.Simulators do
     case Task.yield(task, remaining) || Task.ignore(task) do
       {:ok, result} -> result
       # Another restore took over, or will (`recover_restores/0`).
-      {:exit, _reason} -> wake_until(id, deadline)
+      {:exit, _reason} -> wake_until(id, deadline, true)
       nil -> {:error, :simulator_resuming}
     end
   end
@@ -2144,7 +2195,8 @@ defmodule Tuist.Sandboxes.Simulators do
   is no longer paused, or `{:error, {:simulator_limit, limit}}` when the
   account already runs as many iOS simulators as its limit allows. The
   restore takes a slot on a Mac of the account, or boots one, under the same
-  checks and limits as a create, and unpacks
+  checks and limits as a create, waiting up to
+  #{div(@restore_room_wait_ms, 60_000)} minutes for one with room, and unpacks
   the saved device there (`Devices.restore/6`) under its own ID, UDID and
   session. The saved copy is deleted once the device runs again. A failure
   frees the slot and leaves the simulator paused with its saved copy.
@@ -2205,16 +2257,19 @@ defmodule Tuist.Sandboxes.Simulators do
             "It stays paused with its apps and data until you delete it."
 
         Logger.warning("sandboxes: simulator not restored (#{simulator.id})", reason: "saved_runtime_gone")
+        record_restore(simulator, simulator.last_active_at, {:error, {:invalid_input, message}})
         unresume(simulator, error_code: "invalid_input", error_message: message)
         {:error, {:invalid_input, message}}
 
       {:error, :allowance_exhausted} = error ->
+        record_restore(simulator, simulator.last_active_at, error)
         unresume(simulator, error_code: "allowance_exhausted", error_message: @spent_message)
         error
 
       {:error, reason} = error ->
         Logger.warning("sandboxes: simulator not restored (#{simulator.id})", reason: inspect(reason))
-        unresume(simulator)
+        record_restore(simulator, simulator.last_active_at, error)
+        unresume(simulator, error_code: Query.error(reason).code)
         error
     end
   end
@@ -2224,10 +2279,8 @@ defmodule Tuist.Sandboxes.Simulators do
 
     with :ok <- platform_enabled(account, :ios),
          :ok <- allowance(account),
-         {:ok, simulator, _boot_source} <- reserve(account, simulator, capacity_wait_ms: @capacity_wait_ms),
-         # Packed onto a Mac another create or restore of the account is
-         # still booting, it waits for that Mac to run.
-         :ok <- await_restore_host(simulator),
+         {:ok, simulator} <-
+           place_restore(account, simulator, System.monotonic_time(:millisecond) + restore_room_wait_ms()),
          host = Repo.get!(Sandbox, simulator.sandbox_id),
          helper = simulator.helper_port && %{port: simulator.helper_port, token: SimulatorHelper.token(simulator)},
          url = Storage.generate_download_url(saved_key(simulator), account, expires_in: 15 * 60),
@@ -2238,6 +2291,42 @@ defmodule Tuist.Sandboxes.Simulators do
       {:ok, host, simulator, device}
     end
   end
+
+  # Every attempt inserts a Mac of its own, so none is left `creating` for
+  # longer than the sandboxes' reaper allows.
+  defp place_restore(account, simulator, deadline) do
+    remaining = max(deadline - System.monotonic_time(:millisecond), 0)
+
+    with {:ok, simulator, _boot_source} <-
+           reserve(account, simulator, capacity_wait_ms: min(remaining, @capacity_wait_ms)),
+         # Packed onto a Mac another create or restore of the account is
+         # still booting, it waits for that Mac to run.
+         :ok <- await_restore_host(simulator) do
+      {:ok, simulator}
+    else
+      {:error, :no_capacity} = refused ->
+        poll_ms = restore_room_poll_ms()
+
+        if System.monotonic_time(:millisecond) + poll_ms < deadline do
+          Process.sleep(poll_ms)
+          if not beat(simulator), do: exit({:shutdown, :taken_over})
+          # The row still names the Mac that refused.
+          simulator = drop_unusable_host(Repo.get!(Simulator, simulator.id))
+          place_restore(account, simulator, deadline)
+        else
+          refused
+        end
+
+      error ->
+        error
+    end
+  end
+
+  defp restore_room_wait_ms,
+    do: :tuist |> Application.get_env(__MODULE__, []) |> Keyword.get(:restore_room_wait_ms, @restore_room_wait_ms)
+
+  defp restore_room_poll_ms,
+    do: :tuist |> Application.get_env(__MODULE__, []) |> Keyword.get(:restore_room_poll_ms, @restore_room_poll_ms)
 
   # The script runs on when its Mac's connection drops, and sent again it waits
   # for the first and answers its device (`Devices.restore/6`).
@@ -2269,6 +2358,7 @@ defmodule Tuist.Sandboxes.Simulators do
     case transition(owned_restore(simulator), :resuming, :ready, fields) do
       {:ok, ready} ->
         Events.record(host, "simulator_started")
+        record_restore(ready, simulator.last_active_at, {:ok, ready})
         Storage.delete_object(saved_key(simulator), account)
         {:ok, ready}
 
@@ -2309,8 +2399,7 @@ defmodule Tuist.Sandboxes.Simulators do
     end
   end
 
-  # A Mac whose boot failed or outlasted the wait leaves the simulator paused,
-  # and the next action tries again.
+  # A Mac whose boot failed or outlasted the wait counts as no room.
   defp await_restore_host(%Simulator{sandbox_id: host_id}) do
     case await_host(host_id, booting_host_deadline()) do
       :running -> :ok
@@ -2380,6 +2469,7 @@ defmodule Tuist.Sandboxes.Simulators do
   defp settle(%Simulator{state: :resuming} = simulator) do
     host = simulator.sandbox_id && Repo.get(Sandbox, simulator.sandbox_id)
     if host && host.state in @host_states, do: Devices.discard(host, simulator.device_id, simulator.id)
+    record_restore(simulator, simulator.last_active_at, {:error, :restore_lost})
     unresume(simulator)
   end
 

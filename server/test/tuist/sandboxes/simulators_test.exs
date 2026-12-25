@@ -24,6 +24,7 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
   alias Tuist.Sandboxes.SimulatorCreate
   alias Tuist.Sandboxes.SimulatorDevices
   alias Tuist.Sandboxes.SimulatorHelper
+  alias Tuist.Sandboxes.SimulatorRestore
   alias Tuist.Sandboxes.Simulators
   alias Tuist.Sandboxes.SimulatorWarmFloor
   alias Tuist.Sandboxes.Tasks
@@ -1800,6 +1801,11 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
     end)
   end
 
+  defp restores(account) do
+    SimulatorRestore.Buffer.flush()
+    ClickHouseRepo.all(from(r in SimulatorRestore, where: r.account_id == ^account.id, order_by: r.inserted_at))
+  end
+
   defp wait_until(check, attempts \\ 250) do
     cond do
       check.() -> :ok
@@ -2366,8 +2372,66 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
 
       assert {:error, :no_capacity} = Query.run({:simulator, :apps}, account, %{"simulator_id" => simulator.id})
 
-      assert %{state: :paused, sandbox_id: nil} = Repo.get!(Simulator, simulator.id)
+      assert %{state: :paused, sandbox_id: nil, error_code: "fleet_busy", error_message: nil} =
+               Repo.get!(Simulator, simulator.id)
+
       refute_received {:deleted_object, ^key, _account_id}
+      assert [%{outcome: "refused", error_code: "fleet_busy"}] = restores(account)
+    end
+
+    test "a restore every Mac refuses places itself again until one has room", %{account: account, simulator: simulator} do
+      Simulators.reap()
+      assert %{state: :paused, paused_at: %DateTime{}} = Repo.get!(Simulator, simulator.id)
+      attempts = :counters.new(1, [])
+
+      # A refused Mac's row stays, in `error`, and the simulator points at it.
+      stub(Sandboxes, :create_sandbox, fn account, _attrs, opts ->
+        :counters.add(attempts, 1, 1)
+
+        if :counters.get(attempts, 1) < 3 do
+          {:ok, _mac} = boot_mac(account, opts, :error)
+          {:error, :no_capacity}
+        else
+          boot_mac(account, opts)
+        end
+      end)
+
+      assert {:ok, %{state: :ready, sandbox_id: host_id, error_code: nil}} = Simulators.wake(simulator)
+      assert %{state: :running} = Repo.get!(Sandbox, host_id)
+      assert :counters.get(attempts, 1) == 3
+      assert [%{outcome: "ready", error_code: "", sandbox_id: ^host_id}] = restores(account)
+      refute Repo.exists?(from(h in Sandbox, where: h.simulator_host and h.state == :error))
+    end
+
+    test "every caller waiting on a restore that fails learns why, instead of starting another one",
+         %{account: account, simulator: simulator} do
+      Simulators.reap()
+      test_pid = self()
+
+      stub(Sandboxes, :create_sandbox, fn _account, _attrs, _opts ->
+        send(test_pid, {:placing, self()})
+        receive do: (reason -> {:error, reason})
+      end)
+
+      for {reason, answer} <- [
+            {:allowance_exhausted, :allowance_exhausted},
+            {:node_timeout, {:simulator_restore_failed, Query.error(:node_timeout).code}}
+          ] do
+        {:ok, _task} = simulator.id |> then(&Repo.get!(Simulator, &1)) |> Simulators.resume()
+        assert_receive {:placing, placer}, 5_000
+        waiting = Task.async(fn -> Simulators.wake(simulator) end)
+        # The waiter has seen the restore under way before it fails.
+        Process.sleep(200)
+        send(placer, reason)
+
+        assert Task.await(waiting, 10_000) == {:error, answer}
+        refute_received {:placing, _}
+        assert %{code: code} = Query.error(answer)
+        assert %{state: :paused, error_code: ^code} = Repo.get!(Simulator, simulator.id)
+      end
+
+      assert [{"refused", "allowance_exhausted"}, {"failed", _}] =
+               Enum.map(restores(account), &{&1.outcome, &1.error_code})
     end
 
     test "a paused simulator and its saved copy are kept until someone deletes it, and still restore",
@@ -2587,7 +2651,7 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
         end)
 
         {:ok, task} = Simulators.resume(Repo.get!(Simulator, simulator.id))
-        assert_receive {:restoring, pid}
+        assert_receive {:restoring, pid}, 5_000
         newer = Ecto.UUID.generate()
         Repo.update_all(row, set: [restore_id: newer])
         send(pid, :answer)
