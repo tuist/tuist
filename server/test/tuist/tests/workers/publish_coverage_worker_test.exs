@@ -132,6 +132,26 @@ defmodule Tuist.Tests.Workers.PublishCoverageWorkerTest do
     end
   end
 
+  @tag :tmp_dir
+  test "publishes for the job's project when another project's run has the id", %{tmp_dir: tmp_dir} do
+    account = AccountsFixtures.user_fixture(preload: [:account]).account
+    project = ProjectsFixtures.project_fixture(account_id: account.id)
+    other_project = ProjectsFixtures.project_fixture()
+    {:ok, run} = RunsFixtures.test_fixture(project_id: project.id, account_id: account.id)
+    {:ok, other_run} = RunsFixtures.test_fixture(id: run.id, project_id: other_project.id)
+
+    # Neither project's upload takes the place of the other's.
+    {:ok, job} = Coverage.enqueue_publish(run, %{storage_key: "own"}, nil, 1)
+    {:ok, other_job} = Coverage.enqueue_publish(other_run, %{storage_key: "other"}, nil, 1)
+    refute job.id == other_job.id
+
+    upload = write_upload(tmp_dir, deflate(file_line("Sources/A.swift")))
+    assert :ok = perform_upload(%{account: account, project: project, run: run}, upload)
+
+    assert %{covered_lines: 2} = CoverageFixtures.run_summary(project.id, run.id)
+    assert CoverageFixtures.run_summary(other_project.id, run.id) == nil
+  end
+
   test "snoozes until the run exists" do
     account = AccountsFixtures.user_fixture(preload: [:account]).account
     project = ProjectsFixtures.project_fixture(account_id: account.id)

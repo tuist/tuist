@@ -25,7 +25,7 @@ defmodule Tuist.Tests.Workers.PublishCoverageWorker do
   use Oban.Worker,
     queue: :default,
     max_attempts: 5,
-    unique: [keys: [:test_run_id, :shard_index], states: :incomplete, period: :infinity],
+    unique: [keys: [:project_id, :test_run_id, :shard_index], states: :incomplete, period: :infinity],
     replace: [available: [:args], scheduled: [:args], executing: [:args], retryable: [:args]]
 
   alias Tuist.Accounts
@@ -63,7 +63,7 @@ defmodule Tuist.Tests.Workers.PublishCoverageWorker do
       paths: Map.get(args, "paths") || []
     }
 
-    case Tests.get_test(test_run_id) do
+    case Tests.get_test(test_run_id, project_id: project_id) do
       {:ok, %{reporting_version: 1}} ->
         {:cancel, :immutable_shard_coverage_unsupported}
 

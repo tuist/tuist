@@ -166,8 +166,8 @@ defmodule Tuist.Tests.Workers.IngestTestReportWorker do
   end
 
   # A processed run's row is there from the start, as `processing`, until its report is written.
-  defp already_written?(%{"shard_plan_id" => nil, "test_run_id" => test_run_id}) do
-    case Tests.get_test(test_run_id) do
+  defp already_written?(%{"shard_plan_id" => nil, "test_run_id" => test_run_id, "project_id" => project_id}) do
+    case Tests.get_test(test_run_id, project_id: project_id) do
       {:ok, %{status: status}} -> status != "processing"
       _ -> false
     end

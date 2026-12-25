@@ -23,7 +23,11 @@ defmodule Tuist.IdempotentRequests do
       the current lease holder can complete or release a claim.
 
   Requests without an id, or whose id isn't a UUID, run the creation without a
-  claim. Claims are deleted
+  claim.
+
+  Claims are per project, so two projects can each claim one id. Reports that
+  are looked up by id alone also call `reserve/3`, which one project at a time
+  can hold. Reservations are deleted a day after they were taken, and claims
   an hour after they were taken by `Workers.PruneWorker`.
   """
 
@@ -34,6 +38,9 @@ defmodule Tuist.IdempotentRequests do
 
   @lease_seconds 300
   @retention_seconds 3_600
+  # Longer than a job writing an accepted report takes with its retries, with
+  # room for a queue backlog.
+  @reservation_retention_seconds 86_400
   @wait_timeout_ms 10_000
   @poll_interval_ms 200
   @prune_batch_size 5_000
@@ -76,6 +83,51 @@ defmodule Tuist.IdempotentRequests do
     end
   end
 
+  # No project has this id, so with the table's primary key a reservation is
+  # unique per kind and request id.
+  @reservation_project_id 0
+
+  @doc """
+  Reserves `request_id` for the project, across projects. Returns `:ok` when
+  the project holds it, already or from now on, and `{:error, :id_conflict}`
+  when another project does.
+
+  A report's row can be read by id only once its buffer flushes or its job
+  ran. Look the id up first, so that a request refused for an id whose report
+  is stored leaves no reservation, and reserve it before writing the report.
+  """
+  def reserve(kind, project_id, request_id) do
+    case Ecto.UUID.cast(request_id) do
+      {:ok, request_id} ->
+        now = now()
+        key = %{project_id: @reservation_project_id, kind: kind, request_id: request_id}
+
+        reservation =
+          Map.merge(key, %{
+            lease_id: Ecto.UUID.generate(),
+            claimed_at: now,
+            completed_at: now,
+            result: encode(project_id),
+            inserted_at: now,
+            updated_at: now
+          })
+
+        Repo.insert_all(Claim, [reservation],
+          on_conflict: :nothing,
+          conflict_target: [:project_id, :kind, :request_id]
+        )
+
+        case Repo.one(key_query(key)) do
+          %Claim{result: result} -> if decode(result) == project_id, do: :ok, else: {:error, :id_conflict}
+          # Pruned since the insert found it.
+          nil -> reserve(kind, project_id, request_id)
+        end
+
+      :error ->
+        :ok
+    end
+  end
+
   @doc """
   Replaces the recorded result of a completed request.
   """
@@ -92,15 +144,17 @@ defmodule Tuist.IdempotentRequests do
   end
 
   @doc """
-  Deletes claims taken more than the retention period ago, up to a batch.
+  Deletes claims and reservations taken more than their retention period ago, up to a batch.
   Returns how many were deleted.
   """
   def prune do
     cutoff = DateTime.add(now(), -@retention_seconds, :second)
+    reservation_cutoff = DateTime.add(now(), -@reservation_retention_seconds, :second)
 
     expired =
       from(claim in Claim,
         where: claim.claimed_at < ^cutoff,
+        where: claim.project_id != @reservation_project_id or claim.claimed_at < ^reservation_cutoff,
         select: %{project_id: claim.project_id, kind: claim.kind, request_id: claim.request_id},
         limit: @prune_batch_size
       )

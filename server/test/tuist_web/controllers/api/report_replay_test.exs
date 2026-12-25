@@ -12,11 +12,14 @@ defmodule TuistWeb.API.ReportReplayTest do
   alias Tuist.ClickHouseRepo
   alias Tuist.CommandEvents.Event
   alias Tuist.Gradle.Build
+  alias Tuist.IdempotentRequests.Claim
   alias Tuist.MCP.Events.Publisher
   alias Tuist.Tests.Test
+  alias Tuist.Tests.Workers.IngestTestReportWorker
   alias Tuist.Tests.Workers.ProcessXcresultWorker
   alias TuistTestSupport.Fixtures.AccountsFixtures
   alias TuistTestSupport.Fixtures.ProjectsFixtures
+  alias TuistTestSupport.Fixtures.RunsFixtures
   alias TuistWeb.Authentication
 
   setup %{conn: conn} do
@@ -178,6 +181,64 @@ defmodule TuistWeb.API.ReportReplayTest do
     end
   end
 
+  describe "POST /api/projects/:account_handle/:project_handle/tests with the id of another project's run" do
+    setup do
+      stub(Tuist.Storage, :put_object, fn _key, _content, _actor -> :ok end)
+      owner = AccountsFixtures.user_fixture(preload: [:account])
+      %{owner: owner, owner_project: ProjectsFixtures.project_fixture(account_id: owner.account.id)}
+    end
+
+    # A Mix report is written by a job after it is answered.
+    for build_system <- ["xcode", "mix"] do
+      test "is refused before the owner's #{build_system} run can be read", %{
+        conn: conn,
+        user: user,
+        project: project,
+        owner: owner,
+        owner_project: owner_project
+      } do
+        # As until the owner's run leaves the ingestion buffer.
+        stub(Tuist.Tests, :get_test, fn _id -> {:error, :not_found} end)
+        stub(Tuist.Tests, :get_test, fn _id, _opts -> {:error, :not_found} end)
+        body = test_run_body(%{id: UUIDv7.generate(), build_system: unquote(build_system)})
+
+        report_as_owner = fn ->
+          build_conn()
+          |> Authentication.put_current_user(owner)
+          |> post_json("/api/projects/#{owner.account.name}/#{owner_project.name}/tests", body)
+          |> json_response(:ok)
+        end
+
+        assert report_as_owner.()["id"] == body.id
+
+        path = "/api/projects/#{user.account.name}/#{project.name}/tests"
+        assert conn |> post_json(path, body) |> json_response(:bad_request)
+
+        flush_buffers()
+        assert count(Test, project) == 0
+        refute Enum.any?(all_enqueued(worker: IngestTestReportWorker), &(&1.args["project_id"] == project.id))
+
+        # The owner can report its id again, also without its own claim.
+        Tuist.Repo.delete_all(from(c in Claim, where: c.project_id == ^owner_project.id))
+        assert report_as_owner.()["id"] == body.id
+      end
+    end
+
+    test "leaves nothing that stops the owner when the owner's run is stored", %{
+      conn: conn,
+      user: user,
+      project: project,
+      owner: owner,
+      owner_project: owner_project
+    } do
+      {:ok, run} = RunsFixtures.test_fixture(project_id: owner_project.id, account_id: owner.account.id)
+      path = "/api/projects/#{user.account.name}/#{project.name}/tests"
+
+      assert conn |> post_json(path, test_run_body(%{id: run.id})) |> json_response(:bad_request)
+      assert :ok = Tuist.IdempotentRequests.reserve("test_run", owner_project.id, run.id)
+    end
+  end
+
   describe "POST /api/analytics" do
     test "a retry with the same id returns the first response and creates nothing", %{
       conn: conn,
@@ -296,7 +357,7 @@ defmodule TuistWeb.API.ReportReplayTest do
       owner_project: owner_project,
       body: body
     } do
-      Tuist.Repo.delete_all(Tuist.IdempotentRequests.Claim)
+      Tuist.Repo.delete_all(Claim)
 
       response =
         build_conn()

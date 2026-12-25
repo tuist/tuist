@@ -53,6 +53,28 @@ defmodule Tuist.IdempotentRequestsTest do
     assert {:ok, :c} = IdempotentRequests.run("gradle_build", 1, request_id, fn -> {:ok, :c} end)
   end
 
+  test "reserves an id for one project, until the reservation is pruned" do
+    request_id = UUIDv7.generate()
+
+    assert :ok = IdempotentRequests.reserve("test_run", 1, request_id)
+    assert :ok = IdempotentRequests.reserve("test_run", 1, String.upcase(request_id))
+    assert {:error, :id_conflict} = IdempotentRequests.reserve("test_run", 2, request_id)
+    assert :ok = IdempotentRequests.reserve("command_event", 2, request_id)
+    assert :ok = IdempotentRequests.reserve("test_run", 2, nil)
+
+    # A reservation is no claim: the project's own request still runs.
+    assert {:ok, :a} = IdempotentRequests.run("test_run", 1, request_id, fn -> {:ok, :a} end)
+
+    # The project's claim is pruned first.
+    Repo.update_all(Claim, set: [claimed_at: DateTime.add(DateTime.utc_now(:second), -23, :hour)])
+    assert IdempotentRequests.prune() == 1
+    assert {:error, :id_conflict} = IdempotentRequests.reserve("test_run", 2, request_id)
+
+    Repo.update_all(Claim, set: [claimed_at: DateTime.add(DateTime.utc_now(:second), -25, :hour)])
+    IdempotentRequests.prune()
+    assert :ok = IdempotentRequests.reserve("test_run", 2, request_id)
+  end
+
   test "runs the creation every time without an id or with an id that isn't a UUID" do
     assert {:ok, 1} = IdempotentRequests.run("test_run", 1, nil, fn -> {:ok, 1} end)
     assert {:ok, 2} = IdempotentRequests.run("test_run", 1, nil, fn -> {:ok, 2} end)
