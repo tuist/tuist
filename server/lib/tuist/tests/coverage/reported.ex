@@ -977,7 +977,7 @@ defmodule Tuist.Tests.Coverage.Reported do
 
   defp earlier_inventory(%{project: project, earlier: runs}, modules, skipped_in, hashes) do
     run_ids = Enum.map(runs, & &1.test_run_id)
-    executed = run_ids |> run_modules(modules) |> MapSet.new()
+    executed = project.id |> run_modules(run_ids, modules) |> MapSet.new()
     passed = passed_runs(project.id, run_ids)
     by_id = Map.new(runs, &{&1.test_run_id, &1})
 
@@ -1084,9 +1084,8 @@ defmodule Tuist.Tests.Coverage.Reported do
 
     # A target in several schemes is taken from the scheme that skipped it.
     executed =
-      by_id
-      |> Map.keys()
-      |> run_modules(modules)
+      project_id
+      |> run_modules(Map.keys(by_id), modules)
       |> Enum.group_by(&elem(&1, 1), &elem(&1, 0))
       |> Map.new(fn {module, run_ids} ->
         {module, Enum.find(run_ids, hd(run_ids), &(by_id[&1].scheme in Map.get(skipped_in, module, [])))}
@@ -1253,7 +1252,7 @@ defmodule Tuist.Tests.Coverage.Reported do
     skips = skipping |> Enum.flat_map(fn run -> Enum.map(skip_identifiers([run]), &{run.scheme, &1}) end) |> Enum.uniq()
     by_id = Map.new(runs, &{&1.test_run_id, &1})
     modules = Enum.uniq(Enum.map(hits, & &1.name) ++ Enum.map(skips, fn {_scheme, [module | _]} -> module end))
-    executed = run_modules(Map.keys(by_id), modules)
+    executed = run_modules(project_id, Map.keys(by_id), modules)
 
     whole = whole_targets(executed, by_id, [:only_test_identifiers])
     untouched = whole_targets(executed, by_id, [:only_test_identifiers, :skip_test_identifiers])
@@ -1266,14 +1265,16 @@ defmodule Tuist.Tests.Coverage.Reported do
   end
 
   # The targets each run executed, from its module rows: they are keyed by
-  # run, so this reads the runs' own rows, not the project's test history.
-  defp run_modules(run_ids, modules) do
+  # run, so this reads the runs' own rows, not the project's test history. Run
+  # ids come from the client, so another project's modules can carry one.
+  defp run_modules(project_id, run_ids, modules) do
     for runs <- Enum.chunk_every(run_ids, @run_id_chunk),
         modules <- Coverage.id_chunks(modules, length(runs)),
         pair <-
           ClickHouseRepo.all(
             from(m in TestModuleRun,
-              where: m.test_run_id in ^runs and m.name in ^modules and m.test_case_count > 0,
+              where: m.project_id == ^project_id and m.test_run_id in ^runs,
+              where: m.name in ^modules and m.test_case_count > 0,
               distinct: true,
               select: {m.test_run_id, m.name}
             )

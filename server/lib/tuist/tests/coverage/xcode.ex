@@ -186,7 +186,7 @@ defmodule Tuist.Tests.Coverage.Xcode do
     hit_hashes = Enum.group_by(hits, fn {scheme, name, _hash} -> {scheme, name} end, &elem(&1, 2))
     schemes = Map.new(basis_runs, &{&1.test_run_id, &1.scheme})
 
-    executed = executed_targets(run_ids)
+    executed = executed_targets(project_id, run_ids)
     known? = Enum.all?(executed, fn {_run_id, name} -> Map.has_key?(dependencies, name) end)
 
     {unchanged, others} =
@@ -213,7 +213,7 @@ defmodule Tuist.Tests.Coverage.Xcode do
   def unchanged_since_run(project_id, run, hits, ran_none?) do
     graph = graph_targets(project_id, [run.test_run_id])
     dependencies = dependencies(graph)
-    executed = [run.test_run_id] |> executed_targets() |> MapSet.new(&elem(&1, 1))
+    executed = project_id |> executed_targets([run.test_run_id]) |> MapSet.new(&elem(&1, 1))
     hit_hashes = Enum.group_by(hits, &elem(&1, 1), &elem(&1, 2))
     tested = graph |> Enum.reject(&is_nil(&1.hash)) |> Enum.group_by(& &1.name)
 
@@ -267,12 +267,17 @@ defmodule Tuist.Tests.Coverage.Xcode do
       else: reachable(Map.get(dependencies, name, []) ++ rest, dependencies, MapSet.put(reached, name))
   end
 
-  defp executed_targets(run_ids) do
+  # Run ids come from the client, so another project's modules can carry one.
+  defp executed_targets(project_id, run_ids) do
     run_ids
     |> Coverage.id_chunks()
     |> Enum.flat_map(fn ids ->
       ClickHouseRepo.all(
-        from(m in TestModuleRun, where: m.test_run_id in ^ids, distinct: true, select: {m.test_run_id, m.name})
+        from(m in TestModuleRun,
+          where: m.project_id == ^project_id and m.test_run_id in ^ids,
+          distinct: true,
+          select: {m.test_run_id, m.name}
+        )
       )
     end)
   end

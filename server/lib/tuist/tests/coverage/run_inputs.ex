@@ -365,7 +365,7 @@ defmodule Tuist.Tests.Coverage.RunInputs do
          """
          SELECT 'test_module_runs', toString(test_run_id), toInt64(ifNull(shard_index, 0)) AS shard, uniqExact(id)
          FROM #{db}.test_module_runs
-         WHERE test_run_id IN {test_module_runs:Array(UUID)}
+         WHERE project_id = {project_id:Int64} AND test_run_id IN {test_module_runs:Array(UUID)}
            AND inserted_at >= {test_module_runs_since:DateTime64(6)}
            AND inserted_at >= arrayElement({test_module_runs_report_since:Array(DateTime64(6))},
              indexOf({test_module_runs_reports:Array(String)}, concat(toString(test_run_id), '/', toString(ifNull(shard_index, 0)))))
