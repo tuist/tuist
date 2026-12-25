@@ -164,7 +164,7 @@ msgstr ""
 msgid "Domains"
 msgstr ""
 
-#: lib/atlas_web/live/spec_live/form.ex:225
+#: lib/atlas_web/live/spec_live/form.ex:226
 #, elixir-autogen
 msgid "Select domains"
 msgstr ""
@@ -181,12 +181,12 @@ msgstr ""
 msgid "Private"
 msgstr ""
 
-#: lib/atlas_web/live/spec_live/form.ex:199
+#: lib/atlas_web/live/spec_live/form.ex:200
 #, elixir-autogen
 msgid "Create"
 msgstr ""
 
-#: lib/atlas_web/live/spec_live/form.ex:200
+#: lib/atlas_web/live/spec_live/form.ex:201
 #, elixir-autogen
 msgid "Save changes"
 msgstr ""
