@@ -8712,6 +8712,37 @@ sum(count_over_time({cluster="tuist-production", service_name="tuist"}
   they no longer name the session's job.
 - No backtest: the log line is new with the token path.
 
+### Custom image rules
+
+Group **Custom images**, in `custom-image-alert-rules.json`, provisioned
+separately from Helm. The build rules read `account_image_builds` from the
+**Tuist Production DB** datasource: builds are too rare for counters, whose
+first increment `increase()` misses. `tuist_grafana_ro` reads only `state`,
+`build_error` and `finished_at`, so it cannot tell whose builds they are.
+There is no backtest, since the feature has little traffic; revisit the
+thresholds a few weeks after launch.
+
+#### Custom image builds lost
+
+Two builds in an hour ended as `build_deadline_exceeded` (no result within 50
+minutes, 30 of them for a seat) or `build_job_lost`. Look for Pending Pods in
+`tuist-image-sourcebuilds` and `tuist-image-builds` (each namespace's quota
+admits four) and for capacity on the Linux runner fleet.
+
+#### Custom image builds all failing
+
+Five builds ended in six hours and none converted. `build_error` says where:
+`image_build_failed` is the Dockerfile build, which includes the push to the
+registry, and `conversion_failed` the conversion. The build's log is on its
+page in the dashboard, and the registry's logs show refused pushes and object
+storage errors.
+
+#### Custom image registry down
+
+No available replica of `tuist-tuist-account-image-registry` for 10 minutes.
+Jobs on images built from a Dockerfile fail to start on nodes without the
+image; images from Docker Hub and GitHub are unaffected.
+
 ### Runner cache volume warm rate low
 
 Per platform, among cache volume uses attached in the last two hours whose

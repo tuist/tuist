@@ -65,6 +65,10 @@ GRANT SELECT (project_id, inserted_at, git_ref) ON :"tuist_schema".bundles TO tu
 GRANT SELECT (id, resource_id, resource_type) ON :"tuist_schema".roles TO tuist_grafana_ro;
 GRANT SELECT (user_id, role_id) ON :"tuist_schema".users_roles TO tuist_grafana_ro;
 
+-- account_image_builds: the custom image alert rules. Excludes account_id,
+-- image_id, source, dockerfile, build_message and log.
+GRANT SELECT (state, build_error, finished_at) ON :"tuist_schema".account_image_builds TO tuist_grafana_ro;
+
 -- runner cache volumes: the warm-rate alert rule (warm share of uses with a
 -- saved copy, per platform, excluding test keys). Excludes account_id,
 -- repository, pod_name and node_name.

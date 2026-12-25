@@ -69,6 +69,8 @@ defmodule Tuist.Release do
   # a Grafana edit widens silently. Keep in sync with
   # infra/cnpg/tuist-grafana-ro-grants.sql (a test asserts this).
   @grafana_read_columns [
+    # Whether custom image builds work at all, without whose they are or what they ran.
+    {"account_image_builds", ~w(state build_error finished_at)},
     {"accounts", ~w(id name billing_email organization_id user_id)},
     {"bundles", ~w(project_id inserted_at git_ref)},
     {"organizations", ~w(id created_at)},

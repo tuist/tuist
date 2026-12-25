@@ -167,6 +167,7 @@ defmodule Tuist.ReleaseTest do
                "previews" => Enum.sort(~w(project_id inserted_at)),
                "projects" => Enum.sort(~w(id name account_id created_at build_system)),
                "roles" => Enum.sort(~w(id resource_id resource_type)),
+               "account_image_builds" => Enum.sort(~w(state build_error finished_at)),
                "runner_cache_volume_uses" => Enum.sort(~w(volume_id base_generation warm attached_at)),
                "runner_cache_volumes" => Enum.sort(~w(id key platform)),
                "runner_claims" =>

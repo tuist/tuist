@@ -1,0 +1,221 @@
+[
+  {
+    "annotations": {
+      "description": "{{ $values.A.Value }} custom image builds in the last hour found no builder in time or lost it. The customer's Dockerfile cannot cause either.",
+      "runbook_url": "https://github.com/tuist/tuist/blob/main/infra/helm/k8s-monitoring/alerts.md#custom-image-builds-lost",
+      "summary": "{{ $values.A.Value }} custom image builds were lost or timed out in the last hour"
+    },
+    "condition": "D",
+    "data": [
+      {
+        "datasourceUid": "afscyehfnzg8wf",
+        "model": {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "afscyehfnzg8wf"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "rawQuery": true,
+          "rawSql": "SELECT count(*) AS value FROM account_image_builds WHERE finished_at >= now() - interval '1 hour' AND build_error IN ('build_deadline_exceeded', 'build_job_lost')",
+          "refId": "A"
+        },
+        "refId": "A",
+        "relativeTimeRange": {
+          "from": 3600,
+          "to": 0
+        }
+      },
+      {
+        "datasourceUid": "__expr__",
+        "model": {
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "$A >= 2",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "D",
+          "type": "math"
+        },
+        "queryType": "expression",
+        "refId": "D",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        }
+      }
+    ],
+    "execErrState": "Error",
+    "folderUID": "df5dn1g4rckxsf",
+    "for": "0s",
+    "isPaused": false,
+    "keep_firing_for": "0s",
+    "labels": {
+      "severity": "warning"
+    },
+    "noDataState": "OK",
+    "notification_settings": null,
+    "orgID": 1,
+    "record": null,
+    "ruleGroup": "Custom images",
+    "title": "Custom image builds lost",
+    "uid": "custom-image-builds-lost"
+  },
+  {
+    "annotations": {
+      "description": "All {{ $values.A.Value }} custom image builds that ended in the last 6 hours failed. A single failure is usually the customer's Dockerfile or image; several without one success point at the builder, the registry or object storage.",
+      "runbook_url": "https://github.com/tuist/tuist/blob/main/infra/helm/k8s-monitoring/alerts.md#custom-image-builds-all-failing",
+      "summary": "All {{ $values.A.Value }} custom image builds of the last 6 hours failed"
+    },
+    "condition": "D",
+    "data": [
+      {
+        "datasourceUid": "afscyehfnzg8wf",
+        "model": {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "afscyehfnzg8wf"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "rawQuery": true,
+          "rawSql": "SELECT count(*) FILTER (WHERE state = 'failed') AS value FROM account_image_builds WHERE finished_at >= now() - interval '6 hours'",
+          "refId": "A"
+        },
+        "refId": "A",
+        "relativeTimeRange": {
+          "from": 21600,
+          "to": 0
+        }
+      },
+      {
+        "datasourceUid": "afscyehfnzg8wf",
+        "model": {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "afscyehfnzg8wf"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "rawQuery": true,
+          "rawSql": "SELECT count(*) FILTER (WHERE state = 'converted') AS value FROM account_image_builds WHERE finished_at >= now() - interval '6 hours'",
+          "refId": "B"
+        },
+        "refId": "B",
+        "relativeTimeRange": {
+          "from": 21600,
+          "to": 0
+        }
+      },
+      {
+        "datasourceUid": "__expr__",
+        "model": {
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "$A >= 5 && $B == 0",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "D",
+          "type": "math"
+        },
+        "queryType": "expression",
+        "refId": "D",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        }
+      }
+    ],
+    "execErrState": "Error",
+    "folderUID": "df5dn1g4rckxsf",
+    "for": "0s",
+    "isPaused": false,
+    "keep_firing_for": "0s",
+    "labels": {
+      "severity": "warning"
+    },
+    "noDataState": "OK",
+    "notification_settings": null,
+    "orgID": 1,
+    "record": null,
+    "ruleGroup": "Custom images",
+    "title": "Custom image builds all failing",
+    "uid": "custom-image-builds-all-failing"
+  },
+  {
+    "annotations": {
+      "description": "The registry that holds images built from a Dockerfile has had no available replica for 10 minutes. Dockerfile builds cannot push, and runners cannot pull those images unless their node already has them.",
+      "runbook_url": "https://github.com/tuist/tuist/blob/main/infra/helm/k8s-monitoring/alerts.md#custom-image-registry-down",
+      "summary": "The custom image registry has no available replica"
+    },
+    "condition": "D",
+    "data": [
+      {
+        "datasourceUid": "cg3i1jh2k1v5sb",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "cg3i1jh2k1v5sb"
+          },
+          "editorMode": "code",
+          "expr": "max(kube_deployment_status_replicas_available{cluster=\"tuist-production\", namespace=\"tuist\", deployment=\"tuist-tuist-account-image-registry\"})",
+          "instant": true,
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "range": false,
+          "refId": "A"
+        },
+        "refId": "A",
+        "relativeTimeRange": {
+          "from": 600,
+          "to": 0
+        }
+      },
+      {
+        "datasourceUid": "__expr__",
+        "model": {
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "$A < 1",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "D",
+          "type": "math"
+        },
+        "queryType": "expression",
+        "refId": "D",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        }
+      }
+    ],
+    "execErrState": "Error",
+    "folderUID": "df5dn1g4rckxsf",
+    "for": "10m",
+    "isPaused": false,
+    "keep_firing_for": "0s",
+    "labels": {
+      "severity": "critical"
+    },
+    "noDataState": "OK",
+    "notification_settings": null,
+    "orgID": 1,
+    "record": null,
+    "ruleGroup": "Custom images",
+    "title": "Custom image registry down",
+    "uid": "custom-image-registry-down"
+  }
+]
