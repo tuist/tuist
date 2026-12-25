@@ -313,7 +313,7 @@ then revoke the old value. Of these, the processors hold only the `SENTRY` DSN.
 | Tuist Automation GitHub App | Environment secret `TUIST_AUTOMATION_APP_PRIVATE_KEY` of `github-automation`, `gradle-plugin-portal` and `hex-publish` (all main-only); app ID 4086013 | GitHub App | CI release and deploy jobs on main; see [GitHub tokens in CI](#github-tokens-in-ci). |
 | Tuist CI GitHub App | repository variable `TUIST_CI_APP_CLIENT_ID`, secret `TUIST_CI_APP_PRIVATE_KEY` | GitHub App | Read-only, reachable from pull requests; see [GitHub tokens in CI](#github-tokens-in-ci). |
 | `GITHUB_PUBLIC_READ_APP` | app_id, installation_id, `private-key.pem` | GitHub App, read-only | Owner: Pedro. The server's reads of public repositories (`Tuist.GitHub.PublicAPI`). The App must hold read permissions only and be installed only on public repositories, so a leak exposes rate limit and no private data. Synced into `<release>-server-config-external-secrets` only where `server.config.githubPublicReadApp.enabled` is set, which needs the item first. Use one private key per environment. The key does not expire; rotate it yearly and after a suspected leak, without downtime: generate a second key on GitHub, replace the attachment, force-sync that ExternalSecret, restart the server, load a docs release page, check that the new pods do not log `Could not mint a public read token`, then delete the old key. |
-| `GITHUB_TOKEN_UPDATE_PACKAGE_RELEASES` | PAT | GitHub | Unused since `GITHUB_PUBLIC_READ_APP` replaced it; see [PATs that remain](#pats-that-remain) before deleting the item. |
+| `GITHUB_TOKEN_UPDATE_PACKAGE_RELEASES` | PAT | GitHub | Unused: `GITHUB_PUBLIC_READ_APP` replaced it, and the chart no longer syncs it. Revoke it and delete each environment's item once that chart is deployed there. Rolling back to a chart that syncs it needs the item to exist. |
 | `REGISTRY/REGISTRY_GITHUB_TOKEN` | PAT | GitHub | Fallback for the registry mirror; see [PATs that remain](#pats-that-remain). |
 | `GITHUB_TOKEN_UPDATE_PACKAGES` | PAT | GitHub | Unused: nothing read it, and the chart no longer syncs it. Revoke it and delete the item once that chart is deployed everywhere. |
 | `ORIGIN_APP` | app_id, private_key (Ed25519) | Tuist-registered app | Per env. |
@@ -808,7 +808,6 @@ days. Record the owner and expiry here when you create or rotate it.
 
 | Item | Consumer | Scope it needs | Owner | Expiry | Why it stays |
 | --- | --- | --- | --- | --- | --- |
-| `GITHUB_TOKEN_UPDATE_PACKAGE_RELEASES` (`tuist-k8s-<env>`) | None | None | Pedro | revoke now | No pod references it, but `github-external-secrets.yaml` still syncs it. Keep the item until that entry is removed and deployed in its environment: a missing item stops that whole Secret, the main App included, from syncing. |
 | `REGISTRY/REGISTRY_GITHUB_TOKEN` (`tuist-k8s-<env>`) | `swift-registry-sync` | Public repositories, read-only | unassigned | unset | Fallback only once `swiftRegistrySync.githubAppInstallation` is set, which the managed overlays do not set yet. Remove the fallback after that runs green. |
 
 A read-only public PAT cannot write anything, so a leak costs rate limit, not

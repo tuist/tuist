@@ -984,12 +984,11 @@ server:
     # without copying the controller credential into its application
     # namespace.
     secretName: ""
-  # GitHub App + bot PAT secrets. When `github.managedSecrets: true`, ESO
-  # syncs them from 1Password into a dedicated Secret and the Server +
-  # Processor Deployments mount the keys as TUIST_GITHUB_APP_* /
-  # TUIST_GITHUB_TOKEN_* env vars. Self-hosted installs that prefer to
-  # supply those env vars by other means (own Secret, extraEnv) leave
-  # this off.
+  # GitHub App secrets. When `github.managedSecrets: true`, ESO syncs them
+  # from 1Password into a dedicated Secret and the Server +
+  # swift-registry-sync Deployments mount the keys as TUIST_GITHUB_APP_*
+  # env vars. Self-hosted installs that prefer to supply those env vars by
+  # other means (own Secret, extraEnv) leave this off.
   github:
     managedSecrets: false
     externalSecrets:
@@ -1011,12 +1010,6 @@ server:
           # already encodes the env, so the same filename is used in
           # every vault.
           privateKey: private-key.pem
-      # 1P's Password template stores the secret in `password`. If a PAT
-      # item uses a custom template (e.g. API Credential with field
-      # `credential`), override here.
-      tokenUpdatePackageReleases:
-        item: GITHUB_TOKEN_UPDATE_PACKAGE_RELEASES
-        field: password
   # Google OAuth client credentials. When `google.managedSecrets: true`, ESO
   # syncs them from 1Password into a dedicated Secret and the Server
   # Deployment mounts them as TUIST_GOOGLE_OAUTH_CLIENT_ID /
