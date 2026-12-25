@@ -32,6 +32,35 @@ defmodule TuistWeb.DashboardNavigationTest do
     assert "/#{owner.account.name}/billing" in owner_paths
   end
 
+  test "a member is shown only the administrative pages their role opens" do
+    stub(Environment, :tuist_hosted?, fn -> true end)
+    stub(FeatureFlags, :organization_luft_enabled?, fn _ -> true end)
+    user = AccountsFixtures.user_fixture()
+    organization = AccountsFixtures.organization_fixture(preload: [:account])
+    :ok = Accounts.add_user_to_organization(user, organization, role: :user)
+    role = organization |> Accounts.organization_roles() |> Enum.find(&(&1.preset == :user))
+
+    administrative =
+      ~w(/webhooks /cache /billing /settings /settings/integrations /settings/authentication /settings/ai/routing)
+
+    for {permission, expected} <- [
+          {nil, []},
+          {"account:organization:write", ["/settings"]},
+          {"account:webhooks:write", ["/webhooks"]},
+          {"account:cache_settings:write", ["/cache"]},
+          {"account:billing:write", ["/billing"]},
+          {"account:integrations:write", ["/settings/integrations"]},
+          {"account:authentication:write", ["/settings/authentication"]},
+          {"account:ai:write", ["/settings/ai/routing"]}
+        ] do
+      {:ok, _} = Accounts.update_organization_role(role, %{permissions: List.wrap(permission) ++ role.permissions})
+      member = Accounts.get_user_by_id(user.id)
+      paths = member |> DashboardNavigation.pages(organization.account, nil) |> Enum.map(& &1.path)
+      shown = Enum.filter(administrative, &("/#{organization.account.name}#{&1}" in paths))
+      assert {permission, shown} == {permission, expected}
+    end
+  end
+
   test "feature-disabled destinations are absent from the same catalog used by the sidebar" do
     user = AccountsFixtures.user_fixture(preload: [:account])
     stub(Environment, :runners_available?, fn -> false end)

@@ -8,6 +8,7 @@ defmodule TuistWeb.DashboardNavigation do
   alias Tuist.Environment
   alias Tuist.FeatureFlags
   alias Tuist.Projects.Project
+  alias Tuist.Repo
   alias Tuist.Tests.Coverage
   alias TuistWeb.API.BuildEntityResources
   alias TuistWeb.Helpers.BuildEntityLabels
@@ -23,7 +24,7 @@ defmodule TuistWeb.DashboardNavigation do
 
   defp organization_pages(user, account) do
     root = "/#{account.name}"
-    admin? = Authorization.authorize(:account_update, user, account) == :ok
+    account = with_organization(account)
 
     Enum.reject(
       [
@@ -95,11 +96,31 @@ defmodule TuistWeb.DashboardNavigation do
           "git_branch",
           Authorization.authorize(:automation_alert_read, user, account) == :ok
         ),
-        item(dgettext("dashboard", "Webhooks"), root <> "/webhooks", "webhook", admin?),
-        item(dgettext("dashboard", "Cache"), root <> "/cache", "database", admin?),
-        item(dgettext("dashboard", "Billing"), root <> "/billing", "credit_card", admin?),
+        item(
+          dgettext("dashboard", "Webhooks"),
+          root <> "/webhooks",
+          "webhook",
+          Authorization.authorize(:account_webhooks_update, user, account) == :ok
+        ),
+        item(
+          dgettext("dashboard", "Cache"),
+          root <> "/cache",
+          "database",
+          Authorization.authorize(:account_cache_settings_update, user, account) == :ok
+        ),
+        item(
+          dgettext("dashboard", "Billing"),
+          root <> "/billing",
+          "credit_card",
+          Authorization.authorize(:billing_update, user, account) == :ok
+        ),
         item(dgettext("dashboard", "Usage"), root <> "/usage", "chart_column"),
-        item(dgettext("dashboard", "Settings"), root <> "/settings", "settings", admin?)
+        item(
+          dgettext("dashboard", "Settings"),
+          root <> "/settings",
+          "settings",
+          Authorization.authorize(:account_update, user, account) == :ok
+        )
       ],
       &is_nil/1
     )
@@ -107,6 +128,7 @@ defmodule TuistWeb.DashboardNavigation do
 
   def pages(user, account, project) do
     settings = "/#{account.name}/settings"
+    account = with_organization(account)
 
     account_pages =
       user
@@ -115,8 +137,6 @@ defmodule TuistWeb.DashboardNavigation do
       |> Enum.map(fn page ->
         if page.path == settings, do: %{page | title: dgettext("dashboard", "Account Settings")}, else: page
       end)
-
-    admin? = Authorization.authorize(:account_update, user, account) == :ok
 
     account_settings = [
       page(
@@ -129,14 +149,14 @@ defmodule TuistWeb.DashboardNavigation do
         dgettext("dashboard", "Account Integrations"),
         settings <> "/integrations",
         dgettext("dashboard", "Connect repositories and CI providers"),
-        admin?,
+        Authorization.authorize(:account_integrations_update, user, account) == :ok,
         "GitHub Origin GitLab Buildkite Amp settings"
       ),
       page(
         dgettext("dashboard", "Account Authentication"),
         settings <> "/authentication",
         dgettext("dashboard", "Manage SSO, SCIM and sign-in security"),
-        admin?,
+        Authorization.authorize(:account_authentication_update, user, account) == :ok,
         "OIDC workload identities passkeys two-factor MFA settings"
       ),
       page(
@@ -144,7 +164,9 @@ defmodule TuistWeb.DashboardNavigation do
         if(Accounts.organization?(account), do: settings <> "/ai/routing", else: settings <> "/ai"),
         dgettext("dashboard", "Manage AI subscriptions and routing"),
         if(Accounts.organization?(account),
-          do: admin? and FeatureFlags.organization_luft_enabled?(account),
+          do:
+            Authorization.authorize(:account_ai_update, user, account) == :ok and
+              FeatureFlags.organization_luft_enabled?(account),
           else: account.user_id == user.id and FeatureFlags.luft_enabled?(user)
         )
       )
@@ -152,6 +174,9 @@ defmodule TuistWeb.DashboardNavigation do
 
     Enum.reject(account_pages ++ account_settings ++ project_pages(user, account, project), &is_nil/1)
   end
+
+  # Each permission check would otherwise read the account and its organization again.
+  defp with_organization(account), do: Repo.preload(account, :organization)
 
   def project_pages(user, account, project, opts \\ [])
   def project_pages(_user, _account, nil, _opts), do: []
