@@ -540,10 +540,7 @@ defmodule TuistWeb.Marketing.MarketingController do
       :head_description,
       "Move your Gradle remote cache to Tuist at your own pace, in CI and on developer machines, with help from our team and no double payment while your Develocity contract runs."
     )
-    |> assign(
-      :head_image,
-      Tuist.Environment.app_url(path: OpenGraph.image_path(:marketing, title: title), marketing: true)
-    )
+    |> assign(:head_image, SocialCards.image_url("switch-develocity"))
     |> assign(:head_twitter_card, "summary_large_image")
     |> assign(:english_only, true)
     |> render(:switch_develocity, layout: false)

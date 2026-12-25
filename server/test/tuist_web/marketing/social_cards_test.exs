@@ -17,7 +17,7 @@ defmodule TuistWeb.Marketing.SocialCardsTest do
 
   test "every designed card ships as a static image" do
     for card <-
-          ~w(home about brand download pricing blog cache tests compute previews customers changelog newsletter community docs imprint privacy openness security cookies terms longevity data-act-addendum data-processing-addendum service-level-addendum trademark-guidelines wrapped) do
+          ~w(home about brand download pricing blog cache tests compute previews customers changelog newsletter community docs imprint privacy openness security cookies terms longevity data-act-addendum data-processing-addendum service-level-addendum trademark-guidelines wrapped switch-develocity) do
       assert SocialCards.available?(card)
       assert File.regular?(Application.app_dir(:tuist, "priv/static/marketing/images/og/#{card}.png")), card
     end

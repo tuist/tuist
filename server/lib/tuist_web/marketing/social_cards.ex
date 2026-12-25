@@ -9,7 +9,7 @@ defmodule TuistWeb.Marketing.SocialCards do
   generated images; the docs card is the docs landing page's only.
   """
 
-  @cards ~w(home about brand download pricing blog cache tests compute previews customers changelog newsletter community docs imprint privacy openness security cookies terms longevity data-act-addendum data-processing-addendum service-level-addendum trademark-guidelines wrapped)
+  @cards ~w(home about brand download pricing blog cache tests compute previews customers changelog newsletter community docs imprint privacy openness security cookies terms longevity data-act-addendum data-processing-addendum service-level-addendum trademark-guidelines wrapped switch-develocity)
 
   @doc """
   Whether a designed card exists for `card`.
