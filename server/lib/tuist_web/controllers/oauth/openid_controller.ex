@@ -8,10 +8,10 @@ defmodule TuistWeb.Oauth.OpenidController do
   """
   use TuistWeb, :controller
 
-  alias Boruta.Oauth.Authorization.AccessToken
   alias Boruta.Oauth.BearerToken
   alias Boruta.Oauth.Scope
   alias Boruta.Oauth.Token
+  alias Tuist.Authentication
   alias Tuist.Environment
   alias Tuist.OAuth.Clients
 
@@ -66,7 +66,7 @@ defmodule TuistWeb.Oauth.OpenidController do
   # bearer is refused as the Bearer Token Usage spec (RFC 6750, 3.1) words it.
   def userinfo(conn, _params) do
     with {:ok, value} <- BearerToken.extract_token(conn),
-         {:ok, %Token{} = token} <- AccessToken.authorize(value: value),
+         {:ok, %Token{} = token} <- Authentication.authorize_userinfo(value, conn.request_path),
          {:scope, true} <- {:scope, Scope.contains_openid?(token.scope)},
          # Fails when the user is gone while their token is still live.
          {:ok, claims} <- Token.userinfo(token) do

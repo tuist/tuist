@@ -7,6 +7,7 @@ defmodule Tuist.Authentication do
   alias Tuist.Accounts.AccountToken
   alias Tuist.Accounts.AuthenticatedAccount
   alias Tuist.Accounts.User
+  alias Tuist.Authentication.PersonalGrant
   alias Tuist.Cache
   alias Tuist.Projects
 
@@ -19,6 +20,37 @@ defmodule Tuist.Authentication do
   end
 
   def authenticated_subject_snapshot(token) do
+    case PersonalGrant.read(token) do
+      :legacy -> legacy_snapshot(token)
+      {:ok, %{subject: subject, claims: claims}} -> snapshot(reject_if_inactive_account_user(subject), claims["exp"])
+      {:error, :invalid_personal_grant} -> nil
+    end
+  end
+
+  def access_claims(token) do
+    case PersonalGrant.read(token) do
+      :legacy -> Tuist.Guardian.decode_and_verify(token)
+      {:ok, %{claims: claims}} -> {:ok, claims}
+      {:error, _} = error -> error
+    end
+  end
+
+  # UserInfo bypasses the authentication plug. Boruta checks the stored
+  # grant, but not its personal signature, issuer status or resource binding.
+  def authorize_userinfo(value, path) do
+    case PersonalGrant.read(value) do
+      :legacy ->
+        Boruta.Oauth.Authorization.AccessToken.authorize(value: value)
+
+      {:ok, %{subject: subject, oauth_grant: %Boruta.Oauth.Token{} = grant}} ->
+        if resource_allowed?(subject, path), do: {:ok, grant}, else: {:error, :invalid_personal_grant}
+
+      _ ->
+        {:error, :invalid_personal_grant}
+    end
+  end
+
+  defp legacy_snapshot(token) do
     case Tuist.Guardian.resource_from_token(token) do
       {:ok, %AuthenticatedAccount{} = resource, claims} ->
         if Accounts.agent_registration_credential_revoked?(claims) do

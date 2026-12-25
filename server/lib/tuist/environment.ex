@@ -2364,6 +2364,8 @@ defmodule Tuist.Environment do
     get([:secret_key, :tokens], secrets, default_value: secret_key_base(secrets))
   end
 
+  def personal_grant_public_key, do: Application.get_env(:tuist, :personal_grant_public_key)
+
   @doc """
   Refuses to start hosted production and canary unless
   `TUIST_SECRET_KEY_PASSWORD` and `TUIST_SECRET_KEY_TOKENS` are set and differ
