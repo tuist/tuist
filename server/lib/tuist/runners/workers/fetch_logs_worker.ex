@@ -45,6 +45,11 @@ defmodule Tuist.Runners.Workers.FetchLogsWorker do
   snoozes are bounded by counting runs (`Tuist.Oban.Run`) and real
   retries for other failure modes stay intact.
 
+  A rate-limited request snoozes until GitHub's limit resets, up to an
+  hour away, because the retries' backoff would run out first and drop the
+  log. Up to `@rate_limit_jitter_seconds` more spreads an account's waiting
+  fetches out, since they share the `:webhooks` queue with job dispatch.
+
   After the snooze budget is exhausted, a 404 is quietly accepted.
   Some jobs have no log archive at all — `Tuist.Runners.Dispatch`
   filters out the known class (a completed job with no steps never
@@ -71,6 +76,8 @@ defmodule Tuist.Runners.Workers.FetchLogsWorker do
   # handful of quiet snoozes before we give up.
   @log_not_ready_snoozes 5
   @log_not_ready_snooze_seconds 15
+
+  @rate_limit_jitter_seconds 300
 
   # Lines per ClickHouse insert. Sized so the in-memory accumulator
   # stays bounded (~hundreds of KB for typical messages) while
@@ -122,6 +129,14 @@ defmodule Tuist.Runners.Workers.FetchLogsWorker do
         )
 
         :ok
+
+      {:error, {:rate_limited, seconds}} ->
+        Logger.warning("runners: fetch-logs rate limited by GitHub; asking again after #{seconds}s",
+          workflow_job_id: workflow_job_id,
+          installation_id: installation_id
+        )
+
+        {:snooze, seconds + :rand.uniform(@rate_limit_jitter_seconds)}
 
       {:error, reason} ->
         {:error, reason}
@@ -180,8 +195,10 @@ defmodule Tuist.Runners.Workers.FetchLogsWorker do
       {:ok, %{status: status} = resp} when status in [301, 302, 303, 307, 308] ->
         follow_log_redirect(url, resp, workflow_job_id, account_id, redirect_count)
 
-      {:ok, %{status: status, body: body}} ->
-        {:error, {:unexpected_status, status, body}}
+      {:ok, %{status: status, body: body} = resp} ->
+        if Retry.rate_limited?(resp),
+          do: {:error, {:rate_limited, Retry.rate_limit_delay(resp)}},
+          else: {:error, {:unexpected_status, status, body}}
 
       {:error, reason} ->
         {:error, reason}

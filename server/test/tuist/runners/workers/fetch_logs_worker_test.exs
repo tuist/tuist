@@ -413,6 +413,43 @@ defmodule Tuist.Runners.Workers.FetchLogsWorkerTest do
       end
     end
 
+    test "waits for GitHub's limit to reset instead of spending its attempts" do
+      account = account_fixture()
+      stub_gh_installation_token()
+      reset = System.os_time(:second) + 2_400
+
+      expect(Req, :get, fn _opts ->
+        {:ok,
+         %Req.Response{
+           status: 403,
+           headers: %{"x-ratelimit-remaining" => ["0"], "x-ratelimit-reset" => [to_string(reset)]},
+           body: ~s({"message": "API rate limit exceeded for installation ID 12345."})
+         }}
+      end)
+
+      job = %Oban.Job{args: args(9_910_040, account.id), attempt: 5, max_attempts: 5}
+
+      assert {:snooze, seconds} = FetchLogsWorker.perform(job)
+      assert seconds in 2_390..2_700
+    end
+
+    test "still fails on a 403 that is a missing permission" do
+      account = account_fixture()
+      stub_gh_installation_token()
+
+      expect(Req, :get, fn _opts ->
+        {:ok,
+         %Req.Response{
+           status: 403,
+           headers: %{"x-ratelimit-remaining" => ["4999"]},
+           body: ~s({"message": "Resource not accessible by integration"})
+         }}
+      end)
+
+      assert {:error, {:unexpected_status, 403, _body}} =
+               FetchLogsWorker.perform(%Oban.Job{args: args(9_910_041, account.id)})
+    end
+
     test "does not use an installation ID belonging to a different account" do
       account = account_fixture()
 
