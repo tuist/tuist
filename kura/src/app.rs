@@ -2253,6 +2253,18 @@ mod tests {
                 .await
             {
                 Ok(channel) => {
+                    // Warm the page cache before checking the resident path.
+                    let eligible = assert_blob_reads_are_byte_exact(channel.clone()).await;
+                    let before = mapped_serves(&state.metrics);
+                    assert_blob_reads_are_byte_exact(channel.clone()).await;
+                    assert_eq!(
+                        mapped_serves(&state.metrics) - before,
+                        if cfg!(target_os = "linux") {
+                            eligible
+                        } else {
+                            0
+                        }
+                    );
                     grpc_client = Some(CapabilitiesClient::new(channel));
                     break;
                 }
@@ -2900,6 +2912,8 @@ mod tests {
                 .expect("apply client tls");
             match endpoint.connect().await {
                 Ok(channel) => {
+                    assert_blob_reads_are_byte_exact(channel.clone()).await;
+                    assert_eq!(mapped_serves(&state.metrics), 0, "TLS must send copies");
                     grpc_client = Some(CapabilitiesClient::new(channel));
                     break;
                 }
@@ -2922,6 +2936,162 @@ mod tests {
 
         shutdown_tx.send(true).expect("signal shutdown");
         let _ = server.await;
+    }
+
+    /// Uploads blobs around the size where the transport changes how it sends
+    /// them, reads each back whole, as a range and in a batch, and checks every
+    /// byte. One sits exactly on the size a read needs to be sent from the
+    /// mapped segment, the next has a last HTTP/2 frame shorter than what the
+    /// library copies into a frame header, and the last is longer than the
+    /// transport's write queue. Returns how many of the reads were that large.
+    async fn assert_blob_reads_are_byte_exact(channel: tonic::transport::Channel) -> u64 {
+        use bazel_remote_apis::build::bazel::remote::execution::v2::{
+            BatchReadBlobsRequest, BatchUpdateBlobsRequest, Digest,
+            batch_update_blobs_request::Request as BatchUpdateBlobsItem,
+            content_addressable_storage_client::ContentAddressableStorageClient,
+        };
+        use bazel_remote_apis::google::bytestream::{
+            ReadRequest, byte_stream_client::ByteStreamClient,
+        };
+        use sha2::{Digest as _, Sha256};
+
+        /// From this size up, a plaintext read is sent from the mapped segment.
+        const MAPPED_MIN_BYTES: usize = 16 * 1024;
+        // What each ranged read leaves out at both ends of its blob.
+        let (prefix, suffix) = (100, 200);
+        // Put the copy last: on filesystems without RWF_NOWAIT it sends the
+        // rest of the batch to the blocking reader.
+        let sizes = [
+            MAPPED_MIN_BYTES,
+            MAPPED_MIN_BYTES + 7,
+            MAPPED_MIN_BYTES + prefix + suffix,
+            200_000,
+            1024 * 1024 + 3,
+            MAPPED_MIN_BYTES - 1,
+        ];
+        let blobs: Vec<Vec<u8>> = sizes
+            .iter()
+            .enumerate()
+            .map(|(index, &size)| (0..size).map(|byte| (byte * 31 + index) as u8).collect())
+            .collect();
+        let digests: Vec<Digest> = blobs
+            .iter()
+            .map(|blob| Digest {
+                hash: hex::encode(Sha256::digest(blob)),
+                size_bytes: blob.len() as i64,
+            })
+            .collect();
+
+        let mut cas = ContentAddressableStorageClient::new(channel.clone());
+        let updated = cas
+            .batch_update_blobs(BatchUpdateBlobsRequest {
+                instance_name: "default".into(),
+                requests: blobs
+                    .iter()
+                    .zip(&digests)
+                    .map(|(blob, digest)| BatchUpdateBlobsItem {
+                        digest: Some(digest.clone()),
+                        data: blob.clone(),
+                        ..Default::default()
+                    })
+                    .collect(),
+                ..Default::default()
+            })
+            .await
+            .expect("BatchUpdateBlobs should answer")
+            .into_inner();
+        assert_eq!(updated.responses.len(), digests.len());
+        for (response, digest) in updated.responses.iter().zip(&digests) {
+            assert_eq!(
+                response.digest.as_ref().map(|digest| digest.hash.as_str()),
+                Some(digest.hash.as_str())
+            );
+            assert_eq!(response.status.as_ref().map_or(0, |status| status.code), 0);
+        }
+
+        let mut byte_stream = ByteStreamClient::new(channel);
+        for ((blob, digest), &size) in blobs.iter().zip(&digests).zip(&sizes) {
+            let whole = 0..blob.len();
+            let ranged = prefix..blob.len() - suffix;
+            for range in [whole, ranged] {
+                let mut responses = byte_stream
+                    .read(ReadRequest {
+                        resource_name: format!(
+                            "default/blobs/{}/{}",
+                            digest.hash, digest.size_bytes
+                        ),
+                        read_offset: range.start as i64,
+                        read_limit: if range.start == 0 {
+                            0
+                        } else {
+                            range.len() as i64
+                        },
+                    })
+                    .await
+                    .expect("ByteStream.Read should start")
+                    .into_inner();
+                let mut received = Vec::with_capacity(range.len());
+                while let Some(response) = responses
+                    .message()
+                    .await
+                    .expect("a ByteStream.Read chunk should decode")
+                {
+                    received.extend_from_slice(&response.data);
+                }
+                assert_eq!(
+                    received,
+                    blob[range.clone()].to_vec(),
+                    "a {size}-byte blob read from {} for {} bytes",
+                    range.start,
+                    range.len()
+                );
+            }
+        }
+
+        let batch = cas
+            .batch_read_blobs(BatchReadBlobsRequest {
+                instance_name: "default".into(),
+                digests: digests.clone(),
+                ..Default::default()
+            })
+            .await
+            .expect("BatchReadBlobs should answer")
+            .into_inner();
+        assert_eq!(batch.responses.len(), digests.len());
+        for (response, (blob, digest)) in batch.responses.iter().zip(blobs.iter().zip(&digests)) {
+            assert_eq!(
+                response.digest.as_ref().map(|digest| digest.hash.as_str()),
+                Some(digest.hash.as_str())
+            );
+            assert_eq!(response.status.as_ref().map_or(0, |status| status.code), 0);
+            assert_eq!(
+                response.data, *blob,
+                "the BatchReadBlobs item of {}",
+                digest.hash
+            );
+        }
+
+        sizes
+            .iter()
+            .map(|&size| {
+                let mapped = |bytes: usize| u64::from(bytes >= MAPPED_MIN_BYTES);
+                mapped(size) + mapped(size - prefix - suffix) + mapped(size)
+            })
+            .sum()
+    }
+
+    /// Reads sent from a mapped segment so far; nothing is recorded until one is.
+    fn mapped_serves(metrics: &Metrics) -> u64 {
+        metrics
+            .render()
+            .lines()
+            .find(|line| {
+                line.contains("kura_artifact_serving_paths_total")
+                    && line.contains(r#"path="mmap""#)
+            })
+            .and_then(|line| line.rsplit(' ').next())
+            .and_then(|count| count.parse().ok())
+            .unwrap_or(0)
     }
 
     #[tokio::test]

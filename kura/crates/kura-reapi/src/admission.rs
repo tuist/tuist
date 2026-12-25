@@ -44,7 +44,7 @@ const CAS_FIND_MISSING_PATH: &str =
     "/build.bazel.remote.execution.v2.ContentAddressableStorage/FindMissingBlobs";
 pub(super) const CAS_BATCH_UPDATE_PATH: &str =
     "/build.bazel.remote.execution.v2.ContentAddressableStorage/BatchUpdateBlobs";
-const CAS_BATCH_READ_PATH: &str =
+pub(super) const CAS_BATCH_READ_PATH: &str =
     "/build.bazel.remote.execution.v2.ContentAddressableStorage/BatchReadBlobs";
 const CAS_GET_TREE_PATH: &str =
     "/build.bazel.remote.execution.v2.ContentAddressableStorage/GetTree";

@@ -843,6 +843,12 @@ impl MemoryController {
         self.inner.pools.mmap_serving_bytes()
     }
 
+    /// Bytes of the mmap serving pool lent out to mapped regions.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn mmap_serving_reserved_bytes(&self) -> usize {
+        self.inner.pools.mmap_serving_reserved_bytes()
+    }
+
     /// Lends `region` out of the mmap pool, charging `requested_bytes` (the
     /// page-aligned span) once per distinct region rather than once per
     /// mapping. Mapped bytes are clean, resident page cache with their own
@@ -856,7 +862,22 @@ impl MemoryController {
         region: MmapRegion,
         requested_bytes: usize,
     ) -> Option<MmapMemoryPermit> {
-        if requested_bytes == 0 || self.should_reclaim_file_cache() {
+        if self.should_reclaim_file_cache() {
+            return None;
+        }
+        self.try_acquire_resident_mapping(region, requested_bytes)
+    }
+
+    /// Like [`Self::try_acquire_mmap_serving`], for a range the caller only
+    /// maps once all of it is in the page cache. Sending such a range adds
+    /// nothing to the cache and saves the copy's buffer, so it stays allowed
+    /// while the cache is being reclaimed, which on a warm node is always.
+    pub fn try_acquire_resident_mapping(
+        &self,
+        region: MmapRegion,
+        requested_bytes: usize,
+    ) -> Option<MmapMemoryPermit> {
+        if requested_bytes == 0 {
             return None;
         }
         let mut regions = self
@@ -1452,6 +1473,12 @@ mod tests {
             controller
                 .try_acquire_mmap_serving(mmap_region("probe", 1), 1)
                 .is_none()
+        );
+        assert!(
+            controller
+                .try_acquire_resident_mapping(mmap_region("probe", 1), 1)
+                .is_some(),
+            "a warm node sits at the hard watermark, and must still map what is resident"
         );
         assert!(controller.allow_background_admission());
         assert!(controller.allow_segment_refresh());

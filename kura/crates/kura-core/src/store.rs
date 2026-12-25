@@ -68,7 +68,7 @@ use crate::{
     request_observability::FailureLogThrottle,
     segment::{
         generation::SegmentGeneration,
-        reader::{FileChunk, SegmentReader, read_resident},
+        reader::{FileChunk, SegmentReader, append_resident, read_resident},
         reference::SegmentReference,
         state::SegmentState,
     },
@@ -2676,6 +2676,93 @@ impl Store {
                 None => Ok(None),
             },
         }
+    }
+
+    /// `len` bytes of a segment-backed artifact from `start` on, as a slice
+    /// of its mapped segment when all of them are in the page cache, for a
+    /// caller whose transport passes the slice to a socket write unread (see
+    /// [`crate::segment::mapping::MappedWrites`]). `None` for anything else:
+    /// an inline artifact, one in a blob file, a cold range, or no memory for
+    /// mapping. The caller then reads the bytes as it would have without
+    /// mapping. The slices rely on segments being append-only, as
+    /// [`Self::try_mmap_artifact_bytes`] does.
+    pub async fn resident_artifact_slice(
+        &self,
+        manifest: &ArtifactManifest,
+        start: u64,
+        len: u64,
+    ) -> Option<bytes::Bytes> {
+        if start.checked_add(len)? > manifest.size {
+            return None;
+        }
+        let segment_id = manifest.segment_id.as_ref()?;
+        let offset = manifest.segment_offset?.checked_add(start)?;
+        let region = MmapRegion {
+            source: Arc::from(segment_id.as_str()),
+            offset,
+            len,
+        };
+        let permit = self
+            .memory
+            .try_acquire_resident_mapping(region, mapped_span_bytes(offset, len)?)?;
+        let handle = self.segment_handle(segment_id).await.ok()?;
+        let slice = crate::segment::mapping::resident_slice(
+            &handle,
+            offset,
+            usize::try_from(len).ok()?,
+            permit,
+        )
+        .await?;
+        self.note_artifact_exists(&manifest.artifact_id);
+        Some(slice)
+    }
+
+    /// Appends an artifact's bytes to `dst` when they can be had without
+    /// waiting for disk, and returns whether it did. On `false`, `dst` is as
+    /// it was, and [`Store::read_artifacts_bytes`] decides what the artifact
+    /// is and reports any failure.
+    pub async fn append_resident_artifact_bytes(
+        &self,
+        manifest: &ArtifactManifest,
+        dst: &mut bytes::BytesMut,
+    ) -> bool {
+        let start = dst.len();
+        if manifest.inline {
+            let Ok(Some(bytes)) = self.inline_bytes(&manifest.artifact_id) else {
+                return false;
+            };
+            dst.extend_from_slice(&bytes);
+        } else {
+            let Ok(len) = usize::try_from(manifest.size) else {
+                return false;
+            };
+            let target = if let Some(segment_id) = &manifest.segment_id {
+                match manifest.segment_offset {
+                    Some(offset) => self.segment_handle(segment_id).await.map(|h| (h, offset)),
+                    None => return false,
+                }
+            } else if let Some(blob_path) = &manifest.blob_path {
+                self.blob_handle(blob_path).await.map(|h| (h, 0))
+            } else {
+                return false;
+            };
+            let Ok((handle, offset)) = target else {
+                return false;
+            };
+            if !append_resident(&handle, offset, len, dst).await {
+                return false;
+            }
+        }
+        if self
+            .hit_failpoint(FailpointName::AfterReadArtifactBytesBeforeReturn)
+            .await
+            .is_err()
+        {
+            dst.truncate(start);
+            return false;
+        }
+        self.note_artifact_exists(&manifest.artifact_id);
+        true
     }
 
     /// Reads several artifacts with at most one blocking-pool task, returning
@@ -6669,6 +6756,7 @@ impl Store {
         if handle.is_deleted() {
             return Ok(handle);
         }
+        // Closing a file also unmaps it, so let the evicted ones go unlocked.
         let (retained_key, evicted) = cache.insert(cache_key, handle.clone());
         if let Some(retained_key) = retained_key {
             cache.reset_fast_path_candidate();
@@ -6682,7 +6770,7 @@ impl Store {
         self.io.metrics().update_segment_handles_cached(cached);
         self.io
             .metrics()
-            .record_segment_handle_evictions("capacity", evicted as u64);
+            .record_segment_handle_evictions("capacity", evicted.len() as u64);
         Ok(handle)
     }
 
@@ -6707,7 +6795,7 @@ impl Store {
         let cached = cache.len();
         drop(cache);
         self.io.metrics().update_segment_handles_cached(cached);
-        if removed {
+        if removed.is_some() {
             self.io.metrics().record_segment_handle_evictions(reason, 1);
         }
     }
@@ -6743,12 +6831,12 @@ impl Store {
         let cached = cache.len();
         drop(cache);
         self.io.metrics().update_segment_handles_cached(cached);
-        if evicted > 0 {
+        if !evicted.is_empty() {
             self.io
                 .metrics()
-                .record_segment_handle_evictions(reason, evicted as u64);
+                .record_segment_handle_evictions(reason, evicted.len() as u64);
         }
-        evicted
+        evicted.len()
     }
 
     fn set_segment_handle_fast_path(&self, cache_key: Arc<str>, handle: Arc<PersistentFile>) {
@@ -13162,7 +13250,7 @@ impl SegmentHandleCache {
         &mut self,
         cache_key: String,
         handle: Arc<PersistentFile>,
-    ) -> (Option<Arc<str>>, usize) {
+    ) -> (Option<Arc<str>>, Vec<CachedSegmentHandle>) {
         let cache_key: Arc<str> = Arc::from(cache_key);
         let previous_order = self
             .entries
@@ -13184,13 +13272,10 @@ impl SegmentHandleCache {
         (retained_key, evicted)
     }
 
-    fn remove(&mut self, cache_key: &str) -> bool {
-        if let Some(removed) = self.entries.remove(cache_key) {
-            self.access.forget(removed.access_order);
-            true
-        } else {
-            false
-        }
+    fn remove(&mut self, cache_key: &str) -> Option<CachedSegmentHandle> {
+        let removed = self.entries.remove(cache_key)?;
+        self.access.forget(removed.access_order);
+        Some(removed)
     }
 
     fn record_fast_path_miss(&mut self, cache_key: Arc<str>) -> bool {
@@ -13215,7 +13300,7 @@ impl SegmentHandleCache {
         self.fast_path_candidate = None;
     }
 
-    fn trim_to(&mut self, target_entries: usize) -> usize {
+    fn trim_to(&mut self, target_entries: usize) -> Vec<CachedSegmentHandle> {
         let original_capacity = self.capacity;
         self.capacity = target_entries;
         let evicted = self.evict_over_capacity();
@@ -13223,14 +13308,13 @@ impl SegmentHandleCache {
         evicted
     }
 
-    fn evict_over_capacity(&mut self) -> usize {
-        let mut evicted = 0;
+    fn evict_over_capacity(&mut self) -> Vec<CachedSegmentHandle> {
+        let mut evicted = Vec::new();
         while self.entries.len() > self.capacity {
             let Some(lru_key) = self.access.pop_lru() else {
                 break;
             };
-            self.entries.remove(lru_key.as_ref());
-            evicted += 1;
+            evicted.extend(self.entries.remove(lru_key.as_ref()));
         }
         evicted
     }

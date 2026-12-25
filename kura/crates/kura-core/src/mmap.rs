@@ -259,7 +259,7 @@ fn partial_page_exemption_applied(
 }
 
 #[cfg(unix)]
-fn page_size() -> Option<usize> {
+pub(crate) fn page_size() -> Option<usize> {
     let size = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
     usize::try_from(size)
         .ok()

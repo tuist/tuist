@@ -47,6 +47,9 @@ pub struct PersistentFile {
     /// Set when this file's file system refused a page-cache-only read, so
     /// its readers stop asking (see `segment::reader`).
     cached_reads_unsupported: std::sync::atomic::AtomicBool,
+    /// This file's mapping, made the first time a resident blob is sent from
+    /// it (see `segment::mapping`).
+    pub(crate) mapping: std::sync::OnceLock<Option<crate::segment::mapping::Mapping>>,
     _lease: FileDescriptorLease,
 }
 
@@ -251,6 +254,7 @@ impl IoController {
                 open(&path).map(|file| PersistentFile {
                     file,
                     cached_reads_unsupported: std::sync::atomic::AtomicBool::new(false),
+                    mapping: std::sync::OnceLock::new(),
                     _lease: lease,
                 })
             }

@@ -441,8 +441,79 @@ fn connection_recycle_signal(
     }
 }
 
-async fn serve_hyper<I>(
+async fn serve_hyper(
+    stream: TcpStream,
+    router: Router,
+    configure_http2: Http2BuilderConfig,
+    accepted_at: tokio::time::Instant,
+    shutdown: watch::Receiver<bool>,
+    retirement: watch::Receiver<bool>,
+) -> std::io::Result<()> {
+    // Linux is where a page that cannot be read was shown to fail a socket
+    // write instead of killing the process, and where gathering frames was
+    // measured (see `frame_batching`). Other platforms write as they always
+    // did.
+    if cfg!(target_os = "linux") {
+        let stream = crate::frame_batching::BatchingStream::new(stream);
+        let turn = stream.clone();
+        return serve_hyper_io(
+            stream,
+            Some(turn),
+            |body, chunks| crate::frame_batching::TrackedBody { body, chunks },
+            router,
+            configure_http2,
+            accepted_at,
+            shutdown,
+            retirement,
+        )
+        .await;
+    }
+    serve_hyper_io(
+        stream,
+        None,
+        |body, _| body,
+        router,
+        configure_http2,
+        accepted_at,
+        shutdown,
+        retirement,
+    )
+    .await
+}
+
+/// Polls the connection and then writes what `turn` queued, so that a
+/// connection whose frames are held back (`frame_batching`) writes them before
+/// this task sleeps. `completed` records that the connection finished; from
+/// then on only the queue is written, because a socket that was full must not
+/// lose the final DATA frames or trailers. Either failing ends the connection.
+fn poll_with_turn(
+    cx: &mut std::task::Context<'_>,
+    connection: impl FnOnce(&mut std::task::Context<'_>) -> std::task::Poll<std::io::Result<()>>,
+    turn: Option<&crate::frame_batching::BatchingStream>,
+    completed: &mut bool,
+) -> std::task::Poll<std::io::Result<()>> {
+    if !*completed {
+        *completed = connection(cx)?.is_ready();
+    }
+    if let Some(turn) = turn
+        && turn.end_turn(cx)?.is_pending()
+    {
+        return std::task::Poll::Pending;
+    }
+    if *completed {
+        std::task::Poll::Ready(Ok(()))
+    } else {
+        std::task::Poll::Pending
+    }
+}
+
+/// `wrap_body` records response chunks for a connection that gathers them. One
+/// that never does passes the body through, which spares it the wrapper.
+#[allow(clippy::too_many_arguments)]
+async fn serve_hyper_io<I, B>(
     stream: I,
+    turn: Option<crate::frame_batching::BatchingStream>,
+    wrap_body: fn(axum::body::Body, Option<crate::frame_batching::LiveChunks>) -> B,
     router: Router,
     configure_http2: Http2BuilderConfig,
     accepted_at: tokio::time::Instant,
@@ -451,6 +522,8 @@ async fn serve_hyper<I>(
 ) -> std::io::Result<()>
 where
     I: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    B: hyper::body::Body<Error = axum::Error> + Send + 'static,
+    B::Data: Send,
 {
     let (protocol_tx, protocol) = watch::channel(None);
     let stream = PrefaceProbe {
@@ -461,8 +534,22 @@ where
     let mut builder = HttpBuilder::new(TokioExecutor::new());
     configure_http2(&mut builder);
     let connection_retirement = crate::runtime::ConnectionRetirement(retirement.clone());
+    let writer = turn.clone();
     let service = service_fn(move |mut request: Request<Incoming>| {
         let router = router.clone();
+        // Only an HTTP/2 request on a connection whose frames are gathered
+        // may answer from a mapped segment, and only its responses are
+        // recorded: this writer hands their bytes to the kernel unread.
+        let chunks = writer
+            .as_ref()
+            .filter(|_| request.version() == hyper::Version::HTTP_2)
+            .map(|writer| {
+                request
+                    .extensions_mut()
+                    .insert(kura_core::segment::mapping::MappedWrites);
+                writer.enable();
+                writer.chunks.clone()
+            });
         request
             .extensions_mut()
             .insert(connection_retirement.clone());
@@ -470,11 +557,13 @@ where
             router
                 .oneshot(crate::utils::guard_incoming_request(request))
                 .await
+                .map(|response| response.map(|body| wrap_body(body, chunks)))
                 .map_err(std::io::Error::other)
         }
     });
     let connection = builder.serve_connection(TokioIo::new(stream), service);
     let mut connection = std::pin::pin!(connection);
+    let mut completed = false;
 
     // Serve until the connection ends on its own, ages out, the node starts
     // draining, or an HTTP/2 connection's cohort is retired. The others recycle
@@ -482,15 +571,33 @@ where
     // and reconnect elsewhere), keep-alive off for HTTP/1.
     if !*shutdown.borrow() {
         tokio::select! {
-            result = connection.as_mut() => return result.map_err(std::io::Error::other),
+            result = std::future::poll_fn(|cx| {
+                poll_with_turn(
+                    cx,
+                    |cx| connection.as_mut().poll(cx).map_err(std::io::Error::other),
+                    turn.as_ref(),
+                    &mut completed,
+                )
+            }) => return result,
             _ = tokio::time::sleep_until(accepted_at + CONNECTION_MAX_AGE) => {}
             _ = shutdown.changed() => {}
             _ = http2_retired(retirement, protocol) => {}
         }
     }
-    connection.as_mut().graceful_shutdown();
-    match tokio::time::timeout(CONNECTION_MAX_AGE_GRACE, connection).await {
-        Ok(result) => result.map_err(std::io::Error::other),
+    // A connection that already finished only has its queue left to write.
+    if !completed {
+        connection.as_mut().graceful_shutdown();
+    }
+    let finishing = std::future::poll_fn(|cx| {
+        poll_with_turn(
+            cx,
+            |cx| connection.as_mut().poll(cx).map_err(std::io::Error::other),
+            turn.as_ref(),
+            &mut completed,
+        )
+    });
+    match tokio::time::timeout(CONNECTION_MAX_AGE_GRACE, finishing).await {
+        Ok(result) => result,
         // Dropping the connection severs the streams still open on it.
         Err(_) => Err(std::io::Error::other(format!(
             "severed with streams still open {}s after graceful shutdown",
@@ -684,7 +791,7 @@ pub async fn serve_public_tls(
                             }
                         };
                         if let Err(error) =
-                            serve_hyper(stream, router, configure_http2, accepted_at, shutdown, retirement)
+                            serve_hyper_io(stream, None, |body, _| body, router, configure_http2, accepted_at, shutdown, retirement)
                                 .await
                         {
                             tracing::debug!("public HTTPS connection failed: {error}");
@@ -3107,6 +3214,279 @@ mod tests {
         assert_eq!(parsed.version, 1);
         assert_eq!(parsed.header_len, 68);
         assert_eq!(parsed.headers.get("host"), Some(&"localhost".to_owned()));
+    }
+
+    /// Serves `router` on whatever clients connect to the returned address,
+    /// gathering the frames of an HTTP/2 connection when `gathered`.
+    async fn serve_router(router: axum::Router, gathered: bool) -> std::net::SocketAddr {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let (shutdown_tx, shutdown) = tokio::sync::watch::channel(false);
+        let (retirement_tx, retirement) = tokio::sync::watch::channel(false);
+        tokio::spawn(async move {
+            // A dropped sender reads as a drain and closes the connections.
+            let _senders = (shutdown_tx, retirement_tx);
+            while let Ok((stream, _)) = listener.accept().await {
+                let router = router.clone();
+                let shutdown = shutdown.clone();
+                let retirement = retirement.clone();
+                tokio::spawn(async move {
+                    let now = tokio::time::Instant::now();
+                    if gathered {
+                        let stream = crate::frame_batching::BatchingStream::new(stream);
+                        let turn = stream.clone();
+                        super::serve_hyper_io(
+                            stream,
+                            Some(turn),
+                            |body, chunks| crate::frame_batching::TrackedBody { body, chunks },
+                            router,
+                            |_| {},
+                            now,
+                            shutdown,
+                            retirement,
+                        )
+                        .await
+                    } else {
+                        super::serve_hyper_io(
+                            stream,
+                            None,
+                            |body, chunks| crate::frame_batching::TrackedBody { body, chunks },
+                            router,
+                            |_| {},
+                            now,
+                            shutdown,
+                            retirement,
+                        )
+                        .await
+                    }
+                });
+            }
+        });
+        address
+    }
+
+    /// An HTTP/2 client connection to `address`.
+    async fn http2_client(
+        address: std::net::SocketAddr,
+    ) -> hyper::client::conn::http2::SendRequest<axum::body::Body> {
+        use hyper_util::rt::{TokioExecutor, TokioIo};
+
+        let stream = tokio::net::TcpStream::connect(address).await.unwrap();
+        let (client, connection) =
+            hyper::client::conn::http2::handshake(TokioExecutor::new(), TokioIo::new(stream))
+                .await
+                .expect("h2c handshake");
+        tokio::spawn(connection);
+        client
+    }
+
+    /// The body of `response`.
+    async fn response_bytes(response: hyper::Response<hyper::body::Incoming>) -> Vec<u8> {
+        use http_body_util::BodyExt as _;
+
+        response
+            .into_body()
+            .collect()
+            .await
+            .expect("response body")
+            .to_bytes()
+            .to_vec()
+    }
+
+    /// What the client got for one blob of a mapped segment, after the
+    /// segment lost every page from `lost_from` on: touching one then fails
+    /// as a page that cannot be read from disk does.
+    async fn read_mapped_blob(gathered: bool, lost_from: Option<u64>) -> Result<Vec<u8>, String> {
+        use http_body_util::BodyExt as _;
+
+        let directory = tempdir().expect("temporary directory");
+        let path = directory.path().join("segment");
+        std::fs::write(&path, mapped_blob()).expect("write segment");
+        let metrics = Metrics::new("eu-west".into(), "tenant".into());
+        let io = IoController::new(
+            metrics.clone(),
+            1,
+            Duration::from_secs(1),
+            vec![directory.path().to_path_buf()],
+        )
+        .expect("create input-output controller");
+        let file = io.open_persistent_read_file(&path).await.expect("open");
+        let len = mapped_blob().len();
+        let region = kura_core::memory::MmapRegion {
+            source: Arc::from("segment"),
+            offset: 0,
+            len: len as u64,
+        };
+        let permit = MemoryController::new(metrics, 128 << 20, 192 << 20)
+            .try_acquire_mmap_serving(region, len)
+            .expect("mapping permit");
+        let blob = kura_core::segment::mapping::resident_slice(&Arc::new(file), 0, len, permit)
+            .await
+            .expect("a segment just written should be resident");
+        if let Some(lost_from) = lost_from {
+            std::fs::OpenOptions::new()
+                .write(true)
+                .open(&path)
+                .and_then(|file| file.set_len(lost_from))
+                .expect("lose pages");
+        }
+
+        let router = axum::Router::new().route(
+            "/blob",
+            axum::routing::get(move || async move { axum::body::Body::from(blob) }),
+        );
+        let address = serve_router(router, gathered).await;
+        let mut client = http2_client(address).await;
+        let request = hyper::Request::get(format!("http://{address}/blob"))
+            .body(axum::body::Body::empty())
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            let response = client
+                .send_request(request)
+                .await
+                .map_err(|error| error.to_string())?;
+            response
+                .into_body()
+                .collect()
+                .await
+                .map(|body| body.to_bytes().to_vec())
+                .map_err(|error| error.to_string())
+        })
+        .await
+        .expect("the client should not be left waiting")
+    }
+
+    fn mapped_blob() -> Vec<u8> {
+        (0..200_000_u32).map(|index| (index % 251) as u8).collect()
+    }
+
+    // A read of a lost page by this process kills it, and the test with it.
+    // The page is read here by the kernel alone, for the socket write.
+    #[tokio::test]
+    async fn a_gathered_connection_fails_the_response_on_a_mapped_page_that_cannot_be_read() {
+        assert_eq!(
+            read_mapped_blob(true, None).await.as_deref(),
+            Ok(&mapped_blob()[..])
+        );
+        // The first byte, the start of a later frame, the middle of a frame,
+        // and the last page.
+        for lost_from in [0, 16_384, 20_480, 196_608] {
+            let read = read_mapped_blob(true, Some(lost_from)).await;
+            assert!(
+                read.is_err(),
+                "lost from {lost_from}: got {} bytes",
+                read.unwrap().len()
+            );
+        }
+    }
+
+    // A connection that reads what it writes, as one behind TLS does, is
+    // given a copy of a mapped blob. Reading it fails the same way.
+    #[tokio::test]
+    async fn an_ungathered_connection_fails_the_response_on_a_mapped_page_that_cannot_be_read() {
+        assert_eq!(
+            read_mapped_blob(false, None).await.as_deref(),
+            Ok(&mapped_blob()[..])
+        );
+        for lost_from in [0, 16_384, 20_480, 196_608] {
+            let read = read_mapped_blob(false, Some(lost_from)).await;
+            assert!(
+                read.is_err(),
+                "lost from {lost_from}: got {} bytes",
+                read.unwrap().len()
+            );
+        }
+    }
+
+    // A blob may only be sent from its mapped segment to a writer that hands
+    // its bytes to the kernel: an HTTP/2 request on a gathering connection.
+    #[tokio::test]
+    async fn only_http2_requests_on_a_gathering_connection_may_answer_from_a_mapped_segment() {
+        use hyper_util::rt::TokioIo;
+
+        let router = axum::Router::new().route(
+            "/mapped",
+            axum::routing::get(|request: hyper::Request<axum::body::Body>| async move {
+                if request
+                    .extensions()
+                    .get::<kura_core::segment::mapping::MappedWrites>()
+                    .is_some()
+                {
+                    "mapped"
+                } else {
+                    "plain"
+                }
+            }),
+        );
+        for gathered in [true, false] {
+            let address = serve_router(router.clone(), gathered).await;
+
+            let mut client = http2_client(address).await;
+            let request = hyper::Request::get(format!("http://{address}/mapped"))
+                .body(axum::body::Body::empty())
+                .unwrap();
+            let expected = if gathered { "mapped" } else { "plain" };
+            assert_eq!(
+                response_bytes(client.send_request(request).await.unwrap()).await,
+                expected.as_bytes()
+            );
+
+            // HTTP/1 reaches the socket as it always did, even where HTTP/2
+            // frames are gathered.
+            let stream = tokio::net::TcpStream::connect(address).await.unwrap();
+            let (mut client, connection) =
+                hyper::client::conn::http1::handshake(TokioIo::new(stream))
+                    .await
+                    .expect("http/1.1 handshake");
+            tokio::spawn(connection);
+            let request = hyper::Request::get(format!("http://{address}/mapped"))
+                .body(axum::body::Body::empty())
+                .unwrap();
+            assert_eq!(
+                response_bytes(client.send_request(request).await.unwrap()).await,
+                b"plain"
+            );
+        }
+    }
+
+    // The frames of every stream sharing a connection reach its client in
+    // order, copied ones and shared ones alike.
+    #[tokio::test]
+    async fn gathered_frames_reach_each_stream_in_order() {
+        use axum::extract::Path;
+
+        const STREAMS: usize = 64;
+
+        let router = axum::Router::new().route(
+            "/bytes/{len}",
+            axum::routing::get(|Path(len): Path<usize>| async move {
+                axum::body::Body::from(bytes_of(len))
+            }),
+        );
+        let address = serve_router(router, true).await;
+        let mut client = http2_client(address).await;
+        // From well under what is copied to several HTTP/2 frames long.
+        let lengths: Vec<usize> = (0..STREAMS).map(|stream| 17 + stream * 3_337).collect();
+        let responses = lengths.iter().map(|len| {
+            let request = hyper::Request::get(format!("http://{address}/bytes/{len}"))
+                .body(axum::body::Body::empty())
+                .unwrap();
+            let response = client.send_request(request);
+            async move { (*len, response_bytes(response.await.unwrap()).await) }
+        });
+        let responses = tokio::time::timeout(
+            Duration::from_secs(10),
+            futures_util::future::join_all(responses),
+        )
+        .await
+        .expect("every response should arrive");
+        for (len, body) in responses {
+            assert_eq!(body, bytes_of(len), "stream of {len} bytes");
+        }
+    }
+
+    fn bytes_of(len: usize) -> Vec<u8> {
+        (0..len).map(|index| (index % 251) as u8).collect()
     }
 
     #[tokio::test]
