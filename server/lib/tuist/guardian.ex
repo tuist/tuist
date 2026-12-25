@@ -42,6 +42,10 @@ defmodule Tuist.Guardian do
   # one is a project id, which would otherwise be read as a user id.
   def resource_from_claims(%{"typ" => "cache"}), do: {:error, :invalid_token_type}
 
+  # A personal grant has a user subject but is not an unrestricted session.
+  # Reserve only this new kind; leave existing credentials on their original paths.
+  def resource_from_claims(%{"type" => "personal"}), do: {:error, :invalid_token_type}
+
   def resource_from_claims(%{"sub" => id, "type" => "account"} = claims) do
     case Accounts.get_account_by_id(id) do
       {:ok, account} ->
@@ -123,6 +127,9 @@ defmodule Tuist.Guardian do
       {:ok, token}
     end
   end
+
+  # Claims-only callers also must not accept a personal grant under the legacy key.
+  def on_verify(%{"type" => "personal"}, _token, _options), do: {:error, :invalid_token_type}
 
   def on_verify(claims, token, _options) do
     if SecretFetcher.accepted?(__MODULE__, token, claims) do
