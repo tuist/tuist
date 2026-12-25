@@ -1484,7 +1484,10 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
     stub(Tuist.Environment, :simulators_ios_warm, fn -> 2 end)
     stub(Sandboxes, :create_unowned_sandbox, fn _attrs, opts -> boot_mac(nil, opts) end)
     assert :ok = Simulators.refill_warm()
-    wait_until(fn -> Repo.aggregate(from(s in Simulator, where: s.state == :ready), :count) == 2 end)
+    # A Mac whose boot ends before the refill looks for spares gets some, so
+    # count the Macs, not their iPhones.
+    warm_macs = from(s in Simulator, where: s.state == :ready, select: count(s.sandbox_id, :distinct))
+    wait_until(fn -> Repo.one(warm_macs) == 2 end)
 
     # The other create claims a Mac after this one saw the account had none,
     # and this one turns to the Mac that is left.
@@ -1506,8 +1509,9 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
     stub(Tuist.Environment, :simulators_ios_warm, fn -> 2 end)
     stub(Sandboxes, :create_unowned_sandbox, fn _attrs, opts -> boot_mac(nil, opts) end)
     assert :ok = Simulators.refill_warm()
-    warm = from(s in Simulator, where: is_nil(s.account_id) and s.state == :ready, select: s.sandbox_id)
-    wait_until(fn -> Repo.aggregate(warm, :count) == 2 end)
+    # One row per Mac, whether or not it got spares.
+    warm = from(s in Simulator, where: is_nil(s.account_id) and s.state == :ready, distinct: true, select: s.sandbox_id)
+    wait_until(fn -> length(Repo.all(warm)) == 2 end)
 
     stub(Sandboxes, :exec, fn _sandbox, _cmd, _opts -> {:error, :timeout} end)
     macs = Repo.all(warm)
