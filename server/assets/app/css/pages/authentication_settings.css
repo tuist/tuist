@@ -54,7 +54,8 @@
   }
 }
 
-#authentication-settings {
+#authentication-settings,
+#user-settings {
   --authentication-modal-width: min(560px, 90vw);
 
   display: flex;

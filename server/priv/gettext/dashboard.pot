@@ -42,7 +42,7 @@ msgstr ""
 msgid "500"
 msgstr ""
 
-#: lib/tuist_web/components/account_dropdown.ex:65
+#: lib/tuist_web/components/account_dropdown.ex:73
 #, elixir-autogen, elixir-format
 msgid "Account settings"
 msgstr ""
@@ -106,7 +106,7 @@ msgstr ""
 msgid "Create organization"
 msgstr ""
 
-#: lib/tuist_web/components/account_dropdown.ex:91
+#: lib/tuist_web/components/account_dropdown.ex:99
 #, elixir-autogen, elixir-format
 msgid "Download macOS app"
 msgstr ""
@@ -184,7 +184,7 @@ msgstr ""
 msgid "LiveDashboard"
 msgstr ""
 
-#: lib/tuist_web/components/account_dropdown.ex:109
+#: lib/tuist_web/components/account_dropdown.ex:117
 #, elixir-autogen, elixir-format
 msgid "Log out"
 msgstr ""
@@ -252,7 +252,7 @@ msgstr ""
 msgid "Oops, we couldn't find that page"
 msgstr ""
 
-#: lib/tuist_web/components/account_dropdown.ex:81
+#: lib/tuist_web/components/account_dropdown.ex:89
 #, elixir-autogen, elixir-format
 msgid "Operations"
 msgstr ""
@@ -338,7 +338,7 @@ msgstr ""
 msgid "Storage"
 msgstr ""
 
-#: lib/tuist_web/components/account_dropdown.ex:100
+#: lib/tuist_web/components/account_dropdown.ex:108
 #, elixir-autogen, elixir-format
 msgid "Switch to your preferred theme"
 msgstr ""
@@ -427,8 +427,8 @@ msgstr ""
 msgid "Too many requests."
 msgstr ""
 
-#: lib/tuist_web/components/app_layout_components.ex:778
-#: lib/tuist_web/components/app_layout_components.ex:816
+#: lib/tuist_web/components/app_layout_components.ex:784
+#: lib/tuist_web/components/app_layout_components.ex:822
 #, elixir-autogen, elixir-format
 msgid "Tuist Icon"
 msgstr ""
@@ -678,7 +678,7 @@ msgstr ""
 msgid "Your identity provider returned an authentication error. Please try again or contact your organization admin."
 msgstr ""
 
-#: lib/tuist_web/components/account_dropdown.ex:73
+#: lib/tuist_web/components/account_dropdown.ex:81
 #, elixir-autogen, elixir-format
 msgid "Dashboard"
 msgstr ""
@@ -1866,7 +1866,7 @@ msgstr ""
 msgid "Usage"
 msgstr ""
 
-#: lib/tuist_web/components/app_layout_components.ex:799
+#: lib/tuist_web/components/app_layout_components.ex:805
 #: lib/tuist_web/components/dashboard_search.ex:93
 #, elixir-autogen, elixir-format
 msgid "Documentation"
@@ -3435,7 +3435,7 @@ msgstr ""
 msgid "Search"
 msgstr ""
 
-#: lib/tuist_web/components/app_layout_components.ex:826
+#: lib/tuist_web/components/app_layout_components.ex:832
 #: lib/tuist_web/components/dashboard_search.ex:12
 #: lib/tuist_web/components/dashboard_search.ex:134
 #: lib/tuist_web/components/dashboard_search.ex:150
@@ -3615,4 +3615,9 @@ msgstr ""
 #: lib/tuist_web/components/dashboard_navigation.ex:311
 #, elixir-autogen, elixir-format
 msgid "Code coverage"
+msgstr ""
+
+#: lib/tuist_web/components/account_dropdown.ex:26
+#, elixir-autogen, elixir-format
+msgid "Personal settings"
 msgstr ""

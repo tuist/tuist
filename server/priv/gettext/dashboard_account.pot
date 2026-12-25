@@ -3195,6 +3195,7 @@ msgid "The page you are looking for doesn't exist or has been moved."
 msgstr ""
 
 #: lib/tuist_web/live/authentication_settings_live.html.heex:112
+#: lib/tuist_web/live/user_settings_live.html.heex:88
 #, elixir-autogen, elixir-format
 msgid "Two-factor authentication"
 msgstr ""
@@ -3205,6 +3206,7 @@ msgid "A recovery code was used to access or change security settings on your Tu
 msgstr ""
 
 #: lib/tuist_web/live/authentication_settings_live.html.heex:113
+#: lib/tuist_web/live/user_settings_live.html.heex:89
 #, elixir-autogen, elixir-format
 msgid "Add an authenticator code to your password or SSO sign-in. Keep recovery codes as a backup."
 msgstr ""
@@ -3225,6 +3227,7 @@ msgid "Not enabled"
 msgstr ""
 
 #: lib/tuist_web/live/authentication_settings_live.html.heex:64
+#: lib/tuist_web/live/user_settings_live.html.heex:34
 #, elixir-autogen, elixir-format
 msgid "Passkeys"
 msgstr ""
@@ -3240,6 +3243,7 @@ msgid "Recovery codes regenerated"
 msgstr ""
 
 #: lib/tuist_web/live/authentication_settings_live.html.heex:65
+#: lib/tuist_web/live/user_settings_live.html.heex:35
 #, elixir-autogen, elixir-format
 msgid "Sign in without a password using a passkey saved in your password manager or on a security key."
 msgstr ""
@@ -3809,6 +3813,7 @@ msgid "SSH key removed"
 msgstr ""
 
 #: lib/tuist_web/live/authentication_settings_live.html.heex:239
+#: lib/tuist_web/live/user_settings_live.html.heex:224
 #, elixir-autogen, elixir-format
 msgid "SSH keys"
 msgstr ""
@@ -3819,6 +3824,7 @@ msgid "The SSH keys that can connect to your accounts' sandboxes were changed."
 msgstr ""
 
 #: lib/tuist_web/live/authentication_settings_live.html.heex:240
+#: lib/tuist_web/live/user_settings_live.html.heex:225
 #, elixir-autogen, elixir-format
 msgid "Connect to your sandboxes with ssh %{host}, without the Tuist CLI."
 msgstr ""
@@ -4685,4 +4691,10 @@ msgstr ""
 #: lib/tuist_web/live/authentication_settings_live.html.heex:397
 #, elixir-autogen, elixir-format
 msgid "Members sign in with Google accounts from this domain. New users need an invitation unless automatic enrollment is on."
+msgstr ""
+
+#: lib/tuist_web/live/user_settings_live.ex:20
+#: lib/tuist_web/live/user_settings_live.html.heex:11
+#, elixir-autogen, elixir-format
+msgid "Personal settings"
 msgstr ""

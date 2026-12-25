@@ -90,7 +90,21 @@ defmodule TuistWeb.AccountSettingsLiveTest do
     end
   end
 
-  test "personal general settings leave sign-in management to the authentication tab", %{conn: conn} do
+  test "an existing session manages its own settings without a linked workspace" do
+    user = AccountsFixtures.user_fixture(preload: [:account])
+    conn = log_in_user(build_conn(), user)
+    user.account |> Ecto.Changeset.change(user_id: nil) |> Tuist.Repo.update!()
+    {:ok, view, _} = live(conn, ~p"/users/settings")
+    assert has_element?(view, "#two-factor-settings")
+    refute has_element?(view, "#delete-user-form")
+    refute has_element?(view, "a[href='/#{user.account.name}/settings']")
+    assert has_element?(view, ".headerbar a[href='/organizations/new']")
+    assert {:ok, _, _} = live(conn, ~p"/organizations/new")
+    render_hook(view, "select_preferred_locale", %{"value" => ["en"]})
+    assert Accounts.get_user_by_id(user.id).preferred_locale == "en"
+  end
+
+  test "personal and workspace settings have separate links", %{conn: conn} do
     user = AccountsFixtures.user_fixture(preload: [:account])
     conn = log_in_user(conn, user)
     {:ok, view, _html} = live(conn, ~p"/#{user.account.name}/settings")
