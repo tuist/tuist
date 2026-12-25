@@ -20,13 +20,30 @@ A custom image replaces the <.localized_link href="/guides/features/runners/imag
 
 An image comes from one of two sources:
 
-- **A public OCI image** on `docker.io` or `ghcr.io`, by tag or by SHA-256 digest, for example `docker.io/library/ubuntu:24.04`. It must be pullable without credentials and built for `linux/amd64`. Tuist resolves a tag to the digest the registry serves when you register it, so the image doesn't change under you when the tag moves.
+- **A public OCI image** on `docker.io` or `ghcr.io`, by tag or by SHA-256 digest, for example `ghcr.io/acme/ci:2026-12`. It must be pullable without credentials and built for `linux/amd64`. Tuist resolves a tag to the digest the registry serves when you register it, so the image doesn't change under you when the tag moves.
 - **A Dockerfile** of up to 64 KiB. Tuist builds it in an isolated virtual machine and keeps the result in its own registry. The build has no context, so `COPY` and `ADD` can't read local files; fetch what you need with `RUN` instead.
+
+### Requirements {#requirements}
+
+Either way, the finished image needs what Tuist uses to run jobs and sessions:
+
+- `bash`, `git`, `tar`, `sudo`, `runuser`, `umount`, `mkfs.ext4` and `resize2fs`
+- a user and a group with the ID 1000
+- an `/etc/sudoers` that includes `/etc/sudoers.d`, as distributions ship it
+
+Minimal base images lack some of these. The stock `ubuntu:24.04` image has the user but not the tools, so this Dockerfile is a good start:
+
+```dockerfile
+FROM docker.io/library/ubuntu:24.04
+RUN apt-get update && apt-get install -y git sudo e2fsprogs
+```
+
+On a base image without a user 1000, add one with `RUN useradd --create-home --uid 1000 user`. When something is missing, the build fails and names it.
 
 Register it from **Images** in your account's dashboard, or from the CLI:
 
 ```bash
-tuist runner image register android-tools --source docker.io/library/ubuntu:24.04
+tuist runner image register android-tools --source ghcr.io/acme/ci:2026-12
 tuist runner image register web-tools --dockerfile ./Dockerfile
 ```
 
@@ -48,7 +65,7 @@ tuist runner image logs <image-id>   # the latest build
 tuist runner image logs <image-id> --build <build-id>
 ```
 
-A build fails when the Dockerfile fails, the source can't be pulled anonymously, or the image is larger than 8 GiB. The build's overview shows why.
+A build fails when the Dockerfile fails, the source can't be pulled anonymously, the image lacks something from the <.localized_link href="/guides/features/runners/custom-images#requirements">requirements</.localized_link>, or it is larger than 8 GiB. The build's overview shows why.
 
 ## Use it {#use}
 
@@ -64,7 +81,7 @@ The image's **Overview** tab shows how many runner jobs and sandboxes started fr
 To change an image, update it rather than registering a new one. Profiles and environments keep pointing at it by name and ID:
 
 ```bash
-tuist runner image update <image-id> --source docker.io/library/ubuntu:24.04
+tuist runner image update <image-id> --source ghcr.io/acme/ci:2026-12
 tuist runner image update <image-id> --dockerfile ./Dockerfile
 tuist runner image update <image-id>   # re-resolve the tag or rebuild
 ```
@@ -75,7 +92,7 @@ An image that never converted, for example because its first build failed, takes
 
 ## Delete it {#delete}
 
-Tuist refuses to delete an image that is building or that a runner profile or agent environment uses, and it names what uses the image. Clear the image from those first, then delete it from the dashboard or with `tuist runner image delete <image-id>`.
+Tuist refuses to delete an image that is building or that a runner profile or agent environment uses, and it names what uses the image. Clear the image from those first, then delete it from the dashboard or with `tuist runner image delete <image-id>`. Tuist erases what it built from a Dockerfile from its registry within a few hours.
 
 ## API and MCP {#api-and-mcp}
 

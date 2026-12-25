@@ -4136,12 +4136,6 @@ msgstr ""
 msgid "The organization needs at least one admin. Make another member an admin first."
 msgstr ""
 
-#: lib/tuist_web/live/images_live.html.heex:231
-#: lib/tuist_web/live/images_live.html.heex:791
-#, elixir-autogen, elixir-format
-msgid "A public docker.io or ghcr.io image by tag or digest, such as ubuntu:24.04. A tag is pinned to its current digest."
-msgstr ""
-
 #: lib/tuist_web/live/images_live.html.heex:225
 #, elixir-autogen, elixir-format
 msgid "A public docker.io or ghcr.io image by tag or digest. Leave it empty to build what %{tag} points to now."
@@ -4685,4 +4679,10 @@ msgstr ""
 #: lib/tuist_web/live/user_permissions_live.ex:197
 #, elixir-autogen, elixir-format
 msgid "See the plan and invoices, and change the plan and payment method."
+msgstr ""
+
+#: lib/tuist_web/live/images_live.html.heex:231
+#: lib/tuist_web/live/images_live.html.heex:791
+#, elixir-autogen, elixir-format
+msgid "A public docker.io or ghcr.io image by tag or digest, such as ghcr.io/acme/ci:2026-12. A tag is pinned to its current digest. It needs git, sudo and e2fsprogs installed and a user with ID 1000."
 msgstr ""

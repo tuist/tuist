@@ -230,11 +230,11 @@
                     else:
                       dgettext(
                         "dashboard_account",
-                        "A public docker.io or ghcr.io image by tag or digest, such as ubuntu:24.04. A tag is pinned to its current digest."
+                        "A public docker.io or ghcr.io image by tag or digest, such as ghcr.io/acme/ci:2026-12. A tag is pinned to its current digest. It needs git, sudo and e2fsprogs installed and a user with ID 1000."
                       )
                 }
                 value={@update_source}
-                placeholder={@selected.source_ref || "docker.io/library/ubuntu:24.04"}
+                placeholder={@selected.source_ref || "ghcr.io/acme/ci:2026-12"}
                 phx-debounce="100"
               />
               <span :if={@update_error} id="image-update-error" data-part="form-error">
@@ -790,11 +790,11 @@
                 label_tooltip={
                   dgettext(
                     "dashboard_account",
-                    "A public docker.io or ghcr.io image by tag or digest, such as ubuntu:24.04. A tag is pinned to its current digest."
+                    "A public docker.io or ghcr.io image by tag or digest, such as ghcr.io/acme/ci:2026-12. A tag is pinned to its current digest. It needs git, sudo and e2fsprogs installed and a user with ID 1000."
                   )
                 }
                 value={@form_source}
-                placeholder="docker.io/library/ubuntu:24.04"
+                placeholder="ghcr.io/acme/ci:2026-12"
                 phx-debounce="100"
               />
               <.text_area
@@ -810,7 +810,7 @@
                   )
                 }
                 value={@form_dockerfile}
-                placeholder={"FROM docker.io/library/ubuntu:24.04\nRUN apt-get update && apt-get install -y git sudo"}
+                placeholder={"FROM docker.io/library/ubuntu:24.04\nRUN apt-get update && apt-get install -y git sudo e2fsprogs"}
                 rows={12}
                 max_length={dockerfile_max_bytes()}
                 show_character_count={false}
