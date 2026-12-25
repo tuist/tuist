@@ -68,7 +68,9 @@
   on macOS 27), and mouse and keys go back as simstream's JSON input. `NSApplication.run()` runs inside
   a main-actor job and so holds the main dispatch queue: deliver anything to the window through the
   main run loop (`onMain`), never `DispatchQueue.main` or a `@MainActor` task. A dropped socket reopens
-  the view for a fresh access token, five times in a row at most. `--json` prints the view instead,
+  the view for a fresh access token, five times in a row at most. Opening a paused simulator restores it; while
+  that outlasts the server's 45-second wait it answers `simulator_resuming`, and the CLI repeats the request until
+  the simulator is ready or the restore failed (`waitingForRestore`, 15 minutes at most). `--json` prints the view instead,
   and is the only form off macOS. The window opens before the view does, with a spinner until the first
   frame, and draws the device's frame from Xcode's DeviceKit chrome (`DeviceChrome`, read from the device
   type's `capabilities.plist` and `chrome.json`), or else from the view's `frame` (`DeviceChrome.drawn`, the

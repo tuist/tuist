@@ -185,6 +185,62 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
         }
     }
 
+    private static let resuming = SandboxesServiceError.refused(.init(message: "Still restoring.", code: "simulator_resuming"))
+
+    /// Answers each request to open the simulator with the next of `answers`, 45 seconds later, as the server does
+    /// while it restores one, and the last of them from then on.
+    private func givenOpening(_ answers: [SandboxesServiceError?], clock: FakeClock) throws {
+        let view: ServerSimulatorView = try Self.decode("""
+        {"simulator_id":"\(Self.id)","websocket_url":"wss://example.net/stream","url":"https://example.net",
+         "dashboard_url":"https://tuist.dev/simulator","access_token":"access","stream_token":"stream"}
+        """)
+        given(simulatorsService).openSimulatorView(
+            accountHandle: .value("resolved-account"), serverURL: .value(Self.serverURL), simulatorID: .value(Self.id)
+        ).willProduce { _, _, _ in
+            let attempt = clock.attempt()
+            clock.advance(45)
+            if let error = answers[min(attempt, answers.count - 1)] { throw error }
+            return view
+        }
+    }
+
+    @Test(.withMockedEnvironment(), .withMockedNoora)
+    func openingAPausedSimulatorWaitsUntilItIsRestored() async throws {
+        let clock = FakeClock()
+        try givenOpening([Self.resuming, .unknownError(502), Self.resuming, nil], clock: clock)
+
+        try await subject(clock: clock).openSimulator(options: Self.values(json: true), simulatorID: Self.id)
+
+        #expect(clock.attemptTimes == [0, 45, 90, 135])
+        #expect(clock.notices.count == 1)
+        #expect(ui().contains("websocket_url"))
+    }
+
+    private static let hopelessRestores: [([SandboxesServiceError?], SandboxesServiceError, Int)] = [
+        // The restore failed, which waiting does not change.
+        ([resuming, fleetBusy, nil], fleetBusy, 2),
+        // Nothing is being restored: no request is repeated.
+        ([.unknownError(502), nil], .unknownError(502), 1),
+        // The server never comes back.
+        ([resuming, .unknownError(502)], .unknownError(502), 7),
+        // The restore never ends: 15 minutes of 45-second requests.
+        ([resuming], resuming, 20),
+    ]
+
+    @Test(.withMockedEnvironment(), .withMockedNoora, arguments: hopelessRestores)
+    func openingASimulatorStopsWaitingWhenItsRestoreCannotFinish(
+        answers: [SandboxesServiceError?], expected: SandboxesServiceError, attempts: Int
+    ) async throws {
+        let clock = FakeClock()
+        try givenOpening(answers, clock: clock)
+
+        await #expect(throws: expected) {
+            try await self.subject(clock: clock).openSimulator(options: Self.values(json: true), simulatorID: Self.id)
+        }
+
+        #expect(clock.attemptTimes.count == attempts)
+    }
+
     @Test(.withMockedEnvironment(), .withMockedNoora)
     func aSimulatorScreenshotIsWrittenAsTheDecodedImage() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

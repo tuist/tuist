@@ -197,9 +197,11 @@ extension SandboxCommandService {
     /// Shows the simulator in a window until it closes, or with `--json` prints the view for another program.
     func openSimulator(options: SandboxOptions.Values, simulatorID: String) async throws {
         let (accountHandle, serverURL) = try await resolve(options)
-        let service = simulatorsService
+        let (service, now, sleep, onWait) = (simulatorsService, now, sleep, onWait)
         let open = { @Sendable in
-            try await service.openSimulatorView(accountHandle: accountHandle, serverURL: serverURL, simulatorID: simulatorID)
+            try await Self.waitingForRestore(now: now, sleep: sleep, onWait: onWait) {
+                try await service.openSimulatorView(accountHandle: accountHandle, serverURL: serverURL, simulatorID: simulatorID)
+            }
         }
         if options.json {
             return try output(try await open(), options: options) { $0.websocket_url }
@@ -228,6 +230,44 @@ extension SandboxCommandService {
         #else
             throw SandboxCommandError.simulatorWindowUnsupported
         #endif
+    }
+
+    /// How long a paused simulator's restore is followed: the server gives one up after 15 minutes.
+    static let restoreDeadline: TimeInterval = 15 * 60
+
+    /// Repeats `open` while the server answers that it is still restoring the paused simulator, until it is ready or
+    /// its restore failed. Each request already waits about 45 seconds on the server. Once a restore is under way, a
+    /// request a deploy cuts off is repeated too, up to five times in a row.
+    private static func waitingForRestore<Output>(
+        now: @Sendable () -> Date,
+        sleep: @Sendable (TimeInterval) async throws -> Void,
+        onWait: @Sendable (String) -> Void,
+        _ open: () async throws -> Output
+    ) async throws -> Output {
+        let deadline = now().addingTimeInterval(restoreDeadline)
+        var restoring = false
+        var dropped = 0
+        while true {
+            let attempted = now()
+            do {
+                return try await open()
+            } catch {
+                let failure = error as? SandboxesServiceError
+                if failure?.code == "simulator_resuming" {
+                    if !restoring { onWait("The simulator was paused. Restoring it, which can take a few minutes...") }
+                    restoring = true
+                    dropped = 0
+                } else {
+                    dropped += 1
+                    // A 503 is the restore's own answer: no Mac had room for the simulator.
+                    if case .unavailable = failure { throw error }
+                    guard restoring, dropped <= 5, SandboxRemote.isTransient(error) else { throw error }
+                }
+                guard now() < deadline else { throw error }
+                let delay = 5 - now().timeIntervalSince(attempted)
+                if delay > 0 { try await sleep(delay) }
+            }
+        }
     }
 
     func launchSimulatorApp(options: SandboxOptions.Values, simulatorID: String, appID: String) async throws {

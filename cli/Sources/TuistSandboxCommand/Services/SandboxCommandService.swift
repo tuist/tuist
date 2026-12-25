@@ -83,7 +83,7 @@ struct SandboxCommandService { // swiftlint:disable:this type_body_length
     private let serverAuthenticationController: ServerAuthenticationControlling
     let now: @Sendable () -> Date
     let sleep: @Sendable (TimeInterval) async throws -> Void
-    private let onWait: @Sendable (String) -> Void
+    let onWait: @Sendable (String) -> Void
 
     init(
         configLoader: ConfigLoading = ConfigLoader(),
