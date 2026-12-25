@@ -217,6 +217,8 @@ test('template- and daemon-only changes enter the same deployable-path gate as s
     '.github/scripts/sandbox-live-image-tag.sh', '.github/scripts/sandbox-image-exists.sh', 'server/app.ex',
     'infra/sandboxd/cmd/sandboxd/main.go', 'infra/sandboxd/Dockerfile', '.github/workflows/sandboxd-image.yml',
     '.github/scripts/sandboxd-image-version.sh',
+    '.github/workflows/server-production-stage.yml', 'infra/marketing-cache/worker.mjs',
+    'infra/marketing-cache/routes.mjs', 'infra/flux/cloudflare-config/marketing-worker.mjs',
     'infra/certificate-trust/policy.json', 'infra/certificate-trust/pem-store.sh',
     'infra/helm/shard-storage-rustfs/values-production-gra.yaml', 'infra/helm/shard-storage/values.yaml',
     'infra/helm/cnpg-cluster/values.yaml', 'infra/helm/xcresult-processor/values.yaml',

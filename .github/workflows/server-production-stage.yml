@@ -111,7 +111,7 @@ jobs:
     environment: cloudflare
     env:
       MISE_AUTO_INSTALL: "0"
-      STAGE: canary
+      STAGE: full
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: ./.github/actions/mise-install
