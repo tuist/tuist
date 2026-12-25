@@ -352,10 +352,10 @@
                   }
                 />
                 <.text_input
-                  label={dgettext("dashboard_account", "Enter your username to confirm")}
-                  field={@delete_user_form[:name]}
+                  label={dgettext("dashboard_account", "Enter your email address to confirm")}
+                  field={@delete_user_form[:email]}
                   type="basic"
-                  placeholder={@current_user.username}
+                  placeholder={@current_user.email}
                 />
                 <.content_divider />
                 <:footer>

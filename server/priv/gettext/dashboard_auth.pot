@@ -1526,7 +1526,7 @@ msgstr ""
 msgid "Run ssh %{host} again to get a new one."
 msgstr ""
 
-#: lib/tuist_web/controllers/github_connect_controller.ex:172
+#: lib/tuist_web/controllers/github_connect_controller.ex:177
 #, elixir-autogen, elixir-format
 msgid "Connect GitHub · Tuist"
 msgstr ""
@@ -1541,7 +1541,7 @@ msgstr ""
 msgid "Connect only if you started this from Luft and %{handle} is your Tuist account. Luft will reach the repositories @%{login} can reach in organizations that installed the Tuist GitHub App."
 msgstr ""
 
-#: lib/tuist_web/controllers/github_connect_controller.ex:164
+#: lib/tuist_web/controllers/github_connect_controller.ex:169
 #, elixir-autogen, elixir-format
 msgid "Connection expired"
 msgstr ""
@@ -1551,7 +1551,7 @@ msgstr ""
 msgid "Let Luft check your repository access on GitHub as @%{login} for the Tuist account %{handle}."
 msgstr ""
 
-#: lib/tuist_web/controllers/github_connect_controller.ex:165
+#: lib/tuist_web/controllers/github_connect_controller.ex:170
 #, elixir-autogen, elixir-format
 msgid "Start connecting GitHub from Luft again."
 msgstr ""
@@ -1566,12 +1566,12 @@ msgstr ""
 msgid "Tuist account %{handle} (%{email})"
 msgstr ""
 
-#: lib/tuist_web/controllers/github_connect_controller.ex:143
+#: lib/tuist_web/controllers/github_connect_controller.ex:148
 #, elixir-autogen, elixir-format
 msgid "Signed in to another account"
 msgstr ""
 
-#: lib/tuist_web/controllers/github_connect_controller.ex:145
+#: lib/tuist_web/controllers/github_connect_controller.ex:150
 #, elixir-autogen, elixir-format
 msgid "This GitHub connection was started for the Tuist account %{handle}. Sign out, then sign in as %{handle} with email, Google or a passkey to connect GitHub."
 msgstr ""

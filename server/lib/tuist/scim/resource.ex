@@ -70,7 +70,7 @@ defmodule Tuist.SCIM.Resource do
     if scim_type, do: Map.put(base, :scimType, scim_type), else: base
   end
 
-  defp member_display(%User{} = user), do: user.username || user.email
+  defp member_display(%User{} = user), do: Tuist.Accounts.identity_handle(user) || user.email
 
   def inserted_at(%User{} = user), do: user.created_at
 

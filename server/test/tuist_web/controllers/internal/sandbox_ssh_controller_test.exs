@@ -58,8 +58,8 @@ defmodule TuistWeb.Internal.SandboxSSHControllerTest do
     conn: conn,
     user: user
   } do
-    handle = user.account.name
-    user.account |> Ecto.Changeset.change(user_id: nil) |> Tuist.Repo.update!()
+    account = user.account |> Ecto.Changeset.change(user_id: nil) |> Tuist.Repo.update!()
+    {:ok, %{name: handle}} = Accounts.update_account(account, %{name: "renamed-sandbox-org"})
     {:ok, organization} = Accounts.get_organization_by_id(user.account.organization_id)
 
     assert %{"handle" => ^handle, "accounts" => [^handle]} =

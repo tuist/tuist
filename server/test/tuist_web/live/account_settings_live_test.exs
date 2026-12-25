@@ -51,7 +51,7 @@ defmodule TuistWeb.AccountSettingsLiveTest do
 
     {:ok, view, _html} = conn |> log_in_user(owner) |> live(~p"/users/settings")
     refute has_element?(view, "#rename-account")
-    render_hook(view, "delete_user", %{"name" => account.name})
+    render_hook(view, "delete_user", %{"email" => owner.email})
     assert has_element?(view, "#user-settings", "Remove the other members")
     assert Accounts.get_user_by_id(owner.id)
   end
@@ -97,7 +97,9 @@ defmodule TuistWeb.AccountSettingsLiveTest do
     assert Accounts.get_user_by_id(user.id).preferred_locale == "en"
 
     {:ok, view, _} = live(conn, ~p"/users/settings")
-    view |> form("#delete-user-form", %{"name" => user.account.name}) |> render_submit()
+    view |> form("#delete-user-form", %{"email" => user.account.name}) |> render_submit()
+    assert Accounts.get_user_by_id(user.id)
+    view |> form("#delete-user-form", %{"email" => user.email}) |> render_submit()
     refute Accounts.get_user_by_id(user.id)
     assert {:ok, _} = Accounts.get_organization_by_id(user.account.organization_id)
     assert Tuist.Repo.reload(user.account)

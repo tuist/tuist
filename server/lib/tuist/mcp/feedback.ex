@@ -40,7 +40,7 @@ defmodule Tuist.MCP.Feedback do
               "tool_name" => arguments["tool_name"],
               "category" => arguments["category"],
               "reporter_id" => to_string(user.id),
-              "reporter_handle" => user.username,
+              "reporter_handle" => Accounts.identity_handle(user),
               "organization_handles" => organization_handles
             },
             attribution

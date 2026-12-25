@@ -265,7 +265,7 @@ defmodule TuistWeb.SCIM.UsersControllerTest do
 
       emails = Enum.map(body["Resources"], & &1["userName"])
       assert "alice@scimusers-example.com" in emails
-      assert Enum.find(body["Resources"], &(&1["userName"] == alice.email))["displayName"] == alice.username
+      assert Enum.find(body["Resources"], &(&1["userName"] == alice.email))["displayName"] == alice.account.name
       assert "bob@scimusers-example.com" in emails
       assert body["totalResults"] == length(body["Resources"])
     end

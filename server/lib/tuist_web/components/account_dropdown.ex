@@ -19,7 +19,7 @@ defmodule TuistWeb.AccountDropdown do
   attr :show_theme_switcher, :boolean, default: true
 
   def account_dropdown(assigns) do
-    assigns = assign(assigns, :identity, Accounts.identity_account(assigns.current_user))
+    assigns = assign(assigns, :handle, Accounts.identity_handle(assigns.current_user) || assigns.current_user.email)
 
     ~H"""
     <div
@@ -35,9 +35,9 @@ defmodule TuistWeb.AccountDropdown do
         <.avatar
           id={"#{@id}-dropdown-avatar"}
           size={@avatar_size}
-          name={@identity.name}
+          name={@handle}
           image_href={User.gravatar_url(@current_user)}
-          color={Accounts.avatar_color(@identity)}
+          color={Accounts.avatar_color(@handle)}
         />
       </button>
       <div data-part="positioner">
@@ -45,13 +45,13 @@ defmodule TuistWeb.AccountDropdown do
           <div data-part="header">
             <.avatar
               id={"#{@id}-dropdown-content-avatar"}
-              name={@identity.name}
+              name={@handle}
               image_href={User.gravatar_url(@current_user)}
-              color={Accounts.avatar_color(@identity)}
+              color={Accounts.avatar_color(@handle)}
             />
             <div data-part="text">
               <p data-part="title">
-                {@identity.name}
+                {@handle}
               </p>
               <p data-part="subtitle">
                 {@current_user.email}

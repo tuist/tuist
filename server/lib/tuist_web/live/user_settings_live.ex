@@ -19,7 +19,7 @@ defmodule TuistWeb.UserSettingsLive do
      socket
      |> TuistWeb.LayoutLive.assign_latest_app_release()
      |> assign(:head_title, "#{dgettext("dashboard_account", "Personal settings")} · Tuist")
-     |> assign(flash_message: nil, delete_user_form: to_form(%{"name" => ""}, id: "delete-user"))
+     |> assign(flash_message: nil, delete_user_form: to_form(%{"email" => ""}, id: "delete-user"))
      |> assign(preferred_locale_form: to_form(%{"preferred_locale" => current_user.preferred_locale || "browser"}))
      |> assign(passkeys_enabled?: TuistWeb.UserPasskeyController.enabled?(), mfa_secret: nil)
      |> assign(:fresh_session?, UserMFA.fresh_session?(socket.assigns.current_user_session, current_user))
@@ -119,9 +119,9 @@ defmodule TuistWeb.UserSettingsLive do
     end
   end
 
-  def handle_event("delete_user", %{"name" => name} = _params, %{assigns: %{current_user: user}} = socket) do
+  def handle_event("delete_user", %{"email" => email}, %{assigns: %{current_user: user}} = socket) do
     socket =
-      if is_binary(name) and name != "" and name == user.username do
+      if is_binary(email) and email != "" and email == user.email do
         case Accounts.delete_user(user) do
           {:ok, _} ->
             push_navigate(socket, to: ~p"/")
@@ -132,7 +132,7 @@ defmodule TuistWeb.UserSettingsLive do
             |> put_flash(:error, dgettext("dashboard_account", "Remove the other members before deleting your account."))
         end
       else
-        assign(socket, delete_user_form: to_form(%{"name" => ""}, id: "delete-user"))
+        assign(socket, delete_user_form: to_form(%{"email" => ""}, id: "delete-user"))
       end
 
     {:noreply, socket}
@@ -142,7 +142,7 @@ defmodule TuistWeb.UserSettingsLive do
     socket =
       socket
       |> push_event("close-modal", %{id: "delete-user-modal"})
-      |> assign(delete_user_form: to_form(%{"name" => ""}, id: "delete-user"))
+      |> assign(delete_user_form: to_form(%{"email" => ""}, id: "delete-user"))
 
     {:noreply, socket}
   end

@@ -52,7 +52,7 @@ defmodule TuistWeb.AccountSettingsLive do
     %{"account" => %{"name" => name}} = params
 
     authorize!(socket, :account_update)
-    # While the handle also sets a username, another admin must not change it.
+    # Only the owner can rename a personal account.
     if Accounts.user?(selected_account) and socket.assigns.current_user.identity_id != selected_account.id do
       raise UnauthorizedError,
             dgettext("dashboard_account", "You are not authorized to perform this action.")

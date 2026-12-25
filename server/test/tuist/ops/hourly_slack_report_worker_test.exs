@@ -129,7 +129,7 @@ defmodule Tuist.Ops.HourlySlackReportWorkerTest do
       users =
         List.duplicate(
           %User{
-            username: String.duplicate("u", 300),
+            account: %Account{name: String.duplicate("u", 300)},
             email: "signup@example.com",
             signup_evaluation: %SignupEvaluation{refusal: String.duplicate("r", 64), session_error: "session_failed"}
           },

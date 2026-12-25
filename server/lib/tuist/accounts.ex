@@ -186,7 +186,7 @@ defmodule Tuist.Accounts do
       from(u in User,
         where: u.created_at >= ^start_at and u.created_at < ^end_at,
         order_by: [asc: u.created_at, asc: u.id],
-        preload: [:signup_evaluation]
+        preload: [:account, :signup_evaluation]
       )
     )
   end
@@ -1987,6 +1987,15 @@ defmodule Tuist.Accounts do
   end
 
   def get_user_by_identity_id(identity_id), do: Repo.get_by(User, identity_id: identity_id)
+
+  @doc "The original account's current handle for display only. It does not imply access."
+  def identity_handle(%User{identity_id: id, account: %Account{id: id, name: name}}), do: name
+
+  def identity_handle(%User{identity_id: id}) when not is_nil(id) do
+    Repo.one(from(a in Account, where: a.id == ^id, select: a.name))
+  end
+
+  def identity_handle(%User{}), do: nil
 
   # During backfill only a still-linked account can supply missing fields.
   # Never infer a person's identity from an organization membership.
@@ -4423,7 +4432,9 @@ defmodule Tuist.Accounts do
     :crypto.mac(:hmac, :sha256, key, token_hash)
   end
 
-  def avatar_color(%struct{name: name}) when struct in [Account, Actor] do
+  def avatar_color(%struct{name: name}) when struct in [Account, Actor], do: avatar_color(name)
+
+  def avatar_color(name) when is_binary(name) or is_nil(name) do
     index = :erlang.phash2(name, Enum.count(available_avatar_colors()))
 
     Enum.at(available_avatar_colors(), index)
