@@ -1,0 +1,182 @@
+/* Develocity switch page (/switch/develocity). The page frame, hero, section
+   intros and CTA come from routes/cache.css and the FAQ rows from
+   layouts/components/faq.css; this file holds the page's own parts. */
+#marketing-switch {
+  /* Railway junction coming out from behind the hero copy. It eases out to
+     nothing where the title and description end. The drawing scales with the
+     frame and overflows it, so the tracks always run to the hero's edges. */
+  & > header[data-part="header"] > [data-part="illustration"] {
+    mask-image: linear-gradient(
+      90deg,
+      transparent 510px,
+      rgb(0 0 0 / 0.05) 550px,
+      rgb(0 0 0 / 0.2) 605px,
+      rgb(0 0 0 / 0.5) 675px,
+      rgb(0 0 0 / 0.8) 745px,
+      rgb(0 0 0 / 0.95) 800px,
+      #000 850px
+    );
+
+    & > svg {
+      display: block;
+      width: 100%;
+      height: 100%;
+      overflow: visible;
+    }
+  }
+
+  /* The change to settings.gradle.kts, as on the runners hero. */
+  & [data-part="diff"] {
+    display: flex;
+    flex-direction: column;
+    gap: var(--noora-spacing-2);
+    font: var(--noora-font-weight-regular) var(--noora-font-code-large);
+    white-space: pre;
+
+    & > [data-line="removed"] {
+      background: var(--noora-surface-background-tertiary);
+      color: var(--noora-surface-label-disabled);
+    }
+
+    & > [data-line="added"] {
+      background: light-dark(var(--noora-purple-50), var(--noora-alpha-purple-32));
+      color: light-dark(var(--noora-purple-500), var(--noora-purple-300));
+    }
+  }
+
+  /* The price card: what each cache meter includes and costs after that, in
+     the frame of the cache dashboard next to it. */
+  & [data-illustration="rates"] > dl {
+    box-sizing: border-box;
+    margin: 0 var(--noora-spacing-7);
+    box-shadow: var(--noora-border-small-default);
+    width: 100%;
+    max-width: 440px;
+
+    & > div {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: var(--noora-spacing-2) var(--noora-spacing-6);
+      padding: var(--noora-spacing-6) var(--noora-spacing-7);
+
+      & + div {
+        border-top: 1px solid var(--marketing-stroke-default);
+      }
+    }
+
+    & :is(dt, dd) {
+      margin: 0;
+      color: var(--noora-surface-label-primary);
+      font: var(--noora-font-weight-regular) var(--noora-font-body-large);
+    }
+
+    /* The meter's name, centered against its two price lines. */
+    & dt {
+      grid-row: span 2;
+      align-self: center;
+    }
+
+    & dd:last-child {
+      grid-column: 2;
+      color: light-dark(var(--noora-purple-500), var(--noora-purple-300));
+      font: var(--noora-font-weight-regular) var(--noora-font-code-medium);
+      text-align: end;
+    }
+
+    & dd:nth-child(2) {
+      text-align: end;
+    }
+  }
+
+  /* The offers, laid out like the pricing page's plan cards. */
+  & [data-part="offer"] {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    align-items: flex-start;
+    padding: var(--noora-spacing-7);
+
+    & > [data-part="title"] {
+      color: var(--noora-surface-label-primary);
+      font: var(--noora-font-weight-regular) var(--noora-font-heading-medium);
+    }
+
+    & > [data-part="value"] {
+      margin-top: var(--noora-spacing-7);
+      color: var(--noora-surface-label-primary);
+      font: var(--noora-font-weight-regular) var(--noora-font-display-small);
+      letter-spacing: -0.025em;
+    }
+
+    & [data-part="extra"] {
+      color: var(--noora-surface-label-secondary);
+      font: var(--noora-font-weight-regular) var(--noora-font-body-large);
+      letter-spacing: normal;
+    }
+
+    & > [data-part="traits"] {
+      display: flex;
+      flex: 1;
+      flex-direction: column;
+      align-self: stretch;
+      gap: var(--noora-spacing-6);
+      margin: var(--noora-spacing-9) 0;
+      border-top: 1px solid var(--marketing-stroke-default);
+      padding: var(--noora-spacing-9) 0 0;
+      color: var(--noora-surface-label-primary);
+      font: var(--noora-font-weight-regular) var(--noora-font-body-large);
+      list-style: none;
+
+      & > li {
+        display: flex;
+        gap: var(--noora-spacing-4);
+
+        & > svg {
+          flex-shrink: 0;
+          width: 16px;
+          height: 1lh;
+          color: light-dark(var(--noora-purple-500), var(--noora-purple-400));
+        }
+      }
+    }
+  }
+
+  & :is([data-part="subtitle"], [data-part="description"]) a {
+    color: var(--noora-surface-label-primary);
+    text-decoration: underline;
+  }
+
+  & > [data-part="faq"] {
+    display: flex;
+    flex-direction: column;
+    gap: var(--noora-spacing-11);
+    box-sizing: border-box;
+    margin: 0 var(--noora-spacing-1);
+    border: 1px solid var(--marketing-stroke-default);
+    background: var(--noora-surface-background-primary);
+    padding-top: var(--noora-spacing-16);
+    --faq-question-weight: var(--noora-font-weight-regular);
+
+    @media (min-width: 1024px) {
+      margin: 0;
+      width: 100%;
+      max-width: 1200px;
+    }
+
+    & > [data-part="text"] {
+      padding: 0 var(--noora-spacing-4);
+
+      & > [data-part="eyebrow"] {
+        color: var(--noora-surface-label-secondary);
+        font: var(--noora-font-weight-regular) var(--noora-font-code-large);
+        text-transform: uppercase;
+      }
+
+      & > [data-part="title"] {
+        margin-top: var(--noora-spacing-7);
+        color: var(--noora-surface-label-primary);
+        font: var(--noora-font-weight-regular) var(--noora-font-display-small);
+      }
+    }
+  }
+}

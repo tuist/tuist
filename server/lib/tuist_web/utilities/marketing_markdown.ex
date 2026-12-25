@@ -26,7 +26,8 @@ defmodule TuistWeb.Utilities.MarketingMarkdown do
     Path.join(@guide_directory, "solutions/[a-z]*.md"),
     Path.join(@guide_directory, "compare/[a-z]*.md"),
     Path.join(@guide_directory, "build-systems/[a-z]*.md"),
-    Path.join(@guide_directory, "runners/[a-z]*.md")
+    Path.join(@guide_directory, "runners/[a-z]*.md"),
+    Path.join(@guide_directory, "switch/[a-z]*.md")
   ]
   @policy_pattern Path.expand("../../../priv/marketing/pages/*.md", __DIR__)
   @patterns [@policy_pattern | @guide_patterns]

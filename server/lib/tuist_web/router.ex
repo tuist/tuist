@@ -809,6 +809,10 @@ defmodule TuistWeb.Router do
     get "/wrapped", MarketingController, :wrapped,
       metadata: @marketing_route_metadata,
       private: %{locale: "en"}
+
+    get "/switch/develocity", MarketingController, :switch_develocity,
+      metadata: @marketing_route_metadata,
+      private: %{locale: "en"}
   end
 
   # The newsletter forms are submitted from cached marketing pages whose

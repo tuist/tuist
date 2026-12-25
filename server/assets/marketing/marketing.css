@@ -40,6 +40,7 @@
 @import "css/routes/not-found.css";
 @import "css/routes/newsletter.css";
 @import "css/routes/noora.css";
+@import "css/routes/switch.css";
 /* The account menu in the Noora documentation's header. */
 @import "../shared/css/components/account_dropdown.css";
 @import "css/outline-mode.css";

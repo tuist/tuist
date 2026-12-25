@@ -594,12 +594,13 @@ defmodule TuistWeb.Marketing.MarketingControllerTest do
         assert xml =~ "<loc>#{Tuist.Environment.app_url(path: path)}</loc>"
       end
 
-      for path <- ["/about", "/brand", "/newsletter", "/wrapped"] do
+      for path <- ["/about", "/brand", "/newsletter", "/wrapped", "/switch/develocity"] do
         assert xml =~ "<loc>#{Tuist.Environment.app_url(path: path)}</loc>"
       end
 
       # English-only.
       refute xml =~ "<loc>#{Tuist.Environment.app_url(path: "/ko/wrapped")}</loc>"
+      refute xml =~ "<loc>#{Tuist.Environment.app_url(path: "/ko/switch/develocity")}</loc>"
 
       # Retired pages redirect and are not advertised.
       for path <- ["/flaky-tests", "/test-insights"] do

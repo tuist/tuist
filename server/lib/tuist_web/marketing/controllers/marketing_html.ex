@@ -6,12 +6,51 @@ defmodule TuistWeb.Marketing.MarketingHTML do
   import TuistWeb.Marketing.MarketingIllustrations
   import TuistWeb.Marketing.MarketingOrgLogos
 
+  alias Tuist.Billing.UsagePricing
+  alias TuistWeb.CldrHelpers
+
   embed_templates("marketing_html/*")
   embed_templates("marketing_html/blog/*")
   embed_templates("marketing_html/runners/*")
 
   # Delegate to Localization module
   defdelegate localized_href(href), to: TuistWeb.Marketing.Localization
+
+  # Answers are trusted HTML. The allowances come from the billing code, so they
+  # always match what we charge.
+  def switch_develocity_faqs do
+    egress = "#{div(UsagePricing.included_egress_bytes(), 1_000_000_000)} GB"
+    requests = CldrHelpers.format_number(UsagePricing.included_requests())
+
+    [
+      {"Will my Build Cache Node stop working on December 31?",
+       "We found no notice saying that running nodes will stop. Support ends that day, and Develocity 2027.1 will no longer include the node."},
+      {"Can I try Tuist without giving up my node?",
+       "Yes. Gradle uses one remote cache per build, and you choose which. Turn Tuist on for some developers, some CI jobs or both, and leave everyone else on the node while you compare."},
+      {"What do I need to change?",
+       ~s(Add our <a href="https://tuist.dev/en/docs/guides/install-gradle-plugin">Gradle plugin</a>, which needs Gradle 8.12.1 or later. The new cache starts empty and fills as your team and CI build.)},
+      {"What does it cost?",
+       ~s(The free plan includes #{egress} of cache downloads and #{requests} cache requests a month. See <a href="/pricing">pricing</a> for what comes after.)}
+    ]
+  end
+
+  # The cache rates on the switch page, from the prices we bill.
+  def switch_develocity_rates do
+    prices = Map.new(UsagePricing.meter_prices(), &{&1.event_name, Money.to_string(Money.new(&1.cents, :USD))})
+
+    [
+      %{
+        name: "Cache downloads",
+        included: "#{div(UsagePricing.included_egress_bytes(), 1_000_000_000)} GB",
+        price: "#{prices["cache_egress_megabytes"]} per GB"
+      },
+      %{
+        name: "Cache requests",
+        included: CldrHelpers.format_number(UsagePricing.included_requests()),
+        price: "#{prices["cache_requests"]} per 1,000"
+      }
+    ]
+  end
 
   # Published pricing is shared by the HTML table and the English Markdown
   # guide. These are public list prices, not an account's contracted rates.

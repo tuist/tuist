@@ -114,6 +114,7 @@ blocked_account_handles = [
   "changelog",
   "roadmap",
   "wrapped",
+  "switch",
   "beta",
   "alpha",
   "test",

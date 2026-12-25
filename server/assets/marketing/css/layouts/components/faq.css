@@ -2,7 +2,7 @@
    pages (/runners/<provider>): one <details> row per question, divided by
    hairlines, with the chevron button that flips on open. Each page's frame
    styles its own FAQ intro (eyebrow and title). */
-:is(#marketing-pricing > section[data-part="pricing"], #marketing-compute) > [data-part="faq"] {
+:is(#marketing-pricing > section[data-part="pricing"], #marketing-compute, #marketing-switch) > [data-part="faq"] {
   /* Question rows run edge to edge of the card; each box carries its
      own 20px padding. */
   & > [data-part="questions"] {

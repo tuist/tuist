@@ -72,6 +72,7 @@ defmodule TuistWeb.Utilities.MarketingMarkdownTest do
                  "/solutions/speed-up-gradle-ci",
                  "/solutions/speed-up-ios-ci",
                  "/solutions/test-sharding",
+                 "/switch/develocity",
                  "/tests",
                  "/wrapped"
                ] ++ @comparison_paths ++ @tool_paths ++ @roundup_paths ++ @build_system_paths

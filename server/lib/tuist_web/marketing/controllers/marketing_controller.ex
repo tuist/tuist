@@ -525,6 +525,30 @@ defmodule TuistWeb.Marketing.MarketingController do
     |> render(:wrapped, layout: false)
   end
 
+  def switch_develocity(conn, _params) do
+    title = "Move your Gradle cache to Tuist"
+
+    conn
+    |> assign_structured_data(
+      get_breadcrumbs_structured_data([
+        {"Tuist", Tuist.Environment.app_url(path: ~p"/")},
+        {title, Tuist.Environment.app_url(path: ~p"/switch/develocity")}
+      ])
+    )
+    |> assign(:head_title, "Switch from Develocity or the Build Cache Node · Tuist")
+    |> assign(
+      :head_description,
+      "Move your Gradle remote cache to Tuist at your own pace, in CI and on developer machines, with help from our team and no double payment while your Develocity contract runs."
+    )
+    |> assign(
+      :head_image,
+      Tuist.Environment.app_url(path: OpenGraph.image_path(:marketing, title: title), marketing: true)
+    )
+    |> assign(:head_twitter_card, "summary_large_image")
+    |> assign(:english_only, true)
+    |> render(:switch_develocity, layout: false)
+  end
+
   def brand(conn, _params) do
     conn
     |> assign_structured_data(get_organization_structured_data())
@@ -943,7 +967,7 @@ defmodule TuistWeb.Marketing.MarketingController do
 
     entries =
       localized_entries ++
-        [sitemap_entry("/wrapped", nil)] ++
+        [sitemap_entry("/wrapped", nil), sitemap_entry("/switch/develocity", nil)] ++
         case_study_entries ++
         page_entries ++
         guide_entries ++ post_entries ++ newsletter_issue_entries ++ docs_entries ++ zero_to_bazel_entries

@@ -2,7 +2,7 @@
    features frame (intro text + 2x2 hairline grid) on the 1200px page frame
    with 2px seams. The sandboxes page (/sandboxes) uses the same frame, so
    both pages keep identical spacing; each brings its own illustrations. */
-:is(#marketing-cache, #marketing-sandboxes) {
+:is(#marketing-cache, #marketing-sandboxes, #marketing-switch) {
   display: flex;
   position: relative;
   flex-direction: column;
