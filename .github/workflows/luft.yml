@@ -39,10 +39,16 @@ jobs:
           python-version: '3.13'
       # Struo's kotlin_jvm_test targets (the Android WebSocket tests) compile for
       # Java 17; Luft's mise config has no JDK, and runner defaults are older.
-      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
-        with:
-          distribution: temurin
-          java-version: '17'
+      # From the release rather than setup-java, which asks Adoptium's API what to
+      # install on our runners: the API was offline on 2026-12-24.
+      - name: Install Java 17
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL --retry 3 -o jdk.tar.gz https://github.com/adoptium/temurin17-binaries/releases/download/jdk-17.0.21.1%2B2/OpenJDK17U-jdk_aarch64_mac_hotspot_17.0.21.1_2.tar.gz
+          echo "2a88ccb044a8fb00957be93245da6357c11b55717511509d147cbcc5d93b2109  jdk.tar.gz" | shasum -a 256 -c -
+          tar -xzf jdk.tar.gz
+          echo "JAVA_HOME=$PWD/jdk-17.0.21.1+2/Contents/Home" >> "$GITHUB_ENV"
+          echo "$PWD/jdk-17.0.21.1+2/Contents/Home/bin" >> "$GITHUB_PATH"
       - uses: ./.github/actions/mise
         with:
           working_directory: luft
@@ -310,10 +316,16 @@ jobs:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: '3.13'
-      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
-        with:
-          distribution: temurin
-          java-version: '17'
+      # From the release rather than setup-java, which asks Adoptium's API what to
+      # install on our runners: the API was offline on 2026-12-24.
+      - name: Install Java 17
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL --retry 3 -o jdk.tar.gz https://github.com/adoptium/temurin17-binaries/releases/download/jdk-17.0.21.1%2B2/OpenJDK17U-jdk_x64_linux_hotspot_17.0.21.1_2.tar.gz
+          echo "0b0ac5eab6db6abaec68c9913bcddb31321e5da411c45073d520d9c125e6f7b4  jdk.tar.gz" | sha256sum -c -
+          tar -xzf jdk.tar.gz
+          echo "JAVA_HOME=$PWD/jdk-17.0.21.1+2" >> "$GITHUB_ENV"
+          echo "$PWD/jdk-17.0.21.1+2/bin" >> "$GITHUB_PATH"
       - uses: ./.github/actions/mise
         with:
           working_directory: luft
