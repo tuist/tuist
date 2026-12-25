@@ -73,6 +73,12 @@ defmodule TuistWeb.CreateOrganizationLive do
               />
               <div data-part="actions">
                 <.button
+                  :if={!@has_organizations and is_nil(@return_to)}
+                  href={~p"/users/settings"}
+                  variant="secondary"
+                  label={dgettext("dashboard_account", "Personal settings")}
+                />
+                <.button
                   type="submit"
                   variant="primary"
                   label={dgettext("dashboard_account", "Continue")}

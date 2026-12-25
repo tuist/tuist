@@ -2,7 +2,6 @@
   <TuistWeb.AppLayoutComponents.headerbar
     breadcrumbs={Map.get(assigns, :breadcrumbs, [])}
     current_user={@current_user}
-    selected_account={@current_user && @current_user.account}
     latest_app_release={@latest_app_release}
     title={dgettext("dashboard", "Tuist Ops")}
     webmcp={false}

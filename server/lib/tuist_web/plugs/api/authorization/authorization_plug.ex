@@ -107,6 +107,7 @@ defmodule TuistWeb.API.Authorization.AuthorizationPlug do
     end
   end
 
+  defp subject_name(%{username: name}) when is_binary(name), do: name
   defp subject_name(%{account: %{name: name}}), do: name
   defp subject_name(_subject), do: "The authenticated subject"
 

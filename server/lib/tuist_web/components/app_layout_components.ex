@@ -626,12 +626,8 @@ defmodule TuistWeb.AppLayoutComponents do
       />
       <.tab_menu_horizontal_item
         :if={
-          Tuist.Accounts.organization_deleted?(@selected_account) or
-            Authorization.authorize(
-              :account_authentication_update,
-              @current_user,
-              @selected_account
-            ) == :ok
+          Authorization.authorize(:account_authentication_update, @current_user, @selected_account) ==
+            :ok
         }
         label={dgettext("dashboard", "Authentication")}
         selected={String.starts_with?(@current_path, authentication_path)}
@@ -652,6 +648,12 @@ defmodule TuistWeb.AppLayoutComponents do
         label={dgettext("dashboard", "AI")}
         selected={String.starts_with?(@current_path, ai_path)}
         navigate={ai_path}
+      />
+      <.tab_menu_horizontal_item
+        :if={@current_user.identity_id == @selected_account.id}
+        label={dgettext("dashboard", "Personal settings")}
+        selected={false}
+        navigate={~p"/users/settings"}
       />
     </.tab_menu_horizontal>
     """
@@ -749,7 +751,7 @@ defmodule TuistWeb.AppLayoutComponents do
 
   attr(:breadcrumbs, :list, required: true)
   attr(:current_user, :map, required: true)
-  attr(:selected_account, :map, required: true)
+  attr(:selected_account, :map, default: nil)
   attr(:latest_app_release, :map, required: true)
   attr(:title, :string, default: nil)
 
@@ -763,18 +765,19 @@ defmodule TuistWeb.AppLayoutComponents do
 
   def headerbar(assigns) do
     ~H"""
+    <% home = if @selected_account, do: ~p"/#{@selected_account.name}/projects", else: ~p"/dashboard" %>
     <%!-- The WebMCP tools for this page of the account it belongs to; see
     assets/shared/js/webmcp.mjs. It changes with live navigation, unlike the
     root layout's endpoint for other pages. --%>
     <header
       class="headerbar"
       data-webmcp-endpoint={
-        @webmcp && @current_user &&
+        @webmcp && @current_user && @selected_account &&
           webmcp_endpoint(@selected_account, @selected_project, @current_path)
       }
     >
       <div data-part="left-section">
-        <.link navigate={~p"/#{@selected_account.name}/projects"}>
+        <.link navigate={home}>
           <.tuist_mark class="headerbar__logo" aria-label={dgettext("dashboard", "Tuist Icon")} />
         </.link>
         <span :if={@title} data-part="title">{@title}</span>
@@ -812,7 +815,7 @@ defmodule TuistWeb.AppLayoutComponents do
     <header class="mobile-headerbar">
       <div data-part="first-row">
         <div data-part="left-section">
-          <.link navigate={~p"/#{@selected_account.name}/projects"}>
+          <.link navigate={home}>
             <.tuist_mark class="headerbar__logo" aria-label={dgettext("dashboard", "Tuist Icon")} />
           </.link>
           <span :if={@title} data-part="title">{@title}</span>

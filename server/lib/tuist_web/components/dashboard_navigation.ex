@@ -140,6 +140,13 @@ defmodule TuistWeb.DashboardNavigation do
 
     account_settings = [
       page(
+        dgettext("dashboard", "Personal settings"),
+        "/users/settings",
+        dgettext("dashboard", "Manage sign-in methods, SSH keys and language"),
+        true,
+        "passkeys two-factor MFA 2FA settings"
+      ),
+      page(
         dgettext("dashboard", "Account Tokens"),
         settings <> "/tokens",
         dgettext("dashboard", "Manage account API keys"),
@@ -155,9 +162,9 @@ defmodule TuistWeb.DashboardNavigation do
       page(
         dgettext("dashboard", "Account Authentication"),
         settings <> "/authentication",
-        dgettext("dashboard", "Manage SSO, SCIM and sign-in security"),
+        dgettext("dashboard", "Manage SSO, SCIM and workload identities"),
         Authorization.authorize(:account_authentication_update, user, account) == :ok,
-        "OIDC workload identities passkeys two-factor MFA settings"
+        "OIDC settings"
       ),
       page(
         dgettext("dashboard", "Account AI"),

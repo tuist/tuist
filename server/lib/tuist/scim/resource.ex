@@ -3,7 +3,6 @@ defmodule Tuist.SCIM.Resource do
   Encoders that map Tuist domain structs to SCIM 2.0 JSON resources
   (RFC 7643).
   """
-  alias Tuist.Accounts.Account
   alias Tuist.Accounts.User
 
   @user_schema "urn:ietf:params:scim:schemas:core:2.0:User"
@@ -15,17 +14,11 @@ defmodule Tuist.SCIM.Resource do
   def list_schema, do: @list_schema
 
   def render_user(%User{} = user, base_url) do
-    handle =
-      case user do
-        %User{account: %Account{name: name}} -> name
-        _ -> user.email
-      end
-
     %{
       schemas: [@user_schema],
       id: to_string(user.id),
       userName: user.email,
-      displayName: handle,
+      displayName: member_display(user),
       active: user.active,
       emails: [%{value: user.email, primary: true, type: "work"}],
       meta: %{
@@ -77,12 +70,7 @@ defmodule Tuist.SCIM.Resource do
     if scim_type, do: Map.put(base, :scimType, scim_type), else: base
   end
 
-  defp member_display(%User{} = user) do
-    case user do
-      %User{account: %Account{name: name}} -> name
-      _ -> user.email
-    end
-  end
+  defp member_display(%User{} = user), do: user.username || user.email
 
   def inserted_at(%User{} = user), do: user.created_at
 

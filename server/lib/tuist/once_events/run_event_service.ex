@@ -311,7 +311,7 @@ defmodule Tuist.OnceEvents.RunEventService do
     end
   end
 
-  defp actor_account_id(%User{account: account}), do: account.id
+  defp actor_account_id(%User{identity_id: id}), do: id
   defp actor_account_id(%AuthenticatedAccount{account: account}), do: account.id
   defp actor_account_id(_subject), do: nil
 

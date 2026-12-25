@@ -256,7 +256,8 @@ defmodule TuistWeb.SCIM.UsersControllerTest do
 
   describe "GET /Users" do
     test "returns a SCIM list response", %{conn: conn, organization: org} do
-      {:ok, _} = SCIM.provision_user(org, %{user_name: "alice@scimusers-example.com"})
+      {:ok, alice} = SCIM.provision_user(org, %{user_name: "alice@scimusers-example.com"})
+      alice.account |> Ecto.Changeset.change(user_id: nil) |> Tuist.Repo.update!()
       {:ok, _} = SCIM.provision_user(org, %{user_name: "bob@scimusers-example.com"})
 
       conn = get(conn, "/scim/v2/Users")
@@ -264,6 +265,7 @@ defmodule TuistWeb.SCIM.UsersControllerTest do
 
       emails = Enum.map(body["Resources"], & &1["userName"])
       assert "alice@scimusers-example.com" in emails
+      assert Enum.find(body["Resources"], &(&1["userName"] == alice.email))["displayName"] == alice.username
       assert "bob@scimusers-example.com" in emails
       assert body["totalResults"] == length(body["Resources"])
     end

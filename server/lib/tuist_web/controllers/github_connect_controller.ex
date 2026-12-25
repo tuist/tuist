@@ -18,7 +18,6 @@ defmodule TuistWeb.GitHubConnectController do
   alias Tuist.Accounts.UserGitHubConnection
   alias Tuist.Environment
   alias Tuist.GitHub.InstallationAuthorization
-  alias Tuist.Repo
   alias TuistWeb.Authentication
 
   @session_key :github_connection
@@ -58,8 +57,6 @@ defmodule TuistWeb.GitHubConnectController do
          {:ok, attempt} <- UserGitHubConnection.verify_attempt(token),
          :ok <- signed_in_as(conn, attempt),
          {:ok, github} <- InstallationAuthorization.identify(code, callback_url()) do
-      user = Repo.preload(attempt.user, :account)
-
       conn
       |> put_session(@session_key, %{
         "attempt" => token,
@@ -68,7 +65,7 @@ defmodule TuistWeb.GitHubConnectController do
         "issued_at" => issued_at
       })
       |> put_resp_header("cache-control", "no-store")
-      |> render_page(:show, github_login: github.login, handle: user.account.name, email: user.email)
+      |> render_page(:show, github_login: github.login, handle: attempt.user.username, email: attempt.user.email)
     else
       {:other_user, attempt} -> other_user(conn, attempt)
       _ -> expired(conn)
@@ -139,8 +136,6 @@ defmodule TuistWeb.GitHubConnectController do
   end
 
   defp other_user(conn, attempt) do
-    user = Repo.preload(attempt.user, :account)
-
     conn
     |> delete_session(@session_key)
     |> put_status(:forbidden)
@@ -150,7 +145,7 @@ defmodule TuistWeb.GitHubConnectController do
         dgettext(
           "dashboard_auth",
           "This GitHub connection was started for the Tuist account %{handle}. Sign out, then sign in as %{handle} with email, Google or a passkey to connect GitHub.",
-          handle: user.account.name
+          handle: attempt.user.username
         )
     )
   end

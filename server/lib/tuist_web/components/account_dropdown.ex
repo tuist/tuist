@@ -63,8 +63,8 @@ defmodule TuistWeb.AccountDropdown do
             <div data-part="actions">
               <.button
                 :if={@primary_action == "account_settings"}
-                navigate={~p"/#{@identity.name}/settings"}
-                label={dgettext("dashboard", "Account settings")}
+                navigate={~p"/users/settings"}
+                label={dgettext("dashboard", "Personal settings")}
                 variant="secondary"
               >
                 <:icon_left><.settings /></:icon_left>

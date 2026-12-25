@@ -691,6 +691,7 @@ defmodule Tuist.OnceEventsTest do
       member: member,
       handle: handle
     } do
+      member.account |> Ecto.Changeset.change(user_id: nil) |> Repo.update!()
       run_id = UUIDv7.generate()
 
       event = %RunEvent{

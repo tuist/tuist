@@ -24,7 +24,7 @@ defmodule Tuist.MCP.Feedback do
   end
 
   def report(arguments, %User{} = user) do
-    user = Repo.preload(user, :account)
+    user = Repo.preload(user, :account, force: true)
 
     organization_handles =
       user |> Accounts.get_user_organization_accounts() |> Enum.map(& &1.account.name) |> Enum.sort()
@@ -40,7 +40,7 @@ defmodule Tuist.MCP.Feedback do
               "tool_name" => arguments["tool_name"],
               "category" => arguments["category"],
               "reporter_id" => to_string(user.id),
-              "reporter_handle" => user.account.name,
+              "reporter_handle" => user.username,
               "organization_handles" => organization_handles
             },
             attribution
@@ -99,7 +99,9 @@ defmodule Tuist.MCP.Feedback do
   # reporting user belongs to. Support uses it to get back to that organization.
   defp attribution(%{"account_handle" => account_handle} = arguments, user, organization_handles)
        when is_binary(account_handle) do
-    case Enum.find([user.account.name | organization_handles], &(String.downcase(&1) == String.downcase(account_handle))) do
+    handles = Enum.map(List.wrap(user.account), & &1.name) ++ organization_handles
+
+    case Enum.find(handles, &(String.downcase(&1) == String.downcase(account_handle))) do
       nil ->
         {:error,
          "The user is not a member of the Tuist account #{account_handle}. Use one of their accounts or leave account_handle out."}

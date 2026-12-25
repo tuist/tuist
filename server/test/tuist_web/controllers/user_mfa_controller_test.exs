@@ -21,11 +21,6 @@ defmodule TuistWeb.UserMFAControllerTest do
     %{user: user_fixture(preload: [:account]), now: current}
   end
 
-  test "the personal settings link reaches the signed-in user's authentication page", %{user: user} do
-    assert user |> login() |> recycle() |> get(~p"/users/settings") |> redirected_to() ==
-             ~p"/#{user.account.name}/settings/authentication"
-  end
-
   @tag :session_compatibility
   test "MFA enrollment rotates the isolated credential", %{user: user, now: now} do
     signed_in = login(user)
@@ -43,7 +38,7 @@ defmodule TuistWeb.UserMFAControllerTest do
     new_token = get_session(confirmed, :user_token)
     assert new_token != old_token
 
-    restored = confirmed |> recycle() |> get(~p"/#{user.account.name}/settings/authentication")
+    restored = confirmed |> recycle() |> get(~p"/users/settings")
     assert html_response(restored, 200)
     assert restored.assigns.current_user.id == user.id
     assert restored.assigns.current_user_session.token == new_token
@@ -62,7 +57,7 @@ defmodule TuistWeb.UserMFAControllerTest do
       confirmed.resp_cookies
       |> Enum.filter(fn {_name, cookie} -> is_integer(cookie[:max_age]) and cookie.max_age > 0 end)
       |> Enum.reduce(build_conn(), fn {name, cookie}, conn -> put_req_cookie(conn, name, cookie.value) end)
-      |> get(~p"/#{user.account.name}/settings/authentication")
+      |> get(~p"/users/settings")
 
     assert html_response(restarted, 200)
     assert restarted.assigns.current_user_session.token == get_session(confirmed, :user_token)
@@ -109,7 +104,7 @@ defmodule TuistWeb.UserMFAControllerTest do
     assert Floki.find(document, ".layout__content") == []
     assert_enqueued(worker: SecurityNotificationWorker, args: %{user_id: user.id, event: "mfa_enabled"})
     assert UserMFA.enabled?(user)
-    settings = confirmed |> recycle() |> get(~p"/#{user.account.name}/settings/authentication") |> html_response(200)
+    settings = confirmed |> recycle() |> get(~p"/users/settings") |> html_response(200)
     document = Floki.parse_document!(settings)
     assert Floki.find(document, "#mfa-recovery-count") == []
     assert Floki.find(document, "#regenerate-recovery-modal button") != []
@@ -141,13 +136,13 @@ defmodule TuistWeb.UserMFAControllerTest do
     old_token = get_session(signed_in, :user_token)
     created_at = Accounts.get_user_session(old_token).inserted_at
     stub(Time, :utc_now, fn -> DateTime.add(now, 301) end)
-    path = ~p"/#{user.account.name}/settings/two-factor-authentication"
+    path = ~p"/users/settings"
     settings = signed_in |> recycle() |> get(path)
     document = settings |> html_response(200) |> Floki.parse_document!()
     assert Floki.find(document, "[data-part='terms-notice']") == []
     assert Floki.find(document, "form[action='/users/settings/mfa/enroll']") == []
     confirm_path = ~p"/users/reauthenticate?#{%{return_to: path}}"
-    assert Floki.attribute(document, "a[data-part='form'], [data-part='form'] a", "href") == [confirm_path]
+    assert Floki.attribute(document, "#two-factor-settings a", "href") == [confirm_path]
 
     page = settings |> recycle() |> get(confirm_path) |> html_response(200)
     assert page =~ "Confirm it&#39;s you"
@@ -168,7 +163,7 @@ defmodule TuistWeb.UserMFAControllerTest do
     refute session.mfa_verified_at
 
     {:ok, view, _} = confirmed |> recycle() |> live(path)
-    assert has_element?(view, "form[action='/users/settings/mfa/enroll']")
+    assert has_element?(view, "#two-factor-settings button", "Enable 2FA")
   end
 
   test "a second submission that lost the race to replace the session doesn't sign the browser out", %{
@@ -180,7 +175,7 @@ defmodule TuistWeb.UserMFAControllerTest do
     # the user lock, which the first then released with the session replaced.
     stale_session = Accounts.get_user_session(get_session(signed_in, :user_token), preload: [:account])
     stub(Time, :utc_now, fn -> DateTime.add(now, 301) end)
-    path = ~p"/#{user.account.name}/settings/authentication"
+    path = ~p"/users/settings"
 
     confirmed =
       signed_in

@@ -186,7 +186,7 @@ defmodule Tuist.Accounts do
       from(u in User,
         where: u.created_at >= ^start_at and u.created_at < ^end_at,
         order_by: [asc: u.created_at, asc: u.id],
-        preload: [:account, :signup_evaluation]
+        preload: [:signup_evaluation]
       )
     )
   end
@@ -1671,7 +1671,7 @@ defmodule Tuist.Accounts do
         user = Repo.preload(%{user | username: account.name, identity_id: account.id}, :account)
         Tuist.Analytics.user_create(user)
         Attribution.record_signup(Keyword.get(opts, :attribution))
-        flag_threat_indicators(user.account, user.email)
+        flag_threat_indicators(account, user.email)
 
         {:ok, user}
 

@@ -19,6 +19,7 @@ defmodule TuistWeb.Socket do
 
   def id(socket) do
     case socket.assigns do
+      %{current_subject: %{identity_id: id}} when not is_nil(id) -> "account:#{id}"
       %{current_subject: %{account: %{id: account_id}}} -> "account:#{account_id}"
       _ -> nil
     end

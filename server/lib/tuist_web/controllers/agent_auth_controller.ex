@@ -7,7 +7,7 @@ defmodule TuistWeb.AgentAuthController do
   alias TuistWeb.RateLimit.AgentAuth
   alias TuistWeb.RemoteIp
 
-  @organization_deleted_message "This person deleted the organization their API keys belong to. Request an access token, or create an account token in another of their organizations."
+  @organization_deleted_message "This person has no personal account for an API key. Request an access token, or create an account token in another of their organizations."
   @supported_assertion_type "verified_email"
   @id_jag_assertion_type "urn:ietf:params:oauth:token-type:id-jag"
   @supported_assertion_types ["verified_email", "urn:ietf:params:oauth:token-type:id-jag"]
@@ -304,7 +304,7 @@ defmodule TuistWeb.AgentAuthController do
         )
 
       {:error, :organization_deleted} ->
-        render_claim_status(conn, :forbidden, "Organization deleted", @organization_deleted_message)
+        render_claim_status(conn, :forbidden, "Personal account unavailable", @organization_deleted_message)
 
       {:error, :mfa_required} ->
         render_claim_status(

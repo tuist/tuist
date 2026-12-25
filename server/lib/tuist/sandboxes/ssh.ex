@@ -48,7 +48,7 @@ defmodule Tuist.Sandboxes.SSH do
   @doc "The accounts whose sandboxes the key's member reaches over SSH, personal first."
   def accounts(%UserSSHKey{user: user} = key) do
     organizations = user |> Accounts.get_user_organization_accounts() |> Enum.map(& &1.account) |> Enum.sort_by(& &1.name)
-    [user.account | organizations] |> Enum.uniq_by(& &1.id) |> Enum.filter(&usable?(key, &1))
+    (List.wrap(user.account) ++ organizations) |> Enum.uniq_by(& &1.id) |> Enum.filter(&usable?(key, &1))
   end
 
   defp usable?(key, account) do

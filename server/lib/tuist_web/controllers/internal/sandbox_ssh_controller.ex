@@ -83,7 +83,7 @@ defmodule TuistWeb.Internal.SandboxSSHController do
   def create(conn, _params), do: send_resp(conn, :bad_request, "")
 
   defp run(conn, "authenticate", key, _params) do
-    json(conn, %{handle: key.user.account.name, accounts: key |> SSH.accounts() |> Enum.map(& &1.name)})
+    json(conn, %{handle: key.user.username, accounts: key |> SSH.accounts() |> Enum.map(& &1.name)})
   end
 
   defp run(conn, "list", key, _params) do

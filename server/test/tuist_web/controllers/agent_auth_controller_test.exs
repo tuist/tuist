@@ -343,40 +343,65 @@ defmodule TuistWeb.AgentAuthControllerTest do
     end
   end
 
+  test "an anonymous assertion still identifies its creator after unlinking" do
+    audience = "https://tuist.dev"
+
+    {:ok, registration} =
+      Accounts.AgentAuth.create_protocol_registration(%{registration_type: :anonymous, audience: audience})
+
+    token = Repo.get!(AccountToken, registration.registration.account_token_id)
+    account = Repo.get!(Accounts.Account, token.account_id)
+    account |> Ecto.Changeset.change(user_id: nil) |> Repo.update!()
+
+    assert {:ok, result} = Accounts.AgentAuth.exchange_protocol_assertion(registration.identity_assertion, audience)
+    assert {:ok, claims} = Tuist.Guardian.decode_and_verify(result.access_token)
+    assert claims["user_id"] == account.user_id
+    assert claims["preferred_username"] == account.name
+  end
+
   describe "claim completion" do
-    test "refuses an API key for a person who deleted their organization", %{conn: conn} do
-      user = AccountsFixtures.user_fixture(preload: [:account])
-      {:ok, organization} = Accounts.get_organization_by_id(user.account.organization_id)
-      Accounts.delete_organization!(organization)
+    for state <- [:deleted, :unlinked] do
+      test "refuses an API key for a person whose organization was #{state}", %{conn: conn} do
+        user = AccountsFixtures.user_fixture(preload: [:account])
 
-      for {type, status} <- [{"api_key", 403}, {"access_token", 200}] do
-        registration =
-          conn
-          |> post("/agent/auth", %{
-            "type" => "identity_assertion",
-            "assertion_type" => "verified_email",
-            "assertion" => user.email,
-            "requested_credential_type" => type
-          })
-          |> json_response(200)
+        case unquote(state) do
+          :deleted ->
+            {:ok, organization} = Accounts.get_organization_by_id(user.account.organization_id)
+            Accounts.delete_organization!(organization)
 
-        assert_delivered_email_matches(%{html_body: html_body})
+          :unlinked ->
+            user.account |> Ecto.Changeset.change(user_id: nil) |> Repo.update!()
+        end
 
-        otp =
-          build_conn()
-          |> get("/agent/auth/claim/view", %{"token" => extract_claim_view_token(html_body)})
-          |> html_response(200)
-          |> extract_otp()
+        for {type, status} <- [{"api_key", 403}, {"access_token", 200}] do
+          registration =
+            conn
+            |> post("/agent/auth", %{
+              "type" => "identity_assertion",
+              "assertion_type" => "verified_email",
+              "assertion" => user.email,
+              "requested_credential_type" => type
+            })
+            |> json_response(200)
 
-        response =
-          build_conn()
-          |> post("/agent/auth/claim/complete", %{"claim_token" => registration["claim_token"], "otp" => otp})
-          |> json_response(status)
+          assert_delivered_email_matches(%{html_body: html_body})
 
-        if type == "api_key", do: assert(response["error"] == "organization_deleted")
+          otp =
+            build_conn()
+            |> get("/agent/auth/claim/view", %{"token" => extract_claim_view_token(html_body)})
+            |> html_response(200)
+            |> extract_otp()
+
+          response =
+            build_conn()
+            |> post("/agent/auth/claim/complete", %{"claim_token" => registration["claim_token"], "otp" => otp})
+            |> json_response(status)
+
+          if type == "api_key", do: assert(response["error"] == "organization_deleted")
+        end
+
+        refute Repo.get_by(AccountToken, account_id: user.account.id)
       end
-
-      refute Repo.get_by(AccountToken, account_id: user.account.id)
     end
 
     for credential <- ["access_token", "api_key", "anonymous"] do

@@ -18,7 +18,8 @@ defmodule TuistWeb.DashboardNavigationTest do
     pages = DashboardNavigation.pages(user, organization.account, project)
     paths = Enum.map(pages, & &1.path)
     assert "/#{organization.account.name}/projects" in paths
-    refute Enum.any?(paths, &String.contains?(&1, ["/settings", "/billing", "/webhooks"]))
+    assert "/users/settings" in paths
+    refute Enum.any?(paths, &String.contains?(&1, ["/#{organization.account.name}/settings", "/billing", "/webhooks"]))
     refute "/#{organization.account.name}/cache" in paths
 
     owner = AccountsFixtures.user_fixture(preload: [:account])

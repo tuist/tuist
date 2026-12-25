@@ -54,6 +54,23 @@ defmodule TuistWeb.Internal.SandboxSSHControllerTest do
     end
   end
 
+  test "an existing key identifies the person but only reaches current memberships after unlinking", %{
+    conn: conn,
+    user: user
+  } do
+    handle = user.account.name
+    user.account |> Ecto.Changeset.change(user_id: nil) |> Tuist.Repo.update!()
+    {:ok, organization} = Accounts.get_organization_by_id(user.account.organization_id)
+
+    assert %{"handle" => ^handle, "accounts" => [^handle]} =
+             conn |> call(%{operation: "authenticate", public_key: @line}) |> json_response(200)
+
+    Accounts.remove_user_from_organization(user, organization, enforce_last_admin: false)
+
+    assert %{"handle" => ^handle, "accounts" => []} =
+             conn |> recycle() |> call(%{operation: "authenticate", public_key: @line}) |> json_response(200)
+  end
+
   test "names the member and resolves a target to a connection", %{conn: conn, user: user} do
     handle = user.account.name
 

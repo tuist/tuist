@@ -68,7 +68,7 @@ defmodule TuistWeb.Marketing.Components.AgentPrompt do
     %{text: text, wait_ms: wait_ms}
   end
 
-  defp shell_prompt(%{account: %{name: handle}}) when is_binary(handle) and handle != "" do
+  defp shell_prompt(%{username: handle}) when is_binary(handle) and handle != "" do
     "#{handle}@tuist:~$"
   end
 

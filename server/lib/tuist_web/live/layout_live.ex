@@ -196,7 +196,7 @@ defmodule TuistWeb.LayoutLive do
       case {Map.get(params, "account_handle"), current_user} do
         {handle, _} when is_binary(handle) -> Accounts.get_account_by_handle(handle)
         {_, nil} -> nil
-        {_, user} -> user.account || Accounts.identity_account(user)
+        {_, user} -> Accounts.home_account(user)
       end
 
     if is_nil(selected_account) do

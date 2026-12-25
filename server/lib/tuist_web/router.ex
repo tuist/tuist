@@ -1977,7 +1977,6 @@ defmodule TuistWeb.Router do
   scope "/", TuistWeb do
     pipe_through [:browser_app, :require_authenticated_user, :analytics]
 
-    get "/users/settings", UserMFAController, :show
     get "/users/settings/mfa", UserMFAController, :show
     post "/users/settings/mfa/enroll", UserMFAController, :enroll
     post "/users/settings/mfa/confirm", UserMFAController, :confirm
@@ -1995,6 +1994,9 @@ defmodule TuistWeb.Router do
     post "/users/reauthenticate", UserReauthenticationController, :create
     post "/users/reauthenticate/passkey/options", UserReauthenticationController, :passkey_options
 
+    get "/:account_handle/settings/passkeys", UserPasskeyController, :show
+    get "/:account_handle/settings/two-factor-authentication", UserMFAController, :show
+
     live_session :require_authenticated_user,
       session: {TuistWeb.RemoteIp, :live_session, []},
       on_mount: [
@@ -2002,6 +2004,7 @@ defmodule TuistWeb.Router do
         {TuistWeb.Locale, :assign_locale}
       ] do
       get "/dashboard", DashboardController, :dashboard
+      live "/users/settings", UserSettingsLive
       live "/organizations/new", CreateOrganizationLive, :new
       live "/projects/new", CreateProjectLive, :new
     end
@@ -2328,8 +2331,6 @@ defmodule TuistWeb.Router do
       live "/cache", CacheLive
       live "/billing", BillingLive
       live "/settings", AccountSettingsLive
-      live "/settings/passkeys", UserSecuritySettingsLive, :passkeys
-      live "/settings/two-factor-authentication", UserSecuritySettingsLive, :mfa
       live "/settings/tokens", AccountTokensLive
       live "/settings/tokens/:token_id", AccountTokenLive
       live "/settings/integrations", IntegrationsLive
