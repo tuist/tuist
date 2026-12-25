@@ -1084,7 +1084,10 @@ defmodule Tuist.Accounts do
     # Someone may have joined since the first check. Joining writes a role event
     # that references the organization, so it waits for this lock and then fails.
     |> Multi.run(:sole_member, fn _repo, _changes ->
+      # Membership changes and organization deletion take the organization
+      # before the user. Renames and revocations take the user before the account.
       if organization, do: lock_organization(organization)
+      lock_account_owner(account)
       if organization_shared?(organization, user), do: {:error, :organization_has_members}, else: {:ok, true}
     end)
     |> Oban.insert(:delete_account_artifacts, DeleteAccountArtifactsWorker.new_cleanup(account))
@@ -1129,11 +1132,13 @@ defmodule Tuist.Accounts do
 
     {:ok, %{delete_organization: deleted}} =
       Multi.new()
+      # DeleteDetailsWorker.for_account/1 locks the account and its projects.
+      # Take the organization and user locks before building that job.
+      |> Multi.run(:mark_provisioned_users, fn _repo, _changes -> {:ok, mark_provisioned_users(organization)} end)
+      |> Multi.run(:locked_account, fn _repo, _changes -> {:ok, lock_account(account)} end)
       |> Oban.insert(:delete_account_artifacts, DeleteAccountArtifactsWorker.new_cleanup(account))
       |> Oban.insert(:delete_once_details, fn _ -> DeleteDetailsWorker.for_account(account.id) end)
       |> Oban.insert_all(:cancel_subscriptions, fn _ -> Billing.cancellation_jobs(account) end)
-      |> Multi.run(:mark_provisioned_users, fn _repo, _changes -> {:ok, mark_provisioned_users(organization)} end)
-      |> Multi.run(:locked_account, fn _repo, _changes -> {:ok, lock_account(account)} end)
       |> Multi.run(:authorship, fn _repo, _changes ->
         {:ok, if(user?(account), do: detach_authorship(account), else: [])}
       end)
@@ -1152,9 +1157,13 @@ defmodule Tuist.Accounts do
   # Read again under the lock, so a rename or a credential revocation that
   # committed since is not undone when the row is put back. Its person is locked
   # first, the order a revocation takes.
-  defp lock_account(%Account{id: account_id, user_id: user_id}) do
-    if user_id, do: Repo.one!(from(u in User, where: u.id == ^user_id, lock: "FOR UPDATE", select: u.id))
+  defp lock_account(%Account{id: account_id} = account) do
+    lock_account_owner(account)
     Repo.one!(from(a in Account, where: a.id == ^account_id, lock: "FOR UPDATE"))
+  end
+
+  defp lock_account_owner(%Account{user_id: user_id}) do
+    if user_id, do: Repo.one!(from(u in User, where: u.id == ^user_id, lock: "FOR UPDATE", select: u.id))
   end
 
   defp lock_organization(%Organization{id: organization_id}) do
@@ -3433,6 +3442,12 @@ defmodule Tuist.Accounts do
       else
         [name: "cannot be changed until the cache supports account renames"]
       end
+    end)
+    # The identity trigger writes the user on rename. Take the same lock order
+    # as credential revocation and deletion before updating the account.
+    |> Changeset.prepare_changes(fn changeset ->
+      if Changeset.changed?(changeset, :name), do: lock_account_owner(account)
+      changeset
     end)
     |> Repo.update()
   end
