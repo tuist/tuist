@@ -22,6 +22,12 @@ We follow [semantic versioning](https://semver.org/) to ensure predictable versi
 
 See the <.localized_link href="/guides/server/self-host/release/channels">Release channels</.localized_link> page for how each channel is cut, how to pin one in your deployment, and the recommended strategy for keeping production on a slow-moving stable line while a staging environment soaks the upcoming release.
 
+## Personal identity upgrade {#personal-identity-upgrade}
+
+Migrations use PostgreSQL session advisory locks. If your application uses a transaction pooler, set `TUIST_MIGRATION_DATABASE_URL` to a direct PostgreSQL connection for the migration job.
+
+Migration `20261231268000` copies personal account IDs to users as accounts are linked. Migration `20261231268100` backfills existing users and creates a unique index. Older servers can keep writing accounts during the upgrade. If interrupted, rerun the migration to resume the backfill and repair an incomplete index.
+
 ## Browser session upgrade {#browser-session-upgrade}
 
 Browser sessions expire after seven days without authenticated page requests or LiveView interaction, and no later than 30 days after authentication. Remember me restores the same server-side session and cannot extend either deadline. Activity is checkpointed once per minute, so an idle session can expire up to 59 seconds earlier. WebSocket heartbeats, automatic reconnects, and background updates do not renew activity. These deadlines do not change machine credentials or API-token lifetimes.

@@ -20,6 +20,10 @@ import Config
 alias Tuist.Oban.RuntimeConfig
 alias Tuist.Runners.Catalog
 
+# A transaction holding the schema_migrations lock can keep a snapshot
+# that CREATE INDEX CONCURRENTLY waits for. Migrations use a direct session.
+config :tuist, Tuist.Repo, migration_lock: :pg_advisory_lock
+
 # Initial Pulse enrollment is one stable organization account ID, never a handle
 # supplied by the browser. Leave unset outside the Tuist deployment.
 config :tuist, :pulse,

@@ -1023,6 +1023,15 @@ defmodule Tuist.Accounts do
     end)
   end
 
+  # New users start at :owned_organization. Legacy users can go from
+  # :personal to :owned_organization. Deleting that organization leaves
+  # :identity_only, which must never become a workspace again. An ordinary
+  # :organization has no personal identity to preserve.
+  defp account_state(%Account{user_id: nil}), do: :organization
+  defp account_state(%Account{organization_deleted_at: at}) when not is_nil(at), do: :identity_only
+  defp account_state(%Account{organization_id: nil}), do: :personal
+  defp account_state(%Account{}), do: :owned_organization
+
   @doc """
   Turns a personal account into an organization its owner administers.
 
@@ -1034,21 +1043,16 @@ defmodule Tuist.Accounts do
   """
   def convert_personal_account_to_organization(%Account{id: account_id}) do
     Repo.transaction(fn ->
-      case Repo.one(from(a in Account, where: a.id == ^account_id, lock: "FOR UPDATE")) do
-        %Account{organization_id: nil, organization_deleted_at: nil, user_id: user_id} = account
-        when not is_nil(user_id) ->
-          organization = Repo.insert!(%Organization{created_at: account.created_at})
-          Repo.insert_all(OrganizationRole, OrganizationRole.preset_entries(organization.id))
-          account = account |> Changeset.change(organization_id: organization.id) |> Repo.update!()
-          :ok = add_user_to_organization(%User{id: user_id}, organization, role: :admin)
-          account
+      account = Repo.one(from(a in Account, where: a.id == ^account_id, lock: "FOR UPDATE"))
 
-        %Account{} ->
-          Repo.rollback(:not_personal_account)
+      if is_nil(account), do: Repo.rollback(:not_found)
+      if account_state(account) != :personal, do: Repo.rollback(:not_personal_account)
 
-        nil ->
-          Repo.rollback(:not_found)
-      end
+      organization = Repo.insert!(%Organization{created_at: account.created_at})
+      Repo.insert_all(OrganizationRole, OrganizationRole.preset_entries(organization.id))
+      account = account |> Changeset.change(organization_id: organization.id) |> Repo.update!()
+      :ok = add_user_to_organization(%User{id: account.user_id}, organization, role: :admin)
+      account
     end)
   end
 
@@ -4666,12 +4670,12 @@ defmodule Tuist.Accounts do
   end
 
   def delete_account!(%Account{} = account) do
-    cond do
-      user?(account) ->
+    case account_state(account) do
+      state when state in [:personal, :owned_organization, :identity_only] ->
         account_user = get_user_by_id(account.user_id)
         delete_user(account_user)
 
-      organization?(account) ->
+      :organization ->
         {:ok, account_organization} = get_organization_by_id(account.organization_id)
         delete_organization!(account_organization)
     end

@@ -2458,6 +2458,7 @@ defmodule Tuist.AccountsTest do
 
       assert Map.take(account, kept) == Map.take(user.account, kept)
       assert Accounts.get_account_from_user(user).id == account.id
+      assert identity_id(user) == account.id
       assert Accounts.organization_admin?(user, organization)
       assert organization.created_at == user.account.created_at
       assert Enum.map(Projects.list_accessible_projects(user), & &1.id) == [project.id]
@@ -2471,6 +2472,7 @@ defmodule Tuist.AccountsTest do
       {:ok, signed_up_organization} = Accounts.get_organization_by_id(signed_up.account.organization_id)
 
       assert signed_up.account.user_id == signed_up.id
+      assert identity_id(signed_up) == signed_up.account.id
       assert Accounts.organization_admin?(signed_up, signed_up_organization)
       assert organization_role_presets(signed_up_organization) == organization_role_presets(organization)
       assert Accounts.organization?(account)
@@ -2506,8 +2508,14 @@ defmodule Tuist.AccountsTest do
 
       user = user.id |> Accounts.get_user_by_id() |> Repo.preload(:account, force: true)
       assert {user.account.id, user.account.name} == {account.id, account.name}
+      assert identity_id(user) == account.id
       assert Accounts.organization_deleted?(user.account)
       assert Accounts.get_user_organization_accounts(user) == []
+
+      assert {:error, %Ecto.Changeset{errors: errors}} =
+               Accounts.create_organization(%{name: String.upcase(account.name), creator: member})
+
+      assert Keyword.has_key?(errors, :name)
 
       assert Repo.reload(own_preview) == nil
       assert Repo.reload!(team_preview).created_by_account_id == account.id
@@ -2544,12 +2552,23 @@ defmodule Tuist.AccountsTest do
       assert Accounts.convert_personal_account_to_organization(account) == {:error, :not_personal_account}
     end
 
-    test "a person without their organization can still be deleted", %{user: user, organization: organization} do
+    test "deleting the organization preserves the session until the person is deleted", %{
+      user: user,
+      organization: organization
+    } do
+      session = Accounts.generate_user_session_token(user)
       Accounts.delete_organization!(organization)
 
-      assert {:ok, _} = Accounts.delete_user(user)
+      person = Accounts.get_user_by_session_token(session, preload: [:account])
+      assert person.id == user.id
+      assert Accounts.organization_deleted?(person.account)
+      assert Accounts.convert_personal_account_to_organization(user.account) == {:error, :not_personal_account}
+
+      assert {:ok, _} = Accounts.delete_account!(person.account)
+      refute Accounts.get_user_by_session_token(session)
       assert Accounts.get_user_by_id(user.id) == nil
       assert Accounts.get_account_by_id(user.account.id) == {:error, :not_found}
+      assert Accounts.convert_personal_account_to_organization(user.account) == {:error, :not_found}
     end
 
     test "deletes the organization with its owner once nobody else belongs to it", context do
@@ -2559,6 +2578,7 @@ defmodule Tuist.AccountsTest do
 
       assert Accounts.delete_user(user) == {:error, :organization_has_members}
       assert Accounts.get_user_by_id(user.id)
+      assert identity_id(user) == account.id
 
       :ok = Accounts.remove_user_from_organization(member, organization)
       assert {:ok, _} = Accounts.delete_user(user)
@@ -2604,6 +2624,10 @@ defmodule Tuist.AccountsTest do
       assert {:error, _} =
                Accounts.create_organization(%{name: account.name, creator: AccountsFixtures.user_fixture()})
     end
+  end
+
+  defp identity_id(user) do
+    Repo.one!(from u in "users", where: u.id == ^user.id, select: u.identity_id)
   end
 
   defp organization_role_presets(organization) do
@@ -3065,8 +3089,12 @@ defmodule Tuist.AccountsTest do
 
     test "updates the user's name", %{user: user} do
       account = Repo.preload(user, :account).account
+      assert identity_id(user) == account.id
       assert {:ok, account} = Accounts.update_account(account, %{name: "christoph"})
       assert account.name == "christoph"
+      assert {:ok, account} = Accounts.update_account(account, %{name: "Christoph"})
+      assert account.name == "Christoph"
+      assert identity_id(user) == account.id
     end
 
     test "persists the custom cache endpoints enabled flag", %{user: user} do
@@ -5525,6 +5553,7 @@ defmodule Tuist.AccountsTest do
       Accounts.delete_account!(account)
 
       # Then
+      assert identity_id(user) == user.account.id
       assert Accounts.get_organization_by_id(organization.id) == {:error, :not_found}
       assert Accounts.get_account_by_id(account.id) == {:error, :not_found}
       assert_enqueued(worker: DeleteDetailsWorker, args: %{project_ids: [project.id]})
