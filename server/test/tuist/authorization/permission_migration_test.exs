@@ -5,6 +5,7 @@ defmodule Tuist.Authorization.PermissionMigrationTest do
 
   alias Ecto.Migration.Runner
   alias Tuist.Accounts.OrganizationRole
+  alias Tuist.Accounts.OrganizationRoleEvent
   alias Tuist.Authorization.PermissionMigration
   alias Tuist.Authorization.Permissions
   alias Tuist.Repo
@@ -117,6 +118,42 @@ defmodule Tuist.Authorization.PermissionMigrationTest do
     refute "project:runs:write" in admin
   end
 
+  test "each changed row is recorded in the organization's audit log", %{organization: organization} do
+    set_permissions(organization, :user, ["account:cache:read"])
+    set_permissions(organization, :viewer, ["project:runs:write"])
+
+    migrate(AddKey, :change, :up)
+
+    assert events(organization) == [
+             {:system, nil, "admin", ["account:aaa:read"], []},
+             {:system, nil, "user", ["account:aaa:read"], []}
+           ]
+
+    migrate(AddKey, :change, :down)
+
+    assert events(organization) == [
+             {:system, nil, "admin", [], ["account:aaa:read"]},
+             {:system, nil, "user", [], ["account:aaa:read"]}
+           ]
+
+    migrate(CopyKey, :change, :up)
+
+    assert events(organization) == [
+             {:system, nil, "admin", ["project:zzz:write"], []},
+             {:system, nil, "viewer", ["project:zzz:write"], []}
+           ]
+
+    migrate(RemoveKey, :up, :up)
+
+    assert events(organization) == [
+             {:system, nil, "admin", [], ["project:runs:write"]},
+             {:system, nil, "viewer", [], ["project:runs:write"]}
+           ]
+
+    migrate(RemoveKey, :up, :up)
+    assert events(organization) == []
+  end
+
   defp catalog_migrations do
     @migrations_path
     |> Path.join("*.exs")
@@ -145,6 +182,21 @@ defmodule Tuist.Authorization.PermissionMigrationTest do
 
   defp permissions(organization, preset) do
     organization |> row(preset) |> select([r], {r.permissions, r.agent_permissions}) |> Repo.one!()
+  end
+
+  # The permission changes recorded since the last call.
+  defp events(organization) do
+    query =
+      from(e in OrganizationRoleEvent,
+        where: e.organization_id == ^organization.id and e.event_type == :role_permissions_changed
+      )
+
+    events = Repo.all(query)
+    Repo.delete_all(query)
+
+    events
+    |> Enum.map(&{&1.source, &1.actor_user_id, &1.role, &1.permissions_added, &1.permissions_removed})
+    |> Enum.sort()
   end
 
   defp row(organization, preset),

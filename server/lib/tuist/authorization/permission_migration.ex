@@ -18,7 +18,9 @@ defmodule Tuist.Authorization.PermissionMigration do
       key in the catalog, so edited rows keep their meaning, then
       `remove_permission/1` for the old one.
 
-  Each is one `UPDATE` over the rows that need it. Keys stay sorted by byte and
+  Each is one `UPDATE` over the rows that need it, which also records a
+  `role_permissions_changed` audit entry with source `system` for every row it
+  changes (`Tuist.Accounts.OrganizationRoleEvent`). Keys stay sorted by byte and
   unique, as `Tuist.Accounts.OrganizationRole` stores them, so rows holding
   their defaults keep comparing equal to them.
   """
@@ -47,24 +49,44 @@ defmodule Tuist.Authorization.PermissionMigration do
   defp insert_sql(key, condition) do
     validate!(key)
 
-    """
-    UPDATE organization_roles
-    SET permissions = #{sorted_with("permissions", key)},
-        agent_permissions = #{sorted_with("agent_permissions", key)},
-        updated_at = now()
-    WHERE #{condition}
-    """
+    recorded(
+      """
+      UPDATE organization_roles
+      SET permissions = #{sorted_with("permissions", key)},
+          agent_permissions = #{sorted_with("agent_permissions", key)},
+          updated_at = now()
+      WHERE #{condition}
+      """,
+      "ARRAY['#{key}']",
+      "ARRAY[]"
+    )
   end
 
   defp delete_sql(key) do
     validate!(key)
 
+    recorded(
+      """
+      UPDATE organization_roles
+      SET permissions = array_remove(permissions, '#{key}'),
+          agent_permissions = array_remove(agent_permissions, '#{key}'),
+          updated_at = now()
+      WHERE '#{key}' = ANY(permissions)
+      """,
+      "ARRAY[]",
+      "ARRAY['#{key}']"
+    )
+  end
+
+  defp recorded(update, added, removed) do
     """
-    UPDATE organization_roles
-    SET permissions = array_remove(permissions, '#{key}'),
-        agent_permissions = array_remove(agent_permissions, '#{key}'),
-        updated_at = now()
-    WHERE '#{key}' = ANY(permissions)
+    WITH changed AS (
+    #{update}RETURNING organization_id, preset
+    )
+    INSERT INTO organization_role_events
+      (id, organization_id, event_type, source, role, permissions_added, permissions_removed)
+    SELECT gen_random_uuid(), organization_id, 'role_permissions_changed', 'system', preset, #{added}::text[], #{removed}::text[]
+    FROM changed
     """
   end
 
