@@ -33,6 +33,7 @@ import (
 	"github.com/tuist/tuist/infra/sandboxd/internal/direct"
 	"github.com/tuist/tuist/infra/sandboxd/internal/diskusage"
 	"github.com/tuist/tuist/infra/sandboxd/internal/egress"
+	"github.com/tuist/tuist/infra/sandboxd/internal/egressproxy"
 	"github.com/tuist/tuist/infra/sandboxd/internal/envfile"
 	"github.com/tuist/tuist/infra/sandboxd/internal/firecracker"
 	"github.com/tuist/tuist/infra/sandboxd/internal/hostinfo"
@@ -307,6 +308,18 @@ func main() {
 	traffic := &egress.Log{}
 	dnsFilter := &egress.Filter{Upstream: dns, Rules: netManager, Log: logger, Traffic: traffic}
 	netManager.DNSFilter = dnsFilter
+	// Their web connections go through the proxy vmm runs beside the VMs.
+	proxySocket := ""
+	if vmmSocket != "" {
+		proxySocket = filepath.Join(filepath.Dir(vmmSocket), egressproxy.SocketName)
+	}
+	proxy, err := egressproxy.Connect(ctx, proxySocket, dns, logger)
+	if err != nil {
+		logger.Error("egress proxy", "error", err)
+		os.Exit(1)
+	}
+	netManager.WebProxy = proxy
+	traffic.Proxy = proxy.Drain
 	netManager.Traffic = traffic
 	netManager.DNSFilterPort = intEnv(logger, "EGRESS_DNS_PORT", egress.DefaultPort)
 	go func() {

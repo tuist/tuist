@@ -17,6 +17,7 @@ import (
 	"github.com/vishvananda/netns"
 	"golang.org/x/sys/unix"
 
+	"github.com/tuist/tuist/infra/sandboxd/internal/egressproxy"
 	"github.com/tuist/tuist/infra/sandboxd/pkg/protocol"
 )
 
@@ -291,6 +292,10 @@ type refusedFlows struct {
 
 func (f refusedFlows) MatchConntrackFlow(flow *netlink.ConntrackFlow) bool {
 	if !flow.Forward.SrcIP.Equal(f.guest) {
+		return false
+	}
+	// The proxy ends the connections redirected to it itself.
+	if flow.Reverse.SrcIP.Equal(net.ParseIP(egressproxy.ListenAddr)) {
 		return false
 	}
 	dst, ok := netip.AddrFromSlice(flow.Forward.DstIP.To4())

@@ -441,7 +441,7 @@ An Xcode can be offered on more than one macOS release, so the Xcode alone doesn
 
 ## Restrict network access {#egress}
 
-A Linux sandbox reaches the internet by default. To limit what it can reach, give it an egress allowlist: IPv4 addresses or CIDRs, and domains. An empty allowlist allows only Tuist. An allowlist stops ordinary connections to everything else, but [code can get around it](#egress-limits).
+A Linux sandbox reaches the internet by default. To limit what it can reach, give it an egress allowlist: IPv4 addresses or CIDRs, and domains. An empty allowlist allows only Tuist. Everything else is refused, with a [few limits](#egress-limits) to know about.
 
 | Task | CLI | API | MCP |
 | --- | --- | --- | --- |
@@ -452,10 +452,11 @@ A Linux sandbox reaches the internet by default. To limit what it can reach, giv
 
 In the dashboard, **Sandboxes → Network** covers all of the account's sandboxes with an allowlist, in a date range of up to 30 days. Its **Overview** tab charts attempts over time by outcome (blocked, would block or allowed) above the account's [policies](#egress-policies). Its **Destinations** tab lists every destination, 25 a page, each with the attempts of every outcome it had (blocked, would block or allowed) and the sandboxes behind it, which you can search, filter by outcome and sort. A destination's page charts its own attempts by outcome and lists the sandboxes that reached it and, for a name, the addresses and ports they connected to. The **Network** tab on a sandbox's own page shows its allowlist and a log of its traffic, newest first, which you can search, filter by outcome and type, and sort. A row is one lookup or one connection. A sandbox that makes hundreds within 15 seconds gets its repeats summed into one row, marked with how many it counts, such as **×40**. To change the allowlist, use the CLI, the API or MCP.
 
-- **A domain is an exact name or `*.` and a domain.** `api.github.com` allows that name only. `*.githubusercontent.com` allows `githubusercontent.com` and its subdomains, such as `raw.githubusercontent.com`. The sandbox resolves names through its host, which answers only allowed names and lets the sandbox reach the addresses it answered with, until those answers expire.
-- **Other names and addresses are refused.** A connection to another address fails at once, and a lookup of another name answers that the name doesn't exist, so the name never leaves the host.
+- **A domain is an exact name or `*.` and a domain.** `api.github.com` allows that name only. `*.githubusercontent.com` allows `githubusercontent.com` and its subdomains, such as `raw.githubusercontent.com`. The sandbox's host checks which site each connection asks for and connects to that site itself, so an allowed domain doesn't open other sites that share its address. A domain opens HTTPS on port 443 and HTTP on port 80. HTTP/3 is refused, so clients use HTTPS over TCP instead.
+- **An address or CIDR opens whatever is there.** Tuist doesn't check which site a connection to it asks for, so prefer a domain when the addresses serve several.
+- **Other names and addresses are refused.** A connection to another address or site fails at once, and a lookup of another name answers that the name doesn't exist, so the name never leaves the host.
 - **Tuist keeps working.** The sandbox always reaches the Tuist server and your account's cache, so `tuist` commands and the Tuist cache work whatever the allowlist says. [Port URLs](#https-ports) and [SSH](#ssh) reach the sandbox through its host, not its network, so they keep working too.
-- **A change applies at once.** A running sandbox gets the new allowlist within seconds and loses its open connections to destinations it no longer allows. A paused or archived one gets it when it resumes. The allowlist stays through pauses, resumes and archives.
+- **A change applies at once.** A running sandbox gets the new allowlist within seconds and loses its open connections to destinations it no longer allows. When it had no allowlist before, or only observed, all its web connections close and reconnect. A paused or archived one gets it when it resumes. The allowlist stays through pauses, resumes and archives.
 - **[Snapshots](#snapshots) carry it.** A sandbox created from a snapshot takes the allowlist the sandbox had when the snapshot was taken, and a create from a snapshot can't pass its own.
 - **IPv4 only.** Sandboxes have no IPv6 address. An allowlist takes up to 500 entries.
 - **Changing a sandbox's allowlist, or reading its traffic log, takes the same access as running commands in it.** See [Access](#security-access). The Network page still shows every member the account's destinations and the sandboxes that reached them.
@@ -464,12 +465,13 @@ In the dashboard, **Sandboxes → Network** covers all of the account's sandboxe
 
 ### What an allowlist doesn't stop {#egress-limits}
 
-An allowlist checks the address a connection goes to, not which site it asks for there. Many sites share addresses, because a content delivery network such as Cloudflare serves them. Code that sends a request for another site to an allowed host's address can reach that site.
+Tuist reads the name of the site a connection asks for, but it doesn't decrypt what follows. That leaves some ways for code to send data out:
 
-- **This applies with the internet off too.** The Tuist server is always allowed, and it shares its addresses with other sites.
-- **The log doesn't show it.** Such a connection appears as an allowed one to the host whose address it used.
+- **Through an allowed site.** Code that reaches `github.com` can push to any repository it has credentials for.
+- **Behind an allowed site.** Some content delivery networks take an encrypted request for one of their sites over a connection that asked for another. Many refuse it, but that's up to them.
+- **To anything on an allowed address or CIDR.**
 
-Use an allowlist to catch mistakes and unexpected traffic. Don't rely on it alone to keep untrusted code from sending data out, and keep secrets that code shouldn't have out of the sandbox.
+Keep secrets that code shouldn't have out of the sandbox, whatever its allowlist.
 
 ### Build the allowlist in observe mode {#egress-observe}
 
@@ -616,7 +618,7 @@ Compare total charges for the same workload, including running sandbox usage, pr
 
 - Each sandbox is its own virtual machine with its own kernel. Sandboxes don't share a file system, memory or processes with each other or with CI jobs.
 - Sandboxes run on dedicated machines Tuist manages, the same fleet as <.localized_link href="/guides/features/runners">Tuist Runners</.localized_link>.
-- A sandbox can reach the internet unless you or your account's [default policy](#egress-policies) give it an [egress allowlist](#egress), which limits a Linux sandbox to the addresses and domains you name, or to Tuist alone. Code can [get around an allowlist](#egress-limits), so treat what an agent can access from it the way you would treat a CI job.
+- A sandbox can reach the internet unless you or your account's [default policy](#egress-policies) give it an [egress allowlist](#egress), which limits a Linux sandbox to the addresses and domains you name, or to Tuist alone. An allowlist has [limits](#egress-limits), so treat what an agent can access from it the way you would treat a CI job.
 - Sandboxes can't reach each other, the hosts they run on, or Tuist's internal services.
 
 ### Encryption {#security-encryption}

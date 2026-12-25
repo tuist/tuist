@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -93,15 +94,14 @@ func (r *fakeRules) Revoke(ctx context.Context, ns string, addr netip.Addr) erro
 
 // upstream answers every A query with a CNAME to edge.cdn.test and its
 // address 203.0.113.7, and counts the queries it saw.
-func upstream(t *testing.T) (string, *int) {
+func upstream(t *testing.T) (string, *atomic.Int32) {
 	t.Helper()
 	conn, err := net.ListenPacket("udp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = conn.Close() })
-	var mu sync.Mutex
-	seen := new(int)
+	seen := new(atomic.Int32)
 	go func() {
 		buf := make([]byte, 65535)
 		for {
@@ -113,9 +113,7 @@ func upstream(t *testing.T) (string, *int) {
 			if err := q.Unpack(buf[:n]); err != nil {
 				continue
 			}
-			mu.Lock()
-			*seen++
-			mu.Unlock()
+			seen.Add(1)
 			edge := dnsmessage.MustNewName("edge.cdn.test.")
 			resp := dnsmessage.Message{
 				Header:    dnsmessage.Header{ID: q.ID, Response: true},
@@ -132,11 +130,13 @@ func upstream(t *testing.T) (string, *int) {
 	return conn.LocalAddr().String(), seen
 }
 
-func query(t *testing.T, name string) []byte {
+func query(t *testing.T, name string) []byte { return queryFor(t, name, dnsmessage.TypeA) }
+
+func queryFor(t *testing.T, name string, kind dnsmessage.Type) []byte {
 	t.Helper()
 	msg := dnsmessage.Message{
 		Header:    dnsmessage.Header{ID: 42, RecursionDesired: true},
-		Questions: []dnsmessage.Question{{Name: dnsmessage.MustNewName(name), Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET}},
+		Questions: []dnsmessage.Question{{Name: dnsmessage.MustNewName(name), Type: kind, Class: dnsmessage.ClassINET}},
 	}
 	out, err := msg.Pack()
 	if err != nil {
@@ -162,7 +162,7 @@ func TestFilterAnswersOnlyAllowedNamesAndAdmitsTheirAddresses(t *testing.T) {
 	rules := &fakeRules{}
 	f := &Filter{Upstream: []string{server}, Rules: rules, Log: slog.Default()}
 	sandbox := netip.MustParseAddr("172.31.0.22")
-	policy, err := Parse(&protocol.Egress{Domains: []string{"api.example.com", "*.tuist.dev"}})
+	policy, err := Parse(&protocol.Egress{Domains: []string{"site.example.com", "cache.svc.cluster.local", "*.kura.svc.cluster.local"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -172,20 +172,30 @@ func TestFilterAnswersOnlyAllowedNamesAndAdmitsTheirAddresses(t *testing.T) {
 	if got := rcode(t, f.answer(ctx, sandbox, query(t, "evil.example.com."), "udp")); got != dnsmessage.RCodeNameError {
 		t.Fatalf("disallowed name answered %v", got)
 	}
-	if *seen != 0 || len(rules.admit) != 0 {
-		t.Fatalf("a disallowed name reached upstream (%d) or admitted %v", *seen, rules.admit)
+	if seen.Load() != 0 || len(rules.admit) != 0 {
+		t.Fatalf("a disallowed name reached upstream (%d) or admitted %v", seen.Load(), rules.admit)
 	}
-	if got := rcode(t, f.answer(ctx, sandbox, query(t, "API.example.com."), "udp")); got != dnsmessage.RCodeSuccess {
+	if got := rcode(t, f.answer(ctx, sandbox, query(t, "CACHE.svc.cluster.local."), "udp")); got != dnsmessage.RCodeSuccess {
 		t.Fatalf("allowed name answered %v", got)
+	}
+	// Other sites may share a site's address, so only the proxy opens it.
+	if got := rcode(t, f.answer(ctx, sandbox, query(t, "site.example.com."), "udp")); got != dnsmessage.RCodeSuccess || len(rules.admit) != 1 {
+		t.Fatalf("a site answered %v, admitted %v", got, rules.admit)
+	}
+	// Its HTTPS record could carry the keys that hide its name from the proxy.
+	asked := seen.Load()
+	https := f.answer(ctx, sandbox, queryFor(t, "site.example.com.", typeHTTPS), "udp")
+	if got := rcode(t, https); got != dnsmessage.RCodeSuccess || seen.Load() != asked {
+		t.Fatalf("an HTTPS lookup answered %v after %d queries", got, seen.Load()-asked)
 	}
 	// The address behind the CNAME is admitted, once however often it is
 	// looked up.
-	_ = f.answer(ctx, sandbox, query(t, "eu.cache.tuist.dev."), "udp")
+	_ = f.answer(ctx, sandbox, query(t, "eu.kura.svc.cluster.local."), "udp")
 	if len(rules.admit) != 1 || rules.admit[0] != "sbx-a 203.0.113.7" {
 		t.Fatalf("admitted %v", rules.admit)
 	}
 	// Another source, an open sandbox or anyone else, gets no answer.
-	if got := f.answer(ctx, netip.MustParseAddr("172.31.0.26"), query(t, "api.example.com."), "udp"); got != nil {
+	if got := f.answer(ctx, netip.MustParseAddr("172.31.0.26"), query(t, "cache.svc.cluster.local."), "udp"); got != nil {
 		t.Fatal("answered an unregistered source")
 	}
 
@@ -199,7 +209,7 @@ func TestFilterAnswersOnlyAllowedNamesAndAdmitsTheirAddresses(t *testing.T) {
 	}
 
 	f.Unregister("sbx-a")
-	if got := f.answer(ctx, sandbox, query(t, "api.example.com."), "udp"); got != nil {
+	if got := f.answer(ctx, sandbox, query(t, "cache.svc.cluster.local."), "udp"); got != nil {
 		t.Fatal("answered after unregistering")
 	}
 }
@@ -208,9 +218,9 @@ func TestFilterFailsALookupItCouldNotAdmit(t *testing.T) {
 	server, _ := upstream(t)
 	f := &Filter{Upstream: []string{server}, Rules: &fakeRules{failAll: true}, Log: slog.Default()}
 	sandbox := netip.MustParseAddr("172.31.0.22")
-	policy, _ := Parse(&protocol.Egress{Domains: []string{"api.example.com"}})
+	policy, _ := Parse(&protocol.Egress{Domains: []string{"api.svc.cluster.local"}})
 	f.Register(sandbox, "sbx-a", policy, nil)
-	if got := rcode(t, f.answer(context.Background(), sandbox, query(t, "api.example.com."), "udp")); got != dnsmessage.RCodeServerFailure {
+	if got := rcode(t, f.answer(context.Background(), sandbox, query(t, "api.svc.cluster.local."), "udp")); got != dnsmessage.RCodeServerFailure {
 		t.Fatalf("answered %v; the guest would connect to an address it cannot reach", got)
 	}
 	// Nothing half-admitted lingers, so the next lookup tries again.
@@ -263,7 +273,7 @@ func TestFilterLogsLookupsAndObservesWithoutAdmitting(t *testing.T) {
 		t.Fatalf("enforced log %v", got)
 	}
 	rules.admit = nil
-	before := *seen
+	before := seen.Load()
 
 	// Observe mode answers a refused name, so the guest connects, but its
 	// address is not admitted: the chains' last rule lets it through and
@@ -271,8 +281,8 @@ func TestFilterLogsLookupsAndObservesWithoutAdmitting(t *testing.T) {
 	if got := rcode(t, f.answer(ctx, observed, query(t, "evil.example.com."), "udp")); got != dnsmessage.RCodeSuccess {
 		t.Fatalf("observe mode answered %v", got)
 	}
-	if *seen != before+1 || len(rules.admit) != 0 {
-		t.Fatalf("observed name: upstream saw %d, admitted %v", *seen-before, rules.admit)
+	if seen.Load() != before+1 || len(rules.admit) != 0 {
+		t.Fatalf("observed name: upstream saw %d, admitted %v", seen.Load()-before, rules.admit)
 	}
 	if got := records(t, traffic, "sbx-b"); got["dns evil.example.com observed"] != 1 || len(got) != 1 {
 		t.Fatalf("observed log %v", got)
@@ -289,23 +299,23 @@ func TestReplaceKeepsOnlyAddressesOfNamesStillAllowed(t *testing.T) {
 	ctx := context.Background()
 	sandbox := netip.MustParseAddr("172.31.0.22")
 	adopted := netip.MustParseAddr("198.51.100.9")
-	policy, _ := Parse(&protocol.Egress{Domains: []string{"api.example.com", "other.example.com"}})
+	policy, _ := Parse(&protocol.Egress{Domains: []string{"api.svc.cluster.local", "other.svc.cluster.local"}})
 	// As after a restart: the firewall admitted an address the filter
 	// cannot name.
 	f.Register(sandbox, "sbx-a", policy, map[netip.Addr]string{adopted: ""})
-	_ = f.answer(ctx, sandbox, query(t, "api.example.com."), "udp")
+	_ = f.answer(ctx, sandbox, query(t, "api.svc.cluster.local."), "udp")
 	addr := netip.MustParseAddr("203.0.113.7")
 
-	still, _ := Parse(&protocol.Egress{Domains: []string{"*.example.com"}})
+	still, _ := Parse(&protocol.Egress{Domains: []string{"*.svc.cluster.local"}})
 	if kept := f.Replace("sbx-a", still); len(kept) != 1 || kept[0] != addr {
 		t.Fatalf("kept %v, want only %v: an address of unknown origin must go", kept, addr)
 	}
-	narrower, _ := Parse(&protocol.Egress{Domains: []string{"other.example.com"}})
+	narrower, _ := Parse(&protocol.Egress{Domains: []string{"other.svc.cluster.local"}})
 	if kept := f.Replace("sbx-a", narrower); len(kept) != 0 {
-		t.Fatalf("kept %v after api.example.com was dropped", kept)
+		t.Fatalf("kept %v after api.svc.cluster.local was dropped", kept)
 	}
-	if got := rcode(t, f.answer(ctx, sandbox, query(t, "api.example.com."), "udp")); got != dnsmessage.RCodeNameError {
-		t.Fatalf("the replaced policy still answers api.example.com: %v", got)
+	if got := rcode(t, f.answer(ctx, sandbox, query(t, "api.svc.cluster.local."), "udp")); got != dnsmessage.RCodeNameError {
+		t.Fatalf("the replaced policy still answers api.svc.cluster.local: %v", got)
 	}
 }
 
@@ -314,11 +324,11 @@ func TestResolvedIsWhatTheGuestHoldsAndFitsAnArchiveHeader(t *testing.T) {
 	rules := &fakeRules{}
 	f := &Filter{Upstream: []string{server}, Rules: rules, Log: slog.Default()}
 	sandbox := netip.MustParseAddr("172.31.0.22")
-	policy, _ := Parse(&protocol.Egress{Domains: []string{"*.example.com"}})
+	policy, _ := Parse(&protocol.Egress{Domains: []string{"*.svc.cluster.local"}})
 	f.Register(sandbox, "sbx-a", policy, map[netip.Addr]string{netip.MustParseAddr("198.51.100.9"): ""})
-	_ = f.answer(context.Background(), sandbox, query(t, "api.example.com."), "udp")
+	_ = f.answer(context.Background(), sandbox, query(t, "api.svc.cluster.local."), "udp")
 	addr := netip.MustParseAddr("203.0.113.7")
-	if got := f.Resolved("sbx-a"); len(got) != 1 || got[addr] != "api.example.com" {
+	if got := f.Resolved("sbx-a"); len(got) != 1 || got[addr] != "api.svc.cluster.local" {
 		t.Fatalf("resolved %v, want only the address with a name", got)
 	}
 	if got := f.Resolved("sbx-other"); len(got) != 0 {
@@ -329,7 +339,7 @@ func TestResolvedIsWhatTheGuestHoldsAndFitsAnArchiveHeader(t *testing.T) {
 	// JSON spells with six.
 	many := map[netip.Addr]string{}
 	for i := range 2000 {
-		many[netip.AddrFrom4([4]byte{198, 18, byte(i >> 8), byte(i)})] = strings.Repeat("\x01", 60) + ".example.com"
+		many[netip.AddrFrom4([4]byte{198, 18, byte(i >> 8), byte(i)})] = strings.Repeat("\x01", 60) + ".svc.cluster.local"
 	}
 	f.Register(sandbox, "sbx-b", policy, many)
 	encoded, err := json.Marshal(f.Resolved("sbx-b"))
@@ -338,7 +348,7 @@ func TestResolvedIsWhatTheGuestHoldsAndFitsAnArchiveHeader(t *testing.T) {
 	}
 
 	// Readmitted after a pause, they go again once the grace is over.
-	f.Register(sandbox, "sbx-c", policy, map[netip.Addr]string{addr: "api.example.com"})
+	f.Register(sandbox, "sbx-c", policy, map[netip.Addr]string{addr: "api.svc.cluster.local"})
 	f.Expire(context.Background(), time.Now().Add(admitGrace-time.Minute))
 	if len(f.Resolved("sbx-c")) != 1 {
 		t.Fatal("a readmitted address went before its grace")
@@ -346,6 +356,24 @@ func TestResolvedIsWhatTheGuestHoldsAndFitsAnArchiveHeader(t *testing.T) {
 	f.Expire(context.Background(), time.Now().Add(admitGrace+time.Minute))
 	if len(f.Resolved("sbx-c")) != 0 {
 		t.Fatal("a readmitted address outlived its grace")
+	}
+}
+
+func TestResolverKeepsAnAnswerForItsTTL(t *testing.T) {
+	server, seen := upstream(t)
+	r := &Resolver{Upstream: []string{server}}
+	for range 3 {
+		addrs, err := r.Lookup(context.Background(), "api.example.com")
+		if err != nil || !slices.Equal(addrs, []netip.Addr{netip.MustParseAddr("203.0.113.7")}) {
+			t.Fatalf("resolved %v, %v", addrs, err)
+		}
+	}
+	if seen.Load() != 1 {
+		t.Fatalf("asked upstream %d times", seen.Load())
+	}
+	r.entries["api.example.com"].until = time.Now().Add(-time.Second)
+	if _, err := r.Lookup(context.Background(), "api.example.com"); err != nil || seen.Load() != 2 {
+		t.Fatalf("an expired answer: %v after %d queries", err, seen.Load())
 	}
 }
 

@@ -42,6 +42,8 @@ type Log struct {
 	held    map[string]int
 	dropped map[string]int64
 	now     func() time.Time
+	// Proxy, when set, drains the web proxy's records too, which Drain adds.
+	Proxy func() (map[string][]protocol.EgressRecord, map[string]int64)
 }
 
 type logKey struct {
@@ -110,6 +112,18 @@ func (l *Log) Drain() (map[string][]protocol.EgressRecord, map[string]int64) {
 	byNS := map[string][]protocol.EgressRecord{}
 	for i, rec := range records {
 		byNS[owners[i]] = append(byNS[owners[i]], *rec)
+	}
+	if l.Proxy != nil {
+		proxied, lost := l.Proxy()
+		for ns, records := range proxied {
+			byNS[ns] = append(byNS[ns], records...)
+		}
+		for ns, n := range lost {
+			if dropped == nil {
+				dropped = map[string]int64{}
+			}
+			dropped[ns] += n
+		}
 	}
 	return byNS, dropped
 }

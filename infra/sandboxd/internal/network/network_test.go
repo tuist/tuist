@@ -3,6 +3,7 @@ package network
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/netip"
 	"strings"
@@ -88,11 +89,20 @@ func TestSlots(t *testing.T) {
 	}
 }
 
+type fakeProxy struct{ calls []string }
+
+func (p *fakeProxy) Set(ns string, policy *protocol.Egress) error {
+	p.calls = append(p.calls, fmt.Sprintf("set %s open=%v", ns, policy == nil))
+	return nil
+}
+
+func (p *fakeProxy) Remove(ns string) { p.calls = append(p.calls, "remove "+ns) }
+
 type fakeRunner struct {
 	calls  []string
 	fail   map[string]string // command substring -> output (returned as failure)
 	exists map[string]bool
-	// chains are the filter chains `-S` lists, by name; iptables-restore
+	// chains are the chains `-S` lists, by name; iptables-restore
 	// declares them.
 	chains map[string]string
 	// restores are iptables-restore inputs; one holding failRestore fails.
@@ -121,8 +131,8 @@ func (f *fakeRunner) runInput(ctx context.Context, input []byte, name string, ar
 func (f *fakeRunner) run(ctx context.Context, name string, args ...string) ([]byte, error) {
 	line := name + " " + strings.Join(args, " ")
 	f.calls = append(f.calls, line)
-	if i := strings.Index(line, "-t filter -S "); i >= 0 {
-		if listing, ok := f.chains[line[i+len("-t filter -S "):]]; ok {
+	if i := strings.Index(line, " -S "); i >= 0 {
+		if listing, ok := f.chains[line[i+len(" -S "):]]; ok {
 			return []byte(listing), nil
 		}
 		return []byte("iptables: No chain/target/match by that name."), errors.New("exit status 1")
@@ -298,13 +308,20 @@ func TestParseNamespaceList(t *testing.T) {
 func TestSetEgressRestrictsTheGuestAndSendsItsDNSToTheFilter(t *testing.T) {
 	f := &fakeRunner{}
 	filter := &egress.Filter{Log: slog.Default()}
-	m := &Manager{Run: f.run, RunInput: f.runInput, Log: slog.Default(), DNSFilter: filter, DNSFilterPort: 10053}
+	m := &Manager{Run: f.run, RunInput: f.runInput, Log: slog.Default(), DNSFilter: filter, WebProxy: &fakeProxy{}, DNSFilterPort: 10053}
 	policy := &protocol.Egress{CIDRs: []string{"203.0.113.0/24"}, Domains: []string{"api.example.com"}}
 	if err := m.SetEgress(context.Background(), "sbx-abc", 5, policy, nil); err != nil {
 		t.Fatal(err)
 	}
 	nflog := "-m limit --limit 20/second --limit-burst 100 -j NFLOG --nflog-group 37 --nflog-prefix "
 	want := strings.Join([]string{
+		"*nat",
+		":SBX-EGRESS-WEB - [0:0]",
+		"-F SBX-EGRESS-WEB",
+		"-A SBX-EGRESS-WEB -d 203.0.113.0/24 -j RETURN",
+		"-A SBX-EGRESS-WEB -p tcp --dport 443 -j REDIRECT --to-ports 10443",
+		"-A SBX-EGRESS-WEB -p tcp --dport 80 -j REDIRECT --to-ports 10080",
+		"COMMIT",
 		"*filter",
 		":SBX-EGRESS - [0:0]",
 		":SBX-EGRESS-DNS - [0:0]",
@@ -331,6 +348,7 @@ func TestSetEgressRestrictsTheGuestAndSendsItsDNSToTheFilter(t *testing.T) {
 	wantAppends := []string{
 		in + "nat -A PREROUTING -i tap0 -p udp --dport 53 -j DNAT --to-destination 172.31.0.21:10053",
 		in + "nat -A PREROUTING -i tap0 -p tcp --dport 53 -j DNAT --to-destination 172.31.0.21:10053",
+		in + "nat -A PREROUTING -i tap0 -p tcp -j SBX-EGRESS-WEB",
 		in + "filter -A FORWARD -i tap0 -j SBX-EGRESS",
 	}
 	var appends []string
@@ -369,49 +387,57 @@ func TestSetEgressRestrictsTheGuestAndSendsItsDNSToTheFilter(t *testing.T) {
 
 func TestSetEgressReadmitsWhatAResumedGuestResolvedFromNamesStillAllowed(t *testing.T) {
 	f := &fakeRunner{}
-	m := &Manager{Run: f.run, RunInput: f.runInput, Log: slog.Default(), DNSFilter: &egress.Filter{Log: slog.Default()}, DNSFilterPort: 10053}
-	still, dropped := netip.MustParseAddr("198.51.100.4"), netip.MustParseAddr("198.51.100.5")
-	resolved := map[netip.Addr]string{still: "api.example.com", dropped: "old.example.com"}
-	if err := m.SetEgress(context.Background(), "sbx-abc", 5, &protocol.Egress{Domains: []string{"api.example.com"}}, resolved); err != nil {
+	m := &Manager{Run: f.run, RunInput: f.runInput, Log: slog.Default(), DNSFilter: &egress.Filter{Log: slog.Default()}, WebProxy: &fakeProxy{}, DNSFilterPort: 10053}
+	still, dropped, site := netip.MustParseAddr("198.51.100.4"), netip.MustParseAddr("198.51.100.5"), netip.MustParseAddr("198.51.100.6")
+	resolved := map[netip.Addr]string{still: "cache.svc.cluster.local", dropped: "old.svc.cluster.local", site: "site.example.com"}
+	if err := m.SetEgress(context.Background(), "sbx-abc", 5, &protocol.Egress{Domains: []string{"cache.svc.cluster.local", "site.example.com"}}, resolved); err != nil {
 		t.Fatal(err)
 	}
 	if len(f.restores) != 1 || !strings.Contains(f.restores[0], "-A SBX-EGRESS-DNS -d 198.51.100.4/32 -j SBX-EGRESS-OK\n") {
 		t.Fatalf("the guest cannot reach what it resolved before its pause:\n%v", f.restores)
 	}
+	if strings.Contains(f.restores[0], "198.51.100.6") {
+		t.Fatalf("opened a site's address, which other sites may share:\n%v", f.restores)
+	}
 	if strings.Contains(f.restores[0], "198.51.100.5") {
 		t.Fatalf("readmitted a name the policy dropped while the guest was paused:\n%v", f.restores)
 	}
 	// The next pause finds it again.
-	if got := m.ResolvedEgress("sbx-abc"); len(got) != 1 || got[still] != "api.example.com" {
+	if got := m.ResolvedEgress("sbx-abc"); len(got) != 1 || got[still] != "cache.svc.cluster.local" {
 		t.Fatalf("resolved %v", got)
 	}
 }
 
-func TestSetEgressRebuildsChainsFromBeforeTheTrafficLogKeepingTheirAddresses(t *testing.T) {
+func TestSetEgressRebuildsChainsFromBeforeTheWebProxy(t *testing.T) {
 	f := &fakeRunner{
 		exists: map[string]bool{"ip netns exec sbx-abc iptables -w 5 -t filter -A FORWARD -i tap0 -j SBX-EGRESS": true},
 		chains: map[string]string{
-			EgressChain:    "-N SBX-EGRESS\n",
-			EgressDNSChain: "-N SBX-EGRESS-DNS\n-A SBX-EGRESS-DNS -d 198.51.100.4/32 -j ACCEPT\n",
+			EgressChain:      "-N SBX-EGRESS\n",
+			EgressDNSChain:   "-N SBX-EGRESS-DNS\n-A SBX-EGRESS-DNS -d 198.51.100.4/32 -j SBX-EGRESS-OK\n",
+			EgressAllowChain: "-N SBX-EGRESS-OK\n",
 		},
 	}
-	m := &Manager{Run: f.run, RunInput: f.runInput, Log: slog.Default(), DNSFilter: &egress.Filter{Log: slog.Default()}, DNSFilterPort: 10053}
-	if err := m.SetEgress(context.Background(), "sbx-abc", 5, &protocol.Egress{}, nil); err != nil {
+	proxy := &fakeProxy{}
+	m := &Manager{Run: f.run, RunInput: f.runInput, Log: slog.Default(), DNSFilter: &egress.Filter{Log: slog.Default()}, WebProxy: proxy, DNSFilterPort: 10053}
+	if err := m.SetEgress(context.Background(), "sbx-abc", 5, &protocol.Egress{Domains: []string{"api.example.com"}}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if len(f.restores) != 1 || !strings.Contains(f.restores[0], "-A SBX-EGRESS-DNS -d 198.51.100.4/32 -j SBX-EGRESS-OK\n") {
-		t.Fatalf("restored %v; the admitted address must survive the rebuild", f.restores)
+	// Those chains opened a site's addresses to every site on them.
+	if len(f.restores) != 1 || strings.Contains(f.restores[0], "198.51.100.4") {
+		t.Fatalf("restored %v; a site's address must go", f.restores)
 	}
-	for _, call := range f.calls {
-		if strings.Contains(call, "-A FORWARD") {
-			t.Fatalf("added the jump again: %s", call)
-		}
+	joined := strings.Join(f.calls, "\n")
+	if !strings.Contains(joined, "nat -A PREROUTING -i tap0 -p tcp -j SBX-EGRESS-WEB") || strings.Contains(joined, "-A FORWARD") {
+		t.Fatalf("want the web's jump added and the other left:\n%s", joined)
+	}
+	if len(proxy.calls) != 1 {
+		t.Fatalf("the proxy heard %v", proxy.calls)
 	}
 }
 
 func TestSetEgressBuildsUnloggedChainsOnANodeWithoutNFLOG(t *testing.T) {
 	f := &fakeRunner{failRestore: "NFLOG"}
-	m := &Manager{Run: f.run, RunInput: f.runInput, Log: slog.Default(), DNSFilter: &egress.Filter{Log: slog.Default()}, DNSFilterPort: 10053, Traffic: &egress.Log{}}
+	m := &Manager{Run: f.run, RunInput: f.runInput, Log: slog.Default(), DNSFilter: &egress.Filter{Log: slog.Default()}, WebProxy: &fakeProxy{}, DNSFilterPort: 10053, Traffic: &egress.Log{}}
 	if err := m.SetEgress(context.Background(), "sbx-abc", 5, &protocol.Egress{}, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -421,7 +447,7 @@ func TestSetEgressBuildsUnloggedChainsOnANodeWithoutNFLOG(t *testing.T) {
 	// A failure the log did not cause is the policy's, and leaves logging
 	// on for the next sandbox.
 	f = &fakeRunner{failRestore: "COMMIT"}
-	m = &Manager{Run: f.run, RunInput: f.runInput, Log: slog.Default(), DNSFilter: &egress.Filter{Log: slog.Default()}, DNSFilterPort: 10053}
+	m = &Manager{Run: f.run, RunInput: f.runInput, Log: slog.Default(), DNSFilter: &egress.Filter{Log: slog.Default()}, WebProxy: &fakeProxy{}, DNSFilterPort: 10053}
 	if err := m.SetEgress(context.Background(), "sbx-abc", 5, &protocol.Egress{}, nil); err == nil || m.nflogOff.Load() {
 		t.Fatalf("err %v, nflog off %v", err, m.nflogOff.Load())
 	}
@@ -434,7 +460,7 @@ func TestSetEgressBuildsUnloggedChainsOnANodeWithoutNFLOG(t *testing.T) {
 
 func TestChangeEgressSwapsTheChainsOrOpensTheGuest(t *testing.T) {
 	f := &fakeRunner{}
-	m := &Manager{Run: f.run, RunInput: f.runInput, Log: slog.Default(), DNSFilter: &egress.Filter{Log: slog.Default()}, DNSFilterPort: 10053}
+	m := &Manager{Run: f.run, RunInput: f.runInput, Log: slog.Default(), DNSFilter: &egress.Filter{Log: slog.Default()}, WebProxy: &fakeProxy{}, DNSFilterPort: 10053}
 	ctx := context.Background()
 	if err := m.SetEgress(ctx, "sbx-abc", 5, &protocol.Egress{Domains: []string{"api.example.com"}}, nil); err != nil {
 		t.Fatal(err)
@@ -460,6 +486,7 @@ func TestChangeEgressSwapsTheChainsOrOpensTheGuest(t *testing.T) {
 	in := "ip netns exec sbx-abc iptables -w 5 -t "
 	want := []string{
 		in + "filter -D FORWARD -i tap0 -j SBX-EGRESS",
+		in + "nat -D PREROUTING -i tap0 -p tcp -j SBX-EGRESS-WEB",
 		in + "nat -D PREROUTING -i tap0 -p udp --dport 53 -j DNAT --to-destination 172.31.0.21:10053",
 		in + "nat -D PREROUTING -i tap0 -p tcp --dport 53 -j DNAT --to-destination 172.31.0.21:10053",
 	}

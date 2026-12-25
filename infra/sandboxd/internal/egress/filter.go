@@ -11,7 +11,6 @@ import (
 	"net"
 	"net/netip"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
@@ -37,6 +36,12 @@ const admitGrace = 5 * time.Minute
 // names under a wildcard.
 const maxResolvedBytes = 16 << 10
 
+// Record types dnsmessage has no names for (RFC 9460).
+const (
+	typeSVCB  dnsmessage.Type = 64
+	typeHTTPS dnsmessage.Type = 65
+)
+
 // Rules admits addresses into a sandbox's firewall and revokes them again.
 type Rules interface {
 	Admit(ctx context.Context, ns string, addr netip.Addr) error
@@ -45,9 +50,9 @@ type Rules interface {
 
 // Filter is the DNS server restricted sandboxes reach. It tells them apart by
 // the address their network namespace sends from, answers names their
-// policy allows through Upstream, admits the IPv4 addresses in those answers,
-// and answers every other name NXDOMAIN, so a disallowed name never leaves
-// the node. In observe mode it answers every name, admitting only the
+// policy allows through Upstream, admits the IPv4 addresses in the answers for
+// names the firewall opens (ByAddress), and answers every other name NXDOMAIN,
+// so a disallowed name never leaves the node. In observe mode it answers every name, admitting only the
 // allowed ones' addresses. Traffic counts each lookup and its verdict.
 type Filter struct {
 	// Upstream are resolvers, as addresses with or without a port.
@@ -141,8 +146,8 @@ func (f *Filter) Resolved(ns string) map[netip.Addr]string {
 }
 
 // Replace gives ns policy and returns the admitted addresses it keeps: those
-// the guest resolved from a name policy still allows. The caller rebuilds
-// the firewall's admitted addresses from them.
+// the guest resolved from a name (ByAddress) policy still allows. The caller
+// rebuilds the firewall's admitted addresses from them.
 func (f *Filter) Replace(ns string, policy *Policy) []netip.Addr {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -153,7 +158,7 @@ func (f *Filter) Replace(ns string, policy *Policy) []netip.Addr {
 		}
 		reg.policy = policy
 		for addr := range reg.admitted {
-			if named, ok := reg.names[addr]; ok && policy.AllowsName(named.name) {
+			if named, ok := reg.names[addr]; ok && ByAddress(named.name) && policy.AllowsName(named.name) {
 				kept = append(kept, addr)
 			} else {
 				delete(reg.admitted, addr)
@@ -281,7 +286,7 @@ func (f *Filter) answer(ctx context.Context, source netip.Addr, query []byte, ne
 	if err != nil {
 		return reply(header, nil, dnsmessage.RCodeFormatError)
 	}
-	name := strings.TrimSuffix(strings.ToLower(question.Name.String()), ".")
+	name := CanonicalName(question.Name.String())
 	allowed := policy.AllowsName(name)
 	verdict := protocol.EgressAllowed
 	switch {
@@ -297,12 +302,18 @@ func (f *Filter) answer(ctx context.Context, source netip.Addr, query []byte, ne
 	if verdict == protocol.EgressDenied {
 		return reply(header, &question, dnsmessage.RCodeNameError)
 	}
-	upstream, err := f.forward(ctx, query, network)
+	if question.Type == typeSVCB || question.Type == typeHTTPS {
+		// These records carry the keys a browser hides the site's name with
+		// (Encrypted Client Hello), and the web proxy goes by that name.
+		// Without them it names the site as it always could.
+		return reply(header, &question, dnsmessage.RCodeSuccess)
+	}
+	upstream, err := forward(ctx, f.Upstream, query, network)
 	if err != nil {
 		f.Log.Warn("egress DNS upstream failed", "name", name, "error", err)
 		return reply(header, &question, dnsmessage.RCodeServerFailure)
 	}
-	if !allowed {
+	if !allowed || !ByAddress(name) {
 		f.remember(source, name, upstream)
 		return upstream
 	}
@@ -328,9 +339,9 @@ func reply(header dnsmessage.Header, question *dnsmessage.Question, rcode dnsmes
 	return out
 }
 
-func (f *Filter) forward(ctx context.Context, query []byte, network string) ([]byte, error) {
+func forward(ctx context.Context, upstream []string, query []byte, network string) ([]byte, error) {
 	var errs []error
-	for _, server := range f.Upstream {
+	for _, server := range upstream {
 		if _, err := netip.ParseAddrPort(server); err != nil {
 			server = net.JoinHostPort(server, "53")
 		}

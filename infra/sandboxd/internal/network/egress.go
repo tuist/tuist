@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/tuist/tuist/infra/sandboxd/internal/egress"
+	"github.com/tuist/tuist/infra/sandboxd/internal/egressproxy"
 	"github.com/tuist/tuist/infra/sandboxd/pkg/protocol"
 )
 
@@ -22,9 +23,12 @@ const (
 	EgressChain = "SBX-EGRESS"
 	// EgressDNSChain holds the addresses the DNS filter admitted.
 	EgressDNSChain = "SBX-EGRESS-DNS"
-	// EgressAllowChain logs and accepts what the policy allows. A
-	// namespace without it predates the traffic log and is rebuilt.
+	// EgressAllowChain logs and accepts what the policy allows.
 	EgressAllowChain = "SBX-EGRESS-OK"
+	// EgressWebChain, in the nat table, sends the guest's web connections to
+	// the proxy (internal/egressproxy), except to the policy's CIDRs. A
+	// namespace without it predates the proxy and is rebuilt.
+	EgressWebChain = "SBX-EGRESS-WEB"
 	// EgressLogGroup is the NFLOG group the chains log new connections to,
 	// each namespace's own.
 	EgressLogGroup = 37
@@ -34,6 +38,13 @@ const (
 )
 
 var ErrEgressUnsupported = errors.New("this node does not enforce egress policies")
+
+// WebProxy carries restricted guests' web connections (egressproxy.Client).
+type WebProxy interface {
+	// Set gives the guest in ns policy; nil lets its connections through.
+	Set(ns string, policy *protocol.Egress) error
+	Remove(ns string)
+}
 
 // InputRunner runs a command with input on its stdin.
 type InputRunner func(ctx context.Context, input []byte, name string, args ...string) ([]byte, error)
@@ -52,17 +63,18 @@ func ExecInputRunner(ctx context.Context, input []byte, name string, args ...str
 // chains live in the namespace, so they last as long as it does, across a
 // daemon restart too: called again for a namespace that has them, it
 // registers it with the DNS filter again and keeps the addresses the
-// filter admitted before, rebuilding chains from before the traffic log.
+// filter admitted before, rebuilding chains from before the web proxy.
 // ChangeEgress replaces a live namespace's policy.
 //
-// A new namespace admits the resolved addresses whose names policy allows:
-// a resumed guest connects to what it resolved before its pause until its
-// own DNS cache expires, and every such connection was refused.
+// A new namespace admits the resolved addresses whose names policy allows by
+// address (egress.ByAddress): a resumed guest connects to what it resolved
+// before its pause until its own DNS cache expires, and every such connection
+// was refused.
 func (m *Manager) SetEgress(ctx context.Context, ns string, slot int, policy *protocol.Egress, resolved map[netip.Addr]string) error {
 	if policy == nil {
 		return nil
 	}
-	if m.DNSFilter == nil {
+	if m.DNSFilter == nil || m.WebProxy == nil {
 		return ErrEgressUnsupported
 	}
 	parsed, err := egress.Parse(policy)
@@ -73,25 +85,28 @@ func (m *Manager) SetEgress(ctx context.Context, ns string, slot int, policy *pr
 	if err != nil {
 		return err
 	}
-	restricted := m.restricted(ctx, ns)
 	admitted := map[netip.Addr]string{}
-	if restricted {
+	// The jump to EgressChain is the last rule restrict adds.
+	current := m.restricted(ctx, ns) && m.chainExists(ctx, ns, "nat", EgressWebChain)
+	if current {
 		for _, addr := range m.admitted(ctx, ns) {
 			admitted[addr] = ""
 		}
 	} else {
 		for addr, name := range resolved {
-			if parsed.AllowsName(name) {
+			if egress.ByAddress(name) && parsed.AllowsName(name) {
 				admitted[addr] = name
 			}
 		}
 	}
-	if !restricted || !m.chainExists(ctx, ns, EgressAllowChain) {
+	// Before any rule sends it connections.
+	if err := m.WebProxy.Set(ns, policy); err != nil {
+		return err
+	}
+	if !current {
 		if err := m.buildEgress(ctx, ns, addrs, parsed, slices.SortedFunc(maps.Keys(admitted), netip.Addr.Compare)); err != nil {
 			return err
 		}
-	}
-	if !restricted {
 		if err := m.restrict(ctx, ns, addrs); err != nil {
 			return err
 		}
@@ -109,18 +124,16 @@ func (m *Manager) ResolvedEgress(ns string) map[netip.Addr]string {
 }
 
 // ChangeEgress gives the live guest in ns policy, nil to open it again. The
-// new chains replace the old in one step; the guest keeps the addresses it
-// resolved from names policy still allows, and loses its connections to
-// destinations it no longer allows.
+// new chains replace the old in one step a table; the guest keeps the
+// addresses it resolved from names policy still allows by address, and loses
+// its connections to destinations it no longer allows, the proxied ones by the
+// site they reach.
 func (m *Manager) ChangeEgress(ctx context.Context, ns string, slot int, policy *protocol.Egress) error {
-	if m.DNSFilter == nil {
+	if m.DNSFilter == nil || m.WebProxy == nil {
 		return ErrEgressUnsupported
 	}
 	if policy == nil {
 		return m.openEgress(ctx, ns, slot)
-	}
-	if !m.restricted(ctx, ns) {
-		return m.SetEgress(ctx, ns, slot, policy, nil)
 	}
 	parsed, err := egress.Parse(policy)
 	if err != nil {
@@ -130,23 +143,23 @@ func (m *Manager) ChangeEgress(ctx context.Context, ns string, slot int, policy 
 	if err != nil {
 		return err
 	}
-	kept := m.DNSFilter.Replace(ns, parsed)
-	if err := m.buildEgress(ctx, ns, addrs, parsed, kept); err != nil {
+	var kept []netip.Addr
+	if m.restricted(ctx, ns) {
+		kept = m.DNSFilter.Replace(ns, parsed)
+		if err := m.WebProxy.Set(ns, policy); err != nil {
+			return err
+		}
+		if err := m.buildEgress(ctx, ns, addrs, parsed, kept); err != nil {
+			return err
+		}
+	} else if err := m.SetEgress(ctx, ns, slot, policy, nil); err != nil {
 		return err
 	}
 	if parsed.Observe {
 		return nil
 	}
 	allowed := func(dst netip.Addr) bool {
-		if dst == addrs.Pod || parsed.AllowsAddr(dst) {
-			return true
-		}
-		for _, addr := range kept {
-			if addr == dst {
-				return true
-			}
-		}
-		return false
+		return dst == addrs.Pod || parsed.AllowsAddr(dst) || slices.Contains(kept, dst)
 	}
 	if err := m.dropConnections(ns, allowed); err != nil {
 		m.Log.Warn("ending a sandbox's connections its new egress policy refuses failed", "ns", ns, "error", err)
@@ -170,6 +183,9 @@ func (m *Manager) openEgress(ctx context.Context, ns string, slot int) error {
 	if err := run("-t", "filter", "-D", "FORWARD", "-i", TapName, "-j", EgressChain); err != nil {
 		return err
 	}
+	if err := run("-t", "nat", "-D", "PREROUTING", "-i", TapName, "-p", "tcp", "-j", EgressWebChain); err != nil {
+		return err
+	}
 	to := fmt.Sprintf("%s:%d", addrs.Pod, m.DNSFilterPort)
 	for _, proto := range []string{"udp", "tcp"} {
 		if err := run("-t", "nat", "-D", "PREROUTING", "-i", TapName, "-p", proto, "--dport", "53", "-j", "DNAT", "--to-destination", to); err != nil {
@@ -186,7 +202,13 @@ func (m *Manager) openEgress(ctx context.Context, ns string, slot int) error {
 			return err
 		}
 	}
-	return nil
+	for _, op := range []string{"-F", "-X"} {
+		if err := run("-t", "nat", op, EgressWebChain); err != nil {
+			return err
+		}
+	}
+	// Its proxied connections go on, now whatever they reach.
+	return m.WebProxy.Set(ns, nil)
 }
 
 func (m *Manager) restricted(ctx context.Context, ns string) bool {
@@ -194,8 +216,8 @@ func (m *Manager) restricted(ctx context.Context, ns string) bool {
 	return err == nil
 }
 
-func (m *Manager) chainExists(ctx context.Context, ns, chain string) bool {
-	_, err := m.Run(ctx, "ip", "netns", "exec", ns, "iptables", "-w", "5", "-t", "filter", "-S", chain)
+func (m *Manager) chainExists(ctx context.Context, ns, table, chain string) bool {
+	_, err := m.Run(ctx, "ip", "netns", "exec", ns, "iptables", "-w", "5", "-t", table, "-S", chain)
 	return err == nil
 }
 
@@ -220,9 +242,9 @@ func (m *Manager) admitted(ctx context.Context, ns string) []netip.Addr {
 	return addrs
 }
 
-// restrict sends the guest's forwarded traffic through the chains and its
-// DNS to the filter. The jump comes last, so a namespace that has it has
-// the whole policy.
+// restrict sends the guest's forwarded traffic through the chains, its DNS to
+// the filter and its web connections to the proxy. The jump to EgressChain
+// comes last, so a namespace that has it has the whole policy.
 func (m *Manager) restrict(ctx context.Context, ns string, addrs Addresses) error {
 	prefix := []string{"ip", "netns", "exec", ns}
 	// Whatever server the guest asks, its lookups reach the filter.
@@ -231,6 +253,9 @@ func (m *Manager) restrict(ctx context.Context, ns string, addrs Addresses) erro
 		if err := m.ensureRule(ctx, prefix, "nat", "PREROUTING", "-i", TapName, "-p", proto, "--dport", "53", "-j", "DNAT", "--to-destination", to); err != nil {
 			return err
 		}
+	}
+	if err := m.ensureRule(ctx, prefix, "nat", "PREROUTING", "-i", TapName, "-p", "tcp", "-j", EgressWebChain); err != nil {
+		return err
 	}
 	return m.ensureRule(ctx, prefix, "filter", "FORWARD", "-i", TapName, "-j", EgressChain)
 }
@@ -269,7 +294,8 @@ func (m *Manager) restoreEgress(ctx context.Context, ns string, rules []byte) er
 // traffic and the DNS filter pass, the policy's CIDRs and the admitted
 // addresses go to EgressAllowChain, and the rest is refused, or accepted in
 // observe mode. With logged, the first packet of each new connection is
-// logged to EgressLogGroup with its verdict as the prefix.
+// logged to EgressLogGroup with its verdict as the prefix. The web
+// connections EgressWebChain redirects never reach them.
 func egressRules(addrs Addresses, dnsPort int, policy *egress.Policy, admitted []netip.Addr, logged bool) []byte {
 	var b strings.Builder
 	line := func(args ...string) { b.WriteString(strings.Join(args, " ") + "\n") }
@@ -279,6 +305,18 @@ func egressRules(addrs Addresses, dnsPort int, policy *egress.Policy, admitted [
 				"-j", "NFLOG", "--nflog-group", strconv.Itoa(EgressLogGroup), "--nflog-prefix", verdict, "--nflog-range", "64")
 		}
 	}
+	// First, so the filter chains never refuse what the proxy should take.
+	line("*nat")
+	line(":" + EgressWebChain + " - [0:0]")
+	line("-F", EgressWebChain)
+	if policy.HasNames() {
+		for _, p := range policy.Prefixes {
+			line("-A", EgressWebChain, "-d", p.String(), "-j", "RETURN")
+		}
+		line("-A", EgressWebChain, "-p", "tcp", "--dport", "443", "-j", "REDIRECT", "--to-ports", strconv.Itoa(egressproxy.HTTPSPort))
+		line("-A", EgressWebChain, "-p", "tcp", "--dport", "80", "-j", "REDIRECT", "--to-ports", strconv.Itoa(egressproxy.HTTPPort))
+	}
+	line("COMMIT")
 	line("*filter")
 	for _, chain := range []string{EgressChain, EgressDNSChain, EgressAllowChain} {
 		line(":" + chain + " - [0:0]")

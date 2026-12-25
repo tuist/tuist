@@ -116,9 +116,25 @@ func (p *Policy) AllowsAddr(addr netip.Addr) bool {
 	return false
 }
 
-// AllowsName says whether the guest may resolve name.
+// HasNames says whether the policy names any domain.
+func (p *Policy) HasNames() bool { return len(p.exact) > 0 }
+
+// clusterDomain ends the names of the cluster's own Services, such as the
+// account's cache.
+const clusterDomain = ".svc.cluster.local"
+
+// ByAddress says whether the firewall opens the addresses name resolves to,
+// on any port. Only a cluster Service's are its own. Any other name may share
+// its addresses with other sites, as every site behind a CDN does, so it is
+// open on the web's ports alone, through the proxy (internal/egressproxy).
+func ByAddress(name string) bool { return strings.HasSuffix(CanonicalName(name), clusterDomain) }
+
+// CanonicalName is name in lower case without its trailing dot.
+func CanonicalName(name string) string { return strings.TrimSuffix(strings.ToLower(name), ".") }
+
+// AllowsName says whether the guest may resolve name and reach it.
 func (p *Policy) AllowsName(name string) bool {
-	name = strings.TrimSuffix(strings.ToLower(name), ".")
+	name = CanonicalName(name)
 	if p.exact[name] {
 		return true
 	}

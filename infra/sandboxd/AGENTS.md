@@ -494,8 +494,9 @@ deployment whose public URL is the in-cluster Service.
 ### Egress
 
 `CreateArgs.Egress` restricts a guest to the addresses in `cidrs` (IPv4
-CIDRs or addresses) and the addresses the names in `domains` resolve to (an
-exact name, or `*.suffix` for the suffix and its subdomains). Absent is open; both
+CIDRs or addresses) and the sites in `domains` (an
+exact name, or `*.suffix` for the suffix and its subdomains) on ports 80 and
+443. Absent is open; both
 lists empty is no network. `mode: "observe"` lets everything through and
 logs what the default `enforce` would have refused. The policy is in the
 sandbox's metadata; every spawn (create, resume, cold boot) and re-attach
@@ -518,10 +519,14 @@ address (`EGRESS_DNS_PORT`, default 10053), and the pod namespace accepts
 that port from the slot network ahead of its `INPUT` drop. The filter
 (`internal/egress`) tells sandboxes apart by their netns address, answers
 names the policy refuses `NXDOMAIN` without asking upstream (so a refused
-name never leaves the node, nor does data encoded in it), forwards the rest
-to the Pod's resolvers, and adds each IPv4 address of the answer, CNAME
-targets' included, to `SBX-EGRESS-DNS` before replying, until the record's
-TTL plus five minutes pass. An address it could not admit fails the lookup
+name never leaves the node, nor does data encoded in it) and forwards the rest
+to the Pod's resolvers. For a cluster Service (`egress.ByAddress`,
+`*.svc.cluster.local`, such as the cache on port 4000), whose addresses are its
+own, it adds each IPv4 address of the answer to `SBX-EGRESS-DNS` before
+replying, until the record's
+TTL plus five minutes pass. Any other name's addresses may be shared (every
+site behind a CDN's are, `tuist.dev`'s too), so admitting them would open every
+site there: those names go through the web proxy. An address it could not admit fails the lookup
 (`SERVFAIL`). It admits at most 4096 addresses per sandbox at a time. In
 observe mode it also answers refused names, without admitting their
 addresses.
@@ -534,11 +539,11 @@ filter are untouched. `null` deletes the jump and the DNS redirect first,
 then the chains.
 
 The chains live in the netns, so a daemon restart keeps them: `SetEgress`
-sees the `FORWARD` jump, which it adds last, and registers the sandbox with
+sees the `FORWARD` jump, which it adds last, and `SBX-EGRESS-WEB`, and registers the sandbox with
 the new daemon's filter again, with the addresses `SBX-EGRESS-DNS` admits,
 for five more minutes. The filter no longer knows their names, so a change
-drops them and the guest resolves again. A netns without `SBX-EGRESS-OK`
-(chains from before the traffic log) is rebuilt with its admitted addresses.
+drops them and the guest resolves again. A netns without `SBX-EGRESS-WEB`
+(chains from before the web proxy) is rebuilt without its admitted addresses.
 
 A pause deletes the netns, but the guest in the memory image still holds the
 addresses it resolved, so a resume that started empty refused its
@@ -546,11 +551,50 @@ connections until its own DNS cache expired (Amp's tunnel, for about 10 s,
 staging, 2026-12-23). The pause therefore saves the admitted addresses with
 their names (`egress_resolved` in the metadata, and in the archive header's
 `memory`, at most 16 KiB of the header's 64), and the resume, on any node,
-readmits for five minutes those whose names the policy allows by then. A cold
+readmits for five minutes those of cluster names the policy allows by then. A cold
 boot drops them, and so does a sandbox created from a disk snapshot with
 memory.
 
-**Traffic log.** The filter counts every lookup with its verdict
+**Web proxy.** `nat PREROUTING -i tap0 -p tcp` jumps to `SBX-EGRESS-WEB`, which
+returns for the policy's CIDRs and redirects the rest of ports 443 and 80 to
+the proxy (`internal/egressproxy`) on the netns's side of the tap, 10443 and
+10080. The proxy reads the TLS server name, or each plain HTTP request's
+`Host`, refuses a site the policy does not name (a TLS `unrecognized_name`
+alert, or a 403) and otherwise resolves the site itself and connects to it, so
+the guest cannot pick the address. It dials from the sandbox's netns, so the
+Pod's drops (`DAEMON_ONLY_TCP_PORTS`, slot to slot) and the NetworkPolicy
+apply as to the guest's own traffic, and never to the guests' or slots' links.
+UDP 443 is refused, so clients fall back from HTTP/3. The DNS filter answers
+`HTTPS` and `SVCB` lookups empty: their Encrypted Client Hello keys would let a
+browser hide the site's name, and the proxy would refuse an allowed site. In observe mode a
+connection goes on to where the guest sent it, with its site logged. The
+NetworkPolicy allows the public internet on ports 80 and 443 alone, so a domain
+opens no others.
+
+Speed: open sandboxes, CIDRs and cluster names never leave the kernel. A
+proxied TLS connection is spliced (`splice(2)`) after its first message, and
+both sockets grow with the path as a direct one's would. On an orb it carried
+60 to 110 Gbit/s against 120 to 150 direct, and added about 0.1 ms to a
+connection's first byte. Keep one thread per sandbox in its netns with sockets
+ready (`inside`): a `setns` or a thread handoff per connection cost ten times
+that.
+
+`vmm egress-proxy` runs it as a child of vmm in its own cgroup leaf, so
+connections survive a daemon restart, a proxy crash takes no VM along, and its
+memory (`MaxMemory`, socket buffers included) cannot OOM the container. Near
+that limit it resets the fullest connections of the guest holding the most
+unread data (`guard`): a guest that stops reading many downloads loses its own.
+One guest gets 1024 connections. The daemon sends policies over
+`/run/vmm/egress.sock`, with the netns as SCM_RIGHTS, and again when the proxy
+restarted; until then the redirects refuse the guests' web connections. A vmm
+without the proxy (its image is pinned, `vmm.image.tag`) makes the daemon run
+it itself, enforcing the same but ending those connections when it restarts.
+
+`TestEgressEndToEnd` runs all of it between network namespaces, as root (see
+its `newEgressWorld`).
+
+**Traffic log.** The proxy records the connections it carries with the site
+they asked for (`Drain` adds them). The filter counts every lookup with its verdict
 (`allowed`, `denied`, `observed`), and the chains log the first packet of
 each new connection with `NFLOG` group 37 (prefix = verdict, 64 bytes copied,
 at most 20 a second per rule): the daemon reads each restricted netns's group
