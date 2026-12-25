@@ -83,7 +83,8 @@ defmodule TuistWeb.Internal.SandboxSSHController do
   def create(conn, _params), do: send_resp(conn, :bad_request, "")
 
   defp run(conn, "authenticate", key, _params) do
-    json(conn, %{handle: key.user.account.name, accounts: key |> SSH.accounts() |> Enum.map(& &1.name)})
+    handle = if key.user.account, do: key.user.account.name, else: ""
+    json(conn, %{handle: handle, accounts: key |> SSH.accounts() |> Enum.map(& &1.name)})
   end
 
   defp run(conn, "list", key, _params) do
@@ -216,6 +217,9 @@ defmodule TuistWeb.Internal.SandboxSSHController do
   end
 
   defp sandbox_error(conn, :not_found), do: refuse(conn, :not_found, "not_found", "Sandbox not found.")
+
+  defp sandbox_error(conn, :account_required),
+    do: refuse(conn, :unprocessable_entity, "account_required", "Choose a workspace with --account <handle>.")
 
   defp sandbox_error(conn, :pty_unsupported),
     do: refuse(conn, :conflict, "pty_unsupported", "This sandbox's node does not support SSH yet.")

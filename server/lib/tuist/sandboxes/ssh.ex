@@ -48,7 +48,7 @@ defmodule Tuist.Sandboxes.SSH do
   @doc "The accounts whose sandboxes the key's member reaches over SSH, personal first."
   def accounts(%UserSSHKey{user: user} = key) do
     organizations = user |> Accounts.get_user_organization_accounts() |> Enum.map(& &1.account) |> Enum.sort_by(& &1.name)
-    [user.account | organizations] |> Enum.uniq_by(& &1.id) |> Enum.filter(&usable?(key, &1))
+    (List.wrap(user.account) ++ organizations) |> Enum.uniq_by(& &1.id) |> Enum.filter(&usable?(key, &1))
   end
 
   defp usable?(key, account) do
@@ -147,8 +147,8 @@ defmodule Tuist.Sandboxes.SSH do
 
   Unlike the API, a repository no project of the account connects is
   `{:error, :repository_not_connected}` rather than a sandbox without a checkout,
-  and without `account_name` the account is the first of `accounts/1` with a
-  project connected to it.
+  and only members with a personal account can omit `account_name` to use
+  the first account with a project connected to it.
   """
   def create(key, account_name, platform, opts \\ [])
 
@@ -169,6 +169,8 @@ defmodule Tuist.Sandboxes.SSH do
   end
 
   def create(_key, _account_name, _platform, _opts), do: {:error, :invalid_platform}
+
+  defp target_account(%{user: %{account: nil}}, name, _repository) when name in [nil, ""], do: {:error, :account_required}
 
   defp target_account(key, account_name, repository) when account_name in [nil, ""] and is_binary(repository) do
     Enum.find(accounts(key), &Repositories.connected(&1, repository)) || {:error, :repository_not_connected}

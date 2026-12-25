@@ -42,6 +42,7 @@ func newSigner(t *testing.T) ssh.Signer {
 // fakeControl answers the gateway's control calls for one known key and
 // records what it was asked.
 type fakeControl struct {
+	unlinked   bool
 	known      string
 	relay      string
 	calls      chan map[string]string
@@ -123,6 +124,9 @@ func (f *fakeControl) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		"keys":         map[string]any{"keys": []map[string]any{{"name": "laptop", "fingerprint": "SHA256:abc", "type": "ssh-ed25519", "current": true}}},
 		"remove_key":   map[string]string{"name": "laptop", "fingerprint": "SHA256:abc"},
 		"connect":      connection{Kind: "pty", RelayHost: host, RelayPort: portNumber, Ticket: "ticket-1", Sandbox: linux},
+	}
+	if f.unlinked {
+		answers["authenticate"] = map[string]any{"handle": "", "accounts": []string{"tuist"}}
 	}
 	if body["operation"] == "connect" && f.mac {
 		f.mu.Lock()
@@ -582,6 +586,47 @@ func TestEmptyAccountDoesNotCreateOnCancel(t *testing.T) {
 			if call := <-calls; call["operation"] == "create" {
 				t.Fatalf("unexpected create: %v", call)
 			}
+		}
+	}
+}
+
+func TestNewDistinguishesPersonalAndExplicitAccounts(t *testing.T) {
+	for _, unlinked := range []bool{false, true} {
+		member := newSigner(t)
+		calls := make(chan map[string]string, 32)
+		addr := startGateway(t, &fakeControl{known: keyLine(member.PublicKey()), calls: calls, unlinked: unlinked}, time.Minute)
+		conn := dial(t, addr, "", member)
+		if unlinked {
+			if out, code := run(t, conn, "whoami", ""); code != 0 || !strings.Contains(out, "Signed in (sandboxes in: tuist)") {
+				t.Fatalf("whoami: %d %q", code, out)
+			}
+			if out, code := run(t, conn, "whoami --json", ""); code != 0 || !strings.Contains(out, `"handle":""`) {
+				t.Fatalf("whoami --json: %d %q", code, out)
+			}
+			for _, cmd := range []string{"new", "new --repository tuist/app"} {
+				if out, code := run(t, conn, cmd, ""); code != 1 || !strings.Contains(out, "--account") {
+					t.Fatalf("%s: %d %q", cmd, code, out)
+				}
+			}
+		}
+		cmd, account := "new", "marek"
+		if unlinked {
+			cmd, account = "new --account tuist", "tuist"
+		}
+		if out, code := run(t, conn, cmd, ""); code != 0 {
+			t.Fatalf("%s: %d %q", cmd, code, out)
+		}
+		creates := 0
+		for len(calls) > 0 {
+			if call := <-calls; call["operation"] == "create" {
+				creates++
+				if call["account"] != account {
+					t.Fatalf("unexpected target: %v", call)
+				}
+			}
+		}
+		if creates != 1 {
+			t.Fatalf("got %d creates", creates)
 		}
 	}
 }

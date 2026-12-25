@@ -215,6 +215,13 @@ defmodule Tuist.Sandboxes.SSHTest do
 
     assert {:error, :repository_not_connected} = SSH.create(key, nil, "macos", repository: "acme/other")
     assert {:error, :repository_not_connected} = SSH.create(key, nil, "macos", repository: "not a repository")
+
+    Repo.delete!(user.account)
+    {:ok, unlinked} = SSH.authenticate(@line)
+    assert {:error, :account_required} = SSH.create(unlinked, nil, "macos", repository: "acme/app", name: "taken")
+
+    assert {:error, {:name_taken, "taken", ^id}} =
+             SSH.create(unlinked, organization.account.name, "macos", repository: "acme/app", name: "taken")
   end
 
   test "another member's sandbox or account named after a sandbox's id prefix does not take its place", %{

@@ -534,7 +534,7 @@ func (g *gateway) run(conn *ssh.ServerConn, channel ssh.Channel, req *request) i
 	case "sandbox":
 		return g.attach(ctx, key, resolved.Sandbox.ID, targetOf(conn.User()), channel, req, notes)
 	case "none":
-		if !req.pty {
+		if !req.pty || conn.Permissions.Extensions["handle"] == "" {
 			fmt.Fprintf(notes, "%s has no running or paused sandbox. Create one with: ssh tuist.run new --account %s\n", resolved.Account, resolved.Account)
 			return 1
 		}
@@ -865,7 +865,11 @@ func (g *gateway) lobby(ctx context.Context, conn *ssh.ServerConn, key string, c
 	}
 	t := term.NewTerminal(channel, "tuist.run> ")
 	out = &lineWriter{w: t, crlf: false}
-	fmt.Fprintf(out, "Signed in as %s. Type help for commands.\n", conn.Permissions.Extensions["handle"])
+	if handle := conn.Permissions.Extensions["handle"]; handle != "" {
+		fmt.Fprintf(out, "Signed in as %s. Type help for commands.\n", handle)
+	} else {
+		fmt.Fprintln(out, "Signed in. Use new --account <handle> to create a sandbox. Type help for commands.")
+	}
 	code := 0
 	for {
 		line, err := t.ReadLine()
@@ -1004,6 +1008,10 @@ func (g *gateway) lobbyCommand(ctx context.Context, conn *ssh.ServerConn, key st
 		}
 		// Without --account, a repository picks the account that connects
 		// it, and anything else goes to the member's personal account.
+		if account == "" && conn.Permissions.Extensions["handle"] == "" {
+			fmt.Fprintln(out, "Choose a workspace with --account <handle>.")
+			return 1
+		}
 		if account == "" && repository == "" {
 			account = conn.Permissions.Extensions["handle"]
 		}
@@ -1028,7 +1036,7 @@ func (g *gateway) lobbyCommand(ctx context.Context, conn *ssh.ServerConn, key st
 			_ = json.NewEncoder(out).Encode(who)
 			return 0
 		}
-		fmt.Fprintf(out, "%s (sandboxes in: %s)\n", who.Handle, strings.Join(who.Accounts, ", "))
+		fmt.Fprintf(out, "%s (sandboxes in: %s)\n", cmp.Or(who.Handle, "Signed in"), cmp.Or(strings.Join(who.Accounts, ", "), "none"))
 		return 0
 	case "ssh-key":
 		return g.sshKeyCommand(key, rest[1:], asJSON, channel, req, out)

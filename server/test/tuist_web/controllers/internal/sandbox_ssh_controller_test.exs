@@ -8,6 +8,7 @@ defmodule TuistWeb.Internal.SandboxSSHControllerTest do
   alias Tuist.Environment
   alias Tuist.FeatureFlags
   alias Tuist.Kubernetes.Client
+  alias Tuist.Repo
   alias Tuist.Sandboxes
   alias TuistTestSupport.Fixtures.AccountsFixtures
   alias TuistTestSupport.Fixtures.SandboxesFixtures
@@ -52,6 +53,36 @@ defmodule TuistWeb.Internal.SandboxSSHControllerTest do
       stub(Client, :create_bound_token_review, fn _token, _audience, _opts -> {:error, reason} end)
       assert conn |> call(keepalive) |> response(503)
     end
+  end
+
+  test "an existing key follows the person through rename and loss of their account", %{conn: conn, user: user} do
+    auth = %{operation: "authenticate", public_key: @line}
+    old = "old-#{user.id}"
+    {:ok, first} = Accounts.update_account(user.account, %{name: old})
+    {:ok, renamed} = Accounts.update_account(first, %{name: "renamed-#{user.id}"})
+    assert conn |> call(auth) |> json_response(200) |> Map.fetch!("handle") == renamed.name
+
+    org = AccountsFixtures.organization_fixture(preload: [:account])
+    :ok = Accounts.add_user_to_organization(user, org, role: :user)
+    assert {:error, changeset} = Accounts.update_account(org.account, %{name: old})
+    assert changeset.errors[:name]
+    create = %{operation: "create", public_key: @line, platform: "linux", account: old}
+    assert %{"code" => "not_found"} = conn |> call(create) |> json_response(404)
+
+    Repo.delete!(renamed)
+    handle = org.account.name
+    assert %{"handle" => "", "accounts" => [^handle]} = conn |> call(auth) |> json_response(200)
+    explicit = %{create | account: handle}
+    missing = Map.put(explicit, :account, "")
+    assert %{"code" => "account_required"} = conn |> call(missing) |> json_response(422)
+    assert %{"code" => "account_required"} = conn |> call(Map.put(missing, :repository, "acme/app")) |> json_response(422)
+
+    assert %{"result" => "none"} =
+             conn |> call(%{operation: "resolve", public_key: @line, target: handle}) |> json_response(200)
+
+    Accounts.remove_user_from_organization(user, org)
+    assert %{"handle" => "", "accounts" => []} = conn |> call(auth) |> json_response(200)
+    assert %{"code" => "not_found"} = conn |> call(explicit) |> json_response(404)
   end
 
   test "names the member and resolves a target to a connection", %{conn: conn, user: user} do
