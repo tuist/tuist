@@ -2,6 +2,7 @@ package controllers
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"sort"
@@ -1580,7 +1581,9 @@ func (r *RunnerPoolReconciler) retireIdlePodsOnReservedNode(
 		if !isIdle(pod) || seatInFlight(pod, now) {
 			continue
 		}
-		if err := r.retireIdleRunnerForSeat(ctx, pod); err != nil {
+		if err := r.retireIdleRunnerForSeat(ctx, pod); errors.Is(err, errRunnerClaimed) {
+			continue
+		} else if err != nil {
 			return fmt.Errorf("retire idle pod %s on reserved node %s: %w", pod.Name, node.Name, err)
 		}
 		logger.Info("retired idle pod to clear a reserved node", "pod", pod.Name, "node", node.Name)

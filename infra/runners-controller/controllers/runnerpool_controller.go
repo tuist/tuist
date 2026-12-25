@@ -6,7 +6,9 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -99,8 +101,8 @@ type RunnerPoolReconciler struct {
 	// draining runner Pods. Empty disables sandbox accounting.
 	SandboxesNamespace string
 
-	// SessionsClient closes a Pod's billing session immediately before
-	// the reap deletes it — see reapRunner for why the ordering matters.
+	// SessionsClient closes a finished Pod's billing session immediately
+	// before the reap deletes it — see reapRunner for why the ordering matters.
 	// nil disables reporting; the reap itself still runs.
 	SessionsClient *sessions.Client
 
@@ -790,7 +792,10 @@ func (r *RunnerPoolReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		if preempted {
 			reap = r.retireIdleRunnerForSeat
 		}
-		if err := reap(ctx, p); err != nil {
+		if err := reap(ctx, p); errors.Is(err, errRunnerClaimed) {
+			logger.Info("runner took a job before the scale-down; keeping it", "pod", p.Name)
+			continue
+		} else if err != nil {
 			logger.Error(err, "scale-down delete; will retry", "pod", p.Name)
 			return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
 		}
@@ -853,7 +858,10 @@ func (r *RunnerPoolReconciler) reconcileDelete(ctx context.Context, pool *tuistv
 		case !isAlive(p):
 			// Terminal or already deleting — GC takes it with the CR.
 		case isIdle(p):
-			if err := r.reapRunner(ctx, p); err != nil {
+			if err := r.reapRunner(ctx, p); errors.Is(err, errRunnerClaimed) {
+				running++
+				continue
+			} else if err != nil {
 				logger.Error(err, "drain idle pod; will retry", "pod", p.Name)
 				return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
 			}
@@ -980,7 +988,7 @@ func (r *RunnerPoolReconciler) preferCacheVolumeNode(ctx context.Context, pool *
 // turnover) and stale Pending Pods (Pod-template rollout →
 // recycle on the current template). The cleanup contract is the same.
 //
-// The Pod's billing session is closed BEFORE the Delete, and that
+// A finished Pod's billing session is closed BEFORE the Delete, and that
 // ordering is the whole point. `PodLifecycleReconciler` also reports,
 // on the terminal-phase transition, but it runs in a separate workqueue
 // woken by the same watch event with no ordering against this one — so
@@ -996,11 +1004,22 @@ func (r *RunnerPoolReconciler) preferCacheVolumeNode(ctx context.Context, pool *
 // the faster path (it fires on the phase transition, ahead of the reap)
 // and the two are idempotent, MIN-biased on the server, so a double
 // report cannot extend a billed window.
+//
+// An idle runner may be handed a job while it is being reaped, so it goes
+// through deleteIdleRunner and is reported after the Delete: it has no
+// session to close, and reporting first would release the claim of a runner
+// the Delete then keeps. Returns errRunnerClaimed when the runner is kept.
 func (r *RunnerPoolReconciler) reapRunner(ctx context.Context, pod *corev1.Pod, opts ...client.DeleteOption) error {
-	r.reportStopped(ctx, pod)
-
-	if err := r.Delete(ctx, pod, opts...); err != nil && !apierrors.IsNotFound(err) {
-		return fmt.Errorf("delete pod %s: %w", pod.Name, err)
+	if isAlive(pod) && isIdle(pod) {
+		if err := r.deleteIdleRunner(ctx, pod, opts...); err != nil {
+			return fmt.Errorf("delete idle pod %s: %w", pod.Name, err)
+		}
+		r.reportStopped(ctx, pod)
+	} else {
+		r.reportStopped(ctx, pod)
+		if err := r.Delete(ctx, pod, opts...); err != nil && !apierrors.IsNotFound(err) {
+			return fmt.Errorf("delete pod %s: %w", pod.Name, err)
+		}
 	}
 	sa := &corev1.ServiceAccount{
 		ObjectMeta: metav1.ObjectMeta{
@@ -1012,6 +1031,45 @@ func (r *RunnerPoolReconciler) reapRunner(ctx context.Context, pod *corev1.Pod, 
 		return fmt.Errorf("delete sa %s: %w", pod.Name, err)
 	}
 	return nil
+}
+
+// errRunnerClaimed means a runner that looked idle took a job before it could
+// be deleted. It is busy now, so callers leave it to finish.
+var errRunnerClaimed = errors.New("runner claimed a job")
+
+// idleDeleteAttempts bounds the rereads of a Pod that keeps changing for
+// reasons other than a claim, such as a status or heartbeat write.
+const idleDeleteAttempts = 5
+
+// deleteIdleRunner deletes a runner only while it is still idle. The server
+// labels a Pod right after claiming a job for it, and the resourceVersion
+// precondition makes the API server order that label against this Delete:
+// either the label came first and the Delete is refused, or the Delete came
+// first and the server sees the Pod going and hands the job back. Without it,
+// six runners deleted between 2026-12-16 and 12-24 were given customer macOS
+// jobs, which waited up to 166 s.
+func (r *RunnerPoolReconciler) deleteIdleRunner(ctx context.Context, pod *corev1.Pod, opts ...client.DeleteOption) error {
+	current := pod
+	for attempt := 1; ; attempt++ {
+		precondition := client.Preconditions{UID: &current.UID, ResourceVersion: &current.ResourceVersion}
+		err := r.Delete(ctx, current, append(slices.Clone(opts), precondition)...)
+		if err == nil || apierrors.IsNotFound(err) {
+			return nil
+		}
+		if !apierrors.IsConflict(err) || attempt == idleDeleteAttempts {
+			return err
+		}
+		fresh := &corev1.Pod{}
+		if err := r.apiReader().Get(ctx, client.ObjectKeyFromObject(pod), fresh); err != nil {
+			return client.IgnoreNotFound(err)
+		}
+		// A label on a Pod already going came too late to keep it: the
+		// server saw the deletion and handed the job back.
+		if fresh.DeletionTimestamp.IsZero() && !isIdle(fresh) {
+			return errRunnerClaimed
+		}
+		current = fresh
+	}
 }
 
 // forceReapRunner drops a Pod the kubelet will not finish terminating. The
@@ -1081,9 +1139,8 @@ func (r *RunnerPoolReconciler) reapAlivePod(ctx context.Context, pod *corev1.Pod
 // host while the old VM finishes stopping (on staging, the replacement bound
 // in the same second and started its containers 3 s later). The cache-volume
 // agent waits for the runtime to report no live container of the Pod before
-// touching its volume, and an idle runner has none allocated. A job claimed in
-// the instant before the delete is lost either way: the runner's containers
-// exit on SIGTERM.
+// touching its volume, and an idle runner has none allocated. A runner that
+// takes a job in the instant before the delete is kept (deleteIdleRunner).
 //
 // macOS Pods keep the graceful delete: their VMs stop through a different
 // runtime, and none of the above was measured there.
@@ -1214,12 +1271,15 @@ func isAlive(pod *corev1.Pod) bool {
 //     is briefly Pending while the runner container starts and an
 //     unlucky reconcile would otherwise see it as idle and reap it.
 //
+// The server also stamps `tuist.dev/runner-account` once a dispatch has
+// committed, which covers a Pod whose owner label never landed.
+//
 // macOS Pods have no poller init container, so they fall back to the
-// label signal alone (their single Tart-VM container never produces
+// label signals alone (their single Tart-VM container never produces
 // this transition). Scale-down, drain, and the stale-Pending reap
 // all key off this so we never kill a runner mid-job.
 func isIdle(pod *corev1.Pod) bool {
-	if v, ok := pod.Labels["tuist.dev/runner-pool-owner"]; ok && v != "" {
+	if pod.Labels["tuist.dev/runner-pool-owner"] != "" || pod.Labels["tuist.dev/runner-account"] != "" {
 		return false
 	}
 	return !pollerTerminated(pod)

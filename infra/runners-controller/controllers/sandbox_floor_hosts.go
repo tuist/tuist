@@ -436,7 +436,9 @@ func (r *RunnerPoolReconciler) retireOwnIdlePodsOnLargeShapeHosts(ctx context.Co
 		if !isIdle(pod) || seatInFlight(pod, now) {
 			continue
 		}
-		if err := r.reapRunner(ctx, pod); err != nil {
+		if err := r.reapRunner(ctx, pod); errors.Is(err, errRunnerClaimed) {
+			continue
+		} else if err != nil {
 			return fmt.Errorf("retire idle pod %s on large-shape host %s: %w", pod.Name, pod.Spec.NodeName, err)
 		}
 		log.FromContext(ctx).Info("retired idle pod on a large-shape host", "pod", pod.Name, "node", pod.Spec.NodeName)
