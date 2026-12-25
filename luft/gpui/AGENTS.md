@@ -140,7 +140,7 @@ The GPUI source layout in `desktop.star` requires Struo's `build_script_sources`
 support; optimized Windows builds also require its build-script debug-assertions
 fix, and Windows staged builds need its Cargo workspace path comparison fix,
 its non-verbatim command path fix, and `SystemRoot` in Rust test environments.
-All were available in Once 0.77.5; the workspace pins Struo 4.4.0. Use the published binary
+All were available in Once 0.77.5; the workspace pins Struo 4.5.0. Use the published binary
 installed by mise. Do not replace this dependency with patched Cargo sources.
 
 ```sh
