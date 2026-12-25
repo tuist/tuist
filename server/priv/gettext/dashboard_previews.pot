@@ -22,7 +22,7 @@ msgid "%{display_name} · Tuist"
 msgstr ""
 
 #: lib/tuist_web/live/preview_live.html.heex:235
-#: lib/tuist_web/live/previews_live.ex:177
+#: lib/tuist_web/live/previews_live.ex:188
 #: lib/tuist_web/live/previews_live.html.heex:93
 #, elixir-autogen, elixir-format
 msgid "Branch"
@@ -86,7 +86,7 @@ msgid "Name"
 msgstr ""
 
 #: lib/tuist_web/live/preview_live.html.heex:238
-#: lib/tuist_web/live/previews_live.ex:186
+#: lib/tuist_web/live/previews_live.ex:197
 #, elixir-autogen, elixir-format
 msgid "None"
 msgstr ""
@@ -102,8 +102,8 @@ msgid "Platforms"
 msgstr ""
 
 #: lib/tuist_web/live/preview_live.html.heex:30
-#: lib/tuist_web/live/previews_live.ex:25
-#: lib/tuist_web/live/previews_live.ex:29
+#: lib/tuist_web/live/previews_live.ex:30
+#: lib/tuist_web/live/previews_live.ex:34
 #: lib/tuist_web/live/previews_live.html.heex:19
 #: lib/tuist_web/live/previews_live.html.heex:33
 #, elixir-autogen, elixir-format
@@ -190,7 +190,7 @@ msgid "Search..."
 msgstr ""
 
 #: lib/tuist_web/live/preview_live.html.heex:250
-#: lib/tuist_web/live/previews_live.ex:168
+#: lib/tuist_web/live/previews_live.ex:179
 #: lib/tuist_web/live/previews_live.html.heex:90
 #, elixir-autogen, elixir-format
 msgid "Track"
@@ -271,12 +271,12 @@ msgstr ""
 msgid "All filters in use"
 msgstr ""
 
-#: lib/tuist_web/live/previews_live.ex:178
+#: lib/tuist_web/live/previews_live.ex:189
 #, elixir-autogen, elixir-format
 msgid "Enter branch"
 msgstr ""
 
-#: lib/tuist_web/live/previews_live.ex:169
+#: lib/tuist_web/live/previews_live.ex:180
 #, elixir-autogen, elixir-format
 msgid "Enter track"
 msgstr ""

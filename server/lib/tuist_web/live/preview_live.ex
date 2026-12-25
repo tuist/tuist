@@ -19,7 +19,7 @@ defmodule TuistWeb.PreviewLive do
   alias TuistWeb.Utilities.SHA
 
   def mount(%{"id" => preview_id} = _params, _session, %{assigns: %{selected_project: selected_project}} = socket) do
-    preview = get_current_preview(preview_id, selected_project)
+    preview = get_current_preview(preview_id, selected_project, socket.assigns[:current_user])
 
     layout =
       if TuistWeb.Authentication.authenticated?(socket.assigns) or
@@ -213,7 +213,9 @@ defmodule TuistWeb.PreviewLive do
     end
   end
 
-  defp get_current_preview(preview_id, selected_project) do
+  # The project's page already let the visitor in, which a public project does
+  # for everyone; a remote build's preview is its members' only.
+  defp get_current_preview(preview_id, selected_project, user) do
     case AppBuilds.preview_by_id(preview_id,
            project_id: selected_project.id,
            preload: [:created_by_account, :app_builds, project: [:account]]
@@ -222,6 +224,11 @@ defmodule TuistWeb.PreviewLive do
         raise NotFoundError, "Preview not found."
 
       {:ok, preview} ->
+        if AppBuilds.remote_build_preview?(preview) and
+             Authorization.authorize(:remote_build_preview_read, user, selected_project) != :ok do
+          raise NotFoundError, "Preview not found."
+        end
+
         preview
 
       {:error, _} ->

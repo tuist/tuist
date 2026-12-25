@@ -70,7 +70,7 @@ msgstr ""
 #: lib/tuist_web/live/project_notifications_live.ex:706
 #: lib/tuist_web/live/remote_execution_live.ex:721
 #: lib/tuist_web/live/remote_execution_live.ex:725
-#: lib/tuist_web/live/xcode_overview_live.ex:279
+#: lib/tuist_web/live/xcode_overview_live.ex:286
 #: lib/tuist_web/live/xcode_overview_live.html.heex:23
 #: lib/tuist_web/live/xcode_overview_live.html.heex:808
 #, elixir-autogen, elixir-format
@@ -176,7 +176,7 @@ msgstr ""
 #: lib/tuist_web/live/project_notifications_live.ex:705
 #: lib/tuist_web/live/remote_execution_live.ex:719
 #: lib/tuist_web/live/remote_execution_live.ex:726
-#: lib/tuist_web/live/xcode_overview_live.ex:281
+#: lib/tuist_web/live/xcode_overview_live.ex:288
 #: lib/tuist_web/live/xcode_overview_live.html.heex:29
 #: lib/tuist_web/live/xcode_overview_live.html.heex:814
 #, elixir-autogen, elixir-format
@@ -362,7 +362,7 @@ msgstr ""
 #: lib/tuist_web/live/project_notifications_live.ex:704
 #: lib/tuist_web/live/remote_execution_live.ex:720
 #: lib/tuist_web/live/remote_execution_live.ex:727
-#: lib/tuist_web/live/xcode_overview_live.ex:280
+#: lib/tuist_web/live/xcode_overview_live.ex:287
 #: lib/tuist_web/live/xcode_overview_live.html.heex:35
 #: lib/tuist_web/live/xcode_overview_live.html.heex:820
 #, elixir-autogen, elixir-format
@@ -589,19 +589,19 @@ msgid "You are not authorized to perform this action."
 msgstr ""
 
 #: lib/tuist_web/live/bazel_analytics_helpers.ex:32
-#: lib/tuist_web/live/xcode_overview_live.ex:275
+#: lib/tuist_web/live/xcode_overview_live.ex:282
 #, elixir-autogen, elixir-format
 msgid "since last month"
 msgstr ""
 
 #: lib/tuist_web/live/bazel_analytics_helpers.ex:27
-#: lib/tuist_web/live/xcode_overview_live.ex:270
+#: lib/tuist_web/live/xcode_overview_live.ex:277
 #, elixir-autogen, elixir-format
 msgid "since last week"
 msgstr ""
 
 #: lib/tuist_web/live/bazel_analytics_helpers.ex:28
-#: lib/tuist_web/live/xcode_overview_live.ex:271
+#: lib/tuist_web/live/xcode_overview_live.ex:278
 #, elixir-autogen, elixir-format
 msgid "since last year"
 msgstr ""
@@ -669,14 +669,14 @@ msgstr ""
 
 #: lib/tuist_web/live/bazel_analytics_helpers.ex:29
 #: lib/tuist_web/live/bazel_analytics_helpers.ex:34
-#: lib/tuist_web/live/xcode_overview_live.ex:272
-#: lib/tuist_web/live/xcode_overview_live.ex:277
+#: lib/tuist_web/live/xcode_overview_live.ex:279
+#: lib/tuist_web/live/xcode_overview_live.ex:284
 #, elixir-autogen, elixir-format
 msgid "since last period"
 msgstr ""
 
 #: lib/tuist_web/live/bazel_analytics_helpers.ex:26
-#: lib/tuist_web/live/xcode_overview_live.ex:269
+#: lib/tuist_web/live/xcode_overview_live.ex:276
 #, elixir-autogen, elixir-format
 msgid "since yesterday"
 msgstr ""

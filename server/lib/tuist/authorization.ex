@@ -367,6 +367,30 @@ defmodule Tuist.Authorization do
     end
   end
 
+  # A remote build runs a working tree's uncommitted changes, so its preview
+  # stays with those who can read the project's previews by membership, even
+  # when the project is public. `Tuist.AppBuilds.authorize_preview_read/3`
+  # picks this or `preview`.
+  object :remote_build_preview do
+    action :read do
+      desc("Allows members of a project to read its remote builds' previews.")
+      allow([:authenticated_as_user, permits: "project:previews:read"])
+
+      desc("Allows the authenticated project to read its own remote builds' previews.")
+      allow([:authenticated_as_project, :projects_match])
+
+      desc("Allows users with ops access to read any remote build's preview.")
+      allow([:authenticated_as_user, :ops_access])
+
+      desc(
+        "Allows an account token with project:previews:read or project:previews:write scope to read remote builds' previews."
+      )
+
+      allow([:authenticated_as_account, scopes_permit: "project:previews:read"])
+      allow([:authenticated_as_account, scopes_permit: {"project:previews:write", "project:previews:read"}])
+    end
+  end
+
   # Who can subscribe to a notification event for a project (`Tuist.Notifications`).
   # Each event type names its action here. Checked when a rule is saved and again
   # for each recipient when the event fires, so leaving an organization stops its

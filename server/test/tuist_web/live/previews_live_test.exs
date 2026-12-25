@@ -7,6 +7,7 @@ defmodule TuistWeb.PreviewsLiveTest do
   import Phoenix.LiveViewTest
 
   alias Tuist.Projects
+  alias TuistTestSupport.Fixtures.AccountsFixtures
   alias TuistTestSupport.Fixtures.AppBuildsFixtures
   alias TuistWeb.Previews.AppPreview
 
@@ -430,5 +431,30 @@ defmodule TuistWeb.PreviewsLiveTest do
     # Then
     assert has_element?(lv, "#previews-table span", "FeatureApp")
     refute has_element?(lv, "#previews-table span", "MainApp")
+  end
+
+  test "lists the previews of a public project's remote builds to its members only", %{
+    conn: conn,
+    organization: organization,
+    project: project
+  } do
+    {:ok, project} = Projects.update_project(project, %{visibility: :public})
+    AppBuildsFixtures.preview_fixture(project: project, display_name: "Shared", git_branch: "feature")
+    preview = AppBuildsFixtures.remote_build_preview_fixture(project: project, display_name: "Unreviewed")
+    path = ~p"/#{organization.account.name}/#{project.name}/previews"
+
+    {:ok, _lv, html} = live(conn, path)
+    assert html =~ "Shared"
+    assert html =~ "Unreviewed"
+
+    signed_out = build_conn()
+    outsider = log_in_user(build_conn(), AccountsFixtures.user_fixture())
+
+    for conn <- [signed_out, outsider] do
+      {:ok, _lv, html} = live(conn, path)
+      assert html =~ "Shared"
+      refute html =~ "Unreviewed"
+      refute html =~ preview.id
+    end
   end
 end

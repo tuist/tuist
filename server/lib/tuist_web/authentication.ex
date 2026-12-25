@@ -1066,7 +1066,7 @@ defmodule TuistWeb.Authentication do
     with %Project{} = project <- Projects.get_project_by_account_and_project_handles(account_handle, project_handle),
          {:ok, preview} <- Tuist.AppBuilds.preview_by_id(preview_id, project_id: project.id) do
       (preview.visibility || project.default_previews_visibility) == :public or
-        Authorization.authorize(:preview_read, nil, project) == :ok
+        Tuist.AppBuilds.authorize_preview_read(nil, preview, project) == :ok
     else
       _ -> false
     end

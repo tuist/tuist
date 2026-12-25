@@ -7,6 +7,7 @@ defmodule TuistWeb.DashboardSearchControllerTest do
   alias Tuist.Projects
   alias Tuist.Repo
   alias TuistTestSupport.Fixtures.AccountsFixtures
+  alias TuistTestSupport.Fixtures.AppBuildsFixtures
   alias TuistTestSupport.Fixtures.ProjectsFixtures
   alias TuistWeb.RateLimit
 
@@ -95,6 +96,32 @@ defmodule TuistWeb.DashboardSearchControllerTest do
     assert conn |> session(user) |> search(account, %{project: private.name}) |> json_response(404) == %{
              "message" => "Not found"
            }
+  end
+
+  test "finds the previews of a public project's remote builds for members only", %{conn: conn, user: user} do
+    owner = AccountsFixtures.user_fixture(preload: [:account])
+    account = owner.account |> Ecto.Changeset.change(visibility: :public) |> Repo.update!()
+    project = ProjectsFixtures.project_fixture(account_id: account.id, visibility: :public)
+
+    # A published package, which a later remote build of the same app adopted.
+    shared =
+      AppBuildsFixtures.preview_fixture(
+        project: project,
+        display_name: "Needle shared",
+        visibility: :private,
+        inserted_at: DateTime.add(DateTime.utc_now(:second), -60)
+      )
+
+    AppBuildsFixtures.remote_build_preview_fixture(project: project, preview: shared)
+    remote = AppBuildsFixtures.remote_build_preview_fixture(project: project, display_name: "Needle unreviewed")
+
+    paths = fn user ->
+      results = conn |> session(user) |> search(account, %{search_query: "needle"}) |> json_response(200)
+      results["results"] |> Enum.map(&Path.basename(&1["path"])) |> Enum.sort()
+    end
+
+    assert paths.(owner) == Enum.sort([shared.id, remote.id])
+    assert paths.(user) == [shared.id]
   end
 
   test "membership removal takes effect on the next search", %{conn: conn, user: user} do

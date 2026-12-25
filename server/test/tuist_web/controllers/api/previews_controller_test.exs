@@ -140,21 +140,35 @@ defmodule TuistWeb.PreviewsControllerTest do
           token_id: token.id
         })
 
-      conn
-      |> put_req_header("authorization", "Bearer " <> value)
-      |> put_req_header("content-type", "application/json")
-      |> post(~p"/api/projects/#{account.name}/#{project.name}/previews/start",
-        type: "app_bundle",
-        display_name: "App",
-        bundle_identifier: "dev.acme.app",
-        supported_platforms: ["ios"],
-        binary_id: "BINARY",
-        build_version: "7"
-      )
-      |> json_response(:conflict)
+      start = fn conn, binary_id ->
+        conn
+        |> put_req_header("authorization", "Bearer " <> value)
+        |> put_req_header("content-type", "application/json")
+        |> post(~p"/api/projects/#{account.name}/#{project.name}/previews/start",
+          type: "app_bundle",
+          display_name: "App",
+          bundle_identifier: "dev.acme.app",
+          supported_platforms: ["ios"],
+          binary_id: binary_id,
+          build_version: "7"
+        )
+      end
 
+      assert conn |> start.("BINARY") |> json_response(:conflict)
       assert Repo.reload!(remote_build).preview_id == earlier.id
       assert [earlier.id] == Repo.all(from(p in Preview, where: p.project_id == ^project.id, select: p.id))
+
+      # The same app again keeps it too.
+      assert conn |> start.("BINARY") |> json_response(:conflict)
+      assert Repo.reload!(remote_build).preview_id == earlier.id
+
+      # Another app of the job never joins the shared preview.
+      stub(Storage, :multipart_start, fn _object_key, _actor -> {:ok, "upload-id"} end)
+      response = conn |> start.("OTHER") |> json_response(:ok)
+      {:ok, build} = AppBuilds.app_build_by_id(response["data"]["app_build_id"], preload: [:preview])
+      refute build.preview_id == earlier.id
+      assert build.preview.visibility == :private
+      assert Repo.reload!(remote_build).preview_id == build.preview_id
     end
 
     for build_system <- [:once, :bazel, :mix, :cargo] do
@@ -2899,6 +2913,108 @@ defmodule TuistWeb.PreviewsControllerTest do
       response = json_response(conn, :not_found)
       assert response["message"] == "Preview not found."
       assert Repo.get(Preview, other_preview.id)
+    end
+  end
+
+  describe "previews of remote builds of a public project" do
+    setup %{account: account} do
+      project = ProjectsFixtures.project_fixture(account_id: account.id, visibility: :public, preload: [:account])
+      preview = AppBuildsFixtures.remote_build_preview_fixture(project: project, track: "wip")
+
+      AppBuildsFixtures.app_build_fixture(
+        preview: preview,
+        supported_platforms: [:ios],
+        binary_id: "REMOTE",
+        build_version: "1"
+      )
+
+      stub(Storage, :generate_download_url, fn _object_key, _actor, _opts -> "https://storage.tuist.dev/app.zip" end)
+
+      %{
+        project: project,
+        preview: preview,
+        base_path: "/api/projects/#{account.name}/#{project.name}/previews",
+        outsider: AccountsFixtures.user_fixture()
+      }
+    end
+
+    test "are left out of every read of a signed-in outsider", %{
+      conn: conn,
+      outsider: outsider,
+      preview: preview,
+      base_path: base_path
+    } do
+      conn = Authentication.put_current_user(conn, outsider)
+
+      assert %{"previews" => [], "pagination_metadata" => %{"total_count" => 0}} =
+               conn |> get(base_path) |> json_response(:ok)
+
+      assert conn |> get("#{base_path}/tracks") |> json_response(:ok) == %{"total_count" => 0, "tracks" => []}
+
+      assert conn |> get("#{base_path}/latest?binary_id=REMOTE&build_version=1") |> json_response(:ok) ==
+               %{"preview" => nil}
+
+      assert conn |> get("#{base_path}/#{preview.id}") |> json_response(:not_found) ==
+               %{"message" => "Preview not found."}
+    end
+
+    test "are served to members and to account tokens that read previews", %{
+      conn: conn,
+      user: user,
+      account: account,
+      preview: %{id: id},
+      base_path: base_path
+    } do
+      {:ok, {_token, value}} =
+        Accounts.create_account_token(%{
+          account: account,
+          scopes: ["project:previews:read"],
+          name: "previews",
+          all_projects: true
+        })
+
+      for conn <- [
+            Authentication.put_current_user(conn, user),
+            put_req_header(conn, "authorization", "Bearer " <> value)
+          ] do
+        assert %{"previews" => [%{"id" => ^id}]} = conn |> get(base_path) |> json_response(:ok)
+
+        assert %{"total_count" => 1, "tracks" => [%{"name" => "wip"}]} =
+                 conn |> get("#{base_path}/tracks") |> json_response(:ok)
+
+        assert %{"preview" => %{"id" => ^id}} =
+                 conn |> get("#{base_path}/latest?binary_id=REMOTE&build_version=1") |> json_response(:ok)
+
+        assert %{"id" => ^id} = conn |> get("#{base_path}/#{id}") |> json_response(:ok)
+      end
+    end
+
+    # The upload would otherwise vanish for the project's other readers.
+    test "never take in a shared upload of the same version", %{
+      conn: conn,
+      user: user,
+      project: project,
+      preview: preview,
+      base_path: base_path
+    } do
+      stub(Storage, :multipart_start, fn _object_key, _actor -> {:ok, "upload-id"} end)
+
+      response =
+        conn
+        |> Authentication.put_current_user(user)
+        |> put_req_header("content-type", "application/json")
+        |> post("#{base_path}/start",
+          type: "app_bundle",
+          display_name: preview.display_name,
+          bundle_identifier: preview.bundle_identifier,
+          version: preview.version,
+          track: preview.track,
+          supported_platforms: ["ios"]
+        )
+        |> json_response(:ok)
+
+      {:ok, build} = AppBuilds.app_build_by_id(response["data"]["app_build_id"], project_id: project.id)
+      refute build.preview_id == preview.id
     end
   end
 end

@@ -49,6 +49,7 @@ defmodule Tuist.Runners.RemoteBuilds do
   alias Tuist.Accounts
   alias Tuist.Accounts.Account
   alias Tuist.Accounts.AuthenticatedAccount
+  alias Tuist.AppBuilds
   alias Tuist.AppBuilds.AppBuild
   alias Tuist.AppBuilds.Preview
   alias Tuist.Authorization
@@ -496,6 +497,30 @@ defmodule Tuist.Runners.RemoteBuilds do
   def preview_upload(_subject), do: nil
 
   @doc """
+  The Preview a remote build's upload goes to: `{:ok, {preview, :reused | :remote_build}}`.
+  A remote build shares one Preview, private whatever the project's default
+  visibility, since it is built from uncommitted work. Each platform's upload
+  of the same build joins it, but never a shared Preview the build adopted.
+  """
+  # The lock makes uploads running at once share one Preview. Creating it and
+  # recording it commit together, because readers tell it from a shared one by
+  # its record.
+  def find_or_create_preview(%RemoteBuild{workflow_job_id: workflow_job_id}, attrs) do
+    Repo.transaction(fn ->
+      remote_build = Repo.one!(from(r in RemoteBuild, where: r.workflow_job_id == ^workflow_job_id, lock: "FOR UPDATE"))
+      current = remote_build.preview_id && Repo.get(Preview, remote_build.preview_id)
+
+      if current && AppBuilds.remote_build_preview?(current) do
+        {current, :reused}
+      else
+        {:ok, preview} = AppBuilds.create_preview(Map.merge(attrs, %{track: attrs.track || "", visibility: :private}))
+        {:ok, _remote_build} = put_preview(remote_build, preview.id)
+        {preview, :remote_build}
+      end
+    end)
+  end
+
+  @doc """
   Points a remote build at the project's Preview that already holds its app,
   when its upload repeats an existing app build (the same binary ID and build
   version, as a rebuild of unchanged source makes), and deletes the empty
@@ -516,8 +541,12 @@ defmodule Tuist.Runners.RemoteBuilds do
       )
 
     if existing do
-      {:ok, _remote_build} = put_preview(remote_build, existing)
-      Repo.delete!(created)
+      # Together: `created` without its record would read as a shared preview.
+      {:ok, _created} =
+        Repo.transaction(fn ->
+          {:ok, _remote_build} = put_preview(remote_build, existing)
+          Repo.delete!(created)
+        end)
     end
 
     :ok
@@ -525,9 +554,9 @@ defmodule Tuist.Runners.RemoteBuilds do
 
   def adopt_existing_preview(_remote_build, _created, _binary_id, _build_version), do: :ok
 
-  @doc "Records the Preview a remote build created."
-  def put_preview(%RemoteBuild{} = remote_build, preview_id) do
-    remote_build |> Ecto.Changeset.change(preview_id: preview_id) |> Repo.update()
+  # Forced, since the caller's struct can be older than the record.
+  defp put_preview(%RemoteBuild{} = remote_build, preview_id) do
+    remote_build |> Ecto.Changeset.change() |> Ecto.Changeset.force_change(:preview_id, preview_id) |> Repo.update()
   end
 
   defp validate(%{action: "gradle"} = attrs) do

@@ -34,7 +34,11 @@ defmodule TuistWeb.PreviewController do
         %{"account_handle" => account_handle, "project_handle" => project_handle} = params
       ) do
     bundle_id = params["bundle-id"]
-    latest_previews = AppBuilds.latest_previews_with_distinct_bundle_ids(project)
+
+    remote_builds =
+      Authorization.authorize(:remote_build_preview_read, Authentication.current_user(conn), project) == :ok
+
+    latest_previews = AppBuilds.latest_previews_with_distinct_bundle_ids(project, remote_builds: remote_builds)
 
     latest_preview =
       if is_nil(bundle_id) do
@@ -331,7 +335,7 @@ defmodule TuistWeb.PreviewController do
 
   defp can_read_preview?(conn, preview) do
     AppBuilds.public_preview?(preview) or
-      Authorization.authorize(:preview_read, Authentication.current_user(conn), preview.project) == :ok
+      AppBuilds.authorize_preview_read(Authentication.current_user(conn), preview, preview.project) == :ok
   end
 
   defp deny_preview_access(conn) do

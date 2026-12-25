@@ -5,6 +5,7 @@ defmodule TuistWeb.Authorization do
   use Gettext, backend: TuistWeb.Gettext
 
   alias Tuist.Accounts
+  alias Tuist.AppBuilds
   alias Tuist.AppBuilds.Preview
   alias Tuist.Authorization
   alias Tuist.Projects
@@ -69,7 +70,7 @@ defmodule TuistWeb.Authorization do
       is_nil(user) ->
         raise UnauthorizedError, dgettext("dashboard", "You need to be authenticated to access this page.")
 
-      Authorization.authorize(:preview_read, user, preview.project) == :ok ->
+      AppBuilds.authorize_preview_read(user, preview, preview.project) == :ok ->
         conn
 
       true ->
