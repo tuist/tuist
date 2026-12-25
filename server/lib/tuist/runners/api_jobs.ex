@@ -22,6 +22,7 @@ defmodule Tuist.Runners.APIJobs do
   import Ecto.Query
 
   alias Tuist.Accounts.Account
+  alias Tuist.Checks
   alias Tuist.FeatureFlags
   alias Tuist.GitHub
   alias Tuist.Repo
@@ -106,12 +107,20 @@ defmodule Tuist.Runners.APIJobs do
           payload: JSON.encode!(payload)
         })
 
-      fn -> insert_and_enqueue(changeset, attrs, account, target) end
-      |> Repo.transaction()
-      |> case do
-        {:ok, job} -> {:ok, job, :created}
-        {:error, changeset} -> idempotent_retry(account, attrs, changeset)
-      end
+      # Checked first, since a rollback would also undo what a caller did in a
+      # transaction of its own.
+      if changeset.valid?,
+        do: insert_valid_job(changeset, attrs, account, target),
+        else: {:error, changeset}
+    end
+  end
+
+  defp insert_valid_job(changeset, attrs, account, target) do
+    fn -> insert_and_enqueue(changeset, attrs, account, target) end
+    |> Repo.transaction()
+    |> case do
+      {:ok, job} -> {:ok, job, :created}
+      {:error, changeset} -> idempotent_retry(account, attrs, changeset)
     end
   end
 
@@ -374,7 +383,8 @@ defmodule Tuist.Runners.APIJobs do
     case get_job(workflow_job_id) do
       %Job{account_id: ^account_id, payload: encoded} = job when is_binary(encoded) ->
         with {:ok, payload} <- encoded |> JSON.decode!() |> put_clone_token(account_id),
-             {:ok, payload} <- RemoteBuilds.put_acquisition(payload, job) do
+             {:ok, payload} <- RemoteBuilds.put_acquisition(payload, job),
+             {:ok, payload} <- Checks.put_acquisition(payload, job) do
           {:ok,
            Map.merge(payload, %{
              "workflow_job_id" => job.workflow_job_id,
@@ -462,6 +472,8 @@ defmodule Tuist.Runners.APIJobs do
 
   @doc "Sends `runner_job.started` once a runner committed to the job."
   def dispatch_started(workflow_job_id) do
+    Checks.job_started(workflow_job_id)
+
     case Repo.get(WorkflowJob, workflow_job_id) do
       %WorkflowJob{} = row -> dispatch_event(row, "runner_job.started")
       nil -> :ok

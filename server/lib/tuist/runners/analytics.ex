@@ -1127,15 +1127,17 @@ defmodule Tuist.Runners.Analytics do
     end)
   end
 
-  # Day mode produces a `Date.range`, mirroring `toDate(?)`. Hour
-  # mode produces a list of hour-floor DateTimes, mirroring
-  # `toStartOfHour(?)` — the inclusive bound covers the bucket the
-  # window ends in.
-  defp bucket_range(%DateTime{} = start_dt, %DateTime{} = end_dt, :day) do
+  @doc """
+  The buckets a window spans. Day mode produces a `Date.range`,
+  mirroring `toDate(?)`. Hour mode produces a list of hour-floor
+  DateTimes, mirroring `toStartOfHour(?)` — the inclusive bound covers
+  the bucket the window ends in.
+  """
+  def bucket_range(%DateTime{} = start_dt, %DateTime{} = end_dt, :day) do
     Date.range(DateTime.to_date(start_dt), DateTime.to_date(end_dt))
   end
 
-  defp bucket_range(%DateTime{} = start_dt, %DateTime{} = end_dt, :hour) do
+  def bucket_range(%DateTime{} = start_dt, %DateTime{} = end_dt, :hour) do
     floor_start = floor_to_hour(start_dt)
     floor_end = floor_to_hour(end_dt)
 

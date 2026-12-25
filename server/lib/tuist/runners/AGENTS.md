@@ -293,3 +293,45 @@ as `runner_job.started` / `runner_job.completed` webhooks.
   response (`cancel_requested`), so the executor polls with empty batches.
 - The VM reports its own outcome; the orphan sweep fails a job only once its
   Pod is gone.
+
+## Checks
+
+`Tuist.Checks` runs the `trigger(...)` declarations of a repository's root
+`struo.star` as API jobs.
+
+- `Checks.advance/1` is the only code that moves a run forward. A new fact
+  commits an `AdvanceRunWorker` in its own transaction; don't call `advance/1`
+  inline or add an Oban `unique` option.
+- The root `struo.star` alone decides what runs; there is no switch. Runs
+  belong to the account and a repository, never to a project.
+  `StartRunWorker` looks the file up before it uses a runner.
+- Pull requests read triggers from the base commit, forks start nothing, and
+  only `trusted` runs (webhook pushes to the default branch) get cache-write
+  scopes. Reruns copy `trusted`; requested runs never have it.
+- `Checks.Struo` pins one Struo release for planning and jobs. When bumping
+  it, update both digests and check `@no_tests` against the new release: it is
+  how an `affected` job with nothing to run passes.
+- `Checks.Targets` fills `check_targets` from the `once.events.v1` streams a
+  job's Struo commands open. The job comes from the stream's token, never from
+  anything the client sends. A target keeps the highest status it was given
+  (`Checks.Target`), so replays, reordering and several commands of one job
+  need no coordination; a new status needs a place in that order.
+- Dependencies arrive as `GraphPlanned`, which Struo sends only after
+  `GetServerCapabilities` lists `graph_plan.v1`. Older releases report targets
+  without them.
+- A target runs from its first `ActionAttemptStarted`. `TargetStarted` comes
+  while it still waits for a CPU, so it must not start the clock.
+- `Checks.Logs` stores what targets print, from the same streams, for check
+  jobs only. Struo redacts the secrets a target declares; anything else the
+  runner gets (today `TUIST_TOKEN`) must be masked there, as the runner's own
+  masking doesn't cover this path.
+- Only an account's members read what checks print, also when the account is
+  public. Gate a new way to read a runner job's log with
+  `RemoteBuilds.job_readable?/3`, and one to read a target's with
+  `Checks.logs_readable?/2`.
+- `check_jobs.token_id` identifies a claim of the job and outlives the token.
+  Logs are read by it, so a job claimed again doesn't show the lost runner's.
+- `clone/2` and `setup/3` tell a GitHub outage (`:github_unavailable`, which the
+  workers retry) from a refusal, which fails the run.
+- Struo 4.5.0 and older name the requested target on all output, so a
+  dependency's log is empty until `Checks.Struo` pins a later release.

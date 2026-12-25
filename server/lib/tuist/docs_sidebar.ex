@@ -305,7 +305,8 @@ defmodule Tuist.Docs.Sidebar do
               %Item{label: "Xcode", slug: "/en/guides/features/remote-builds/xcode", icon: "brand_apple"},
               %Item{label: "Gradle", slug: "/en/guides/features/remote-builds/gradle", icon: "brand_gradle"}
             ]
-          }
+          },
+          %Item{label: "Checks", slug: "/en/guides/features/checks"}
         ]
       },
       %Group{

@@ -25,6 +25,8 @@ import Noora from "noora";
 import "./app.css";
 import ThemeSwitcher, { ThemeToggle, observeThemeChanges } from "./js/ThemeSwitcher.js";
 import ImageFallback from "./js/ImageFallback.js";
+import CheckGraph from "./js/CheckGraph.mjs";
+import CheckTimeline from "./js/CheckTimeline.mjs";
 import PageFavicon from "./js/PageFavicon.mjs";
 import JSONInput from "./js/JSONInput.mjs";
 import DashboardSearch from "./js/DashboardSearch.mjs";
@@ -75,6 +77,8 @@ let cspNonce = document.querySelector("meta[name='csp-nonce']").getAttribute("co
 let Hooks = {};
 Hooks.GoogleOneTap = GoogleOneTap;
 Hooks.ImageFallback = ImageFallback;
+Hooks.CheckGraph = CheckGraph;
+Hooks.CheckTimeline = CheckTimeline;
 Hooks.PageFavicon = PageFavicon;
 Hooks.JSONInput = JSONInput;
 Hooks.DashboardSearch = DashboardSearch;

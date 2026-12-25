@@ -1,0 +1,133 @@
+---
+{
+  "title": "Checks",
+  "titleTemplate": ":title · Features · Guides · Tuist",
+  "description": "Run your CI, and any other verification, on every push and pull request. Write it in Struo and run it on Tuist's runners."
+}
+---
+# Checks {#checks}
+
+Checks run your CI, and any other verification, on every change. You write them in [Struo](https://struo.run) and declare what runs with `trigger` in the `struo.star` at the root of your repository. When someone pushes or opens a pull request, Tuist runs the targets the matching triggers name, each on its own <.localized_link href="/guides/features/runners">Tuist Runner</.localized_link>, and reports the result as a GitHub check.
+
+> [!NOTE]
+> Checks are in early access. Contact us to turn them on for your account.
+
+## Requirements {#requirements}
+
+- Tuist's GitHub App installed for your organization, with access to the repository.
+- <.localized_link href="/guides/features/runners">Tuist Runners</.localized_link> with a Linux runner profile, which every run is planned on, and a macOS profile if a job needs one.
+- A GitHub App that receives `push` and `pull_request` events and can read the repository's contents. See <.localized_link href="/guides/integrations/gitforge/github#github-app-checks">App permissions for Checks</.localized_link>.
+
+## Quick start {#quick-start}
+
+Declare a target and the triggers that run it in the root `struo.star`:
+
+```python
+LINUX = {"os": "linux", "arch": "x86_64", "tokens": []}
+
+genrule(
+    name = "checks",
+    srcs = ["checks.sh"] + glob(["lib/**", "test/**"]),
+    outs = ["checks.log"],
+    cmd_bash = "bash $(location checks.sh) && touch $@",
+)
+
+trigger(
+    id = "pull-requests",
+    on = {"event": "vcs.change_proposed", "refs": ["refs/heads/main"]},
+    invoke = [{"target": "checks", "verb": "build", "configuration": LINUX}],
+)
+```
+
+Merge it into your default branch. The next pull request runs `checks`. There is nothing to turn on: `struo.star` decides what runs, and a commit without one runs nothing.
+
+Checks belong to your organization. Every repository the GitHub App can access can have them, with or without a Tuist project. All the runs are on the organization's **Checks** page.
+
+## Events {#events}
+
+| Event | What starts it | What `refs` matches |
+| --- | --- | --- |
+| `vcs.change_proposed` | A pull request is opened, reopened, gets a new commit or gets another base branch | The branch it would merge into |
+| `vcs.ref_changed` | A branch or tag is pushed | The branch or tag |
+| `manual` | A call to the API or the MCP server | The ref to run, the default branch unless you name another |
+| `schedule` | The same, with the `schedule` event | The same |
+
+Tuist has no scheduler of its own yet, so a `schedule` trigger needs something to call the API at the right time.
+
+## Jobs {#jobs}
+
+Each entry of `invoke` is a job on a fresh runner. Jobs of a run start together and can't depend on each other. A run passes when every job passes. A job can take up to 60 minutes.
+
+An entry with `"affected": True` and the verb `test` runs only the tests the change affects. When Tuist can't tell what changed, such as on a new branch, it runs all of them.
+
+Jobs run on Linux `x86_64` or macOS `aarch64`, which the entry's `configuration` names.
+
+## Follow a run live {#graph}
+
+The page of a run draws the graph of targets Struo runs, and fills it in as they start, hit the cache, pass or fail. What runs first is on the left and the target you asked for is on the right. Point at a target to see what it waits for and what waits for it.
+
+Most targets of a real build are dependencies your package manager brings in. Above 40 targets, the graph draws the ones each of your targets generated, such as all of Cargo's crates, as one group that shows its progress and whether anything in it failed. If your own targets are still too many, it groups the ones furthest from the target you asked for by folder.
+
+Switch to **Timeline** to see when each target ran, what ran at the same time and what held the job up.
+
+### Logs {#logs}
+
+Choose a target in the graph, the timeline or the table to read what it printed, live while it runs. A failed run opens on the target that broke. The path above its name leads from the target you asked for to it, and the search shows the lines that match.
+
+Tuist keeps logs for 90 days, and up to 16 MiB for each target. **Job log** opens the whole output of the job. Struo redacts the secrets a target declares, and Tuist masks its own token. Anything else a target prints is stored, so don't print credentials.
+
+Only members of your organization can read logs, including the job's own. If your organization is public, anyone signed in to Tuist can still see its runs and their targets.
+
+### All targets {#targets}
+
+The table under the graph lists every target, with what failed and what runs first. Search it or filter it by status. Choose a group to list its targets, or a target to list what it waits for and what waits for it. The address of the page keeps your choice, so you can share it.
+
+The graph needs the repository to be [connected to a Tuist project](#cache), because Struo reports its progress there. Without one, the page lists the run's jobs. When several jobs report targets, choose one with the **Job** dropdown.
+
+## Prepare the runner {#prepare}
+
+Struo is installed for you. Name a script that installs the other tools your targets need in the repository's `tuist.toml`:
+
+```toml
+[checks.linux]
+    prepare = "scripts/prepare"
+    profile = "linux-large"
+
+[checks.macos]
+    prepare = "scripts/prepare-macos"
+```
+
+`prepare` is an executable script, relative to the repository's root, that runs before the job's target. `profile` names the runner profile. Without it, a job takes the account's first profile by name that uses Tuist's image. Both are read from the default branch.
+
+A Struo action's result is cached on its inputs, which don't include the tools `prepare` installs. Name the file that pins their versions as an input, so that a new version runs the action again.
+
+A Struo action doesn't inherit the job's environment. Set what a `genrule` needs with `env`, or have its script find its tools.
+
+## Pull requests and security {#security}
+
+- The triggers of a pull request are read from its base commit, so a pull request can't remove its own checks. A change to `struo.star`'s triggers takes effect once it is merged.
+- Pull requests from forks don't start runs.
+- Only a push to the default branch can write the shared cache. Every other run reads it.
+- Jobs don't receive the account's build secrets.
+- A newer commit of a pull request cancels the runs of its older commits.
+
+To block merging until your checks pass, require the `tuist/checks/<branch>` check in that branch's protection rules, such as `tuist/checks/main` for `main`. Each base branch has a check of its own, so a pull request into another branch with the same commit can't pass for it. A pull request that starts no trigger reports it as skipped, which GitHub accepts.
+
+## Use the cache {#cache}
+
+Connect the repository to a Tuist project, then name the project in `struo.star` so that jobs reuse each other's results:
+
+```python
+infrastructure(name = "tuist", kind = "tuist", account = "acme", project = "app")
+use_infrastructure(cache = {"provider": "tuist"})
+```
+
+A job is signed in to the projects connected to its repository only, and to none when there isn't one.
+
+## The API and MCP {#api}
+
+The [API](https://tuist.dev/api/docs) starts, lists, reads, cancels and reruns runs. The <.localized_link href="/guides/features/agentic-coding/mcp">MCP server</.localized_link> has a tool for each. Every job has a `workflow_job_id`, which the runners API and `tuist runner job logs` take to return its log.
+
+## Limitations {#limitations}
+
+Checks don't support dependencies between jobs, path filters, secrets, service containers, uploaded artifacts, merge queues or timetables for `schedule` yet.

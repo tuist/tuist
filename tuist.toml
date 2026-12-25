@@ -24,3 +24,7 @@ project = "tuist/tuist"
 # .agents/setup.
 [sandbox.linux]
     prebuild = "sandbox/linux-prebuild"
+
+# The jobs of the triggers in struo.star.
+[checks.linux]
+    prepare = "sandbox/checks-prepare"

@@ -48,7 +48,7 @@ defmodule Tuist.Ops.FeatureFlagsTest do
     assert {:ok, result} = FeatureFlags.evaluate(%{"account_id" => excluded.id})
     assert result.resource == %{account_id: excluded.id, project_id: nil}
     assert result.environment == "prod"
-    assert length(result.evaluations) == 34
+    assert length(result.evaluations) == 35
     refute enabled?(result, "castle_signups")
     refute enabled?(result, "runner_shard_storage")
     refute enabled?(result, "public_shard_storage")
@@ -107,7 +107,7 @@ defmodule Tuist.Ops.FeatureFlagsTest do
 
     assert {:ok, result} = FeatureFlags.evaluate(%{"project_id" => project.id})
     assert result.resource == %{account_id: project.account_id, project_id: project.id}
-    assert length(result.evaluations) == 35
+    assert length(result.evaluations) == 36
     assert enabled?(result, "build_entities")
     assert enabled?(result, "runner_site_cache")
     assert Enum.find(result.evaluations, &(&1.name == "runner_site_cache")).actor_id == project.account_id

@@ -1,5 +1,7 @@
 @import "../../shared/css/components/account_dropdown.css";
 @import "./components/chart_type_toggle.css";
+@import "./components/ansi.css";
+@import "./components/check_graph.css";
 @import "./components/empty_state.css";
 @import "./components/json_input.css";
 @import "./components/dashboard_search.css";

@@ -561,6 +561,17 @@ defmodule Tuist.FeatureFlags do
   end
 
   @doc """
+  Checks written in Struo (`Tuist.Checks`): only for accounts with the
+  `:ci` flag, in every environment.
+  """
+  def ci_enabled?(account, flags \\ nil)
+
+  def ci_enabled?(nil, _flags), do: Observability.feature_flag_evaluated(:ci, :unknown, false)
+
+  def ci_enabled?(account, flags),
+    do: Observability.feature_flag_evaluated(:ci, account, flag_enabled?(:ci, account, flags))
+
+  @doc """
   Hosted snapshot testing (`Tuist.Snapshots`): on outside canary and
   production, and behind the `:snapshots` account flag there while it is in
   early access.

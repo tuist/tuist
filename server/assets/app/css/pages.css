@@ -68,6 +68,7 @@
 @import "./pages/flaky_tests.css";
 @import "./pages/quarantined_tests.css";
 @import "./pages/shards.css";
+@import "./pages/checks.css";
 @import "./pages/snapshots.css";
 @import "./pages/authentication_settings.css";
 @import "./pages/sandbox_settings.css";

@@ -855,6 +855,18 @@ The code coverage tools are available to accounts with code coverage enabled.
 | `get_preview` | Get a preview and temporary download URLs for its builds. In clients that support MCP Apps, it renders an install card with a QR code. | `preview_id` |
 | `get_latest_preview` | Find the latest preview for a running app binary. In clients that support MCP Apps, it renders the same install card. | `account_handle`, `project_handle`, `binary_id`, `build_version` |
 
+#### Checks
+
+These tools are available to accounts with <.localized_link href="/guides/features/checks">Checks</.localized_link>. Read a job's log with `list_runner_job_logs` and its `workflow_job_id`.
+
+| Tool | Description | Required parameters |
+|------|-------------|---------------------|
+| `list_check_runs` | List an account's check runs and their jobs, newest first. | `account_handle` |
+| `get_check_run` | Get a check run and its jobs. | `account_handle`, `check_run_id` |
+| `start_check_run` | Run the triggers declared for the `manual` or `schedule` event at a pushed commit. | `account_handle`, `repository` |
+| `cancel_check_run` | Cancel a run and its unfinished jobs. | `account_handle`, `check_run_id` |
+| `rerun_check_run` | Start a new run of the same event at the same commits. | `account_handle`, `check_run_id` |
+
 #### Snapshots
 
 These tools are available to accounts with snapshot testing. An agent can read them after pushing a commit to check which screens it changed. A default-branch commit is compared with the previous one that has snapshots.

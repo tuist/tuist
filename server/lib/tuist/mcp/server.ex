@@ -256,7 +256,12 @@ defmodule Tuist.MCP.Server do
     Tools.GetPreview,
     Tools.GetLatestPreview,
     Tools.ListSnapshotCommits,
-    Tools.GetSnapshotCommit
+    Tools.GetSnapshotCommit,
+    Tools.ListCheckRuns,
+    Tools.GetCheckRun,
+    Tools.StartCheckRun,
+    Tools.CancelCheckRun,
+    Tools.RerunCheckRun
   ]
 
   @prompts [
@@ -292,7 +297,7 @@ defmodule Tuist.MCP.Server do
   def server do
     EMCP.Server.new(
       name: "tuist",
-      version: "1.156.0",
+      version: "1.157.0",
       title: "Tuist",
       description: "Tuist project setup, build, cache, and test insights.",
       instructions: instructions(),
