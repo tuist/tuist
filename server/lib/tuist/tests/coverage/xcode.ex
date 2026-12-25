@@ -62,6 +62,7 @@ defmodule Tuist.Tests.Coverage.Xcode do
       ClickHouseRepo.all(
         from(t in XcodeTarget,
           where: t.command_event_id in ^ids and t.inserted_at >= ^since,
+          where: t.project_id in ^[0, project_id],
           where: fragment("? != 'miss'", t.binary_cache_hit),
           select: %{
             command_event_id: t.command_event_id,
@@ -141,6 +142,7 @@ defmodule Tuist.Tests.Coverage.Xcode do
       ClickHouseRepo.all(
         from(t in XcodeTarget,
           where: t.command_event_id in ^ids and t.inserted_at >= ^since,
+          where: t.project_id in ^[0, project_id],
           where: not is_nil(t.selective_testing_hash),
           distinct: true,
           select: %{
@@ -285,6 +287,7 @@ defmodule Tuist.Tests.Coverage.Xcode do
       ClickHouseRepo.all(
         from(t in XcodeTarget,
           where: t.command_event_id in ^ids and t.inserted_at >= ^since,
+          where: t.project_id in ^[0, project_id],
           select: %{
             command_event_id: t.command_event_id,
             name: t.name,

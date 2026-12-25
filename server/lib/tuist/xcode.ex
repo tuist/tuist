@@ -46,6 +46,7 @@ defmodule Tuist.Xcode do
     base_query =
       from(xt in XcodeTarget,
         where: xt.command_event_id == ^run.id,
+        where: xt.project_id in ^target_project_ids(run),
         where: xt.inserted_at >= ^start_dt and xt.inserted_at < ^end_dt,
         where: not is_nil(xt.selective_testing_hash),
         select: %{
@@ -132,6 +133,7 @@ defmodule Tuist.Xcode do
     base_query =
       from(xt in XcodeTarget,
         where: xt.command_event_id == ^run.id,
+        where: xt.project_id in ^target_project_ids(run),
         where: xt.inserted_at >= ^start_dt and xt.inserted_at < ^end_dt,
         where: not is_nil(xt.binary_cache_hash),
         select: %{
@@ -219,6 +221,7 @@ defmodule Tuist.Xcode do
       ClickHouseRepo.one(
         from(xt in XcodeTarget,
           where: xt.command_event_id == ^run.id,
+          where: xt.project_id in ^target_project_ids(run),
           where: xt.inserted_at >= ^start_dt and xt.inserted_at < ^end_dt,
           where: not is_nil(xt.selective_testing_hash),
           select: %{
@@ -246,6 +249,7 @@ defmodule Tuist.Xcode do
       ClickHouseRepo.one(
         from(xt in XcodeTarget,
           where: xt.command_event_id == ^run.id,
+          where: xt.project_id in ^target_project_ids(run),
           where: xt.inserted_at >= ^start_dt and xt.inserted_at < ^end_dt,
           where: not is_nil(xt.binary_cache_hash),
           select: %{
@@ -285,6 +289,7 @@ defmodule Tuist.Xcode do
     ClickHouseRepo.exists?(
       from(xt in XcodeTarget,
         where: xt.command_event_id == ^run.id,
+        where: xt.project_id in ^target_project_ids(run),
         where: xt.inserted_at >= ^start_dt and xt.inserted_at < ^end_dt,
         where: not is_nil(xt.selective_testing_hash)
       )
@@ -297,6 +302,7 @@ defmodule Tuist.Xcode do
     ClickHouseRepo.exists?(
       from(xt in XcodeTarget,
         where: xt.command_event_id == ^run.id,
+        where: xt.project_id in ^target_project_ids(run),
         where: xt.inserted_at >= ^start_dt and xt.inserted_at < ^end_dt,
         where: not is_nil(xt.binary_cache_hash)
       )
@@ -318,9 +324,14 @@ defmodule Tuist.Xcode do
     {start_dt, end_dt} = event_date_range(run)
 
     from(xt in XcodeTarget,
+      where: xt.project_id in ^target_project_ids(run),
       where: xt.inserted_at >= ^start_dt and xt.inserted_at < ^end_dt
     )
   end
+
+  # Command event ids come from the client, so another project's targets can
+  # carry this run's id. Targets written before `project_id` was added hold 0.
+  defp target_project_ids(run), do: [0, run.project_id]
 
   # Returns a range from 5 min before to 2 hours after the event's created_at.
   # The xcode_targets table is ordered by (inserted_at, id), so a tight range

@@ -53,4 +53,32 @@ defmodule Tuist.Tests.Coverage.XcodeTest do
 
     assert Xcode.uninstrumented_targets(project.id, [run_id]) == %{}
   end
+
+  test "leaves out targets another project reported with the run's command event id", %{project: project} do
+    run_id = UUIDv7.generate()
+    event = CommandEventsFixtures.command_event_fixture(project_id: project.id, name: "test", test_run_id: run_id)
+    target = fn opts -> XcodeFixtures.xcode_target_fixture([command_event_id: event.id] ++ opts) end
+    other_project = ProjectsFixtures.project_fixture()
+
+    target.(name: "App", binary_cache_hit: :miss)
+    target.(name: "Core", binary_cache_hit: :local)
+
+    target.(name: "AppTests", selective_testing_hash: "hash", selective_testing_hit: :local, dependencies: ["App"])
+
+    target.(project_id: other_project.id, name: "OtherCore", binary_cache_hit: :local)
+
+    target.(
+      project_id: other_project.id,
+      name: "OtherTests",
+      selective_testing_hash: "other-hash",
+      dependencies: ["App"]
+    )
+
+    assert Xcode.uninstrumented_targets(project.id, [run_id]) == %{run_id => ["Core"]}
+    assert [%{name: "AppTests"}] = Xcode.selective_testing_hashes(project.id, [run_id])
+
+    run = %{test_run_id: run_id, scheme: "App"}
+    unchanged? = Xcode.unchanged_since_run(project.id, run, [{"App", "AppTests", "hash"}], fn _name -> false end)
+    assert unchanged?.(["App.app"])
+  end
 end

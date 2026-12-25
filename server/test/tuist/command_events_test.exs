@@ -2183,7 +2183,7 @@ defmodule Tuist.CommandEventsTest do
       ])
 
       # When
-      summary = CommandEvents.module_cache_output_metrics(command_event.id)
+      summary = CommandEvents.module_cache_output_metrics(command_event)
 
       # Then - byte totals and throughput use compressed_size (the on-the-wire payload):
       # downloads 500 + 1500 = 2000 over 400ms -> 5000 B/s; upload 1000 over 200ms -> 5000 B/s
@@ -2195,13 +2195,25 @@ defmodule Tuist.CommandEventsTest do
       assert summary.upload_throughput == 5_000.0
     end
 
+    test "leaves out transfers another project reported with the run's id" do
+      command_event = CommandEventsFixtures.command_event_fixture()
+      other_event = CommandEventsFixtures.command_event_fixture(id: command_event.id)
+
+      CommandEvents.create_module_cache_outputs(command_event, [
+        %{operation: "download", name: "A", hash: "h1", size: 1000, compressed_size: 500, duration: 100}
+      ])
+
+      assert CommandEvents.module_cache_output_metrics(command_event).download_count == 1
+      assert CommandEvents.module_cache_output_metrics(other_event).download_count == 0
+    end
+
     test "returns zeros when the run has no transfers" do
       # Given
       project = ProjectsFixtures.project_fixture()
       command_event = CommandEventsFixtures.command_event_fixture(project_id: project.id)
 
       # When
-      summary = CommandEvents.module_cache_output_metrics(command_event.id)
+      summary = CommandEvents.module_cache_output_metrics(command_event)
 
       # Then
       assert summary.download_bytes == 0

@@ -390,17 +390,17 @@ defmodule Tuist.CommandEvents do
   counts, the bytes transferred over the wire, and the time-weighted average download/upload throughput
   (bytes per second) downloaded from and uploaded to the remote cache. Byte totals and throughput use
   `compressed_size` (the on-the-wire payload) rather than `size` (the on-disk artifact), since this is
-  network analytics. Mirrors `Tuist.Builds.cas_output_metrics/1` but keyed by `command_event_id`. Used
+  network analytics. Mirrors `Tuist.Builds.cas_output_metrics/1` but keyed by the command event. Used
   to surface per-run transfer cost on the run detail page.
   """
-  def module_cache_output_metrics(command_event_id) do
+  def module_cache_output_metrics(%{id: command_event_id, project_id: project_id}) do
     # ClickHouse aggregates the conditional sums (`countIf`/`sumIf`) via fragments; the throughput
     # division is derived in Elixir. Byte totals cover all rows; throughput only weights rows with a
     # recorded duration.
     metrics =
       ClickHouseRepo.one(
         from(o in ModuleCacheOutput,
-          where: o.command_event_id == ^command_event_id,
+          where: o.project_id == ^project_id and o.command_event_id == ^command_event_id,
           select: %{
             download_count: fragment("countIf(? = 'download')", o.operation),
             upload_count: fragment("countIf(? = 'upload')", o.operation),

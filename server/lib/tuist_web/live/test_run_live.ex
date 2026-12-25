@@ -190,7 +190,7 @@ defmodule TuistWeb.TestRunLive do
       |> assign(:ci_context, ci_context)
       |> assign(
         :module_cache_metrics,
-        binary_cache_event && CommandEvents.module_cache_output_metrics(binary_cache_event.id)
+        binary_cache_event && CommandEvents.module_cache_output_metrics(binary_cache_event)
       )
       |> assign(:head_title, "#{dgettext("dashboard_tests", "Test Run")} · #{slug} · Tuist")
       |> assign(:test_metrics, test_metrics)

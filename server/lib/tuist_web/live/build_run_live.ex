@@ -462,7 +462,7 @@ defmodule TuistWeb.BuildRunLive do
         command_event = socket.assigns.binary_cache_command_event
 
         socket
-        |> assign(:module_cache_metrics, command_event && CommandEvents.module_cache_output_metrics(command_event.id))
+        |> assign(:module_cache_metrics, command_event && CommandEvents.module_cache_output_metrics(command_event))
         |> assign_binary_cache(params)
 
       _ ->
