@@ -78,7 +78,7 @@ def e2e_server_targets():
     genrule(name = "format", srcs = ['format.txt', 'run.sh', 'checks-e2e/server/deps'], outs = ["format.out"], cmd_bash = "bash $(location run.sh) format 2 $@ 0 $(location format.txt)")
     genrule(name = "assets", srcs = ['assets.txt', 'run.sh', 'checks-e2e/noora/js', 'checks-e2e/noora/tokens'], outs = ["assets.out"], cmd_bash = "bash $(location run.sh) assets 6 $@ 0 $(location assets.txt)")
     genrule(name = "compile", srcs = ['compile.txt', 'run.sh', 'checks-e2e/server/deps', 'checks-e2e/proto/events', 'checks-e2e/proto/cache', 'checks-e2e/noora/lib', 'checks-e2e/mldsa/nif', 'checks-e2e/tuist_common/lib'], outs = ["compile.out"], cmd_bash = "bash $(location run.sh) compile 9 $@ 0 $(location compile.txt)")
-    genrule(name = "credo", srcs = ['credo.txt', 'run.sh', 'checks-e2e/server/compile'], outs = ["credo.out"], cmd_bash = "bash $(location run.sh) credo 5 $@ 0 $(location credo.txt)")
+    genrule(name = "credo", srcs = ['credo.txt', 'run.sh', 'checks-e2e/server/compile'], outs = ["credo.out"], cmd_bash = "bash $(location run.sh) credo 5 $@ 1 $(location credo.txt)")
     genrule(name = "unit", srcs = ['unit.txt', 'run.sh', 'checks-e2e/server/compile'], outs = ["unit.out"], cmd_bash = "bash $(location run.sh) unit 12 $@ 0 $(location unit.txt)")
     genrule(name = "boundary", srcs = ['boundary.txt', 'run.sh', 'checks-e2e/server/compile'], outs = ["boundary.out"], cmd_bash = "bash $(location run.sh) boundary 4 $@ 0 $(location boundary.txt)")
     genrule(name = "docs", srcs = ['docs.txt', 'run.sh', 'checks-e2e/server/compile'], outs = ["docs.out"], cmd_bash = "bash $(location run.sh) docs 4 $@ 0 $(location docs.txt)")
