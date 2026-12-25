@@ -101,9 +101,9 @@ defmodule Tuist.OAuth.TokenGenerator do
   # Clients limited to the scopes they were granted (`authorize_scope`, the
   # Luft server) never get the defaults: a blank scope on any grant,
   # including a refresh, means no scopes, not every project.
-  defp parse_scopes(scope, %{authorize_scope: true}, _client_id), do: String.split(scope || "", " ", trim: true)
+  def grant_scopes(scope, %{authorize_scope: true}, _client_id), do: String.split(scope || "", " ", trim: true)
 
-  defp parse_scopes(scope, _client, client_id) do
+  def grant_scopes(scope, _client, client_id) do
     if Clients.first_party?(client_id), do: parse_scopes(scope), else: third_party_scopes(scope)
   end
 
@@ -137,7 +137,7 @@ defmodule Tuist.OAuth.TokenGenerator do
     with {user_id, ""} <- parse_user_id(sub),
          user when not is_nil(user) <- User |> Repo.get(user_id) |> Repo.preload(:account),
          client when not is_nil(client) <- Clients.get_client(client_id) do
-      scopes = parse_scopes(scope, client, client_id)
+      scopes = grant_scopes(scope, client, client_id)
 
       claims = %{
         "type" => "account",
