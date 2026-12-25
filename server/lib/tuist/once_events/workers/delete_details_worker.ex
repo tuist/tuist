@@ -17,7 +17,7 @@ defmodule Tuist.OnceEvents.Workers.DeleteDetailsWorker do
     # Block new project foreign-key checks until the account cascade commits.
     Repo.one!(from a in Account, where: a.id == ^account_id, select: a.id, lock: "FOR UPDATE")
     ids = Repo.all(from p in Project, where: p.account_id == ^account_id, select: p.id, lock: "FOR UPDATE")
-    new(%{project_ids: ids})
+    new(%{"project_ids" => ids})
   end
 
   @impl Oban.Worker

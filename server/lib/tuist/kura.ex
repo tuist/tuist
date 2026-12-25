@@ -1754,45 +1754,33 @@ defmodule Tuist.Kura do
     end
   end
 
-  @doc """
-  Tears every server an account owns out of the cluster, synchronously.
-
-  `destroy_server/1` only marks a server `:destroying` and leaves the cluster
-  call to the reconciler's next tick. That split is safe for every caller whose
-  rows outlive the tick, and unsafe for exactly one: account deletion cascades
-  `kura_servers` away, so the rows the reconciler needs are gone before it
-  runs and the workload is left with nothing that knows to reclaim it. An
-  instance stranded that way is invisible to every reclaim path we have — the
-  archival sweep reads lifecycle rows, and rollouts scope live servers — so it
-  runs until someone deletes it by hand.
-
-  Best-effort per server: a provisioner failure is logged and the rest still
-  run, because a cluster that cannot be reached must not block the deletion.
-  Anything missed that way is caught by the orphaned-instance reaper.
-  """
-  def destroy_servers_for_account(account_id) do
+  @doc "Capture the servers under the account lock before deletion cascades."
+  def servers_for_teardown(account_id) do
     Server
     |> where([s], s.account_id == ^account_id and s.status != :destroyed)
     |> Repo.all()
-    |> Enum.each(&destroy_server_in_cluster/1)
-
-    :ok
   end
 
-  # `:destroyed` is reachable only from `:destroying`, so the row passes through
-  # it first; marking a `:provisioning` or `:active` row destroyed directly is
-  # rejected and would abort the account's remaining servers.
-  defp destroy_server_in_cluster(%Server{} = server) do
-    with {:ok, server} <- destroy_server(server),
-         :ok <- Provisioner.destroy(server) do
-      mark_destroyed(server)
-      :ok
-    else
-      {:error, reason} ->
-        Logger.warning("[Kura] destroy failed for server #{server.id} on account deletion: #{inspect(reason)}")
+  @doc """
+  Best effort before commit. The rows are gone, so only the cluster needs a
+  delete. Share one second across regions while the transaction holds locks;
+  the orphaned-instance reaper handles missed deletions.
+  """
+  def destroy_cascaded_servers(servers) do
+    tasks =
+      for server <- servers,
+          do: Task.Supervisor.async_nolink(Tuist.Tasks.Supervisor, fn -> Provisioner.destroy(server) end)
 
+    tasks
+    |> Task.yield_many(timeout: 1_000, on_timeout: :kill_task)
+    |> Enum.zip(servers)
+    |> Enum.each(fn
+      {{_, {:ok, :ok}}, _} ->
         :ok
-    end
+
+      {{_, result}, server} ->
+        Logger.warning("[Kura] destroy failed for server #{server.id} on account deletion: #{inspect(result)}")
+    end)
   end
 
   @doc """

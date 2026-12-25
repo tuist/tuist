@@ -1720,8 +1720,8 @@ defmodule Tuist.KuraTest do
     end
   end
 
-  describe "destroy_servers_for_account/1" do
-    test "tears down and marks destroyed every server, including one still provisioning" do
+  describe "account deletion" do
+    test "tears down every server, including one still provisioning" do
       user = AccountsFixtures.user_fixture()
       account = Accounts.get_account_from_user(user)
 
@@ -1745,12 +1745,12 @@ defmodule Tuist.KuraTest do
         :ok
       end)
 
-      assert :ok = Kura.destroy_servers_for_account(account.id)
+      Accounts.delete_account!(account)
 
       assert_received {:destroyed, id} when id == provisioning.id
       assert_received {:destroyed, id} when id == active.id
-      assert Repo.get!(Server, provisioning.id).status == :destroyed
-      assert Repo.get!(Server, active.id).status == :destroyed
+      refute Repo.get(Server, provisioning.id)
+      refute Repo.get(Server, active.id)
     end
   end
 

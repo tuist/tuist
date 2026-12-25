@@ -29,6 +29,7 @@ defmodule Tuist.AccountsTest do
   alias Tuist.Accounts.UserSSHKey
   alias Tuist.Accounts.UserToken
   alias Tuist.Accounts.Workers.DeleteAccountArtifactsWorker
+  alias Tuist.Accounts.Workers.DeleteAccountDataWorker
   alias Tuist.Accounts.Workers.DeliverConfirmationInstructionsWorker
   alias Tuist.Authentication
   alias Tuist.Authorization.Permissions
@@ -37,6 +38,7 @@ defmodule Tuist.AccountsTest do
   alias Tuist.CacheEndpoints
   alias Tuist.Environment
   alias Tuist.IngestRepo
+  alias Tuist.Kubernetes.Client
   alias Tuist.Kura.Demand
   alias Tuist.Kura.Registrations
   alias Tuist.Kura.SelfHostedClients
@@ -2108,23 +2110,18 @@ defmodule Tuist.AccountsTest do
       assert Accounts.get_account_by_id(account.id) == {:error, :not_found}
     end
 
-    test "tears the organization's Kura servers out of the cluster before its rows cascade away" do
+    test "deletes the organization even when its Kura cluster is unavailable" do
       # Given
       organization = AccountsFixtures.organization_fixture()
       account = Accounts.get_account_from_organization(organization)
-      test_pid = self()
-
-      expect(Tuist.Kura, :destroy_servers_for_account, fn account_id ->
-        send(test_pid, {:kura_teardown, account_id, Accounts.get_account_by_id(account_id)})
-        :ok
-      end)
+      server = KuraFixtures.active_server_fixture(account)
+      ref = server.provisioner_node_ref
+      expect(Client, :delete_kura_instance, fn _, ^ref, _ -> {:error, :unavailable} end)
 
       # When
       Accounts.delete_organization!(organization)
 
       # Then
-      assert_receive {:kura_teardown, account_id, {:ok, _account}}
-      assert account_id == account.id
       assert Accounts.get_account_by_id(account.id) == {:error, :not_found}
     end
   end
@@ -2570,12 +2567,17 @@ defmodule Tuist.AccountsTest do
       %{user: user, organization: organization} = context
       member = AccountsFixtures.user_fixture()
 
-      # The Kura teardown runs between the first member check and the deletion.
-      expect(Tuist.Kura, :destroy_servers_for_account, fn _account_id ->
-        Accounts.add_user_to_organization(member, organization)
+      server = KuraFixtures.active_server_fixture(context.account)
+      reject(Tuist.Kura.Provisioner, :destroy, 1)
+      # A member joins while the deletion transaction is being built.
+      expect(Oban, :insert, 2, fn multi, name, changeset ->
+        if name == :delete_account_artifacts, do: Accounts.add_user_to_organization(member, organization)
+        Mimic.call_original(Oban, :insert, [multi, name, changeset])
       end)
 
       assert Accounts.delete_user(user) == {:error, :organization_has_members}
+      assert Repo.reload!(server).status == :active
+      refute_enqueued(worker: DeleteAccountDataWorker)
       assert Accounts.get_user_by_id(user.id)
       assert Accounts.belongs_to_organization?(member, organization)
     end
@@ -2584,10 +2586,14 @@ defmodule Tuist.AccountsTest do
       %{account: account, organization: organization} = context
       revoked_at = DateTime.utc_now(:second)
 
-      expect(Tuist.Kura, :destroy_servers_for_account, fn account_id ->
-        Repo.update_all(from(a in Account, where: a.id == ^account_id),
-          set: [name: "renamed-meanwhile", credentials_revoked_at: revoked_at]
-        )
+      expect(Oban, :insert, 2, fn multi, name, changeset ->
+        if name == :delete_account_artifacts do
+          Repo.update_all(from(a in Account, where: a.id == ^account.id),
+            set: [name: "renamed-meanwhile", credentials_revoked_at: revoked_at]
+          )
+        end
+
+        Mimic.call_original(Oban, :insert, [multi, name, changeset])
       end)
 
       Accounts.delete_organization!(organization)
@@ -2660,21 +2666,18 @@ defmodule Tuist.AccountsTest do
              ) == nil
 
       assert Accounts.belongs_to_organization?(user, organization) == false
-      # ClickHouse event deletion is async (mutations_sync = 0), so we don't
-      # assert immediate removal — the mutation will complete eventually.
+      assert_enqueued(worker: DeleteAccountDataWorker, args: %{project_ids: [project.id]})
       assert Accounts.get_device_code(code.code) == nil
     end
 
-    test "tears the user's Kura servers out of the cluster and purges its storage" do
+    test "tears down the user's Kura instance and purges its storage" do
       # Given
       user = AccountsFixtures.user_fixture()
       account = Accounts.get_account_from_user(user)
       test_pid = self()
-
-      expect(Tuist.Kura, :destroy_servers_for_account, fn account_id ->
-        send(test_pid, {:kura_teardown, account_id, Accounts.get_account_by_id(account_id)})
-        :ok
-      end)
+      server = KuraFixtures.active_server_fixture(account)
+      ref = server.provisioner_node_ref
+      expect(Client, :delete_kura_instance, fn _, ^ref, _ -> :ok end)
 
       expect(Tuist.Storage, :delete_all_objects, 7, fn prefix, _actor ->
         send(test_pid, {:purged, prefix})
@@ -2685,8 +2688,6 @@ defmodule Tuist.AccountsTest do
       Accounts.delete_user(user)
 
       # Then
-      assert_receive {:kura_teardown, account_id, {:ok, _account}}
-      assert account_id == account.id
       assert_receive {:purged, "runner-volume-masters/" <> _}
       assert_receive {:purged, "runner-actions-cache/" <> _}
       assert_receive {:purged, "runner-gitlab-cache/" <> _}
@@ -5511,6 +5512,7 @@ defmodule Tuist.AccountsTest do
       assert Accounts.get_user_by_id(user.id) == nil
       assert Accounts.get_account_by_id(account.id) == {:error, :not_found}
       assert_enqueued(worker: DeleteDetailsWorker, args: %{project_ids: [project.id]})
+      assert_enqueued(worker: DeleteAccountDataWorker, args: %{project_ids: [project.id]})
       assert_enqueued(worker: DeleteAccountArtifactsWorker, args: %{account_id: account.id})
     end
 
@@ -5618,38 +5620,24 @@ defmodule Tuist.AccountsTest do
       assert Accounts.get_account_by_id(account.id) == {:error, :not_found}
     end
 
-    test "tears the account's Kura servers out of the cluster before its rows cascade away" do
-      # Given
+    test "rolling back account deletion leaves command events intact" do
       user = AccountsFixtures.user_fixture()
       account = Accounts.get_account_from_user(user)
-      test_pid = self()
+      project = ProjectsFixtures.project_fixture(account_id: account.id)
+      reject(Tuist.CommandEvents, :delete_events_for_project_ids, 1)
 
-      expect(Tuist.Kura, :destroy_servers_for_account, fn account_id ->
-        # The rows the reconciler would need must still be readable here: once
-        # the account is gone they cascade, and nothing can reclaim the
-        # workload afterwards.
-        send(test_pid, {:kura_teardown, account_id, Accounts.get_account_by_id(account_id)})
-        :ok
-      end)
+      assert {:error, :abort} =
+               Repo.transaction(
+                 fn ->
+                   Accounts.delete_account!(account)
+                   assert_enqueued(worker: DeleteAccountDataWorker, args: %{project_ids: [project.id]})
+                   Repo.rollback(:abort)
+                 end,
+                 mode: :savepoint
+               )
 
-      # When
-      Accounts.delete_account!(account)
-
-      # Then
-      assert_receive {:kura_teardown, account_id, {:ok, _account}}
-      assert account_id == account.id
-      assert Accounts.get_account_by_id(account.id) == {:error, :not_found}
-    end
-
-    test "account deletion still succeeds when the Kura teardown fails" do
-      # Given
-      user = AccountsFixtures.user_fixture()
-      account = Accounts.get_account_from_user(user)
-      stub(Tuist.Kura, :destroy_servers_for_account, fn _account_id -> raise "cluster unreachable" end)
-
-      # When / Then
-      Accounts.delete_account!(account)
-      assert Accounts.get_account_by_id(account.id) == {:error, :not_found}
+      refute_enqueued(worker: DeleteAccountDataWorker)
+      assert Repo.reload!(project).account_id == account.id
     end
   end
 

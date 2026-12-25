@@ -395,11 +395,6 @@ defmodule Tuist.CommandEvents do
     end
   end
 
-  def delete_account_events(account_id) do
-    project_ids = Repo.all(from(p in Project, where: p.account_id == ^account_id, select: p.id))
-    delete_events_for_project_ids(project_ids)
-  end
-
   def list_billable_customers do
     now = DateTime.utc_now()
     start_of_yesterday = now |> Timex.shift(days: -1) |> Timex.beginning_of_day()
@@ -432,9 +427,9 @@ defmodule Tuist.CommandEvents do
     delete_events_for_project_ids([project_id])
   end
 
-  defp delete_events_for_project_ids([]), do: :ok
+  def delete_events_for_project_ids([]), do: :ok
 
-  defp delete_events_for_project_ids(project_ids) do
+  def delete_events_for_project_ids(project_ids) do
     tables = ["command_events" | materialized_view_tables("command_events")]
 
     Enum.each(tables, fn table ->

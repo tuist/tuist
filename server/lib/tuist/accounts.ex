@@ -38,6 +38,7 @@ defmodule Tuist.Accounts do
   alias Tuist.Accounts.UserSSHKey
   alias Tuist.Accounts.UserToken
   alias Tuist.Accounts.Workers.DeleteAccountArtifactsWorker
+  alias Tuist.Accounts.Workers.DeleteAccountDataWorker
   alias Tuist.Accounts.Workers.DeliverConfirmationInstructionsWorker
   alias Tuist.Accounts.Workers.EvaluateSignupWorker
   alias Tuist.Accounts.WorkloadAuthorizationGrants
@@ -1078,8 +1079,6 @@ defmodule Tuist.Accounts do
   end
 
   defp delete_user(user, account, organization) do
-    destroy_account_kura_servers(account)
-
     Multi.new()
     # Someone may have joined since the first check. Joining writes a role event
     # that references the organization, so it waits for this lock and then fails.
@@ -1089,14 +1088,15 @@ defmodule Tuist.Accounts do
     end)
     |> Oban.insert(:delete_account_artifacts, DeleteAccountArtifactsWorker.new_cleanup(account))
     |> Oban.insert(:delete_once_details, fn _ -> DeleteDetailsWorker.for_account(account.id) end)
-    |> Oban.insert_all(:cancel_subscriptions, fn _ -> Billing.cancellation_jobs(account) end)
-    |> Multi.run(:delete_command_events, fn _repo, _changes ->
-      CommandEvents.delete_account_events(account.id)
-      {:ok, :deleted}
+    |> Oban.insert_all(:delete_command_events, fn %{delete_once_details: %{args: %{"project_ids" => ids}}} ->
+      if ids == [], do: [], else: [DeleteAccountDataWorker.new(%{project_ids: ids})]
     end)
+    |> Oban.insert_all(:cancel_subscriptions, fn _ -> Billing.cancellation_jobs(account) end)
+    |> Multi.run(:kura_servers, fn _, _ -> {:ok, Kura.servers_for_teardown(account.id)} end)
     |> Multi.delete(:delete_account, account)
     |> Multi.delete(:delete_user, user)
     |> delete_owned_organization(organization)
+    |> destroy_account_kura_servers()
     |> Repo.transaction()
     |> case do
       {:error, :sole_member, :organization_has_members, _changes} ->
@@ -1125,8 +1125,6 @@ defmodule Tuist.Accounts do
   def delete_organization!(%Organization{} = organization) do
     account = get_account_from_organization(organization)
 
-    destroy_account_kura_servers(account)
-
     {:ok, %{delete_organization: deleted}} =
       Multi.new()
       |> Oban.insert(:delete_account_artifacts, DeleteAccountArtifactsWorker.new_cleanup(account))
@@ -1138,11 +1136,13 @@ defmodule Tuist.Accounts do
         {:ok, if(user?(account), do: detach_authorship(account), else: [])}
       end)
       |> Multi.run(:reserved_handles, fn _repo, _changes -> {:ok, reserved_handles(account)} end)
+      |> Multi.run(:kura_servers, fn _, _ -> {:ok, Kura.servers_for_teardown(account.id)} end)
       |> Multi.delete(:delete_organization, organization)
       |> Multi.run(:identity, fn _repo, changes ->
         {:ok,
          if(user?(account), do: restore_identity(changes.locked_account, changes.authorship, changes.reserved_handles))}
       end)
+      |> destroy_account_kura_servers()
       |> Repo.transaction()
 
     purge_account_storage(account)
@@ -4670,20 +4670,13 @@ defmodule Tuist.Accounts do
     end
   end
 
-  # Runs before the deletion, not after it like the storage purges: the
-  # `kura_servers` rows cascade with the account, and the reconciler needs them
-  # to reach the cluster. Destroying afterwards would find nothing to destroy
-  # and leave the instance running forever.
-  defp destroy_account_kura_servers(account) do
-    Kura.destroy_servers_for_account(account.id)
-    :ok
-  rescue
-    e ->
-      Logger.warning(
-        "failed to destroy Kura servers on account deletion (account_id=#{account.id}): #{Exception.message(e)}"
-      )
-
-      :ok
+  # DeleteDetailsWorker locks the account before we snapshot its servers, so
+  # new server foreign keys cannot slip past the cascade. Finish all database
+  # writes before teardown, while the handle is still reserved until commit.
+  defp destroy_account_kura_servers(multi) do
+    Multi.run(multi, :destroy_kura_servers, fn _, %{kura_servers: servers} ->
+      {:ok, Kura.destroy_cascaded_servers(servers)}
+    end)
   end
 
   defp purge_account_storage(account) do
