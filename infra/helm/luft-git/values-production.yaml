@@ -6,7 +6,7 @@ bucket:
 externalSecret:
   enabled: true
   storeRef:
-    kind: SecretStore
+    name: onepassword-luft
 
 backup:
   # Off until the known gaps in README.md "Backup and restore" are fixed.

@@ -69,7 +69,7 @@ Enroute is pre-1.0, unaudited, and its API and storage format can change.
    **`tuist-k8s-production-luft`**, with text fields **`access_key_id`** and
    **`secret_access_key`** (mark the latter as concealed). Do not save the
    credentials in Git, Helm values, or this thread. Production enables the
-   chart's `ExternalSecret`: the [Luft `onepassword` SecretStore](../../k8s/onboarding.md#luft-production-vault)
+   chart's `ExternalSecret`: the [`onepassword-luft` ClusterSecretStore](../../k8s/onboarding.md#luft-production-vault)
    extracts that item into Secret `luft-git-s3` in namespace `luft`, mapping
    the fields to `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`. Its refresh
    interval is one hour. A deployment/operator identity must install this
