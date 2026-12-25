@@ -115,7 +115,7 @@ defmodule TuistWeb.ProjectAutomationLiveTest do
     assert html =~ "Current configuration"
     assert html =~ "Edit history"
     assert html =~ "Automation renamed"
-    assert html =~ "the dashboard"
+    assert html =~ "#{user.username} changed this automation from the dashboard"
     assert has_element?(live_view, "#show-more-history", "Show more")
     refute html =~ "Automation created"
 

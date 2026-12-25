@@ -129,15 +129,15 @@ defmodule TuistWeb.ProjectAutomationLive do
   def revision_source_label("integration"), do: dgettext("dashboard_projects", "an integration")
   def revision_source_label(_source), do: dgettext("dashboard_projects", "Tuist")
 
-  def revision_actor_name(%{actor: %{account: %{name: name}}}) when not is_nil(name), do: name
+  def revision_actor_name(%{actor: %{username: name}}) when not is_nil(name), do: name
   def revision_actor_name(%{actor: %{email: email}}) when not is_nil(email), do: email
   def revision_actor_name(_revision), do: dgettext("dashboard_projects", "Tuist")
 
   def revision_actor_avatar(%{actor: %User{} = actor}), do: User.gravatar_url(actor)
   def revision_actor_avatar(_revision), do: nil
 
-  def revision_actor_color(%{actor: %{account: account}}) when not is_nil(account) do
-    Accounts.avatar_color(account)
+  def revision_actor_color(%{actor: %User{username: name} = user}) when not is_nil(name) do
+    Accounts.avatar_color(Accounts.Actor.from_user(user))
   end
 
   def revision_actor_color(_revision), do: "purple"
