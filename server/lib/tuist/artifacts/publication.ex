@@ -5,7 +5,7 @@ defmodule Tuist.Artifacts.Publication do
   @primary_key {:id, UUIDv7, autogenerate: true}
   schema "artifact_publications" do
     belongs_to :project, Tuist.Projects.Project
-    belongs_to :created_by_account, Tuist.Accounts.Account
+    belongs_to :created_by_account, Tuist.Accounts.Actor
     field :key, :string
     field :intent, :map
     field :contents, :map

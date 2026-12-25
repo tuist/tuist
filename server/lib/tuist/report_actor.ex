@@ -9,6 +9,7 @@ defmodule Tuist.ReportActor do
   import Ecto.Query
 
   alias Tuist.Accounts.Account
+  alias Tuist.Accounts.Actor
   alias Tuist.Repo
 
   @fields [:actor_account_id, :claimed_actor_id, :submission_auth]
@@ -52,7 +53,7 @@ defmodule Tuist.ReportActor do
     submission = Map.get(record, :submission_auth, "")
 
     case Map.get(record, :actor_account) do
-      %Account{name: name} -> presentation(name, :verified, submission, claimed, name)
+      %struct{name: name} when struct in [Account, Actor] -> presentation(name, :verified, submission, claimed, name)
       _ -> fallback_actor(record, claimed, submission, legacy_name)
     end
   end
@@ -88,7 +89,7 @@ defmodule Tuist.ReportActor do
   defp legacy_account_name(record) do
     Enum.find_value([:ran_by_account, :built_by_account], fn association ->
       case Map.get(record, association) do
-        %Account{name: name} -> name
+        %struct{name: name} when struct in [Account, Actor] -> name
         _ -> nil
       end
     end)

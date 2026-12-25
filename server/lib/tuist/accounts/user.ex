@@ -20,6 +20,11 @@ defmodule Tuist.Accounts.User do
 
   schema "users" do
     field :email, :string
+    field :username, :string
+    # The ID that credits the person in login tokens and "ran by" records: the
+    # ID of the account they signed up with, whoever that account belongs to
+    # now, or nobody's.
+    field :identity_id, :integer
     field :password, :string, virtual: true
     field :encrypted_password, :string, default: ""
     field :confirmed_at, :naive_datetime

@@ -3,7 +3,7 @@ defmodule Tuist.Cargo.Build do
   use Ecto.Schema
   use Tuist.Ingestion.Bufferable
 
-  alias Tuist.Accounts.Account
+  alias Tuist.Accounts.Actor
 
   @derive {Flop.Schema,
            filterable: [:project_id, :status, :is_ci, :git_branch, :command, :rust_version, :inserted_at],
@@ -37,7 +37,7 @@ defmodule Tuist.Cargo.Build do
     field :actor_account_id, Ch, type: "Int64", default: 0
     field :claimed_actor_id, Ch, type: "String", default: ""
     field :submission_auth, Ch, type: "LowCardinality(String)", default: ""
-    belongs_to :ran_by_account, Account, foreign_key: :account_id, define_field: false
-    belongs_to :actor_account, Account, foreign_key: :actor_account_id, define_field: false
+    belongs_to :ran_by_account, Actor, foreign_key: :account_id, define_field: false
+    belongs_to :actor_account, Actor, foreign_key: :actor_account_id, define_field: false
   end
 end

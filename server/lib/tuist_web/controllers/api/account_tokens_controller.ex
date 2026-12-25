@@ -147,7 +147,7 @@ defmodule TuistWeb.API.AccountTokensController do
       attrs = %{
         account: selected_account,
         scopes: scopes,
-        created_by_account: current_user.account,
+        created_by_account: Accounts.identity_account(current_user),
         name: name,
         expires_at: expires_at,
         all_projects: all_projects,

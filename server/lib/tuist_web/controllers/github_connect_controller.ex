@@ -68,7 +68,7 @@ defmodule TuistWeb.GitHubConnectController do
         "issued_at" => issued_at
       })
       |> put_resp_header("cache-control", "no-store")
-      |> render_page(:show, github_login: github.login, handle: user.account.name, email: user.email)
+      |> render_page(:show, github_login: github.login, handle: user.username, email: user.email)
     else
       {:other_user, attempt} -> other_user(conn, attempt)
       _ -> expired(conn)
@@ -150,7 +150,7 @@ defmodule TuistWeb.GitHubConnectController do
         dgettext(
           "dashboard_auth",
           "This GitHub connection was started for the Tuist account %{handle}. Sign out, then sign in as %{handle} with email, Google or a passkey to connect GitHub.",
-          handle: user.account.name
+          handle: user.username
         )
     )
   end

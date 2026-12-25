@@ -1742,7 +1742,7 @@ defmodule Tuist.Accounts.AgentAuth do
             "scopes" => @scopes,
             "all_projects" => true,
             "user_id" => user.id,
-            "preferred_username" => user.account.name,
+            "preferred_username" => user.username,
             "email" => user.email,
             "agent_registration_id" => registration.id
           },
@@ -1997,7 +1997,7 @@ defmodule Tuist.Accounts.AgentAuth do
           "scopes" => @scopes,
           "all_projects" => true,
           "user_id" => user.id,
-          "preferred_username" => user.account.name,
+          "preferred_username" => user.username,
           "email" => user.email
         },
         token_type: "access_token",

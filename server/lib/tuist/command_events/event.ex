@@ -54,7 +54,7 @@ defmodule Tuist.CommandEvents.Event do
     field :actor_account_id, Ch, type: "Int64", default: 0
     field :claimed_actor_id, Ch, type: "String", default: ""
     field :submission_auth, Ch, type: "LowCardinality(String)", default: ""
-    belongs_to :actor_account, Tuist.Accounts.Account, foreign_key: :actor_account_id, define_field: false
+    belongs_to :actor_account, Tuist.Accounts.Actor, foreign_key: :actor_account_id, define_field: false
     field :preview_id, Ch, type: "Nullable(UUID)"
     field :build_run_id, Ch, type: "Nullable(UUID)"
     field :test_run_id, Ch, type: "Nullable(UUID)"

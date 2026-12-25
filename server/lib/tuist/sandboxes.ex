@@ -564,11 +564,10 @@ defmodule Tuist.Sandboxes do
         []
       else
         Repo.all(
-          from(a in Account,
-            join: u in User,
-            on: u.id == a.user_id and u.active == true and is_nil(u.disabled_at),
-            where: a.name in ^usernames or (not is_nil(u.email_verified_at) and u.email in ^emails),
-            select: %{name: a.name, email: u.email, email_verified_at: u.email_verified_at}
+          from(u in User,
+            where: u.active == true and is_nil(u.disabled_at),
+            where: u.username in ^usernames or (not is_nil(u.email_verified_at) and u.email in ^emails),
+            select: %{name: u.username, email: u.email, email_verified_at: u.email_verified_at}
           )
         )
       end
@@ -596,10 +595,8 @@ defmodule Tuist.Sandboxes do
         %{}
       else
         from(u in User,
-          join: a in Account,
-          on: a.user_id == u.id,
           where: u.id in ^user_ids and u.active == true and is_nil(u.disabled_at),
-          select: {u.id, a.name}
+          select: {u.id, u.username}
         )
         |> Repo.all()
         |> Map.new()
@@ -648,10 +645,8 @@ defmodule Tuist.Sandboxes do
             session.agent_environment_id == s.agent_environment_id,
         join: u in User,
         on: u.id == session.created_by_user_id and u.active == true and is_nil(u.disabled_at),
-        join: a in Account,
-        on: a.user_id == u.id,
         where: s.id in ^session_sandbox_ids,
-        select: {s.id, a.name}
+        select: {s.id, u.username}
       )
       |> Repo.all()
       |> Map.new()

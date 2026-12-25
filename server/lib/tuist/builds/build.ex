@@ -24,7 +24,7 @@ defmodule Tuist.Builds.Build do
 
   import Ecto.Changeset
 
-  alias Tuist.Accounts.Account
+  alias Tuist.Accounts.Actor
   alias Tuist.Builds.Metadata
 
   @status_values ["success", "failure", "processing", "failed_processing"]
@@ -74,7 +74,7 @@ defmodule Tuist.Builds.Build do
     field :actor_account_id, Ch, type: "Int64", default: 0
     field :claimed_actor_id, Ch, type: "String", default: ""
     field :submission_auth, Ch, type: "LowCardinality(String)", default: ""
-    belongs_to :actor_account, Account, foreign_key: :actor_account_id, define_field: false
+    belongs_to :actor_account, Actor, foreign_key: :actor_account_id, define_field: false
     field :macos_version, :string, default: ""
     field :xcode_version, :string, default: ""
     field :tuist_version, :string, default: ""
@@ -105,7 +105,7 @@ defmodule Tuist.Builds.Build do
     field :started_at, Ch, type: "Nullable(DateTime64(6))"
 
     belongs_to :project, Tuist.Projects.Project, define_field: false
-    belongs_to :ran_by_account, Account, foreign_key: :account_id, define_field: false
+    belongs_to :ran_by_account, Actor, foreign_key: :account_id, define_field: false
     has_many :issues, Tuist.Builds.BuildIssue, foreign_key: :build_run_id
     has_many :files, Tuist.Builds.BuildFile, foreign_key: :build_run_id
     has_many :targets, Tuist.Builds.BuildTarget, foreign_key: :build_run_id

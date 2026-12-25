@@ -100,7 +100,7 @@ defmodule Tuist.Accounts.AccountToken do
     field :all_projects, :boolean, default: false
 
     belongs_to :account, Account
-    belongs_to :created_by_account, Account
+    belongs_to :created_by_account, Tuist.Accounts.Actor
 
     has_many :account_token_projects, AccountTokenProject
     has_many :projects, through: [:account_token_projects, :project]

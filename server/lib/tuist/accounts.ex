@@ -10,6 +10,7 @@ defmodule Tuist.Accounts do
   alias Tuist.Accounts.AccountCacheEndpoint
   alias Tuist.Accounts.AccountToken
   alias Tuist.Accounts.AccountTokenProject
+  alias Tuist.Accounts.Actor
   alias Tuist.Accounts.AgentAuth
   alias Tuist.Accounts.AgentRegistration
   alias Tuist.Accounts.AmpWorkspaceConnection
@@ -240,6 +241,12 @@ defmodule Tuist.Accounts do
     end
   end
 
+  def get_user_by_username(username) do
+    if String.valid?(username), do: Repo.get_by(User, username: username)
+  end
+
+  def get_user_by_identity_id(identity_id), do: Repo.get_by(User, identity_id: identity_id)
+
   @doc """
   Batch lookup for `get_account_by_handle/1`. Returns a map of
   `handle => account_id` for every handle that resolves, keyed by the handle
@@ -311,9 +318,8 @@ defmodule Tuist.Accounts do
         on: ur.user_id == u.id,
         join: r in Role,
         on: ur.role_id == r.id,
-        join: a in assoc(u, :account),
         where: r.resource_type == "Organization" and r.resource_id == ^organization_id,
-        order_by: a.name
+        order_by: u.username
       )
     )
   end
@@ -328,7 +334,6 @@ defmodule Tuist.Accounts do
         on: ur.user_id == u.id,
         join: r in Role,
         on: ur.role_id == r.id,
-        join: a in assoc(u, :account),
         where: r.resource_type == "Organization" and r.resource_id == ^organization_id
       )
 
@@ -339,19 +344,19 @@ defmodule Tuist.Accounts do
 
         search ->
           pattern = "%#{escape_like(search)}%"
-          from([u, _ur, _r, a] in query, where: ilike(u.email, ^pattern) or ilike(a.name, ^pattern))
+          from([u, ...] in query, where: ilike(u.email, ^pattern) or ilike(u.username, ^pattern))
       end
 
     total_count = Repo.one(from([u, ...] in query, select: count(u.id, :distinct)))
 
     members =
       Repo.all(
-        from([u, _ur, r, a] in query,
-          distinct: [asc: a.name, asc: u.id],
-          order_by: [asc: a.name, asc: u.id],
+        from([u, _ur, r] in query,
+          distinct: [asc: u.username, asc: u.id],
+          order_by: [asc: u.username, asc: u.id],
           limit: ^page_size,
           offset: ^((page - 1) * page_size),
-          preload: [account: a],
+          preload: [:account],
           select: [u, r.name]
         )
       )
@@ -1059,12 +1064,12 @@ defmodule Tuist.Accounts do
   """
   def delete_user(%User{} = user) do
     account = get_account_from_user(user)
-    organization = account.organization_id && Repo.get!(Organization, account.organization_id)
+    organization = account && account.organization_id && Repo.get!(Organization, account.organization_id)
 
-    if organization_shared?(organization, user) do
-      {:error, :organization_has_members}
-    else
-      delete_user(user, account, organization)
+    cond do
+      is_nil(account) -> Multi.new() |> Multi.delete(:delete_user, user) |> Repo.transaction()
+      organization_shared?(organization, user) -> {:error, :organization_has_members}
+      true -> delete_user(user, account, organization)
     end
   end
 
@@ -1689,8 +1694,9 @@ defmodule Tuist.Accounts do
       end
 
     case user_account do
-      {:ok, %{user: user}} ->
-        user = Repo.preload(user, :account)
+      {:ok, %{user: user, account: account}} ->
+        # The database copied these from the account.
+        user = Repo.preload(%{user | username: account.name, identity_id: account.id}, :account)
         Tuist.Analytics.user_create(user)
         Attribution.record_signup(Keyword.get(opts, :attribution))
         flag_threat_indicators(user.account, user.email)
@@ -2006,6 +2012,28 @@ defmodule Tuist.Accounts do
       )
 
     Repo.one(query)
+  end
+
+  @doc """
+  The accounts a person can use: the organizations they belong to, then the
+  account that is still linked to them, when it is not one of those.
+  """
+  def list_user_accounts(%User{} = user) do
+    organization_accounts = user |> get_user_organization_accounts() |> Enum.map(& &1.account)
+    Enum.uniq_by(organization_accounts ++ List.wrap(get_account_from_user(user)), & &1.id)
+  end
+
+  @doc """
+  The account that stands for the person in their login tokens and in what they
+  are credited for. It has their identity ID and username. Where an account
+  with that ID exists it is that one, which may be an organization they no
+  longer belong to, so it grants nothing by itself: authorize the person.
+  """
+  def identity_account(%User{identity_id: identity_id, username: username}) do
+    case Repo.get(Account, identity_id) do
+      %Account{} = account -> %{account | name: username}
+      nil -> %Account{id: identity_id, name: username}
+    end
   end
 
   def get_account_from_organization(%Organization{} = organization) do
@@ -4274,7 +4302,7 @@ defmodule Tuist.Accounts do
   defp reject_inactive_account_token_users(%AccountToken{} = token) do
     token = Repo.preload(token, account: :user, created_by_account: :user)
 
-    if account_owner_inactive?(token.account) or account_user_inactive?(token.created_by_account) do
+    if account_owner_inactive?(token.account) or creator_inactive?(token.created_by_account) do
       {:error, :inactive_user}
     else
       :ok
@@ -4292,8 +4320,8 @@ defmodule Tuist.Accounts do
 
   def account_owner_inactive?(_account), do: false
 
-  defp account_user_inactive?(%Account{user: %User{active: false}}), do: true
-  defp account_user_inactive?(_account), do: false
+  defp creator_inactive?(%Actor{user: %User{active: false}}), do: true
+  defp creator_inactive?(_creator), do: false
 
   @doc """
   Lists account tokens for a given account with pagination support via Flop.
@@ -4393,7 +4421,7 @@ defmodule Tuist.Accounts do
     :crypto.mac(:hmac, :sha256, key, token_hash)
   end
 
-  def avatar_color(%Account{name: name}) do
+  def avatar_color(%struct{name: name}) when struct in [Account, Actor] do
     index = :erlang.phash2(name, Enum.count(available_avatar_colors()))
 
     Enum.at(available_avatar_colors(), index)
@@ -4787,14 +4815,16 @@ defmodule Tuist.Accounts do
   def organization_deleted?(%Account{organization_deleted_at: deleted_at}), do: not is_nil(deleted_at)
 
   @doc """
-  The account a user lands on: their own, or the first organization they belong
-  to once they deleted theirs. Nil when they belong to none.
+  The account a user lands on: their own, the organization they signed up with
+  while they belong to it, or the first one they belong to. Nil when they
+  belong to none. Expects `user.account` to be preloaded.
   """
-  def home_account(%User{account: %Account{} = account} = user) do
-    if organization_deleted?(account) do
-      user |> get_user_organization_accounts() |> Enum.map(& &1.account) |> List.first()
-    else
+  def home_account(%User{account: account, identity_id: identity_id} = user) do
+    if account && not organization_deleted?(account) do
       account
+    else
+      accounts = user |> get_user_organization_accounts() |> Enum.map(& &1.account)
+      Enum.find(accounts, List.first(accounts), &(&1.id == identity_id))
     end
   end
 

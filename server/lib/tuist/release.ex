@@ -41,6 +41,7 @@ defmodule Tuist.Release do
   )
   @processor_read_tables ~w(
     accounts
+    account_actors
     projects
     automation_alerts
     webhook_endpoints

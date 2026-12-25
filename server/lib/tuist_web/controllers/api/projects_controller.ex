@@ -69,8 +69,7 @@ defmodule TuistWeb.API.ProjectsController do
         Projects.get_project_and_account_handles_from_full_handle(full_handle)
       else
         if is_nil(organization_handle) do
-          {:ok,
-           %{project_handle: project_handle, account_handle: Authentication.authenticated_subject_account(conn).name}}
+          {:ok, %{project_handle: project_handle, account_handle: default_account_handle(conn)}}
         else
           {:ok, %{project_handle: project_handle, account_handle: organization_handle}}
         end
@@ -86,6 +85,17 @@ defmodule TuistWeb.API.ProjectsController do
 
       {:ok, handles} ->
         create_project_with_project_and_account_handles(conn, handles, build_system)
+    end
+  end
+
+  # The organization a person signed up with may have another name than them.
+  # Without one, their username finds no account rather than another of theirs.
+  defp default_account_handle(conn) do
+    subject_account = Authentication.authenticated_subject_account(conn)
+
+    case Accounts.get_account_by_id(subject_account.id) do
+      {:ok, account} -> account.name
+      {:error, :not_found} -> subject_account.name
     end
   end
 

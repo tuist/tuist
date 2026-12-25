@@ -8,7 +8,7 @@ defmodule Tuist.Tests.Test do
 
   import Ecto.Changeset
 
-  alias Tuist.Accounts.Account
+  alias Tuist.Accounts.Actor
   alias Tuist.Tests.StressNewTests
 
   @derive {
@@ -82,7 +82,7 @@ defmodule Tuist.Tests.Test do
     field :actor_account_id, Ch, type: "Int64", default: 0
     field :claimed_actor_id, Ch, type: "String", default: ""
     field :submission_auth, Ch, type: "LowCardinality(String)", default: ""
-    belongs_to :actor_account, Account, foreign_key: :actor_account_id, define_field: false
+    belongs_to :actor_account, Actor, foreign_key: :actor_account_id, define_field: false
     field :build_run_id, Ch, type: "Nullable(UUID)"
     field :gradle_build_id, Ch, type: "Nullable(UUID)"
     field :bazel_invocation_id, Ch, type: "String", default: ""
@@ -106,7 +106,7 @@ defmodule Tuist.Tests.Test do
     field :stress_excluded_count, Ch, type: "UInt32", default: 0
     field :stress_known_count, Ch, type: "UInt32", default: 0
 
-    belongs_to :ran_by_account, Account, foreign_key: :account_id, define_field: false
+    belongs_to :ran_by_account, Actor, foreign_key: :account_id, define_field: false
     belongs_to :build_run, Tuist.Builds.Build, foreign_key: :build_run_id, define_field: false
     belongs_to :gradle_build, Tuist.Gradle.Build, foreign_key: :gradle_build_id, define_field: false
     belongs_to :shard_plan, Tuist.Shards.ShardPlan, foreign_key: :shard_plan_id, define_field: false

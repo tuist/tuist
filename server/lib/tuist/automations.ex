@@ -320,7 +320,7 @@ defmodule Tuist.Automations do
     users = if account.organization, do: Accounts.get_organization_members(account.organization), else: [account.user]
 
     for %{confirmed_at: confirmed} = user <- users, not is_nil(confirmed), uniq: true do
-      "@" <> if(account.organization, do: user.account.name, else: account.name)
+      "@" <> if(account.organization, do: user.username, else: account.name)
     end
   end
 

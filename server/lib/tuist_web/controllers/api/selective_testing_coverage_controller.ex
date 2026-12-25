@@ -407,7 +407,7 @@ defmodule TuistWeb.API.SelectiveTestingCoverageController do
     actor_account_id =
       case Authentication.attributed_user(conn) do
         nil -> 0
-        user -> user.account.id
+        user -> user.identity_id
       end
 
     %{auth_subject: subject, actor_account_id: actor_account_id, auth_token_id: token_id}

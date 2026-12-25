@@ -259,6 +259,8 @@ defmodule Tuist.Accounts.Account do
     |> validate_exclusion(:name, Environment.blocked_account_handles())
     |> unique_constraint(:name, name: "index_accounts_on_name")
     |> unique_constraint(:name, name: "accounts_name_reserved", message: "is reserved by another account")
+    # The database copies the handle of a person's account to their username.
+    |> unique_constraint(:name, name: "users_username_index", message: "is reserved by another account")
     |> unique_constraint(:name, name: "accounts_kura_tenant_id_index", message: "is reserved by another account")
   end
 end

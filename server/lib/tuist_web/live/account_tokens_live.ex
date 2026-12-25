@@ -122,7 +122,7 @@ defmodule TuistWeb.AccountTokensLive do
              Accounts.create_account_token(%{
                account: socket.assigns.selected_account,
                scopes: scopes,
-               created_by_account: socket.assigns.current_user.account,
+               created_by_account: Accounts.identity_account(socket.assigns.current_user),
                name: name,
                expires_at: expires_at,
                all_projects: project_access.all_projects,

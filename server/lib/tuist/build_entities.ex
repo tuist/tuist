@@ -24,6 +24,7 @@ defmodule Tuist.BuildEntities do
   import Ecto.Query, only: [from: 2]
 
   alias Tuist.Accounts.Account
+  alias Tuist.Accounts.Actor
   alias Tuist.Accounts.User
   alias Tuist.BuildEntities.Identity
   alias Tuist.BuildEntities.Observation
@@ -648,7 +649,7 @@ defmodule Tuist.BuildEntities do
   defp parent_records(project_id, :once_run, run_ids) do
     query =
       from(r in Run,
-        left_join: a in Account,
+        left_join: a in Actor,
         on: a.id == r.account_id and not is_nil(a.user_id),
         where: r.project_id == ^project_id and r.run_id in ^run_ids,
         select: {r.run_id, r.command_display, a.name}
@@ -727,20 +728,11 @@ defmodule Tuist.BuildEntities do
   end
 
   defp user_account_names(account_ids) do
-    Map.new(Repo.all(from(a in Account, where: a.id in ^account_ids and not is_nil(a.user_id), select: {a.id, a.name})))
+    Map.new(Repo.all(from(a in Actor, where: a.id in ^account_ids and not is_nil(a.user_id), select: {a.id, a.name})))
   end
 
   defp user_names(user_ids) do
-    Map.new(
-      Repo.all(
-        from(u in User,
-          join: a in Account,
-          on: a.user_id == u.id,
-          where: u.id in ^user_ids,
-          select: {u.id, a.name}
-        )
-      )
-    )
+    Map.new(Repo.all(from(u in User, where: u.id in ^user_ids, select: {u.id, u.username})))
   end
 
   @doc """

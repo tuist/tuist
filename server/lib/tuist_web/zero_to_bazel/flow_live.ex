@@ -164,11 +164,8 @@ defmodule TuistWeb.ZeroToBazel.FlowLive do
 
   # The user's own account and the organizations where they can create projects.
   defp accounts(user) do
-    personal = Accounts.get_account_from_user(user)
-    organizations = Enum.map(Accounts.get_user_organization_accounts(user), & &1.account)
-
-    [personal | organizations]
-    |> Enum.uniq_by(& &1.id)
+    user
+    |> Accounts.list_user_accounts()
     |> Enum.filter(&(Authorization.authorize(:project_create, user, &1) == :ok))
   end
 

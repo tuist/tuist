@@ -8,7 +8,7 @@ defmodule Tuist.Tests.TestCaseRun do
 
   import Ecto.Changeset
 
-  alias Tuist.Accounts.Account
+  alias Tuist.Accounts.Actor
 
   @derive {
     Flop.Schema,
@@ -76,8 +76,8 @@ defmodule Tuist.Tests.TestCaseRun do
     field :shard_id, Ch, type: "Nullable(UUID)"
     field :shard_index, Ch, type: "Nullable(Int32)"
 
-    belongs_to :ran_by_account, Account, foreign_key: :account_id, define_field: false
-    belongs_to :actor_account, Account, foreign_key: :actor_account_id, define_field: false
+    belongs_to :ran_by_account, Actor, foreign_key: :account_id, define_field: false
+    belongs_to :actor_account, Actor, foreign_key: :actor_account_id, define_field: false
 
     has_one :crash_report, Tuist.Tests.CrashReport, foreign_key: :test_case_run_id
 

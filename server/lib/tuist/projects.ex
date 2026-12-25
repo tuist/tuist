@@ -259,7 +259,7 @@ defmodule Tuist.Projects do
       |> Accounts.get_user_organization_accounts()
       |> Enum.map(& &1.account.id)
 
-    account_ids = [user_account.id | organization_account_ids]
+    account_ids = if(user_account, do: [user_account.id], else: []) ++ organization_account_ids
     preload = Keyword.get(opts, :preload, [:account])
 
     from(p in Project,

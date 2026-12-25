@@ -40,7 +40,7 @@ defmodule Tuist.MCP.Feedback do
               "tool_name" => arguments["tool_name"],
               "category" => arguments["category"],
               "reporter_id" => to_string(user.id),
-              "reporter_handle" => user.account.name,
+              "reporter_handle" => user.username,
               "organization_handles" => organization_handles
             },
             attribution
@@ -99,7 +99,7 @@ defmodule Tuist.MCP.Feedback do
   # reporting user belongs to. Support uses it to get back to that organization.
   defp attribution(%{"account_handle" => account_handle} = arguments, user, organization_handles)
        when is_binary(account_handle) do
-    case Enum.find([user.account.name | organization_handles], &(String.downcase(&1) == String.downcase(account_handle))) do
+    case Enum.find([user.username | organization_handles], &(String.downcase(&1) == String.downcase(account_handle))) do
       nil ->
         {:error,
          "The user is not a member of the Tuist account #{account_handle}. Use one of their accounts or leave account_handle out."}

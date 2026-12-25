@@ -205,7 +205,7 @@ defmodule TuistWeb.API.AuthController do
     # Refreshing carries the claims over, so the tokens keep the SSO
     # sign-in that approved the code for `ensure_refresh_satisfies_sso/1`.
     claims =
-      %{"email" => user.email, "preferred_username" => user.account.name}
+      %{"email" => user.email, "preferred_username" => user.username}
       |> Map.merge(UserToken.sso_claims(device_code))
       |> Map.merge(Authentication.origin_claims(RemoteIp.origin(conn)))
 
@@ -499,7 +499,7 @@ defmodule TuistWeb.API.AuthController do
       true ->
         claims =
           Map.merge(
-            %{"email" => user.email, "preferred_username" => user.account.name},
+            %{"email" => user.email, "preferred_username" => user.username},
             Authentication.origin_claims(RemoteIp.origin(conn))
           )
 

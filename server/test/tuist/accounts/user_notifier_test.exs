@@ -10,7 +10,7 @@ defmodule Tuist.Accounts.UserNotifierTest do
     stub(Environment, :mailing_from_address, fn -> "noreply@tuist.dev" end)
     stub(Environment, :mailing_reply_to_address, fn -> nil end)
 
-    %{user: %User{email: "ada@tuist.dev", account: %{name: "ada"}}}
+    %{user: %User{email: "ada@tuist.dev", username: "ada"}}
   end
 
   describe "the shared template" do
