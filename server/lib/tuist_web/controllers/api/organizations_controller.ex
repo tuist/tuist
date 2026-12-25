@@ -18,6 +18,7 @@ defmodule TuistWeb.API.OrganizationsController do
   alias TuistWeb.Authentication
 
   @last_admin_message "The organization needs at least one admin. Make another member an admin first."
+  @admin_required_message "Only an admin can change another admin's role or remove them."
   @account_owner_message "The organization is this person's own account, so they always administer it."
 
   plug(TuistWeb.Plugs.CastAndValidate,
@@ -685,7 +686,11 @@ defmodule TuistWeb.API.OrganizationsController do
         member = Accounts.get_user_by_id(member_account.user_id)
 
         if Accounts.belongs_to_organization?(member, organization) do
-          case Accounts.remove_user_from_organization(member, organization, actor: actor(subject), source: :api) do
+          case Accounts.remove_user_from_organization(member, organization,
+                 actor: actor(subject),
+                 source: :api,
+                 may_change_admins: may_change_admins?(subject, organization.account)
+               ) do
             :ok ->
               conn
               |> put_status(:no_content)
@@ -798,13 +803,16 @@ defmodule TuistWeb.API.OrganizationsController do
 
   defp may_give_role?(subject, account, role) do
     Authorization.authorize(:member_update, subject, account) == :ok and
-      (role != "admin" or Authorization.authorize(:admin_role_assign, subject, account) == :ok)
+      (role != "admin" or may_change_admins?(subject, account))
   end
+
+  defp may_change_admins?(subject, account), do: Authorization.authorize(:admin_role_assign, subject, account) == :ok
 
   defp update_member_role(conn, subject, member, member_account, organization, role) do
     case Accounts.update_user_role_in_organization(member, organization, String.to_atom(role),
            actor: actor(subject),
-           source: :api
+           source: :api,
+           may_change_admins: may_change_admins?(subject, organization.account)
          ) do
       {:ok, _} ->
         json(conn, %{id: member.id, email: member.email, name: member_account.name, role: role})
@@ -814,6 +822,7 @@ defmodule TuistWeb.API.OrganizationsController do
     end
   end
 
+  defp role_error(conn, :admin_required), do: conn |> put_status(:forbidden) |> json(%{message: @admin_required_message})
   defp role_error(conn, :last_admin), do: conn |> put_status(:bad_request) |> json(%{message: @last_admin_message})
   defp role_error(conn, :account_owner), do: conn |> put_status(:bad_request) |> json(%{message: @account_owner_message})
 

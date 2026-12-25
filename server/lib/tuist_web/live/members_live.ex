@@ -277,7 +277,8 @@ defmodule TuistWeb.MembersLive do
 
                   <.dropdown
                     :if={
-                      Authorization.authorize(:member_update, @current_user, @selected_account) == :ok
+                      Authorization.authorize(:member_update, @current_user, @selected_account) == :ok and
+                        may_assign_role?(@current_user, @selected_account, role)
                     }
                     id={"member-actions-#{member.id}"}
                     icon_only
@@ -666,7 +667,8 @@ defmodule TuistWeb.MembersLive do
          {:ok, _} <-
            Accounts.update_user_role_in_organization(member, organization, String.to_existing_atom(new_role),
              actor: socket.assigns.current_user,
-             source: :dashboard
+             source: :dashboard,
+             may_change_admins: may_change_admins?(socket)
            ) do
       socket =
         socket
@@ -677,7 +679,7 @@ defmodule TuistWeb.MembersLive do
 
       {:noreply, socket}
     else
-      {:error, reason} when reason in [:last_admin, :account_owner] ->
+      {:error, reason} when reason in [:last_admin, :account_owner, :admin_required] ->
         socket =
           socket
           |> assign(managing_member: nil)
@@ -779,7 +781,8 @@ defmodule TuistWeb.MembersLive do
          :ok <-
            Accounts.remove_user_from_organization(member, socket.assigns.organization,
              actor: socket.assigns.current_user,
-             source: :dashboard
+             source: :dashboard,
+             may_change_admins: may_change_admins?(socket)
            ) do
       socket =
         socket
@@ -789,7 +792,7 @@ defmodule TuistWeb.MembersLive do
 
       {:noreply, socket}
     else
-      {:error, reason} when reason in [:last_admin, :account_owner] ->
+      {:error, reason} when reason in [:last_admin, :account_owner, :admin_required] ->
         socket =
           socket
           |> push_event("close-modal", %{id: "remove-member-modal-#{member_id}"})
@@ -804,6 +807,10 @@ defmodule TuistWeb.MembersLive do
 
   defp role_error_message(:account_owner) do
     dgettext("dashboard_account", "This organization is the member's own account, so they always administer it.")
+  end
+
+  defp role_error_message(:admin_required) do
+    dgettext("dashboard_account", "Only an admin can change another admin's role or remove them.")
   end
 
   defp role_error_message(:last_admin) do
@@ -876,10 +883,14 @@ defmodule TuistWeb.MembersLive do
     end
   end
 
-  # Only admins make someone an admin, so a member allowed to manage members or
-  # invite people can't raise their own access.
+  # Only admins make someone an admin, or change a member who is one, so a member
+  # allowed to manage members or invite people can't raise their own access or
+  # lower an admin's.
   defp may_assign_role?(user, account, "admin"), do: Authorization.authorize(:admin_role_assign, user, account) == :ok
   defp may_assign_role?(_user, _account, _role), do: true
+
+  defp may_change_admins?(%{assigns: %{current_user: user, selected_account: account}}),
+    do: may_assign_role?(user, account, "admin")
 
   defp invitable_roles(user, account), do: Enum.filter(@role_names, &may_assign_role?(user, account, &1))
 

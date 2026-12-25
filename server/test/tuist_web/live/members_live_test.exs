@@ -348,6 +348,38 @@ defmodule TuistWeb.MembersLiveTest do
              )
     end
 
+    test "doesn't let a member allowed to manage members demote or remove an admin", %{
+      user: admin,
+      organization: organization,
+      account: account
+    } do
+      [manager, colleague, promoted] = for _ <- 1..3, do: AccountsFixtures.user_fixture()
+      for member <- [manager, colleague, promoted], do: Accounts.add_user_to_organization(member, organization)
+      role = organization |> Accounts.organization_roles() |> Enum.find(&(&1.preset == :user))
+      {:ok, _} = Accounts.update_organization_role(role, %{permissions: ["account:members:write" | role.permissions]})
+
+      {:ok, view, _html} = build_conn() |> log_in_user(manager) |> live(~p"/#{account.name}/members")
+      # Made an admin after the page listed them as a user.
+      {:ok, _} = Accounts.update_user_role_in_organization(promoted, organization, :admin)
+
+      for target <- [admin, promoted] do
+        id = to_string(target.id)
+        render_hook(view, "select-member-role", %{"member_id" => id, "role" => "viewer"})
+        render_hook(view, "save-member-role", %{"member-id" => id})
+        assert Accounts.get_user_role_in_organization(target, organization).name == "admin"
+
+        html = render_hook(view, "confirm-remove-member", %{"member-id" => id})
+        assert Accounts.get_user_role_in_organization(target, organization).name == "admin"
+        assert html =~ "Only an admin can change another admin&#39;s role or remove them."
+      end
+
+      refute has_element?(view, "#member-actions-#{admin.id}")
+      assert has_element?(view, "#member-actions-#{colleague.id}")
+
+      render_hook(view, "confirm-remove-member", %{"member-id" => to_string(colleague.id)})
+      refute Accounts.get_user_role_in_organization(colleague, organization)
+    end
+
     test "explains why the organization's last admin can't remove themselves or step down", %{
       conn: conn,
       user: user,

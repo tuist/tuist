@@ -771,15 +771,16 @@ defmodule Tuist.Authorization do
     end
   end
 
-  # Making someone an admin and choosing what the User role allows both decide
-  # who holds which permission. Only admins may, whatever else a role grants.
+  # Making someone an admin, demoting or removing one, and choosing what the User
+  # role allows all decide who holds which permission. Only admins may, whatever
+  # else a role grants.
   object :admin_role do
     action :assign do
-      desc("Allows admins of an account to give someone the Admin role.")
+      desc("Allows admins of an account to give someone the Admin role or take it away.")
       allow([:authenticated_as_user, :administers])
 
       desc(
-        "Allows an account token with account:members:write scope to give someone the Admin role, when the user it was issued to, if any, administers the account."
+        "Allows an account token with account:members:write scope to give someone the Admin role or take it away, when the user it was issued to, if any, administers the account."
       )
 
       allow([:authenticated_as_account, :issuer_administers, scopes_permit: "account:members:write"])

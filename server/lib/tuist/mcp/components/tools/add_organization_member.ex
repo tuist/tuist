@@ -83,7 +83,7 @@ defmodule Tuist.MCP.Components.Tools.AddOrganizationMember do
 
   defp add_member(actor, organization, account, email, role) do
     with {:ok, member} <- Accounts.get_user_by_email(email),
-         :ok <- upsert_member_role(actor, member, organization, role) do
+         :ok <- upsert_member_role(actor, member, organization, account, role) do
       {:ok,
        %{
          id: member.id,
@@ -99,6 +99,9 @@ defmodule Tuist.MCP.Components.Tools.AddOrganizationMember do
         {:error,
          "#{email} is not a member of #{account.name} or of its single sign-on organization. Use invite_organization_member to invite them; they join once they accept."}
 
+      {:error, :admin_required} ->
+        {:error, "Only an admin of the organization can change another admin's role."}
+
       {:error, :last_admin} ->
         {:error, "#{account.name} needs at least one admin. Make another member an admin first."}
 
@@ -107,9 +110,10 @@ defmodule Tuist.MCP.Components.Tools.AddOrganizationMember do
     end
   end
 
-  defp upsert_member_role(actor, member, organization, role) do
+  defp upsert_member_role(actor, member, organization, account, role) do
     role = String.to_existing_atom(role)
-    opts = [actor: actor, source: :mcp]
+    may_change_admins? = Authorization.authorize(:admin_role_assign, actor, account) == :ok
+    opts = [actor: actor, source: :mcp, may_change_admins: may_change_admins?]
 
     case Accounts.get_user_role_in_organization(member, organization) do
       nil -> add_sso_member(member, organization, role, opts)

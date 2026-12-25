@@ -60,6 +60,25 @@ defmodule Tuist.MCP.Components.Tools.AddOrganizationMemberTest do
       assert Accounts.get_user_role_in_organization(member, organization).name == "user"
     end
 
+    test "refuses to demote an admin for a member who is only allowed to manage members" do
+      organization = AccountsFixtures.organization_fixture()
+      [admin, member] = for _ <- 1..2, do: AccountsFixtures.user_fixture()
+      Accounts.add_user_to_organization(admin, organization, role: :admin)
+      Accounts.add_user_to_organization(member, organization, role: :user)
+      role = organization |> Accounts.organization_roles() |> Enum.find(&(&1.preset == :user))
+      {:ok, _} = Accounts.update_organization_role(role, %{permissions: ["account:members:write" | role.permissions]})
+
+      result =
+        AddOrganizationMember.call(%Plug.Conn{assigns: %{current_user: member}}, %{
+          "organization_handle" => organization.account.name,
+          "email" => admin.email,
+          "role" => "viewer"
+        })
+
+      assert Accounts.get_user_role_in_organization(admin, organization).name == "admin"
+      assert %{"isError" => true, "content" => [%{"text" => "Only an admin" <> _}]} = result
+    end
+
     test "does not add a user outside the organization's single sign-on without their consent" do
       creator = AccountsFixtures.user_fixture()
       outsider = AccountsFixtures.user_fixture()

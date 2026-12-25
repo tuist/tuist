@@ -2171,6 +2171,10 @@ defmodule Tuist.Accounts do
   over who else belongs to the organization, and `unlink_sso_identity: false` to
   keep the organization's SSO identity linked. `:actor` and `:source`
   attribute the audit entry.
+
+  Callers acting for someone pass `:may_change_admins`, whether that person has
+  admin authority (`:admin_role_assign`). When false, removing a current admin is
+  refused with `{:error, :admin_required}`.
   """
   def remove_user_from_organization(
         %User{id: user_id} = user,
@@ -2179,8 +2183,7 @@ defmodule Tuist.Accounts do
       ) do
     result =
       Repo.transaction(fn ->
-        enforce_last_admin? = Keyword.get(opts, :enforce_last_admin, true)
-        if enforce_last_admin?, do: hold_organization(organization_id)
+        if Keyword.get(opts, :enforce_last_admin, true), do: hold_organization(organization_id)
         hold_member(user_id)
 
         case Repo.one(from([u, r] in membership_query(user_id, organization_id), select: %{user_role: u, role: r})) do
@@ -2188,7 +2191,7 @@ defmodule Tuist.Accounts do
             :ok
 
           %{user_role: user_role, role: role} ->
-            ensure_role_can_end!(user_id, organization_id, role.name, enforce_last_admin?)
+            ensure_role_can_end!(user_id, organization_id, role.name, opts)
 
             Repo.delete!(user_role)
             Repo.delete!(role)
@@ -2249,10 +2252,14 @@ defmodule Tuist.Accounts do
 
   # Rolls back when the member has to keep the role they hold. Callers that
   # enforce the last admin hold the organization's row (`hold_organization/1`).
-  defp ensure_role_can_end!(user_id, organization_id, role_name, enforce_last_admin?) do
+  defp ensure_role_can_end!(user_id, organization_id, role_name, opts) do
+    admin? = role_name == "admin"
+    enforce_last_admin? = Keyword.get(opts, :enforce_last_admin, true)
+
     cond do
+      admin? and not Keyword.get(opts, :may_change_admins, true) -> Repo.rollback(:admin_required)
       account_owner?(%User{id: user_id}, %Organization{id: organization_id}) -> Repo.rollback(:account_owner)
-      enforce_last_admin? and role_name == "admin" and last_admin?(organization_id) -> Repo.rollback(:last_admin)
+      enforce_last_admin? and admin? and last_admin?(organization_id) -> Repo.rollback(:last_admin)
       true -> :ok
     end
   end
@@ -2327,8 +2334,8 @@ defmodule Tuist.Accounts do
   Refuses with `{:error, :account_owner}` when the organization is the user's
   own account, and `{:error, :last_admin}` when that would leave the organization
   without an admin; SCIM passes `enforce_last_admin: false`, as for
-  `remove_user_from_organization/3`. `:actor` and `:source` attribute the audit
-  entry.
+  `remove_user_from_organization/3`. `:actor`, `:source` and `:may_change_admins`
+  work as they do there.
   """
   def update_user_role_in_organization(
         %User{id: user_id},
@@ -2340,8 +2347,7 @@ defmodule Tuist.Accounts do
 
     result =
       Repo.transaction(fn ->
-        enforce_last_admin? = Keyword.get(opts, :enforce_last_admin, true)
-        if enforce_last_admin?, do: hold_organization(organization_id)
+        if Keyword.get(opts, :enforce_last_admin, true), do: hold_organization(organization_id)
         hold_member(user_id)
 
         case Repo.one(from([_u, r] in membership_query(user_id, organization_id), select: r)) do
@@ -2352,7 +2358,7 @@ defmodule Tuist.Accounts do
             current
 
           %Role{name: previous_name} = current ->
-            ensure_role_can_end!(user_id, organization_id, previous_name, enforce_last_admin?)
+            ensure_role_can_end!(user_id, organization_id, previous_name, opts)
 
             updated = current |> Changeset.change(name: new_name) |> Repo.update!()
 

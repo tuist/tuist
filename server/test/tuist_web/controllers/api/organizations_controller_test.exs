@@ -1320,6 +1320,60 @@ defmodule TuistWeb.API.OrganizationsControllerTest do
     end
   end
 
+  describe "a member allowed to manage members" do
+    setup %{conn: conn, user: user} do
+      creator = AccountsFixtures.user_fixture()
+      organization = AccountsFixtures.organization_fixture(creator: creator)
+      admin = AccountsFixtures.user_fixture()
+      member = AccountsFixtures.user_fixture()
+      Accounts.add_user_to_organization(admin, organization, role: :admin)
+      Accounts.add_user_to_organization(member, organization, role: :user)
+      Accounts.add_user_to_organization(user, organization, role: :user)
+      role = organization |> Accounts.organization_roles() |> Enum.find(&(&1.preset == :user))
+      {:ok, _} = Accounts.update_organization_role(role, %{permissions: ["account:members:write" | role.permissions]})
+
+      %{
+        conn: put_req_header(conn, "content-type", "application/json"),
+        creator: creator,
+        organization: organization,
+        admin: admin,
+        member: member,
+        path: &~p"/api/organizations/#{organization.account.name}/members/#{&1.account.name}"
+      }
+    end
+
+    test "can't demote an admin", %{conn: conn, user: user, organization: organization, admin: admin, path: path} do
+      conn = conn |> Authentication.put_current_user(user) |> put(path.(admin), role: "viewer")
+
+      assert Accounts.get_user_role_in_organization(admin, organization).name == "admin"
+      assert json_response(conn, :forbidden)
+    end
+
+    test "can't remove an admin", %{conn: conn, user: user, organization: organization, admin: admin, path: path} do
+      conn = conn |> Authentication.put_current_user(user) |> delete(path.(admin))
+
+      assert Accounts.get_user_role_in_organization(admin, organization).name == "admin"
+      assert json_response(conn, :forbidden)
+    end
+
+    test "can remove other members", %{conn: conn, user: user, organization: organization, member: member, path: path} do
+      conn = conn |> Authentication.put_current_user(user) |> delete(path.(member))
+
+      assert json_response(conn, :no_content)
+      refute Accounts.get_user_role_in_organization(member, organization)
+    end
+
+    test "is managed by admins, who can also demote and remove each other", context do
+      %{conn: conn, creator: creator, organization: organization, admin: admin, path: path} = context
+      conn = Authentication.put_current_user(conn, creator)
+
+      assert %{"role" => "user"} = conn |> put(path.(admin), role: "user") |> json_response(:ok)
+      {:ok, _} = Accounts.update_user_role_in_organization(admin, organization, :admin)
+      assert conn |> delete(path.(admin)) |> json_response(:no_content)
+      refute Accounts.get_user_role_in_organization(admin, organization)
+    end
+  end
+
   describe "PUT /api/organizations/{organization_name}/members/{user_name}" do
     test "refuses to demote the organization's last admin", %{conn: conn, user: user} do
       # Given
