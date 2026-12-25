@@ -13,13 +13,16 @@ defmodule Tuist.Repo.Migrations.AddUsernameAndIdentityIdToUsers do
 
     # Deploy user-first locking on every writer before enabling this trigger.
     # Handle reservations cascade on account deletion. If the person survives,
-    # only their original account may share the name. Use the constraint that
-    # old servers already handle, including the suffix retry at sign-up.
+    # allow the same user or their original organization to keep the name.
+    # Use the constraint old servers handle, including the suffix retry at sign-up.
     # excellent_migrations:safety-assured-for-next-line raw_sql_executed
     execute """
     CREATE FUNCTION copy_account_identity_to_user() RETURNS trigger AS $$
     BEGIN
-      IF EXISTS (SELECT FROM users WHERE username = NEW.name AND identity_id <> NEW.id) THEN
+      IF EXISTS (
+        SELECT FROM users WHERE username = NEW.name
+          AND id IS DISTINCT FROM NEW.user_id AND identity_id <> NEW.id
+      ) THEN
         RAISE EXCEPTION 'Account handle is reserved'
           USING ERRCODE = '23505', CONSTRAINT = 'accounts_name_reserved';
       END IF;
