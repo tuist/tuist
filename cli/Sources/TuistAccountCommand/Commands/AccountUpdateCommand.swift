@@ -12,7 +12,7 @@ public struct AccountUpdateCommand: AsyncParsableCommand {
     }
 
     @Argument(
-        help: "The account handle of the account to update. If omitted, defaults to the account you're currently authenticated as."
+        help: "The account handle to update. Required if your session has no default account."
     )
     var accountHandle: String?
 

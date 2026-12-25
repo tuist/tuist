@@ -77,7 +77,7 @@ protocol InitPrompting {
         xcodeProjectOrWorkspace: InitCommandService.XcodeProjectOrWorkspace?,
         bazelWorkspaceDetected: Bool
     ) -> InitPromptingWorkflowType
-    func promptAccountType(authenticatedUserHandle: String, organizations: [String])
+    func promptAccountType(authenticatedUserHandle: String?, organizations: [String])
         -> InitPromptingAccountType
     func promptNewOrganizationAccountHandle() -> String
     func promptGeneratedProjectPlatform() -> String
@@ -86,13 +86,14 @@ protocol InitPrompting {
 }
 
 struct InitPrompter: InitPrompting {
-    func promptAccountType(authenticatedUserHandle: String, organizations: [String])
+    func promptAccountType(authenticatedUserHandle: String?, organizations: [String])
         -> InitPromptingAccountType
     {
         // The user's own account is listed with the organizations once it is one.
-        var promptOptions: [InitPromptingAccountType] = organizations.contains(authenticatedUserHandle)
-            ? []
-            : [.userAccount(authenticatedUserHandle)]
+        var promptOptions: [InitPromptingAccountType] = []
+        if let authenticatedUserHandle, !authenticatedUserHandle.isEmpty, !organizations.contains(authenticatedUserHandle) {
+            promptOptions.append(.userAccount(authenticatedUserHandle))
+        }
         promptOptions += organizations.map { InitPromptingAccountType.organization($0) }
         promptOptions.append(InitPromptingAccountType.createOrganizationAccount)
         return Noora.current.singleChoicePrompt(

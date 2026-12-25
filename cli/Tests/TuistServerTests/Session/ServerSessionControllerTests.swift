@@ -2,6 +2,8 @@ import Foundation
 import HTTPTypes
 import Mockable
 import OpenAPIRuntime
+import TestCoverageAttribution
+import Testing
 import TuistOpener
 import TuistSupport
 import TuistUniqueIDGenerator
@@ -9,6 +11,32 @@ import XCTest
 
 @testable import TuistServer
 @testable import TuistTesting
+
+@Suite(.coverageAttribution)
+struct AuthenticatedHandleTests {
+    @Test(arguments: ["tuist", "", nil] as [String?])
+    func userAccountHandle(handle: String?) async throws {
+        let authentication = MockServerAuthenticationControlling()
+        let subject = ServerSessionController(
+            opener: MockOpening(),
+            getAuthTokenService: MockGetAuthTokenServicing(),
+            createDeviceCodeService: MockCreateDeviceCodeServicing(),
+            uniqueIDGenerator: MockUniqueIDGenerating(),
+            serverAuthenticationController: authentication
+        )
+        given(authentication).authenticationToken(serverURL: .any)
+            .willReturn(.user(accessToken: .test(email: "private@example.com", preferredUsername: handle), refreshToken: .test()))
+
+        if let handle, !handle.isEmpty {
+            let result = try await subject.authenticatedHandle(serverURL: .test())
+            #expect(result == handle)
+        } else {
+            await #expect(throws: ServerSessionControllerError.noDefaultAccount) {
+                try await subject.authenticatedHandle(serverURL: .test())
+            }
+        }
+    }
+}
 
 final class ServerSessionControllerTests: TuistUnitTestCase {
     private var credentialsStore: MockServerCredentialsStoring!
@@ -323,30 +351,6 @@ final class ServerSessionControllerTests: TuistUnitTestCase {
 
         // Then
         XCTAssertEqual(got, nil)
-    }
-
-    func test_get_authenticated_handle_when_logged_in() async throws {
-        // Given
-        given(serverAuthenticationController)
-            .authenticationToken(serverURL: .value(serverURL))
-            .willReturn(
-                .user(
-                    accessToken: .test(
-                        email: "tuist@tuist.dev",
-                        preferredUsername: "tuist"
-                    ),
-                    refreshToken: .test(
-                        email: "tuist@tuist.dev",
-                        preferredUsername: "tuist"
-                    )
-                )
-            )
-
-        // When
-        let got = try await subject.whoami(serverURL: serverURL)
-
-        // Then
-        XCTAssertEqual(got, "tuist")
     }
 
     func test_get_authenticated_handle_when_signed_in_with_an_account_token() async throws {

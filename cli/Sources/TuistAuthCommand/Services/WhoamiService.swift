@@ -14,12 +14,18 @@ public protocol WhoamiServicing {
 }
 
 private struct WhoamiJSONOutput: Encodable {
-    let account: String
+    let account: String?
     let serverURL: String
 
     enum CodingKeys: String, CodingKey {
         case account
         case serverURL = "server_url"
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(account, forKey: .account)
+        try container.encode(serverURL, forKey: .serverURL)
     }
 }
 
@@ -59,7 +65,12 @@ public struct WhoamiService: WhoamiServicing {
             resolvedServerURL = try serverEnvironmentService.url(configServerURL: config.url)
         }
 
-        let whoami = try await serverSessionController.authenticatedHandle(serverURL: resolvedServerURL)
+        let whoami: String?
+        do {
+            whoami = try await serverSessionController.authenticatedHandle(serverURL: resolvedServerURL)
+        } catch ServerSessionControllerError.noDefaultAccount where json {
+            whoami = nil
+        }
         // Print to stdout rather than log: on Linux the logger writes notices only to the session log, so
         // scripts and agents read nothing and take an empty answer for being signed out.
         if json {
@@ -71,7 +82,7 @@ public struct WhoamiService: WhoamiServicing {
             if let encoded = String(data: data, encoding: .utf8) {
                 write(encoded)
             }
-        } else {
+        } else if let whoami {
             write(whoami)
         }
     }
