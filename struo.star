@@ -1,7 +1,7 @@
 # Tuist's own checks (server/priv/docs/en/guides/features/checks.md).
 # Atlas and Luft still build with the Struo release and
 # the struo.toml they pin, which ignore this file.
-infrastructure(name = "tuist", kind = "tuist", account = "tuist", project = "tuist")
+infrastructure(name = "tuist", kind = "tuist", url = "https://staging.tuist.dev", account = "tuist", project = "tuist")
 
 use_infrastructure(cache = {"provider": "tuist"})
 
