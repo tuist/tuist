@@ -1,8 +1,10 @@
 defmodule Tuist.Accounts.LoginIdentityTest do
   use TuistTestSupport.Cases.ConnCase, async: true
+  use TuistTestSupport.Cases.LiveCase, async: true
   use Mimic
 
   import Ecto.Query
+  import Phoenix.LiveViewTest
 
   alias Boruta.Ecto.Token
   alias Boruta.Oauth.ResourceOwner
@@ -63,11 +65,43 @@ defmodule Tuist.Accounts.LoginIdentityTest do
                %{"name" => account.name, "preferred_username" => account.name}
     end
 
-    test "projects, cache and landing page follow membership", %{user: user, organization: organization} do
+    test "the landing page renders the person separately from the organization", %{
+      conn: conn,
+      user: user,
+      organization: organization
+    } do
+      path = TuistWeb.Authentication.signed_in_path(user)
+      assert path == "/#{organization.name}/projects"
+      assert {:ok, _view, html} = live(log_in_user(conn, user), path)
+      assert html =~ user.username
+    end
+
+    test "projects and cache follow membership", %{user: user, organization: organization} do
       project = ProjectsFixtures.project_fixture(account_id: organization.id)
       assert Enum.map(Projects.list_accessible_projects(user), & &1.id) == [project.id]
       assert Cache.accessible_account_handles(user) == [organization.name]
-      assert Accounts.home_account(user).id == organization.id
+
+      token = oauth_token(user)
+      {:ok, org} = Accounts.get_organization_by_id(organization.organization_id)
+      :ok = Accounts.remove_user_from_organization(user, org, enforce_last_admin: false)
+      assert %AuthenticatedAccount{} = subject = Authentication.authenticated_subject(token)
+      assert Projects.list_accessible_projects(subject) == []
+      assert Cache.accessible_account_handles(subject) == []
+      assert TuistWeb.Authentication.signed_in_path(user) == "/organizations/new"
+    end
+
+    test "the organization cannot supply a missing identity", %{conn: conn, user: user} do
+      {:ok, refresh, _} = Tuist.Guardian.encode_and_sign(user, %{}, token_type: :refresh)
+      Repo.update_all(from(u in User, where: u.id == ^user.id), set: [identity_id: nil, username: nil])
+      assert {:error, :invalid_grant} = Authentication.refresh(refresh, ttl: {1, :hour})
+
+      conn
+      |> put_req_header("content-type", "application/json")
+      |> post("/api/auth", %{email: user.email, password: AccountsFixtures.valid_user_password()})
+      |> json_response(:unauthorized)
+
+      refute oauth_token(user)
+      assert ResourceOwners.claims(%ResourceOwner{sub: to_string(user.id)}, "openid profile") == %{}
     end
 
     test "deletion leaves the organization and invalidates personal grants", %{user: user, account: account} do

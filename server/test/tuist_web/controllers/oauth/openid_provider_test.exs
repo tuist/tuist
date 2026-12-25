@@ -181,6 +181,20 @@ defmodule TuistWeb.Oauth.OpenidProviderTest do
       assert build_conn() |> bearer.() |> get("/api/me/feature-flags") |> json_response(403)
     end
 
+    test "userinfo keeps the person's profile after their organization is unlinked", %{conn: conn, user: user} do
+      user.account |> Ecto.Changeset.change(user_id: nil, name: "org-#{user.account.id}") |> Repo.update!()
+      tokens = sign_in(conn, authorize_params())
+
+      profile =
+        build_conn()
+        |> put_req_header("authorization", "Bearer " <> tokens["access_token"])
+        |> get("/oauth2/userinfo")
+        |> json_response(200)
+
+      assert profile["sub"] == to_string(user.id)
+      assert profile["preferred_username"] == user.account.name
+    end
+
     test "scoped app grants preserve flags and push grant checks", %{conn: conn, user: user} do
       tokens = sign_in(conn, authorize_params(%{"scope" => "openid luft:app"}))
       bearer = tokens["access_token"]
