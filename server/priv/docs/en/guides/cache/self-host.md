@@ -86,7 +86,9 @@ If you are connecting to the hosted `tuist.dev` server, or if you want a per-acc
 
 `KURA_TENANT_ID` is a permanent storage and peer identity, initially derived from the account's original handle. For an account that has never been renamed, it matches the current handle. **Keep its original value after an account rename**, including when adding replacement nodes or another node to the same mesh. For example, renaming `original` to `renamed` leaves `KURA_TENANT_ID=original` on every node. Changing it selects a different object-key namespace; renaming the account does not migrate stored artifacts or peer identity.
 
-Replace `<permanent-kura-tenant>` in the examples below with this value. Reuse the tenant from an existing correctly configured node, or the `tenant_id` returned by enrollment. An operator of a self-hosted Tuist server can inspect the account's `kura_tenant_id` database field. Do not infer the value from a renamed account's URL.
+A node with authorization also has to learn the new name, or it refuses requests under both names. Read <.localized_link href="/guides/features/cache/self-hosting#authorize-requests">Authorize requests</.localized_link> before you rename an account.
+
+Replace `<permanent-kura-tenant>` in the examples below with the permanent tenant, not the new name. Reuse the tenant from an existing correctly configured node, or the `tenant_id` returned by enrollment. An operator of a self-hosted Tuist server can inspect the account's `kura_tenant_id` database field. Do not infer the value from a renamed account's URL.
 
 With a valid deployment-level control-plane credential, registration and peer discovery return **409 Conflict** with `error: "tenant_mismatch"` and `expected_tenant_id` if the node supplies a current or retained handle that differs from its permanent tenant. They do not register the node or silently substitute a different storage identity. Invalid credentials and unknown tenants still return **401 Unauthorized** without disclosing a tenant. If a node has already written data with a different tenant, review its configuration and storage history before changing it; the error response does not perform a storage migration.
 
@@ -337,7 +339,7 @@ Put `KURA_DATA_DIR` on a dedicated volume. Both the default budget and the cap a
 
 ## Authentication of cache requests {#cache-auth}
 
-By default a node serves its HTTP cache API to anything that can reach it on your network. To require that callers present a valid Tuist token, so that only authenticated members of your organization can read and write, point the node at your Tuist server. The standalone setup above does this.
+By default a node serves its HTTP cache API to anything that can reach it on your network. To require that callers present a valid Tuist token, so that only authenticated members of your organization can read and write, point the node at your Tuist server. The standalone setup above does this. A node with neither variable below refuses `tuist clean --remote`, because it cannot tell who is asking, and a later version will not start. If your network already controls who can reach the node and you want it open, set `KURA_AUTH_ENABLED=false` and leave `KURA_AUTH_TUIST_URL` unset. Anyone who can reach the node can then clean the cache too.
 
 | Variable | Value |
 |---|---|

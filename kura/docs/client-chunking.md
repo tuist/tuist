@@ -116,7 +116,7 @@ Build the release plugin, proxy, and fault gate first, from `cas-plugin/`:
 mise exec -- cargo build --release --lib --bin tuist-cas-proxy --example chunking_fault_gate
 ```
 
-On an Apple silicon Mac with Xcode 26 and the repository's pinned Tuist version available, start local Kura with chunking enabled, then run from `kura/`:
+On an Apple silicon Mac with Xcode 26 and the repository's pinned Tuist version available, start local Kura with chunking enabled, then run from `kura/`. The Clang suite cleans its own namespace, so a Kura without authorization needs `KURA_AUTH_ENABLED=false`:
 
 ```sh
 KURA_E2E_XCODE=1 TUIST_CHUNKING_TEST_URL=http://127.0.0.1:18765 mise exec -- shellspec spec/e2e/xcode_chunking_spec.sh spec/e2e/clang_chunking_spec.sh --no-quick --fail-no-examples --format documentation

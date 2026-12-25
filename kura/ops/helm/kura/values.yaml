@@ -279,7 +279,14 @@ extraVolumeMounts: []
 # control-plane credentials come in through extraEnv or extraEnvFrom as
 # KURA_AUTH_JWT_PUBLIC_KEY (or KURA_AUTH_JWT_SECRET, where the node and the
 # server are the same trust boundary) and KURA_CONTROL_PLANE_CLIENT_ID /
-# KURA_CONTROL_PLANE_CLIENT_SECRET.
+# KURA_CONTROL_PLANE_CLIENT_SECRET. With authorization on, config.tenantId must
+# be the account's permanent tenant identifier.
+#
+# Left off, the node is open: anyone who can reach the service can read and
+# overwrite the cache. The node logs a warning on every start and refuses to
+# clean the cache, and a later version will not start. To run an open node on
+# purpose, which also lets anyone who can reach it clean the cache, set
+# KURA_AUTH_ENABLED to "false" through extraEnv.
 auth:
   enabled: false
   tuistUrl: ""

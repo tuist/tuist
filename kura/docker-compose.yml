@@ -14,6 +14,8 @@ services:
       KURA_PORT: "4000"
       KURA_INTERNAL_PORT: "7443"
       KURA_TENANT_ID: default
+      # Open on purpose: the e2e suites read, write and clean without a token.
+      KURA_AUTH_ENABLED: "false"
       KURA_TMP_DIR: /var/cache/kura/tmp
       KURA_TMP_DIR_MAX_BYTES: ${KURA_E2E_TMP_DIR_MAX_BYTES:-8589934592}
       KURA_DATA_DIR: /var/cache/kura

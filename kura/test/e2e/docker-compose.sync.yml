@@ -37,6 +37,7 @@ x-kura-env: &kura_env
   KURA_PORT: "4000"
   KURA_INTERNAL_PORT: "7443"
   KURA_TENANT_ID: default
+  KURA_AUTH_ENABLED: "false"
   KURA_TMP_DIR: /var/cache/kura/tmp
   KURA_DATA_DIR: /var/cache/kura
   KURA_DISCOVERY_DNS_NAME: kura-ring.kura.internal

@@ -89,6 +89,16 @@ impl AuthConfig {
         }
 
         if !(env_truthy(ENABLED).unwrap_or(false) || has_url) {
+            // Nothing set at all is what a default install looks like.
+            if !open_on_purpose() {
+                warn!(
+                    "Authorization is off because {TUIST_URL} is not set: anyone who can reach \
+                     this node can read and overwrite the cache. Set {TUIST_URL} to your Tuist \
+                     server's URL to require a Tuist token, or set {ENABLED}=false to let anyone \
+                     who can reach the node read, overwrite and clean the cache. A later version \
+                     will not start without one of them."
+                );
+            }
             return Ok(None);
         }
 
@@ -119,6 +129,12 @@ impl AuthConfig {
             cache_max_entries,
         }))
     }
+}
+
+/// Whether the operator chose to run without authorization, rather than leaving
+/// it unconfigured.
+pub fn open_on_purpose() -> bool {
+    env_truthy(ENABLED) == Some(false) && env_value(TUIST_URL).is_none()
 }
 
 /// Without key material the node cannot read a token itself and asks the server

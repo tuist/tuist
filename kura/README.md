@@ -876,8 +876,13 @@ Core env vars:
   two; a connect budget under about a second fails on a single dropped SYN,
   because TCP does not retransmit one until then.
 
-A node given none of these does not authorize at all, so leaving them unset
-serves the cache to anyone who can reach it.
+A node given neither `KURA_AUTH_TUIST_URL` nor `KURA_AUTH_ENABLED` does not
+authorize at all, so it serves the cache to anyone who can reach it. It logs a
+warning on every start and refuses `DELETE /api/cache/clean` with `403`, because
+the delete reaches every peer and nothing says who asked. A later version will
+not start in this state. `KURA_AUTH_ENABLED=false`, with the URL unset, says the node is open on
+purpose: it starts without the warning and lets anyone who can reach it clean
+the cache too.
 
 ### Network-trusted self-hosted caches
 

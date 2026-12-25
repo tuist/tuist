@@ -151,6 +151,26 @@ Describe 'Kura runtime safety'
       ."http.response.status_code" == 401)] | length == 3' "$SUITE_TMP_DIR/node-0.log" >/dev/null
   }
 
+  # The Helm chart's defaults set no authorization. Reads and writes stay open for the installs that rely on it.
+  open_node() {
+    local url clean announced=$1 clean_status=$2
+    shift 2
+    start_node 0 http "$@"
+    wait_for_node_ready "$SOURCE" || return 1
+    url=$(artifact_url "$SOURCE" open)
+    clean="$SOURCE/api/cache/clean?tenant_id=default&namespace_id=ios"
+    head -c 1024 /dev/urandom >"$SUITE_TMP_DIR/open" || return 1
+    [ "$(upload "$url" "$SUITE_TMP_DIR/open")" = 204 ] || return 1
+    [ "$(status_only --max-time 5 -X DELETE "$clean")" = "$clean_status" ] || return 1
+    if [ "$clean_status" = 403 ]; then
+      exact_download "$url" "$SUITE_TMP_DIR/open" || return 1
+    else
+      [ "$(status_only --max-time 5 "$url")" = 404 ] || return 1
+    fi
+    [ "$(jq -s '[.[] | select(.level == "WARN" and (.message | contains("Authorization is off")))] | length' \
+      "$SUITE_TMP_DIR/node-0.log")" = "$announced" ]
+  }
+
   migration_call() {
     curl --fail-with-body -sS --max-time 10 "${PEER_CURL[@]}" -H 'content-type: application/json' \
       --data "$2" "$SOURCE_PEER/_internal/migration/$1"
@@ -267,6 +287,16 @@ Describe 'Kura runtime safety'
 
   It 'keeps denied full and ranged reads private in splice and its fallback'
     When call run_case denied_reads_do_not_expose_artifacts splice
+    The status should be success
+  End
+
+  It 'warns that a default node is open and refuses to clean its cache'
+    When call run_case open_node 1 403
+    The status should be success
+  End
+
+  It 'stays quiet about a node opened on purpose and cleans its cache'
+    When call run_case open_node 0 204 KURA_AUTH_ENABLED=false
     The status should be success
   End
 

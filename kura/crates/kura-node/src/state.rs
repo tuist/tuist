@@ -113,6 +113,9 @@ pub struct AppState {
     pub metrics: Metrics,
     pub runtime: Arc<RuntimeState>,
     pub auth: Option<SharedAuth>,
+    /// The operator explicitly turned authorization off. A node that is open
+    /// only because nothing was configured refuses to clean the cache.
+    pub open_on_purpose: bool,
     pub analytics: Option<Analytics>,
     /// Bounded, post-write delivery of Bazel's conventional test artifacts.
     /// This is separate from aggregate cache analytics because it may read one
