@@ -2509,6 +2509,11 @@ defmodule Tuist.AccountsTest do
       assert Accounts.organization_deleted?(user.account)
       assert Accounts.get_user_organization_accounts(user) == []
 
+      assert {:error, %Ecto.Changeset{errors: errors}} =
+               Accounts.create_organization(%{name: String.upcase(account.name), creator: member})
+
+      assert Keyword.has_key?(errors, :name)
+
       assert Repo.reload(own_preview) == nil
       assert Repo.reload!(team_preview).created_by_account_id == account.id
       assert Repo.reload!(other_preview).created_by_account_id == member.account.id
@@ -3065,8 +3070,26 @@ defmodule Tuist.AccountsTest do
 
     test "updates the user's name", %{user: user} do
       account = Repo.preload(user, :account).account
+      identity = from(u in "users", where: u.id == ^user.id, select: {u.identity_id, u.username})
+      assert Repo.one!(identity) == {account.id, account.name}
       assert {:ok, account} = Accounts.update_account(account, %{name: "christoph"})
       assert account.name == "christoph"
+      assert Repo.one!(identity) == {account.id, "christoph"}
+      assert {:ok, _} = Accounts.update_account(account, %{name: "Christoph"})
+      assert Repo.one!(identity) == {account.id, "Christoph"}
+    end
+
+    test "a surviving user's name stays reserved after their account is gone", %{user: user} do
+      owner = personal_user_fixture(handle: "StillMine")
+      Repo.delete!(owner.account)
+
+      assert {:error, :account_handle_taken} = Accounts.create_user(unique_user_email(), handle: "stillmine")
+      assert {:ok, newcomer} = Accounts.create_user("stillmine@example.com")
+      assert newcomer.account.name == "stillmine1"
+      assert {:error, %Ecto.Changeset{errors: [name: _]}} = Accounts.update_account(user.account, %{name: "StillMine"})
+
+      assert {:error, %Ecto.Changeset{errors: [name: _]}} =
+               Accounts.create_organization(%{name: "STILLMINE", creator: user})
     end
 
     test "persists the custom cache endpoints enabled flag", %{user: user} do
