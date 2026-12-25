@@ -10,6 +10,7 @@ defmodule Tuist.MCP.Events.SubscriptionAuthorization do
   alias Tuist.Accounts.AgentRegistration
   alias Tuist.Accounts.AuthenticatedAccount
   alias Tuist.Accounts.User
+  alias Tuist.Authentication
   alias Tuist.Authorization.Access
   alias Tuist.Authorization.Checks
   alias Tuist.Automations
@@ -131,7 +132,7 @@ defmodule Tuist.MCP.Events.SubscriptionAuthorization do
        when is_binary(registration_id) do
     with ["Bearer " <> token] <- Plug.Conn.get_req_header(conn, "authorization"),
          {:ok, %{"agent_registration_id" => ^registration_id, "user_id" => ^user_id, "jti" => jti, "scopes" => scopes}} <-
-           Tuist.Guardian.decode_and_verify(token),
+           Authentication.access_claims(token),
          true <- "mcp" in scopes,
          %AgentRegistration{status: :claimed, claimed_by_user_id: ^user_id} <-
            Repo.get(AgentRegistration, registration_id),
@@ -146,7 +147,7 @@ defmodule Tuist.MCP.Events.SubscriptionAuthorization do
 
   defp credential(conn, %User{id: user_id}, %AuthenticatedAccount{issued_by: %User{id: user_id}}) do
     with ["Bearer " <> token] <- Plug.Conn.get_req_header(conn, "authorization"),
-         {:ok, %{"client_id" => client_id, "user_id" => ^user_id}} <- Tuist.Guardian.decode_and_verify(token),
+         {:ok, %{"client_id" => client_id, "user_id" => ^user_id}} <- Authentication.access_claims(token),
          {:ok, _} <- Ecto.UUID.cast(client_id),
          %Boruta.Ecto.Token{} = grant <- OAuthGrants.find_bearer(token, client_id, user_id),
          {:ok, root_id} <- OAuthGrants.root_id(grant) do
