@@ -122,7 +122,7 @@ defmodule TuistWeb.UserSettingsLive do
     preferred_locale = if value == "browser", do: nil, else: value
 
     case Accounts.update_user_preferred_locale(current_user, preferred_locale) do
-      {:ok, _user} -> {:noreply, push_navigate(socket, to: ~p"/users/settings")}
+      {:ok, _user} -> {:noreply, redirect(socket, to: ~p"/users/settings")}
       {:error, _changeset} -> {:noreply, socket}
     end
   end

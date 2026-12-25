@@ -101,7 +101,10 @@ defmodule TuistWeb.AccountSettingsLiveTest do
     refute has_element?(view, "a[href='/#{user.account.name}/settings']")
     assert has_element?(view, ".headerbar a[href='/organizations/new']")
     assert {:ok, _, _} = live(conn, ~p"/organizations/new")
-    render_hook(view, "select_preferred_locale", %{"value" => ["en"]})
+
+    assert {:error, {:redirect, %{to: "/users/settings"}}} =
+             render_hook(view, "select_preferred_locale", %{"value" => ["en"]})
+
     assert Accounts.get_user_by_id(user.id).preferred_locale == "en"
   end
 
