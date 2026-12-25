@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - main
+      - x3-03-kura-clean
     paths:
       - kura/**
       - infra/certificate-trust/policy.json
@@ -409,6 +410,10 @@ jobs:
         include:
           - shard_name: cluster
             specs: "spec/e2e/cluster_spec.sh"
+          - shard_name: tenant-scope
+            specs: "spec/e2e/tenant_scope_spec.sh --fail-no-examples"
+          - shard_name: sync
+            specs: "spec/e2e/sync_spec.sh --fail-no-examples"
           - shard_name: clients
             specs: "spec/e2e/clients_spec.sh spec/e2e/upload_errors_spec.sh spec/e2e/xcode_lookups_lifecycle_spec.sh spec/e2e/action_inputs_spec.sh"
           - shard_name: bytestream-admission
