@@ -2750,6 +2750,14 @@ async fn clean_namespace(
     Query(params): Query<HashMap<String, String>>,
     State(state): State<SharedState>,
 ) -> Response {
+    if state.auth.is_none() && !state.open_on_purpose {
+        return error_response(
+            StatusCode::FORBIDDEN,
+            "Cleaning the remote cache is not allowed: this cache node does not check who is \
+             asking. Set KURA_AUTH_TUIST_URL on the node to require a Tuist token, or \
+             KURA_AUTH_ENABLED=false to let anyone who can reach it clean the cache.",
+        );
+    }
     let namespace = match NamespaceQuery::from_params(&params) {
         Ok(namespace) => namespace,
         Err(message) => return error_response(StatusCode::BAD_REQUEST, message),
@@ -8237,6 +8245,12 @@ mod tests {
                 .await
                 .expect("inspect app-a")
         );
+        // The refusal of anonymous cleans is for nodes without authorization.
+        assert!(!context.state.open_on_purpose);
+        assert_eq!(
+            send_status("DELETE", format!("/api/cache/clean?{own}")).await,
+            StatusCode::NO_CONTENT
+        );
         assert!(
             store
                 .multipart_upload(&victim_upload)
@@ -10067,7 +10081,10 @@ mod tests {
 
     #[tokio::test]
     async fn clean_namespace_removes_existing_artifacts() {
-        let context = test_context(|_| {}).await;
+        let mut context = test_context(|_| {}).await;
+        Arc::get_mut(&mut context.state)
+            .expect("the only reference to the state")
+            .open_on_purpose = true;
         context
             .state
             .store
@@ -10109,8 +10126,46 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn clean_namespace_removes_existing_tenant_scoped_artifacts() {
+    async fn a_node_without_authorization_refuses_to_clean() {
         let context = test_context(|_| {}).await;
+        let app = router(context.state.clone());
+        let status = |method: &'static str, uri: &'static str| {
+            let request = Request::builder()
+                .method(method)
+                .uri(uri)
+                .body(Body::from("xcode-binary"))
+                .expect("failed to build request");
+            async {
+                app.clone()
+                    .oneshot(request)
+                    .await
+                    .expect("request failed")
+                    .status()
+            }
+        };
+        let artifact = "/api/cache/cas/artifact-1?tenant_id=acme&namespace_id=ios";
+        let account_artifact = "/api/cache/cas/artifact-1?tenant_id=acme";
+
+        for uri in [artifact, account_artifact] {
+            assert_eq!(status("POST", uri).await, StatusCode::NO_CONTENT);
+        }
+        for uri in [
+            "/api/cache/clean?tenant_id=acme&namespace_id=ios",
+            "/api/cache/clean?tenant_id=acme",
+        ] {
+            assert_eq!(status("DELETE", uri).await, StatusCode::FORBIDDEN, "{uri}");
+        }
+        for uri in [artifact, account_artifact] {
+            assert_eq!(status("GET", uri).await, StatusCode::OK, "{uri}");
+        }
+    }
+
+    #[tokio::test]
+    async fn clean_namespace_removes_existing_tenant_scoped_artifacts() {
+        let mut context = test_context(|_| {}).await;
+        Arc::get_mut(&mut context.state)
+            .expect("the only reference to the state")
+            .open_on_purpose = true;
         context
             .state
             .store

@@ -349,6 +349,7 @@ async fn initialize_and_serve(
         metrics,
         runtime,
         auth,
+        open_on_purpose: crate::auth::config::open_on_purpose(),
         analytics,
         bazel_test_artifacts,
         usage,
