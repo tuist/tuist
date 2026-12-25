@@ -56,6 +56,19 @@ defmodule Tuist.GuardianTest do
   end
 
   describe "resource_from_claims/1" do
+    test "a personal grant signed with the legacy key cannot become a user session" do
+      user = AccountsFixtures.user_fixture()
+      claims = %{"type" => "personal", "user_id" => user.id, "scopes" => ["mcp"]}
+      {:ok, token, signed} = Guardian.encode_and_sign(user, claims)
+
+      assert {:error, :invalid_token_type} = Guardian.resource_from_claims(signed)
+      assert {:error, :invalid_token_type} = Guardian.decode_and_verify(token)
+      refute Tuist.Authentication.authenticated_subject(token)
+
+      {:ok, session, _} = Guardian.encode_and_sign(user)
+      assert Tuist.Authentication.authenticated_subject(session).id == user.id
+    end
+
     test "returns AuthenticatedAccount when type is account" do
       account = AccountsFixtures.organization_fixture(preload: [:account]).account
 
