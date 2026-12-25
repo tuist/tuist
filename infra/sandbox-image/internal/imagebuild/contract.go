@@ -3,6 +3,8 @@ package imagebuild
 import (
 	"archive/tar"
 	"fmt"
+	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -26,7 +28,13 @@ const (
 var (
 	requiredPaths = []string{"bin/sh", "bin/bash", "bin/umount", "bin/sync"}
 	requiredTools = []string{"mkfs.ext4", "resize2fs", "git", "tar", "sudo", "runuser"}
-	toolPath      = []string{"usr/local/sbin", "usr/local/bin", "usr/sbin", "usr/bin", "sbin", "bin"}
+	// The Debian and Ubuntu package that has each of them.
+	toolPackages = map[string]string{
+		"sh": "dash", "bash": "bash", "umount": "mount", "sync": "coreutils",
+		"mkfs.ext4": "e2fsprogs", "resize2fs": "e2fsprogs", "git": "git",
+		"tar": "tar", "sudo": "sudo", "runuser": "util-linux",
+	}
+	toolPath = []string{"usr/local/sbin", "usr/local/bin", "usr/sbin", "usr/bin", "sbin", "bin"}
 )
 
 // account is one line of passwd or group, split on colons.
@@ -132,25 +140,30 @@ func (t *tree) mkdir(path string, mode int64, uid, gid int, now time.Time) error
 
 func executable(e *entry) bool { return e != nil && e.isReg() && e.hdr.Mode&0o111 != 0 }
 
+// checkTools fails naming everything the image lacks at once, with the
+// packages that have it: customers read this message and fix their image by it.
 func (t *tree) checkTools() error {
+	var missing, packages []string
+	lacks := func(name, tool string) {
+		missing = append(missing, name)
+		if pkg := toolPackages[tool]; !slices.Contains(packages, pkg) {
+			packages = append(packages, pkg)
+		}
+	}
 	for _, p := range requiredPaths {
 		if !executable(t.lookup(p)) {
-			return fmt.Errorf("missing /%s", p)
+			lacks("/"+p, filepath.Base(p))
 		}
 	}
 	for _, tool := range requiredTools {
-		found := false
-		for _, dir := range toolPath {
-			if executable(t.lookup(dir + "/" + tool)) {
-				found = true
-				break
-			}
-		}
-		if !found {
-			return fmt.Errorf("missing %s", tool)
+		if !slices.ContainsFunc(toolPath, func(dir string) bool { return executable(t.lookup(dir + "/" + tool)) }) {
+			lacks(tool, tool)
 		}
 	}
-	return nil
+	if len(missing) == 0 {
+		return nil
+	}
+	return fmt.Errorf("missing %s (on Debian and Ubuntu, install: %s)", strings.Join(missing, ", "), strings.Join(packages, " "))
 }
 
 // setting reads a key from /etc/login.defs (whitespace-separated, sep "")
@@ -324,7 +337,7 @@ func (t *tree) applyContract(env []string, now time.Time) error {
 	// image's `runner` too. Amp and sbx-worker name it `user`: an image whose
 	// UID 1000 has another name gets `user` as a second name for the account.
 	if passwd.byID(2, agentUID) == nil {
-		return fmt.Errorf("no account with UID %d", agentUID)
+		return fmt.Errorf("no account with UID %d (add one with: useradd --create-home --uid %d user)", agentUID, agentUID)
 	}
 	if group.byID(2, agentUID) == nil {
 		return fmt.Errorf("no group with GID %d", agentUID)
