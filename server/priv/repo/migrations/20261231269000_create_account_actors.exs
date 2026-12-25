@@ -1,3 +1,4 @@
+# excellent_migrations:safety-assured-for-this-file raw_sql_executed
 defmodule Tuist.Repo.Migrations.CreateAccountActors do
   use Ecto.Migration
 
@@ -12,12 +13,10 @@ defmodule Tuist.Repo.Migrations.CreateAccountActors do
   ]
 
   def up do
-    # excellent_migrations:safety-assured-for-next-line raw_sql_executed
-    execute "SET LOCAL lock_timeout = '2s'"
+    execute "SET LOCAL lock_timeout = '500ms'"
 
     # Both branches must use the same ID type so page-sized IN filters can
     # reach the indexes below the UNION ALL.
-    # excellent_migrations:safety-assured-for-next-line raw_sql_executed
     execute """
     CREATE VIEW account_actors AS
       SELECT identity_id AS id, username AS name, id AS user_id
@@ -29,8 +28,11 @@ defmodule Tuist.Repo.Migrations.CreateAccountActors do
 
     # An identity may outlive its account. Lock the credited row against
     # concurrent deletion, including for writes from the previous release.
+    # The snapshot processor cannot lock users itself. Restrict the owner's
+    # privileges to these triggers and resolve tables in the migration schema.
+    %{rows: [[schema]]} = repo().query!("SELECT quote_ident(current_schema())")
+
     for column <- Keyword.values(@credits) |> Enum.uniq() do
-      # excellent_migrations:safety-assured-for-next-line raw_sql_executed
       execute """
       CREATE FUNCTION check_#{column}() RETURNS trigger AS $$
       BEGIN
@@ -43,13 +45,14 @@ defmodule Tuist.Repo.Migrations.CreateAccountActors do
         END IF;
         RETURN NEW;
       END;
-      $$ LANGUAGE plpgsql
+      $$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, #{schema}, pg_temp
       """
+
+      execute "REVOKE ALL ON FUNCTION check_#{column}() FROM PUBLIC"
     end
 
     # No table scan on upgrade. Preserve the previous CASCADE for previews
     # and SET NULL for the other credits when the author goes away.
-    # excellent_migrations:safety-assured-for-next-line raw_sql_executed
     execute """
     CREATE FUNCTION delete_actor_credits() RETURNS trigger AS $$
     DECLARE actor_id bigint;
@@ -75,14 +78,12 @@ defmodule Tuist.Repo.Migrations.CreateAccountActors do
     """
 
     for table <- [:accounts, :users] do
-      # excellent_migrations:safety-assured-for-next-line raw_sql_executed
       execute "CREATE TRIGGER delete_actor_credits AFTER DELETE ON #{table} FOR EACH ROW EXECUTE FUNCTION delete_actor_credits()"
     end
 
     for {table, column} <- @credits do
       drop constraint(table, "#{table}_#{column}_fkey")
 
-      # excellent_migrations:safety-assured-for-next-line raw_sql_executed
       execute """
       CREATE TRIGGER #{table}_#{column}_fkey BEFORE INSERT OR UPDATE OF #{column} ON #{table}
       FOR EACH ROW WHEN (NEW.#{column} IS NOT NULL) EXECUTE FUNCTION check_#{column}()
@@ -93,6 +94,8 @@ defmodule Tuist.Repo.Migrations.CreateAccountActors do
   # Roll the application back first. Validation deliberately fails atomically
   # rather than erasing credits if a later release has removed personal accounts.
   def down do
+    execute "SET LOCAL lock_timeout = '500ms'"
+
     for {table, column} <- @credits do
       execute "DROP TRIGGER #{table}_#{column}_fkey ON #{table}"
       action = if table == :previews, do: "CASCADE", else: "SET NULL"

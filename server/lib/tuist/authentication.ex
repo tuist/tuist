@@ -189,6 +189,14 @@ defmodule Tuist.Authentication do
   def origin_claims(nil), do: %{}
   def origin_claims(origin), do: %{"cache_origin" => origin}
 
+  # Test-case history names the individual or the account behind a shared
+  # credential. A nil actor is reserved for automated changes.
+  def audit_actor_id(%User{identity_id: id}), do: id
+  def audit_actor_id(%AuthenticatedAccount{issued_by: %User{identity_id: id}}), do: id
+  def audit_actor_id(%AuthenticatedAccount{account: %{id: id}}), do: id
+  def audit_actor_id(%Projects.Project{account: %{id: id}}), do: id
+  def audit_actor_id(_), do: nil
+
   @doc """
   Names the shared credential behind a change, for audit logs: the GitHub
   Actions run or the account token that made it. An account's tokens all act as

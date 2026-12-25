@@ -15,6 +15,15 @@ defmodule Tuist.AuthenticationTest do
   alias TuistTestSupport.Fixtures.CommandEventsFixtures
   alias TuistTestSupport.Fixtures.ProjectsFixtures
 
+  test "audit history distinguishes a personal token from a shared token its owner created" do
+    user = %User{id: 3, identity_id: 17}
+    shared = %AuthenticatedAccount{account: %Account{id: 42}, created_by_account_id: 17, scopes: []}
+
+    assert Authentication.audit_actor_id(user) == 17
+    assert Authentication.audit_actor_id(%{shared | issued_by: user}) == 17
+    assert Authentication.audit_actor_id(shared) == 42
+  end
+
   test "authenticated_subject returns nil if the token associated subject doesn't exist" do
     # Given
     token = Integer.to_string(unique_integer())

@@ -440,7 +440,7 @@ defmodule TuistWeb.API.TestCasesController do
       {:ok, test_case} ->
         if test_case.project_id == selected_project.id do
           subject = Authentication.authenticated_subject(conn)
-          actor_id = Authentication.authenticated_subject_account(conn).id
+          actor_id = Tuist.Authentication.audit_actor_id(subject)
           credential = Tuist.Authentication.credential_label(subject)
 
           Tests.log_quarantine_refusal(subject, selected_project, attrs, fn ->

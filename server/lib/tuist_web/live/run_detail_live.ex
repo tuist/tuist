@@ -24,7 +24,7 @@ defmodule TuistWeb.RunDetailLive do
 
     user =
       run
-      |> CommandEvents.get_user_for_command_event(preload: :account)
+      |> CommandEvents.get_user_for_command_event()
       |> case do
         {:ok, user} -> user
         _ -> nil

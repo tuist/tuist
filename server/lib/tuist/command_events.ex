@@ -105,12 +105,9 @@ defmodule Tuist.CommandEvents do
     |> Map.new(fn {id, version} -> {id, if(version != "", do: version)} end)
   end
 
-  def get_user_for_command_event(command_event, opts \\ []) do
-    preload = Keyword.get(opts, :preload, [])
-
+  def get_user_for_command_event(command_event) do
     with %{user_id: user_id} when not is_nil(user_id) <- command_event,
          user when not is_nil(user) <- Repo.get(User, user_id) do
-      user = Repo.preload(user, preload)
       {:ok, user}
     else
       _ -> {:error, :not_found}
@@ -120,10 +117,7 @@ defmodule Tuist.CommandEvents do
   def get_user_account_names_for_runs(runs) do
     case runs |> Enum.map(& &1.user_id) |> Enum.reject(&is_nil/1) do
       user_ids when user_ids != [] ->
-        users = Tuist.Accounts.list_users_with_accounts_by_ids(user_ids)
-        user_map = Map.new(users, &{&1.id, &1.account.name})
-
-        build_run_user_map(runs, user_map)
+        build_run_user_map(runs, Tuist.Accounts.usernames_by_ids(user_ids))
 
       [] ->
         Map.new(runs, &{&1.id, nil})
@@ -1053,9 +1047,7 @@ defmodule Tuist.CommandEvents do
       if Enum.empty?(user_ids) do
         %{}
       else
-        user_ids
-        |> Tuist.Accounts.list_users_with_accounts_by_ids()
-        |> Map.new(&{&1.id, &1.account.name})
+        Tuist.Accounts.usernames_by_ids(user_ids)
       end
 
     Enum.map(events, fn event ->

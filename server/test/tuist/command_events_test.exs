@@ -727,10 +727,11 @@ defmodule Tuist.CommandEventsTest do
   end
 
   describe "get_user_account_names_for_runs/1" do
-    test "returns user account names for runs with users" do
+    test "returns usernames even when a person no longer has a linked account" do
       # Given
       user1 = AccountsFixtures.user_fixture()
       user2 = AccountsFixtures.user_fixture()
+      user1.account |> Ecto.Changeset.change(user_id: nil) |> Repo.update!()
 
       run1 = CommandEventsFixtures.command_event_fixture(user_id: user1.id)
       run2 = CommandEventsFixtures.command_event_fixture(user_id: user2.id)
@@ -741,9 +742,9 @@ defmodule Tuist.CommandEventsTest do
 
       # Then
       assert result == %{
-               run1.id => user1.account.name,
-               run2.id => user2.account.name,
-               run3.id => user1.account.name
+               run1.id => user1.username,
+               run2.id => user2.username,
+               run3.id => user1.username
              }
     end
 

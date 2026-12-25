@@ -25,7 +25,6 @@ defmodule Tuist.BuildEntities do
 
   alias Tuist.Accounts.Account
   alias Tuist.Accounts.Actor
-  alias Tuist.Accounts.User
   alias Tuist.BuildEntities.Identity
   alias Tuist.BuildEntities.Observation
   alias Tuist.BuildEntities.QueryLimitError
@@ -700,7 +699,7 @@ defmodule Tuist.BuildEntities do
   # Only user accounts are named.
   defp with_actor_names(records) do
     account_names = actor_names(records, :account, &user_account_names/1)
-    user_names = actor_names(records, :user, &user_names/1)
+    user_names = actor_names(records, :user, &Tuist.Accounts.usernames_by_ids/1)
 
     Enum.map(records, fn {key, record} ->
       ran_by_name =
@@ -729,10 +728,6 @@ defmodule Tuist.BuildEntities do
 
   defp user_account_names(account_ids) do
     Map.new(Repo.all(from(a in Actor, where: a.id in ^account_ids and not is_nil(a.user_id), select: {a.id, a.name})))
-  end
-
-  defp user_names(user_ids) do
-    Map.new(Repo.all(from(u in User, where: u.id in ^user_ids, select: {u.id, u.username})))
   end
 
   @doc """

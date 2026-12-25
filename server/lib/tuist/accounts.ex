@@ -653,8 +653,8 @@ defmodule Tuist.Accounts do
     Repo.one(from(u in User, where: u.id == ^id, preload: [:account]))
   end
 
-  def list_users_with_accounts_by_ids(ids) when is_list(ids) do
-    Repo.all(from(u in User, where: u.id in ^ids, preload: [:account]))
+  def usernames_by_ids(ids) when is_list(ids) do
+    Map.new(Repo.all(from(u in User, where: u.id in ^ids, select: {u.id, u.username})))
   end
 
   def get_oauth2_identity_by_provider_and_id(provider, id_in_provider) do

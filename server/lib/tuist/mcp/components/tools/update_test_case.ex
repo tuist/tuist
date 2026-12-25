@@ -58,11 +58,8 @@ defmodule Tuist.MCP.Components.Tools.UpdateTestCase do
       "additionalProperties" => false
     }
 
-  alias Tuist.Accounts.AuthenticatedAccount
-  alias Tuist.Accounts.User
   alias Tuist.MCP.Authorization
   alias Tuist.MCP.Tool, as: MCPTool
-  alias Tuist.Projects.Project
   alias Tuist.Tests
 
   @authorization_action :update
@@ -122,16 +119,13 @@ defmodule Tuist.MCP.Components.Tools.UpdateTestCase do
       Authorization.authorize_request(conn.assigns, :quarantine, project, @authorization_category)
     end)
 
-    case Tests.update_test_case(test_case_id, attrs, actor_id: subject_account_id(subject), credential: credential) do
+    actor_id = Tuist.Authentication.audit_actor_id(subject)
+
+    case Tests.update_test_case(test_case_id, attrs, actor_id: actor_id, credential: credential) do
       {:ok, updated} -> MCPTool.json_response(reply_payload(updated), __MODULE__)
       {:error, :not_found} -> EMCP.Tool.error("Test case not found: #{test_case_id}")
     end
   end
-
-  defp subject_account_id(%User{account: %{id: id}}), do: id
-  defp subject_account_id(%Project{account: %{id: id}}), do: id
-  defp subject_account_id(%AuthenticatedAccount{account: %{id: id}}), do: id
-  defp subject_account_id(_), do: nil
 
   defp extract_update_attrs(args) do
     with {:ok, attrs} <- maybe_put_state(%{}, args),

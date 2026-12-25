@@ -139,7 +139,7 @@ defmodule Tuist.MCP.Components.Tools.ProjectAndAutomationAlertToolsTest do
         id: "revision-1",
         event: "updated",
         source: "dashboard",
-        actor: %{id: 1, email: "user@example.com", account: %{name: "user"}},
+        actor: %{id: 1, email: "user@example.com", username: "user"},
         snapshot: %{
           "trigger_actions" => [%{"type" => "send_slack", "webhook_url_encrypted" => "ciphertext"}]
         },
