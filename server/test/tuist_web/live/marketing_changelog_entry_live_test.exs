@@ -11,16 +11,24 @@ defmodule TuistWeb.Marketing.MarketingChangelogEntryLiveTest do
   end
 
   describe "GET /changelog/:id" do
-    test "renders the page with the marketing stylesheet", %{conn: conn, entry: entry} do
-      {:ok, _lv, html} = live(conn, ~p"/changelog/#{entry.id}")
+    test "renders a cacheable page with the marketing stylesheet and no session", %{conn: conn, entry: entry} do
+      response = get(conn, ~p"/changelog/#{entry.id}")
+      html = html_response(response, 200)
 
       assert html =~ "/marketing/assets/bundle.css"
+      assert ["public" <> _] = get_resp_header(response, "cache-control")
+      assert get_resp_header(response, "set-cookie") == []
+      refute html =~ "data-phx-session"
+    end
+
+    test "a query keeps the entry on LiveView", %{conn: conn, entry: entry} do
+      assert {:ok, _, _} = live(conn, ~p"/changelog/#{entry.id}?source=audit")
     end
   end
 
   describe "GET /changelog/:id (article)" do
     test "renders the entry with breadcrumb, title and date", %{conn: conn, entry: entry} do
-      {:ok, _lv, html} = live(conn, ~p"/changelog/#{entry.id}")
+      html = conn |> get(~p"/changelog/#{entry.id}") |> html_response(200)
 
       article = find(html, ~s(#marketing-changelog-entry > [data-part="article"]))
 
@@ -31,7 +39,7 @@ defmodule TuistWeb.Marketing.MarketingChangelogEntryLiveTest do
     end
 
     test "renders only the article, without read-next or CTA sections", %{conn: conn, entry: entry} do
-      {:ok, _lv, html} = live(conn, ~p"/changelog/#{entry.id}")
+      html = conn |> get(~p"/changelog/#{entry.id}") |> html_response(200)
 
       assert [] == find(html, ~s([data-part="read-next"]))
       assert [] == find(html, ~s(#marketing-changelog-entry [data-part="cta"]))

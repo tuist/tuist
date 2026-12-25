@@ -9,7 +9,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="csp-nonce" content={get_csp_nonce()} />
-    <meta name="csrf-token" content={get_csrf_token()} />
+    <meta :if={!assigns[:marketing_static]} name="csrf-token" content={get_csrf_token()} />
     <meta name="webmcp-endpoint" content={~p"/api/webmcp/public"} />
     <%!-- Prefetch marketing pages when a link is hovered (moderate
     eagerness), so the HTML is already in the cache by click time.
@@ -176,6 +176,7 @@
       <link rel="preload" as="image" href={href} fetchpriority="high" />
     <% end %>
     <link phx-track-static rel="stylesheet" href={~p"/marketing/assets/bundle.css"} />
+    <link :for={href <- assigns[:head_stylesheets] || []} href={href} rel="stylesheet" />
     <script defer phx-track-static type="module" src={~p"/marketing/assets/bundle.js"}>
     </script>
     <!-- Mermaid (loaded only on pages that contain a diagram) -->
@@ -241,23 +242,9 @@
       />
     <% end %>
 
-    <!-- Fonts -->
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@300..700&family=Space+Mono:ital,wght@0,400;0,700;1,400;1,700&display=swap"
-      rel="stylesheet"
-    />
-    <%!-- Stylesheets a single page asks for (a font only it uses), so they
-    never load site-wide. --%>
-    <link :for={href <- assigns[:head_stylesheets] || []} href={href} rel="stylesheet" />
-
     <!-- Analytics -->
     <TuistWeb.LayoutComponents.head_analytics_scripts page_section="marketing" {assigns} />
 
-    <!-- hCaptcha -->
-    <script nonce={get_csp_nonce()} src="https://js.hcaptcha.com/1/api.js" async defer>
-    </script>
     <TuistWeb.LayoutComponents.head_support_chat_script {assigns} />
     <TuistWeb.LayoutComponents.head_canonical_link :if={!assigns[:head_noindex]} {assigns} />
   </head>

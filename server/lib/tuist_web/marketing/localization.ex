@@ -50,7 +50,8 @@ defmodule TuistWeb.Marketing.Localization do
         |> halt()
 
       conn.request_path == "/" ->
-        conn = conn |> fetch_cookies() |> private_response()
+        conn = fetch_cookies(conn)
+        conn = if TuistWeb.Marketing.EdgeCache.english_template?(conn), do: conn, else: private_response(conn)
         locale = preferred_locale(conn)
 
         if locale in additional_locales() and conn.query_params["disable_locale_redirect"] != "true" do

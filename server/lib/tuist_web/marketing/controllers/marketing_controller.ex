@@ -15,6 +15,7 @@ defmodule TuistWeb.Marketing.MarketingController do
   alias TuistWeb.AgentDiscovery
   alias TuistWeb.Errors.NotFoundError
   alias TuistWeb.Helpers.OpenGraph
+  alias TuistWeb.Marketing.EdgeCache
   alias TuistWeb.Marketing.Localization
   alias TuistWeb.Marketing.SocialCards
   alias TuistWeb.RateLimit
@@ -39,6 +40,7 @@ defmodule TuistWeb.Marketing.MarketingController do
     |> assign_structured_data(get_organization_structured_data())
     |> assign_structured_data(get_website_structured_data())
     |> assign_structured_data(get_software_application_structured_data())
+    |> assign(:head_stylesheets, [~p"/marketing/assets/home.css"])
     |> assign(:head_title, dgettext("marketing", "Tuist — Faster builds and reliable tests for every build system"))
     |> assign(:head_description, platform_description())
     |> assign(
@@ -507,6 +509,7 @@ defmodule TuistWeb.Marketing.MarketingController do
         {"Wrapped 2026", Tuist.Environment.app_url(path: ~p"/wrapped")}
       ])
     )
+    |> assign(:head_stylesheets, [~p"/marketing/assets/wrapped.css"])
     |> assign(:head_title, title)
     |> assign(
       :head_description,
@@ -586,6 +589,7 @@ defmodule TuistWeb.Marketing.MarketingController do
         "Download the Tuist apps for macOS and iOS to launch, manage, and run Tuist Previews from your Mac and iPhone."
       )
     )
+    |> assign(:head_stylesheets, [~p"/marketing/assets/download.css"])
     |> assign(:head_title, dgettext("marketing", "Download Tuist"))
     # The macOS demo's desktop is the biggest thing above the fold and a
     # CSS background, so it is preloaded rather than found late.
@@ -644,7 +648,7 @@ defmodule TuistWeb.Marketing.MarketingController do
   defp render_newsletter(conn) do
     conn
     |> assign(:issues, Enum.sort_by(Newsletter.issues(), & &1.number, :desc))
-    |> assign(:turnstile_site_key, if(Turnstile.required?(), do: Turnstile.site_key()))
+    |> assign(:turnstile_site_key, newsletter_site_key())
     |> assign(:turnstile_action, @newsletter_turnstile_action)
     |> render(:newsletter, layout: false)
   end
@@ -1107,6 +1111,7 @@ defmodule TuistWeb.Marketing.MarketingController do
 
     conn =
       conn
+      |> assign(:head_stylesheets, [~p"/marketing/assets/pricing.css"])
       |> assign(:head_title, "Pricing · Plans for every developer · Tuist")
       |> assign(:faqs, faqs)
       |> assign(:plans, plans)
@@ -1142,6 +1147,7 @@ defmodule TuistWeb.Marketing.MarketingController do
       )
 
     conn
+    |> assign(:head_stylesheets, [~p"/marketing/assets/compute.css"])
     |> assign(:head_title, dgettext("marketing", "macOS and Linux CI runners · Tuist"))
     # Rendered title card until a designed `runners` card ships; SocialCards
     # switches to it on its own once the PNG is added to its card list.
@@ -1190,6 +1196,7 @@ defmodule TuistWeb.Marketing.MarketingController do
       )
 
     conn
+    |> assign(:head_stylesheets, [~p"/marketing/assets/tests.css"])
     |> assign(:head_title, dgettext("marketing", "Test insights, sharding, and trustworthy feedback · Tuist"))
     |> assign(
       :head_image,
@@ -1199,6 +1206,22 @@ defmodule TuistWeb.Marketing.MarketingController do
     |> assign(:head_description, description)
     |> assign_feature_structured_data(dgettext("marketing", "Tests"), description, "/tests")
     |> render(:tests, layout: false)
+  end
+
+  def previews(conn, _params) do
+    description =
+      dgettext(
+        "marketing",
+        "Share iOS and Android app builds from a link. Run them on compatible simulators, emulators, or devices, subject to platform and signing requirements."
+      )
+
+    conn
+    |> assign(:head_title, dgettext("marketing", "Share iOS and Android app previews from a link · Tuist"))
+    |> assign(:head_twitter_card, "summary_large_image")
+    |> assign(:head_image, SocialCards.image_url("previews"))
+    |> assign(:head_description, description)
+    |> assign_feature_structured_data(dgettext("marketing", "Previews"), description, "/previews")
+    |> render(:previews, layout: false)
   end
 
   def page(conn, _params) do
@@ -1291,6 +1314,7 @@ defmodule TuistWeb.Marketing.MarketingController do
     slug = Path.basename(guide.path)
 
     conn
+    |> assign(:head_stylesheets, [~p"/marketing/assets/compute.css"])
     |> assign(
       :provider,
       Map.fetch!(
@@ -1461,10 +1485,42 @@ defmodule TuistWeb.Marketing.MarketingController do
   # navbar's dashboard link, for one), and nothing else would stop a shared
   # cache from serving their variant to every visitor.
   defp put_resp_header_cache_control(conn, _opts) do
-    if conn.assigns[:current_user] do
-      put_resp_header(conn, "cache-control", "private, no-store")
-    else
-      put_resp_header(conn, "cache-control", "public, max-age=60, stale-while-revalidate=86400")
+    action = action_name(conn)
+
+    cond do
+      action in [:blog_rss, :blog_atom, :changelog_rss, :changelog_atom, :sitemap] and is_nil(conn.assigns[:current_user]) ->
+        put_resp_header(conn, "cache-control", "public, max-age=60, stale-while-revalidate=86400")
+
+      action in [
+        :home,
+        :about,
+        :brand,
+        :wrapped,
+        :newsletter_issue,
+        :case_study,
+        :previews,
+        :pricing,
+        :runners,
+        :sandboxes,
+        :tests,
+        :page,
+        :guide
+      ] and EdgeCache.candidate?(conn) ->
+        EdgeCache.prepare(conn)
+
+      true ->
+        put_resp_header(conn, "cache-control", "private, no-store")
+    end
+  end
+
+  # A cold kill-switch lookup hits Postgres. Share only the in-flight read,
+  # never the decision across requests after a flag change. The POST still
+  # verifies the challenge independently.
+  defp newsletter_site_key do
+    case Tuist.KeyValueStore.LoadLimiter.run(Newsletter.TurnstileChecks, :required, &Turnstile.required?/0) do
+      {:ok, true} -> Turnstile.site_key()
+      {:ok, false} -> nil
+      {:error, _} -> if Tuist.Environment.turnstile_required?(), do: Turnstile.site_key()
     end
   end
 

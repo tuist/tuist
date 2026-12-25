@@ -304,6 +304,7 @@ defmodule TuistWeb.Router do
     plug :content_security_policy
     plug :google_one_tap_content_security_policy
     plug TuistWeb.OnPremisePlug, :forward_marketing_to_dashboard
+    plug TuistWeb.Marketing.StaticArticlePlug
     plug Localization, :negotiate_locale
     plug Localization, :put_locale
     plug TuistWeb.Marketing.Preferences
@@ -691,7 +692,7 @@ defmodule TuistWeb.Router do
         live Path.join(locale_path_prefix, "/changelog/:id"),
              TuistWeb.Marketing.MarketingChangelogEntryLive,
              metadata: @marketing_route_metadata,
-             private: private
+             private: Map.put(private, :marketing_article, :changelog_entry)
 
         live Path.join(locale_path_prefix, "/customers"),
              TuistWeb.Marketing.MarketingCustomersLive,
@@ -708,18 +709,17 @@ defmodule TuistWeb.Router do
              metadata: @marketing_route_metadata,
              private: private
 
-        live Path.join(locale_path_prefix, "/previews"),
-             TuistWeb.Marketing.MarketingPreviewsLive,
-             metadata: @marketing_route_metadata,
-             private: private
-
         live Path.join(locale_path_prefix, "/blog/:year/:month/:day/:slug"),
              TuistWeb.Marketing.MarketingBlogPostLive,
              metadata: @marketing_route_metadata,
-             private: private
+             private: Map.put(private, :marketing_article, :blog_post)
       end
 
       get locale_path_prefix, MarketingController, :home,
+        metadata: @marketing_route_metadata,
+        private: private
+
+      get Path.join(locale_path_prefix, "/previews"), MarketingController, :previews,
         metadata: @marketing_route_metadata,
         private: private
 

@@ -9,6 +9,7 @@ defmodule TuistWeb.Marketing.MarketingChangelogEntryLive do
   alias TuistWeb.Errors.NotFoundError
   alias TuistWeb.Helpers.OpenGraph
   alias TuistWeb.Marketing.Localization
+  alias TuistWeb.Marketing.StaticArticlePlug
 
   on_mount {TuistWeb.Authentication, :mount_current_user}
 
@@ -16,9 +17,7 @@ defmodule TuistWeb.Marketing.MarketingChangelogEntryLive do
 
   def render(assigns), do: changelog_entry(assigns)
 
-  def mount(_params, _session, socket) do
-    {:ok, socket}
-  end
+  def mount(_params, _session, socket), do: {:ok, socket}
 
   def handle_params(%{"id" => id}, url, socket) do
     entry = Changelog.get_entry_by_id(id)
@@ -31,38 +30,39 @@ defmodule TuistWeb.Marketing.MarketingChangelogEntryLive do
     request_path = Localization.path_without_locale(uri.path)
 
     if Enum.any?(Changelog.available_locales(entry), &(Localization.localized_href(request_path, &1) == uri.path)) do
-      render_entry(entry, socket)
+      {:noreply, assign_entry(socket, entry)}
     else
       target = %URI{path: "/changelog/#{entry.id}", query: uri.query}
       {:noreply, redirect(socket, to: URI.to_string(target))}
     end
   end
 
-  defp render_entry(entry, socket) do
+  def assign_entry(target, entry) do
     date = Timex.format!(entry.date, "{Mfull} {D}, {YYYY}")
 
     {head_image, head_image_dimensions} = changelog_entry_head_image(entry, date)
 
-    {:noreply,
-     socket
-     |> assign(:entry, entry)
-     |> assign(:head_available_locales, Changelog.available_locales(entry))
-     |> assign(:head_title, entry.title)
-     |> assign(:head_description, entry.description)
-     |> assign(:head_image, head_image)
-     |> assign(:head_image_dimensions, head_image_dimensions)
-     |> assign(:head_twitter_card, "summary_large_image")
-     |> assign(:head_include_blog_rss_and_atom, false)
-     |> assign(:head_include_changelog_rss_and_atom, true)
-     |> assign_article_head_meta(published_at: entry.date)
-     |> put_structured_data([
-       get_changelog_entry_structured_data(entry),
-       get_breadcrumbs_structured_data([
-         {dgettext("marketing", "Tuist"), Tuist.Environment.app_url(path: ~p"/")},
-         {dgettext("marketing", "Changelog"), Tuist.Environment.app_url(path: ~p"/changelog")},
-         {entry.title, Tuist.Environment.app_url(path: "/changelog/#{entry.id}")}
-       ])
-     ])}
+    target
+    |> StaticArticlePlug.assign_fields(
+      entry: entry,
+      head_available_locales: Changelog.available_locales(entry),
+      head_title: entry.title,
+      head_description: entry.description,
+      head_image: head_image,
+      head_image_dimensions: head_image_dimensions,
+      head_twitter_card: "summary_large_image",
+      head_include_blog_rss_and_atom: false,
+      head_include_changelog_rss_and_atom: true
+    )
+    |> assign_article_head_meta(published_at: entry.date)
+    |> put_structured_data([
+      get_changelog_entry_structured_data(entry),
+      get_breadcrumbs_structured_data([
+        {dgettext("marketing", "Tuist"), Tuist.Environment.app_url(path: ~p"/")},
+        {dgettext("marketing", "Changelog"), Tuist.Environment.app_url(path: ~p"/changelog")},
+        {entry.title, Tuist.Environment.app_url(path: "/changelog/#{entry.id}")}
+      ])
+    ])
   end
 
   defp changelog_entry_head_image(entry, date) do

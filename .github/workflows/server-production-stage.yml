@@ -97,6 +97,43 @@ jobs:
       order_guard: true
     secrets: inherit
 
+  # Pin the rollout stage in source. A new Worker version invalidates the
+  # previous server's HTML only after the production rollout succeeds.
+  marketing-cache:
+    needs: production
+    if: >-
+      github.repository == 'tuist/tuist' && github.ref == 'refs/heads/main' &&
+      needs.production.outputs.deployed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    environment: cloudflare
+    env:
+      MISE_AUTO_INSTALL: "0"
+      STAGE: canary
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: ./.github/actions/mise-install
+        with:
+          install: "node aube npm:wrangler"
+          working-directory: status
+          cache: "false"
+      - name: Check marketing cache and render routes
+        run: |
+          node --test infra/marketing-cache/worker.test.mjs
+          node infra/flux/cloudflare-config/marketing-worker.mjs "$STAGE" > infra/marketing-cache/wrangler.json
+      - uses: 1password/install-cli-action@1a3160d5e9de1ae0803eaa08a88746f5ae3daa50 # v4.1.0
+        with:
+          version: 2.43.0
+      - name: Deploy marketing cache
+        working-directory: status
+        env:
+          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+          CLOUDFLARE_API_TOKEN: op://tuist-cloudflare/Cloudflare/CLOUDFLARE_API_TOKEN
+          CLOUDFLARE_ACCOUNT_ID: op://tuist-cloudflare/Cloudflare/CLOUDFLARE_ACCOUNT_ID
+        run: op run -- mise exec -- wrangler deploy --config ../infra/marketing-cache/wrangler.json
+
   # Remote execution is its own Helm release. It runs after production so the
   # runners controller that recognises its workers is already deployed, and
   # reuses the template and sandboxd images that deploy published. It is a

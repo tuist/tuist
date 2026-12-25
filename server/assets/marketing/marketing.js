@@ -30,7 +30,7 @@ import NooraTooltip from "noora/hooks/Tooltip.js";
 import "katex/dist/katex.min.css";
 import "./marketing.css";
 
-let csrfToken = document.querySelector("meta[name='csrf-token']").getAttribute("content");
+let csrfToken = document.querySelector("meta[name='csrf-token']")?.content;
 let cspNonce = document.querySelector("meta[name='csp-nonce']").getAttribute("content");
 // Keep this aligned with nginx.ingress.kubernetes.io/proxy-connect-timeout.
 const liveSocketFallbackMs = 10000;

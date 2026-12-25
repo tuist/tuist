@@ -5,6 +5,7 @@ defmodule TuistWeb.BrowserTelemetry.Enrichment do
   necessarily the earlier navigation that produced a buffered measurement.
   """
 
+  alias Tuist.Marketing.Attribution
   alias TuistWeb.Router
 
   @max_items 500
@@ -20,7 +21,7 @@ defmodule TuistWeb.BrowserTelemetry.Enrichment do
         "rum_surface" => surface,
         "rum_authentication" => authentication,
         "rum_ray_id" => ray_id,
-        "rum_automation" => "unknown",
+        "rum_automation" => automation(meta["browser"], authentication),
         "rum_deduplication" => "untracked"
       }
 
@@ -46,6 +47,40 @@ defmodule TuistWeb.BrowserTelemetry.Enrichment do
   end
 
   def enrich(_, _, _, _, _), do: {:error, :invalid_payload}
+
+  # Diagnostic cohorts only, never a filter or a verified bot decision. See
+  # browser-rum.md for the Ray-ID and session evidence behind these matches.
+  defp automation(%{"userAgent" => ua} = browser, "anonymous") when is_binary(ua) and ua != "" do
+    if Attribution.human_user_agent?(ua), do: profile(browser), else: "suspected"
+  end
+
+  defp automation(browser, "anonymous"), do: profile(browser)
+  defp automation(_, _), do: "unknown"
+
+  defp profile(%{
+         "name" => "Chrome",
+         "mobile" => false,
+         "version" => version,
+         "os" => os,
+         "viewportWidth" => width,
+         "viewportHeight" => height
+       }) do
+    case {version, os, width, height} do
+      {"145.0.0.0", "Mac OS 10.15.7", "1366", "1366"} ->
+        "suspected"
+
+      {"159.0.0.0", "Linux unknown", "1919", "992"} ->
+        "suspected"
+
+      {"148.0.0.0", platform, "1800", "1125"} when platform in ["Windows 10", "Mac OS 10.15.7", "Linux unknown"] ->
+        "suspected"
+
+      _ ->
+        "unknown"
+    end
+  end
+
+  defp profile(_), do: "unknown"
 
   defp valid_collections?(payload) do
     Enum.all?(@collections, fn key ->

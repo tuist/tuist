@@ -28,6 +28,7 @@ defmodule TuistWeb.GoogleOneTap do
     >
       <.form
         for={%{}}
+        csrf_token={if @live, do: get_csrf_token(), else: ""}
         action={TuistWeb.Authentication.login_path(~p"/auth/google/one-tap", @return_to)}
       >
         <input type="hidden" name="credential" />

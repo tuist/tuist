@@ -9858,9 +9858,8 @@ Each Faro entry is one row of `tuist_web_logs`, with its logfmt line in `body`.
 Nothing in the line is a column: **every field, `kind` included, is parsed out
 of `body` with `regexp_match`**. Every rule uses the same subquery, which
 narrows the scan with `LIKE` before parsing and then filters on the parsed
-fields. The p75 rule's query, trimmed to the columns these rules read (the
-live queries also extract the `context_rum_*` fields for the
-[Browser RUM quality](browser-rum.md) rules):
+fields. For comparison with the alerts, this query computes **raw** p75
+before checking eligibility, removing replays or splitting page kinds:
 
 ```sql
 SELECT app_environment, percentile_cont(0.75) WITHIN GROUP (ORDER BY lcp) / 1000 AS value
@@ -9881,11 +9880,26 @@ WHERE kind = 'measurement'
 GROUP BY app_environment
 ```
 
-The window is written into the SQL, and each query returns `app_environment`
-as a string column and one numeric `value` column, so the rules' expressions,
-thresholds and pending periods are the ones they had on Loki. The sample-count
-query (B) is the same with `count(*) AS value`. `percentile_cont` matches
-Loki's `quantile_over_time` exactly.
+Since December 25, 2026, all five active percentiles and the three paused
+surface rules require `context_rum_schema = '1'`, `context_rum_quality =
+'eligible'` and `context_rum_deduplication = 'unique'`. Each query returns
+`app_environment`, `page_kind`, the surface where applicable, and a numeric
+`value`. Percentiles (A), sample counts (B) and session counts (D) use the
+same population and grouping. Thresholds and pending periods apply separately
+to each group. No rule filters on suspected automation.
+
+`error` takes precedence: match a production Faro navigation with HTTP 400–599
+by both session and navigation ID within the window, or an LCP selector starting
+with `#marketing-not-found` or `#error-page`. The left join deduplicates error
+keys before joining so repeated navigation events cannot multiply samples.
+Other challenge pages form `challenge`. `regular` includes unmatched reports
+without an error marker; missing or delayed events can hide errors. The Ray ID
+identifies the collector POST, not the document response.
+
+In seven daily snapshots ending December 19–25 at 09:55 UTC, regular p95
+exceeded 5s six times. The last window had 825 regular reports (7.87s), 46
+errors (5.99s) and 47 challenges (5.25s). Only regular pages cleared the
+300-sample floor that day. These snapshots do not simulate the pending period.
 
 **`app_environment` is `prod`, not `production`.** The value comes from
 `Tuist.Environment.env()` and is the same spelling Sentry uses; `production` is
@@ -9939,19 +9953,15 @@ automated client described below landed. D is the same subquery, over 24 hours
 and with that filter, aggregated as:
 
 ```sql
-SELECT app_environment,
+SELECT app_environment, page_kind,
   count(DISTINCT CASE WHEN lcp > 10000 AND COALESCE(session_id, '') <> ''
                       THEN session_id END) AS value
-FROM (...) m
-WHERE kind = 'measurement'
-  AND type = 'web-vitals'
-  AND app_environment = 'prod'
-  AND lcp IS NOT NULL
-  AND COALESCE(page_url, '') NOT LIKE '%/users/log_in%'
-GROUP BY app_environment
+FROM (...) eligible_unique_by_page_kind
+WHERE COALESCE(page_url, '') NOT LIKE '%/users/log_in%'
+GROUP BY app_environment, page_kind
 ```
 
-It returns zero with the `app_environment` row when LCP telemetry exists but
+It returns zero for a page kind when eligible unique reports exist but
 no session qualifies, which the Loki version needed an `or on` fallback for,
 and no row when there is no LCP telemetry at all; the separate browser-vitals
 telemetry rule covers that case. Missing session IDs do not establish distinct

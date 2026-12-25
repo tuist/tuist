@@ -12,6 +12,7 @@ defmodule TuistWeb.Marketing.MarketingBlogPostLive do
   alias TuistWeb.Helpers.OpenGraph
   alias TuistWeb.Marketing.Localization
   alias TuistWeb.Marketing.MarketingBlogCovers
+  alias TuistWeb.Marketing.StaticArticlePlug
 
   on_mount {TuistWeb.Authentication, :mount_current_user}
 
@@ -26,22 +27,22 @@ defmodule TuistWeb.Marketing.MarketingBlogPostLive do
   def handle_params(_params, url, socket) do
     uri = URI.parse(url)
     request_path = Localization.path_without_locale(uri.path)
-
-    post = Enum.find(Blog.get_posts(), &(&1.slug == String.trim_trailing(request_path, "/")))
+    post = find_post(request_path)
 
     if is_nil(post) do
       raise NotFoundError
     end
 
     if Enum.any?(Blog.available_locales(post), &(Localization.localized_href(request_path, &1) == uri.path)) do
-      render_post(post, uri, socket)
+      current_path = if(is_nil(uri.query), do: uri.path, else: "#{uri.path}?#{uri.query}")
+      {:noreply, assign_post(socket, post, current_path)}
     else
       target = %URI{path: post.slug, query: uri.query}
       {:noreply, redirect(socket, to: URI.to_string(target))}
     end
   end
 
-  defp render_post(post, uri, socket) do
+  def assign_post(target, post, current_path) do
     author = Blog.get_authors()[post.author]
     post_image_url = post_image_url(post)
 
@@ -64,33 +65,35 @@ defmodule TuistWeb.Marketing.MarketingBlogPostLive do
       |> Enum.reject(&(&1.slug == post.slug))
       |> Enum.take(3)
 
-    current_path = if(is_nil(uri.query), do: uri.path, else: "#{uri.path}?#{uri.query}")
-
-    socket =
-      socket
-      |> assign(:current_path, current_path)
-      |> assign(:head_available_locales, Blog.available_locales(post))
-      |> assign(:post, post)
-      |> assign(:author, author)
-      |> assign(:read_next_posts, read_next_posts)
-      |> assign(:head_title, post.title)
-      |> assign(:head_description, post.excerpt)
-      |> assign(:head_keywords, post.tags)
-      |> assign(:head_fediverse_creator, author["fediverse_username"])
-      |> assign(:head_image, head_image_url)
-      |> assign(:post_image_url, post_image_url)
-      |> assign(:head_twitter_card, "summary_large_image")
-      |> assign_article_head_meta(published_at: post.date, author_url: Blog.get_post_author_url(post))
-      |> put_structured_data([
-        get_blog_post_structured_markup_data(post),
-        get_breadcrumbs_structured_data([
-          {dgettext("marketing", "Tuist"), Tuist.Environment.app_url(path: ~p"/")},
-          {dgettext("marketing", "Blog"), Tuist.Environment.app_url(path: ~p"/blog")},
-          {post.title, Tuist.Environment.app_url(path: post.slug)}
-        ])
+    target
+    |> StaticArticlePlug.assign_fields(
+      current_path: current_path,
+      head_available_locales: Blog.available_locales(post),
+      post: post,
+      author: author,
+      read_next_posts: read_next_posts,
+      head_title: post.title,
+      head_description: post.excerpt,
+      head_keywords: post.tags,
+      head_fediverse_creator: author["fediverse_username"],
+      head_image: head_image_url,
+      post_image_url: post_image_url,
+      head_twitter_card: "summary_large_image"
+    )
+    |> assign_article_head_meta(published_at: post.date, author_url: Blog.get_post_author_url(post))
+    |> put_structured_data([
+      get_blog_post_structured_markup_data(post),
+      get_breadcrumbs_structured_data([
+        {dgettext("marketing", "Tuist"), Tuist.Environment.app_url(path: ~p"/")},
+        {dgettext("marketing", "Blog"), Tuist.Environment.app_url(path: ~p"/blog")},
+        {post.title, Tuist.Environment.app_url(path: post.slug)}
       ])
+    ])
+  end
 
-    {:noreply, socket}
+  def find_post(path) do
+    slug = String.trim_trailing(path, "/")
+    Enum.find(Blog.get_posts(), &(&1.slug == slug))
   end
 
   defp post_image_url(post) do

@@ -84,7 +84,7 @@ defmodule TuistWeb.Plugs.AttributionPlugTest do
   test "leaves pages without a campaign cacheable", %{conn: conn} do
     conn = visit(conn, "/about", "https://chatgpt.com/")
 
-    assert get_resp_header(conn, "cache-control") == ["public, max-age=60, stale-while-revalidate=86400"]
+    assert get_resp_header(conn, "x-tuist-marketing-cache") == ["v1"]
   end
 
   test "puts the referring site of a sign-up page visit into its URL instead of the session", %{conn: conn} do

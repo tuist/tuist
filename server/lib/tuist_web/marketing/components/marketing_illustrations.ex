@@ -9,6 +9,7 @@ defmodule TuistWeb.Marketing.MarketingIllustrations do
   interactions.
   """
   use Phoenix.Component
+  use TuistWeb, :verified_routes
 
   import Phoenix.HTML, only: [raw: 1]
 
@@ -25,13 +26,6 @@ defmodule TuistWeb.Marketing.MarketingIllustrations do
     "#FDFDFD" => "var(--noora-surface-background-primary)",
     "#6F2CFF" => "light-dark(var(--noora-purple-500), var(--noora-purple-400))",
     "#8366FF" => "light-dark(var(--noora-purple-400), var(--noora-purple-300))"
-  }
-
-  # The round SOC badge renders grey (neutral ramp); still used by the
-  # footer. The security card uses the shield badge below instead.
-  @soc_badge_tokens %{
-    "#6F2CFF" => "var(--marketing-illustration-neutral-6)",
-    "#8366FF" => "var(--marketing-illustration-neutral-5)"
   }
 
   # Shield SOC badge (security card): grey outline on the neutral ramp,
@@ -77,7 +71,6 @@ defmodule TuistWeb.Marketing.MarketingIllustrations do
                &{&1, &1, @color_tokens}
              ) ++
                [
-                 {"transparency-soc-badge", "transparency-soc-badge", @soc_badge_tokens},
                  {"security-soc-badge", "security-soc-badge", @security_badge_tokens},
                  {"runners-macos", "runners-macos", @runners_macos_tokens},
                  {"runners-linux", "runners-linux", @runners_linux_tokens}
@@ -94,6 +87,15 @@ defmodule TuistWeb.Marketing.MarketingIllustrations do
 
           {name, svg}
         end)
+
+  # Share the footer artwork across navigations while inheriting the page's theme.
+  def soc_badge(assigns) do
+    ~H"""
+    <svg width="152" height="152" viewBox="0 0 152 152" fill="none">
+      <use href={~p"/marketing/images/soc-badge.svg" <> "#badge"} />
+    </svg>
+    """
+  end
 
   attr :name, :string, required: true, values: Map.keys(@svgs)
 

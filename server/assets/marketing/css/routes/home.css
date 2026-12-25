@@ -1,3 +1,5 @@
+@import "./home-hero.css";
+
 /* Spinner for the compute task feed's "processing" rows. */
 /* Testimonials marquee: the track holds two identical groups, so scrolling
    half its width loops seamlessly. */

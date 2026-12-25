@@ -20,7 +20,10 @@ const html = await response.text();
 if (response.status !== 404 || !html.includes('id="marketing-not-found"')) {
   throw new Error(`Expected the local marketing 404, received ${response.status}`);
 }
-const body = html.match(/<body[^>]*>([\s\S]*)<\/body>/i)?.[1];
+// DocC serves this page on other origins, where external SVG use is blocked.
+const badge = readFileSync(join(root, "server/priv/static/marketing/images/soc-badge.svg"), "utf8");
+const body = html.match(/<body[^>]*>([\s\S]*)<\/body>/i)?.[1]
+  ?.replace(/<svg[^>]*>\s*<use href="\/marketing\/images\/soc-badge.svg#badge"[^>]*>(?:<\/use>)?\s*<\/svg>/, badge.trim());
 if (!body) throw new Error("The marketing response has no body");
 
 const temporary = mkdtempSync(join(tmpdir(), "tuist-marketing-404-"));

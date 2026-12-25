@@ -284,6 +284,32 @@ defmodule Tuist.Marketing.BazelShowcaseTest do
       assert {:ok, %{invocations: 4}} = BazelShowcase.get()
     end
 
+    test "a burst cannot run more project checks than the available slots", %{pool: pool} do
+      stop_supervised!(pool)
+      start_supervised!({LoadLimiter, name: pool, max_concurrency: 2, max_pending_loads: 2})
+      parent = self()
+
+      stub(Projects, :get_project_by_account_and_project_handles, fn _, _ ->
+        send(parent, {:checking, self()})
+        receive do: (:continue -> nil)
+      end)
+
+      tasks = for _ <- 1..2, do: Task.async(fn -> BazelShowcase.get() end)
+      assert_receive {:checking, first}, 5_000
+      assert_receive {:checking, second}, 5_000
+
+      try do
+        assert BazelShowcase.timeline_invocation() == {:error, :unavailable}
+        assert BazelShowcase.timeline_steps("selected") == {:error, :unavailable}
+        refute_received {:checking, _}
+      after
+        send(first, :continue)
+        send(second, :continue)
+      end
+
+      for task <- tasks, do: assert(Task.await(task) == {:error, :not_found})
+    end
+
     test "concurrent cold reads share one analytics fill" do
       parent = self()
 
@@ -311,6 +337,7 @@ defmodule Tuist.Marketing.BazelShowcaseTest do
     test "cache failure and missing admission never fall back to database loads", %{pool: pool} do
       stub(KeyValueStore, :get, fn _, _ -> raise "cache unavailable" end)
       stop_supervised!(pool)
+      reject(Projects, :get_project_by_account_and_project_handles, 2)
       reject(Bazel, :summary, 2)
       reject(Bazel, :recent_invocations, 2)
       reject(Bazel, :get_invocation, 3)

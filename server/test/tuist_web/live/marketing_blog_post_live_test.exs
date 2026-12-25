@@ -38,14 +38,24 @@ defmodule TuistWeb.Marketing.MarketingBlogPostLiveTest do
       end
     end
 
-    test "renders a blog post without errors", %{conn: conn} do
-      {:ok, _lv, html} = live(conn, ~p"/blog/2025/11/17/smart-before-fast")
+    test "plain posts are cacheable without a session", %{conn: conn} do
+      response = get(conn, ~p"/blog/2025/11/17/smart-before-fast")
+      html = html_response(response, 200)
 
       assert html =~ "Build Smart Before You Build Fast"
+      assert ["public" <> _] = get_resp_header(response, "cache-control")
+      assert get_resp_header(response, "set-cookie") == []
+      refute html =~ "data-phx-session"
+    end
+
+    test "plain posts still mount LiveView with a cookie or query", %{conn: conn} do
+      path = ~p"/blog/2025/11/17/smart-before-fast"
+      assert {:ok, _, _} = live(put_req_cookie(conn, "tuist_blog_view", "list"), path)
+      assert {:ok, _, _} = live(conn, path <> "?utm_source=audit")
     end
 
     test "renders the post with the marketing stylesheet", %{conn: conn} do
-      {:ok, _lv, html} = live(conn, ~p"/blog/2025/11/17/smart-before-fast")
+      html = conn |> get(~p"/blog/2025/11/17/smart-before-fast") |> html_response(200)
 
       assert html =~ "/marketing/assets/bundle.css"
       assert html =~ "Build Smart Before You Build Fast"
@@ -55,14 +65,16 @@ defmodule TuistWeb.Marketing.MarketingBlogPostLiveTest do
       stub(CoverArtwork, :available?, fn basename -> basename == "smart-before-fast" end)
       stub(CoverArtwork, :svg, fn "smart-before-fast", _theme -> ~s(<svg data-part="artwork">cover</svg>) end)
 
-      {:ok, _lv, html} = live(conn, ~p"/blog/2025/11/17/smart-before-fast")
+      html = conn |> get(~p"/blog/2025/11/17/smart-before-fast") |> html_response(200)
 
-      assert html =~ ~s(<div data-part="image"><svg data-part="artwork">cover</svg></div>)
-      assert html =~ ~s(property="og:image" content=") <> Tuist.Environment.app_url(path: "/open-graph-images/")
+      document = Floki.parse_document!(html)
+      assert [_] = Floki.find(document, ~s([data-part="image"] > svg[data-part="artwork"]))
+      assert [url] = document |> Floki.find(~s(meta[property="og:image"])) |> Floki.attribute("content")
+      assert String.starts_with?(url, Tuist.Environment.app_url(path: "/open-graph-images/"))
     end
 
     test "closes with the three most recent other posts", %{conn: conn} do
-      {:ok, _lv, html} = live(conn, ~p"/blog/2025/11/17/smart-before-fast")
+      html = conn |> get(~p"/blog/2025/11/17/smart-before-fast") |> html_response(200)
 
       expected_titles =
         Blog.get_posts()

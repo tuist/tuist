@@ -22,9 +22,9 @@
 @import "../app/css/components/error_card_section.css";
 @import "../app/css/components/terminal.css";
 @import "../app/css/pages/build_timeline.css";
-@import "css/routes/home.css";
+/* Heavy controller-only routes load their own CSS via head_stylesheets.
+   LiveViews share the bundle across navigation. */
 @import "css/routes/about.css";
-@import "css/routes/home-hero.css";
 @import "css/routes/blog.css";
 @import "css/routes/blog-post.css";
 @import "css/routes/changelog.css";
@@ -35,16 +35,11 @@
 @import "css/routes/comparison.css";
 @import "css/routes/brand.css";
 @import "css/routes/cache.css";
-@import "css/routes/pricing.css";
-@import "css/routes/compute.css";
-@import "css/routes/tests.css";
-@import "css/routes/download.css";
 @import "css/routes/globe.css";
 @import "css/routes/previews.css";
 @import "css/routes/not-found.css";
 @import "css/routes/newsletter.css";
 @import "css/routes/noora.css";
-@import "css/routes/wrapped.css";
 /* The account menu in the Noora documentation's header. */
 @import "../shared/css/components/account_dropdown.css";
 @import "css/outline-mode.css";

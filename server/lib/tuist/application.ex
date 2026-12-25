@@ -415,6 +415,7 @@ defmodule Tuist.Application do
           TuistWeb.PublicOverviewCache,
           TuistWeb.DashboardSearchController,
           Tuist.Marketing.BazelShowcase,
+          {Tuist.KeyValueStore.LoadLimiter, name: Tuist.Marketing.Newsletter.TurnstileChecks, max_concurrency: 1},
           Cache,
           {Phoenix.PubSub, name: Tuist.PubSub},
           # Subscribe only after PubSub is running, not while dependencies boot.

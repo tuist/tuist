@@ -59,7 +59,7 @@ values for these keys:
 | `context_rum_surface` | `marketing`, `docs`, `auth`, `challenge`, `api_docs`, `dashboard_authenticated`, `dashboard_anonymous`, `other`, or `unknown` |
 | `context_rum_authentication` | `authenticated` or `anonymous`, verified at collector request time |
 | `context_rum_ray_id` | Validated `CF-Ray` of the collector POST, or empty when the ingress trust chain is absent |
-| `context_rum_automation` | Always `unknown` in this version |
+| `context_rum_automation` | `suspected` for an anonymous report with a declared automation user agent or matching browser profile, `unknown` otherwise. Diagnostic only. |
 | `context_rum_deduplication` | `unique`, `duplicate`, or `untracked`; server-owned replay classification |
 | `context_rum_quality` | `eligible`, `invalid_lcp`, `missing_session`, `missing_navigation`, `unknown_surface`, or `not_lcp` |
 
@@ -107,8 +107,12 @@ new. Do not drop a potentially undelivered report to hide that ambiguity.
 
 ## Alert definitions
 
-[`browser-rum-alert-rules.json`](browser-rum-alert-rules.json) contains nine
-paused Grafana-managed rule objects for the alert provisioning HTTP API.
+Production uses [Pulse SQL](pulse-log-alert-queries.json) for the five active
+LCP percentiles and the paused surface rules. The [page-kind split](alerts.md#browser-lcp-percentiles)
+relies on joining Faro navigation events to measurements. The nine legacy
+Loki templates in [`browser-rum-alert-rules.json`](browser-rum-alert-rules.json)
+cannot do this join. Do not use them to overwrite managed rules.
+For a separate Loki installation only:
 Replace `REPLACE_WITH_LOKI_DATASOURCE_UID` and
 `REPLACE_WITH_ALERTS_FOLDER_UID` with the existing stack's identifiers.
 Review each resolved object before POSTing it to
@@ -141,8 +145,8 @@ becoming No Data when the denominator exists. Ingestion liveness is checked
 independently of quality; retain the existing raw-ingestion missing-data rule.
 Low-volume individual surfaces may have no percentile alert at all.
 
-The p75 rules create distinct alert instances per surface and environment;
-auth and challenge traffic no longer changes marketing's percentile.
+The managed p75 surface rules group by surface, environment and page kind.
+Error pages cannot contribute to a regular page's sample or session floor.
 The 2.5s value is an operational target. The 100-sample/50-session floors and
 quality thresholds remain interruption policies, not proof of statistical
 confidence. The October 20–27 backtest supports 24h for marketing/docs and retains
@@ -219,14 +223,102 @@ are gone; only then roll back its migration. Old applications can ignore the
 table. Pause unique-only rules before rollback and retain raw legacy alerts.
 The receipt table adds no new storage service.
 
-## Follow-up boundary
+## Suspected automation
 
-This change supplies correlation and population context, not a bot detector.
-A follow-up can reconcile trusted collector Ray IDs with Cloudflare Security
-Events/HTTP analytics and record classification source, time and coverage.
-Cloudflare joins may be sampled, unavailable or disagree with behavioral
-signals; unmatched requests must remain unknown. The collector's Ray ID is
-not the original document's Ray ID and cannot establish navigation timing.
+The gateway labels measurements, never blocks them. Both populations stay in
+the raw and eligible queries, including the paused rules. Older gateways always
+write `unknown`. Neither value establishes humanity or a Cloudflare verdict.
+The request-header transform was not active on December 25, 2026. Do not trust
+client headers or query Cloudflare synchronously on the collector path.
+
+For anonymous reports the gateway checks nonempty Faro `userAgent` values with
+the marketing pageview heuristic (`Attribution.human_user_agent?/1`). This
+catches declared crawlers such as ExaSearchBot even when the browser name is
+`unknown`. A missing user agent alone is not a signal.
+
+The following anonymous, non-mobile Faro Chrome profiles showed recurring
+patterns in the week ending December 25 at 09:55 UTC. Match the full version
+(major followed by `.0.0.0`), OS and viewport together, regardless of latency.
+
+| Chrome | Faro OS | Viewport | Evidence |
+| --- | --- | --- | --- |
+| 145 | Mac OS 10.15.7 | 1366×1366 | Cloudflare classified all five slow collector Ray IDs in the last day as automated. |
+| 148 | Windows 10, Linux unknown or Mac OS 10.15.7 | 1800×1125 | No recorded interactions across the viewport's 196 sessions. Most sampled collector requests were classified likely human. |
+| 159 | Linux unknown | 1919×992 | All 71 recorded interactions were keyboard events targeting the document body. Cloudflare classifications were mixed. |
+
+Browser metadata is self-reported. Real users can match, and automation can
+change profiles. Recheck session behavior and sampled collector Ray IDs before
+changing a profile. Do not carry a match forward to newer versions by default.
+The collector Ray ID does not identify the document request.
+
+### Coordinated marketing bursts (read-only)
+
+Run [marketing_bursts.sql](../../../server/lib/tuist_web/browser_telemetry/marketing_bursts.sql)
+in Grafana Explore on `pulse-sql`. Use a table and allow at least 24h20m of
+history. For replay, replace each `now()` with the same UTC timestamp, e.g.
+`timestamp '2026-12-25 09:55:00'`. The query reports the previous 24 hours of
+window endpoints, leaving 15 minutes for late reports and five minutes of
+leading history. `started` is the last session start in an inclusive rolling
+five-minute window. Overlapping rows describe the same traffic; inspect the
+largest window rather than summing them. Increase the result limit if needed.
+
+The query counts one first `session_start` per reported session ID in the scan.
+It requires a gateway-marked anonymous marketing measurement, no authenticated
+measurement, a reported page, and one known browser family and language. It
+pools all marketing paths, grouping by family and language without fixing
+either. A candidate needs **40 starts**, at least half reporting an HTTP 200
+navigation, **no INP** and **no session reporting multiple paths** (ignoring
+query strings and fragments). Evidence comes from starts, navigation events
+and measurements throughout the scan, including later reports. `slow_loads`
+counts sessions reporting marketing LCP above 4s; latency never gates detection.
+
+This is a review threshold, not a bot verdict. A popular link, passive readers
+or lost interaction reports can look identical. Check campaigns, telemetry
+health and sampled collector evidence before drawing conclusions. Slow or
+mixed-client crawls, missing measurements, repeat visits and interactive
+automation can escape detection; even one unrelated INP vetoes its window.
+The query neither rewrites `rum_automation` nor filters alerts. It needs no
+gateway state, external request, new identifiers or persistent session table.
+
+**Production replay.** Fourteen daily scans ending December 12–25, 2026 at
+09:55 UTC found these peak windows in the last seven days (UTC, all Chrome
+en-US). The 40-start floor is deliberately well above the next busiest
+five-minute homepage baseline of five, not a baseline for all marketing paths.
+
+| Window end (minute) | Starts | HTTP 200 navigation | LCP >4s |
+| --- | ---: | ---: | ---: |
+| Dec 18 11:39 | 137 | 137 | 0 |
+| Dec 20 15:53 | 129 | 128 | 0 |
+| Dec 23 10:55 | 45 | 45 | 5 |
+| Dec 24 15:07 | 87 | 86 | 0 |
+| Dec 25 06:22 | 114 | 79 | 13 |
+
+Restricting starts to the homepage and `[06:17, 06:22)` on Dec 25 gives
+111 sessions, 77 successful navigations, 13 slow loads and zero INP. None
+matched the profiles above. The rolling window includes additional starts.
+On Dec 22 at 19:30 a 139-start window with 138 successful navigations failed
+the zero-INP check. The earlier week also returned Firefox and Edge cohorts
+on Dec 13. These are unlabeled observations, not a false-positive estimate.
+
+### Profile backtest, December 2026
+
+Using `pulse-sql`, replay the global p95 rule's production LCP population in
+non-overlapping 24-hour windows starting at 09:55 UTC. Match the table above
+on `browser_name`, `browser_version`, `browser_os`, `browser_viewportWidth`
+and `browser_viewportHeight`, with `browser_mobile=false` and
+`context_rum_authentication=anonymous`. Compare `percentile_cont(0.95)` on all
+LCP values and on unmatched values. Keep duplicates and incomplete reports.
+
+| Interval (end exclusive) | Matches / all | Matches / loads >5s | Days p95 >5s, all → unmatched |
+| --- | ---: | ---: | ---: |
+| Dec 11–18, independent check | 783 / 14,521 | 397 / 1,358 | 6 → 5 |
+| Dec 18–25, profile selection | 464 / 11,031 | 275 / 641 | 5 → 1 |
+
+In the independent week, 12 of 762 matching session/profile pairs reported
+multiple page URLs and none reported pointer INP. This tests recurrence, not
+classification accuracy. In the last 24 hours, 53 of 963 reports matched,
+including 38 of 86 above five seconds. Unmatched p95 was 5.04s versus 7.88s
+overall. These snapshots do not simulate Grafana's rolling pending period.
 
 Do not add fingerprint, browser-version or ASN exclusions based solely on
 the September cohorts. Preserve raw measurements and expose excluded/unknown

@@ -68,6 +68,67 @@ defmodule TuistWeb.BrowserTelemetryTest do
     refute Map.has_key?(result["meta"], "user")
   end
 
+  test "recognizes a declared crawler without treating a missing user agent as a bot" do
+    for {ua, expected} <- [
+          {"Mozilla/5.0 (compatible; ExaSearchBot/1.0; +https://crawler.exa.ai/)", "suspected"},
+          {"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15", "unknown"},
+          {"", "unknown"},
+          {nil, "unknown"}
+        ] do
+      batch = put_in(payload("https://tuist.dev/blog"), ["meta", "browser"], %{"userAgent" => ua})
+      assert {:ok, result} = enrich(batch)
+      assert hd(result["measurements"])["context"]["rum_automation"] == expected
+    end
+  end
+
+  test "marks suspected automation without filtering fast or slow measurements" do
+    for {version, os, width, height} <- [
+          {"145.0.0.0", "Mac OS 10.15.7", "1366", "1366"},
+          {"159.0.0.0", "Linux unknown", "1919", "992"},
+          {"148.0.0.0", "Windows 10", "1800", "1125"}
+        ] do
+      browser = %{
+        "userAgent" => "Mozilla/5.0 Chrome/#{version}",
+        "name" => "Chrome",
+        "mobile" => false,
+        "version" => version,
+        "os" => os,
+        "viewportWidth" => width,
+        "viewportHeight" => height
+      }
+
+      batch =
+        "https://tuist.dev/en/docs"
+        |> payload()
+        |> put_in(["meta", "browser"], browser)
+        |> update_in(["measurements"], fn [measurement] ->
+          [measurement, put_in(measurement, ["values", "lcp"], 9000)]
+        end)
+
+      assert {:ok, result} = enrich(batch)
+      assert Enum.map(result["measurements"], & &1["values"]["lcp"]) == [3200, 9000]
+
+      for measurement <- result["measurements"] do
+        assert measurement["context"]["rum_automation"] == "suspected"
+        assert measurement["context"]["rum_quality"] == "eligible"
+      end
+
+      assert {:ok, signed_in} = enrich(batch, "authenticated")
+      assert hd(signed_in["measurements"])["context"]["rum_automation"] == "unknown"
+
+      for other <- [
+            nil,
+            [],
+            %{browser | "mobile" => true},
+            %{browser | "version" => "160.0.0.0"},
+            %{browser | "viewportHeight" => "959"}
+          ] do
+        assert {:ok, result} = enrich(put_in(batch, ["meta", "browser"], other))
+        assert hd(result["measurements"])["context"]["rum_automation"] == "unknown"
+      end
+    end
+  end
+
   test "preserves incomplete samples but marks why they cannot drive the percentile" do
     for {payload, reason} <- [
           {put_in(payload("https://tuist.dev/"), ["meta", "session"], %{}), "missing_session"},

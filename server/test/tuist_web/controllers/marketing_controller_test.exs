@@ -270,6 +270,7 @@ defmodule TuistWeb.Marketing.MarketingControllerTest do
         response = conn |> put_req_header("accept-language", header) |> get("/")
         assert html_response(response, 200) =~ ~s(lang="en")
         assert get_resp_header(response, "cache-control") == ["private, no-store"]
+        assert get_resp_header(response, "x-tuist-marketing-cache") == []
       end
     end
 
@@ -662,12 +663,65 @@ defmodule TuistWeb.Marketing.MarketingControllerTest do
 
       html = html_response(conn, 200)
       assert html =~ "/marketing/assets/bundle.css"
+      assert html =~ "/marketing/assets/home.css"
+      refute html =~ "/marketing/assets/pricing.css"
+      refute html =~ "fonts.googleapis.com"
+      refute html =~ "js.hcaptcha.com"
     end
 
-    test "anonymous deep links stay publicly cacheable", %{conn: conn} do
-      conn = get(conn, "/about")
+    test "anonymous cache fills render without session state or database queries", %{conn: conn} do
+      paths =
+        ~w(/ /about /pricing /tests /previews /runners /sandboxes /brand /privacy /customers/monzo /compare /wrapped) ++
+          [
+            Enum.find(Blog.get_posts(), &(!&1.live)).slug,
+            "/changelog/#{hd(Changelog.get_entries()).id}",
+            "/newsletter/issues/#{hd(Newsletter.issues()).number}"
+          ]
 
-      assert get_resp_header(conn, "cache-control") == ["public, max-age=60, stale-while-revalidate=86400"]
+      ref =
+        TuistTestSupport.TelemetryCapture.attach_event_handlers([
+          [:tuist, :repo, :query],
+          [:tuist, :click_house_repo, :query],
+          [:tuist, :ops_click_house_repo, :query],
+          [:tuist, :ingest_repo, :query]
+        ])
+
+      Tuist.Repo.query!("SELECT 1")
+      assert_received {[:tuist, :repo, :query], ^ref, _, _}
+
+      for path <- paths do
+        response =
+          conn
+          |> put_req_header("x-tuist-marketing-template", "1")
+          |> put_req_header("accept-language", "en")
+          |> get(path)
+
+        html = html_response(response, 200)
+        assert get_resp_header(response, "x-tuist-marketing-cache") == ["v1"], path
+        assert get_resp_header(response, "cache-control") == ["public, max-age=0, must-revalidate"], path
+        assert get_resp_header(response, "set-cookie") == [], path
+        refute html =~ "data-phx-session", path
+        refute html =~ "csrf-token", path
+        refute_received {_, ^ref, _, _}
+      end
+
+      for path <- ~w(/blog /changelog /customers /cache /globe) do
+        response = get(conn, path)
+        assert html_response(response, 200) =~ "data-phx-session", path
+        assert get_resp_header(response, "x-tuist-marketing-cache") == []
+        refute_received {_, ^ref, _, _}
+      end
+    end
+
+    test "request-specific variants cannot seed the shared cache", %{conn: conn} do
+      for response <- [
+            get(conn, "/about?source=foo"),
+            conn |> put_req_cookie("tuist_locale", "en") |> get("/about"),
+            conn |> put_req_header("authorization", "Bearer example") |> get("/pricing")
+          ] do
+        assert get_resp_header(response, "cache-control") == ["private, no-store"]
+        assert get_resp_header(response, "x-tuist-marketing-cache") == []
+      end
     end
 
     test "authenticated responses are not cacheable by shared caches", %{conn: conn} do
@@ -677,6 +731,14 @@ defmodule TuistWeb.Marketing.MarketingControllerTest do
 
       assert get_resp_header(conn, "cache-control") == ["private, no-store"]
     end
+  end
+
+  test "GET /previews renders the page with the marketing stylesheet", %{conn: conn} do
+    html = conn |> get(~p"/previews") |> html_response(200)
+    assert html =~ "/marketing/assets/bundle.css"
+    assert html =~ "Every change, ready to try"
+    assert html =~ "Everything you need to share what you build"
+    assert html =~ ~s(<a href="/download" data-part="link">Tuist companion apps</a>)
   end
 
   describe "GET /about" do
@@ -1108,7 +1170,10 @@ defmodule TuistWeb.Marketing.MarketingControllerTest do
       stub(Turnstile, :site_key, fn -> "site-key" end)
 
       stub(Turnstile, :required?, fn -> true end)
-      html = conn |> get(~p"/newsletter") |> html_response(200)
+      response = get(conn, ~p"/newsletter")
+      assert get_resp_header(response, "cache-control") == ["private, no-store"]
+      assert get_resp_header(response, "x-tuist-marketing-cache") == []
+      html = html_response(response, 200)
       assert html =~ ~s(data-sitekey="site-key")
       assert html =~ ~s(data-action="newsletter_signup")
 
