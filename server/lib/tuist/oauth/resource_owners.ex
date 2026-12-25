@@ -4,6 +4,7 @@ defmodule Tuist.OAuth.ResourceOwners do
 
   alias Boruta.Oauth.ResourceOwner
   alias Boruta.Oauth.ResourceOwners
+  alias Tuist.Accounts
   alias Tuist.Accounts.User
   alias Tuist.Repo
 
@@ -52,8 +53,7 @@ defmodule Tuist.OAuth.ResourceOwners do
   @doc """
   The standard claims (OpenID Connect Core 5.1) an ID token and the userinfo
   endpoint carry for the granted scope: `email` and `email_verified` for
-  `email`, `preferred_username` (the personal account handle, which the
-  Tuist API takes as the account name) and `name` for `profile`. `sub` is the
+  `email`, `preferred_username` and `name` for `profile`. `sub` is the
   user's ID, which never changes; handles and emails can.
   """
   @impl ResourceOwners
@@ -62,8 +62,6 @@ defmodule Tuist.OAuth.ResourceOwners do
 
     case "openid" in scopes && Repo.get(User, sub) do
       %User{} = user ->
-        user = Repo.preload(user, :account)
-
         %{}
         |> Map.merge(if "email" in scopes, do: email_claims(user), else: %{})
         |> Map.merge(if "profile" in scopes, do: profile_claims(user), else: %{})
@@ -79,7 +77,10 @@ defmodule Tuist.OAuth.ResourceOwners do
     %{"email" => user.email, "email_verified" => not is_nil(user.confirmed_at)}
   end
 
-  defp profile_claims(%User{account: account}) do
-    %{"preferred_username" => account.name, "name" => account.name}
+  defp profile_claims(user) do
+    case Accounts.login_identity(user).username do
+      name when name in [nil, ""] -> %{}
+      name -> %{"preferred_username" => name, "name" => name}
+    end
   end
 end

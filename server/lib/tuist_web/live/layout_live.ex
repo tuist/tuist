@@ -196,7 +196,7 @@ defmodule TuistWeb.LayoutLive do
       case {Map.get(params, "account_handle"), current_user} do
         {handle, _} when is_binary(handle) -> Accounts.get_account_by_handle(handle)
         {_, nil} -> nil
-        {_, user} -> user.account
+        {_, user} -> user.account || Accounts.identity_account(user)
       end
 
     if is_nil(selected_account) do
@@ -266,7 +266,7 @@ defmodule TuistWeb.LayoutLive do
   defp user_accounts(user) do
     organization_accounts = user |> Accounts.get_user_organization_accounts() |> Enum.map(& &1.account)
 
-    (organization_accounts ++ [user.account])
+    (organization_accounts ++ List.wrap(user.account))
     |> Enum.uniq_by(& &1.id)
     |> Enum.reject(&Accounts.organization_deleted?/1)
   end

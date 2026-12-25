@@ -80,7 +80,7 @@ defmodule Tuist.Authentication do
 
   # A token that names its person is that person's activity. One that names
   # nobody, such as CI's, says nothing about the person behind an organization.
-  defp touch_issuer_sign_in(%AuthenticatedAccount{issued_by: %User{id: id}}, %Account{user: %User{id: id} = user}),
+  defp touch_issuer_sign_in(%AuthenticatedAccount{issued_by: %User{} = user}, _account),
     do: Accounts.touch_last_sign_in(user)
 
   defp touch_issuer_sign_in(%AuthenticatedAccount{issued_by: nil}, %Account{organization_id: nil, user: %User{} = user}),
@@ -224,8 +224,9 @@ defmodule Tuist.Authentication do
   # Access tokens of deactivated users are already rejected, so don't keep
   # extending their refresh chain either.
   defp refresh_subject(%User{active: false}), do: {:error, :inactive_user}
-  defp refresh_subject(%User{account: %{name: name}} = user), do: {:ok, {name, user}}
+  defp refresh_subject(%User{} = user), do: {:ok, {Accounts.login_identity(user).username, user}}
 
+  defp refresh_subject(%AuthenticatedAccount{issued_by: %User{active: false}}), do: {:error, :inactive_user}
   defp refresh_subject(%AuthenticatedAccount{account: %{name: name}} = resource), do: {:ok, {name, resource}}
 
   def exchange(old_token, from_type, to_type, options) do

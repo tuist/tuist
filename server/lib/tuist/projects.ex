@@ -252,14 +252,7 @@ defmodule Tuist.Projects do
   def list_accessible_projects(resource, opts \\ [])
 
   def list_accessible_projects(%User{} = user, opts) do
-    user_account = Accounts.get_account_from_user(user)
-
-    organization_account_ids =
-      user
-      |> Accounts.get_user_organization_accounts()
-      |> Enum.map(& &1.account.id)
-
-    account_ids = [user_account.id | organization_account_ids]
+    account_ids = user |> Accounts.list_user_accounts() |> Enum.map(& &1.id)
     preload = Keyword.get(opts, :preload, [:account])
 
     from(p in Project,

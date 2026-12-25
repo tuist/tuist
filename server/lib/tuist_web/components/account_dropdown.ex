@@ -19,6 +19,8 @@ defmodule TuistWeb.AccountDropdown do
   attr :show_theme_switcher, :boolean, default: true
 
   def account_dropdown(assigns) do
+    assigns = assign(assigns, :identity, Accounts.identity_account(assigns.current_user))
+
     ~H"""
     <div
       id={@id}
@@ -33,9 +35,9 @@ defmodule TuistWeb.AccountDropdown do
         <.avatar
           id={"#{@id}-dropdown-avatar"}
           size={@avatar_size}
-          name={@current_user.account.name}
+          name={@identity.name}
           image_href={User.gravatar_url(@current_user)}
-          color={Accounts.avatar_color(@current_user.account)}
+          color={Accounts.avatar_color(@identity)}
         />
       </button>
       <div data-part="positioner">
@@ -43,13 +45,13 @@ defmodule TuistWeb.AccountDropdown do
           <div data-part="header">
             <.avatar
               id={"#{@id}-dropdown-content-avatar"}
-              name={@current_user.account.name}
+              name={@identity.name}
               image_href={User.gravatar_url(@current_user)}
-              color={Accounts.avatar_color(@current_user.account)}
+              color={Accounts.avatar_color(@identity)}
             />
             <div data-part="text">
               <p data-part="title">
-                {@current_user.account.name}
+                {@identity.name}
               </p>
               <p data-part="subtitle">
                 {@current_user.email}
@@ -61,7 +63,7 @@ defmodule TuistWeb.AccountDropdown do
             <div data-part="actions">
               <.button
                 :if={@primary_action == "account_settings"}
-                navigate={~p"/#{@current_user.account.name}/settings"}
+                navigate={~p"/#{@identity.name}/settings"}
                 label={dgettext("dashboard", "Account settings")}
                 variant="secondary"
               >

@@ -200,12 +200,12 @@ defmodule TuistWeb.API.AuthController do
   # revokes the approval either lands first, deleting the code, or after,
   # revoking the tokens.
   defp issue_device_code_tokens(conn, device_code) do
-    user = Accounts.get_user!(device_code.user_id, preload: [:account])
+    user = device_code.user_id |> Accounts.get_user!(preload: [:account]) |> Accounts.login_identity()
 
     # Refreshing carries the claims over, so the tokens keep the SSO
     # sign-in that approved the code for `ensure_refresh_satisfies_sso/1`.
     claims =
-      %{"email" => user.email, "preferred_username" => user.account.name}
+      %{"email" => user.email, "preferred_username" => user.username}
       |> Map.merge(UserToken.sso_claims(device_code))
       |> Map.merge(Authentication.origin_claims(RemoteIp.origin(conn)))
 
@@ -472,6 +472,8 @@ defmodule TuistWeb.API.AuthController do
   defp password_outcome({:error, _reason}), do: "invalid_credentials"
 
   defp issue_user_tokens(conn, user) do
+    user = Accounts.login_identity(user)
+
     # Direct credential endpoints cannot silently skip an enrolled factor.
     # CLI/device login completes the browser challenge before authorization.
     # Tokens also act for the user in every account, so members of an
@@ -499,7 +501,7 @@ defmodule TuistWeb.API.AuthController do
       true ->
         claims =
           Map.merge(
-            %{"email" => user.email, "preferred_username" => user.account.name},
+            %{"email" => user.email, "preferred_username" => user.username},
             Authentication.origin_claims(RemoteIp.origin(conn))
           )
 

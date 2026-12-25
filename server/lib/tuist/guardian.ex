@@ -42,10 +42,10 @@ defmodule Tuist.Guardian do
   def resource_from_claims(%{"typ" => "cache"}), do: {:error, :invalid_token_type}
 
   def resource_from_claims(%{"sub" => id, "type" => "account"} = claims) do
-    case Accounts.get_account_by_id(id) do
-      {:ok, account} ->
-        user = load_user_from_claims(claims)
+    user = load_user_from_claims(claims)
 
+    case claims_account(id, user, claims) do
+      {:ok, account} ->
         cond do
           Accounts.account_credentials_revoked?(account, claims) or
               (user && Accounts.credentials_revoked?(user, claims)) ->
@@ -84,6 +84,18 @@ defmodule Tuist.Guardian do
         {:ok, nil}
     end
   end
+
+  # A person's own token carries their identity ID, which outlives the account
+  # it came from. Any other token is the account's and ends with it.
+  defp claims_account(_id, nil, %{"user_id" => user_id}) when not is_nil(user_id), do: {:error, :not_found}
+
+  defp claims_account(id, %User{identity_id: identity_id} = user, _claims) when not is_nil(identity_id) do
+    if to_string(id) == to_string(identity_id),
+      do: {:ok, Accounts.identity_account(user)},
+      else: Accounts.get_account_by_id(id)
+  end
+
+  defp claims_account(id, _user, _claims), do: Accounts.get_account_by_id(id)
 
   defp connection(%{"amp_workspace_connection_id" => id}) when is_integer(id), do: {:amp_workspace_connection, id}
   defp connection(%{"agent_environment_id" => id}) when is_integer(id), do: {:agent_environment, id}

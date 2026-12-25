@@ -135,9 +135,12 @@ defmodule Tuist.OAuth.TokenGenerator do
 
   defp generate_user_token(token_type, sub, client_id, scope, token) do
     with {user_id, ""} <- parse_user_id(sub),
-         user when not is_nil(user) <- User |> Repo.get(user_id) |> Repo.preload(:account),
+         %User{} = user <- Repo.get(User, user_id),
+         %User{identity_id: id, username: name} = user when not is_nil(id) and name not in [nil, ""] <-
+           Accounts.login_identity(user),
          client when not is_nil(client) <- Clients.get_client(client_id) do
       scopes = parse_scopes(scope, client, client_id)
+      account = Accounts.identity_account(user)
 
       claims = %{
         "type" => "account",
@@ -145,12 +148,12 @@ defmodule Tuist.OAuth.TokenGenerator do
         "all_projects" => true,
         "user_id" => user.id,
         "client_id" => client_id,
-        "preferred_username" => user.account.name,
+        "preferred_username" => user.username,
         "email" => user.email
       }
 
       cache_subject = %AuthenticatedAccount{
-        account: user.account,
+        account: account,
         scopes: scopes,
         all_projects: true,
         issued_by: user
@@ -163,7 +166,7 @@ defmodule Tuist.OAuth.TokenGenerator do
         |> Map.merge(Cache.embedded_cache_claims(cache_subject, recent: 5))
 
       {:ok, jwt_token, _claims} =
-        Tuist.Guardian.encode_and_sign(user.account, claims,
+        Tuist.Guardian.encode_and_sign(account, claims,
           token_type: Atom.to_string(token_type),
           ttl: {ttl_for(token_type, client), :second}
         )

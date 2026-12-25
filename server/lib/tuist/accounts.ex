@@ -1059,12 +1059,12 @@ defmodule Tuist.Accounts do
   """
   def delete_user(%User{} = user) do
     account = get_account_from_user(user)
-    organization = account.organization_id && Repo.get!(Organization, account.organization_id)
+    organization = account && account.organization_id && Repo.get!(Organization, account.organization_id)
 
-    if organization_shared?(organization, user) do
-      {:error, :organization_has_members}
-    else
-      delete_user(user, account, organization)
+    cond do
+      is_nil(account) -> Multi.new() |> Multi.delete(:delete_user, user) |> Repo.transaction()
+      organization_shared?(organization, user) -> {:error, :organization_has_members}
+      true -> delete_user(user, account, organization)
     end
   end
 
@@ -1694,8 +1694,9 @@ defmodule Tuist.Accounts do
       end
 
     case user_account do
-      {:ok, %{user: user}} ->
-        user = Repo.preload(user, :account)
+      {:ok, %{user: user, account: account}} ->
+        # The trigger copied these after the user insert returned.
+        user = Repo.preload(%{user | username: account.name, identity_id: account.id}, :account)
         Tuist.Analytics.user_create(user)
         Attribution.record_signup(Keyword.get(opts, :attribution))
         flag_threat_indicators(user.account, user.email)
@@ -2011,6 +2012,42 @@ defmodule Tuist.Accounts do
       )
 
     Repo.one(query)
+  end
+
+  def get_user_by_identity_id(identity_id), do: Repo.get_by(User, identity_id: identity_id)
+
+  # During backfill only a still-linked account can supply missing fields.
+  # Never infer a person's identity from an organization membership.
+  def login_identity(%User{identity_id: id, username: name} = user) when not is_nil(id) and name not in [nil, ""],
+    do: user
+
+  def login_identity(%User{} = user) do
+    case Repo.preload(user, :account) do
+      %User{account: %Account{} = account} = user ->
+        %{
+          user
+          | identity_id: user.identity_id || account.id,
+            username: if(user.username in [nil, ""], do: account.name, else: user.username)
+        }
+
+      user ->
+        user
+    end
+  end
+
+  @doc "The account-shaped token subject. Only the user's actual memberships grant access."
+  def identity_account(%User{} = user) do
+    %{identity_id: id, username: name} = login_identity(user)
+
+    case user.account do
+      %Account{id: ^id} = account -> %{account | name: name}
+      _ -> %Account{id: id, name: name}
+    end
+  end
+
+  def list_user_accounts(%User{} = user) do
+    organizations = user |> get_user_organization_accounts() |> Enum.map(& &1.account)
+    Enum.uniq_by(organizations ++ List.wrap(get_account_from_user(user)), & &1.id)
   end
 
   def get_account_from_organization(%Organization{} = organization) do
@@ -4283,9 +4320,9 @@ defmodule Tuist.Accounts do
   end
 
   defp reject_inactive_account_token_users(%AccountToken{} = token) do
-    token = Repo.preload(token, account: :user, created_by_account: :user)
+    token = Repo.preload(token, account: :user)
 
-    if account_owner_inactive?(token.account) or account_user_inactive?(token.created_by_account) do
+    if account_owner_inactive?(token.account) or inactive_creator?(token.created_by_account_id) do
       {:error, :inactive_user}
     else
       :ok
@@ -4303,8 +4340,14 @@ defmodule Tuist.Accounts do
 
   def account_owner_inactive?(_account), do: false
 
-  defp account_user_inactive?(%Account{user: %User{active: false}}), do: true
-  defp account_user_inactive?(_account), do: false
+  defp inactive_creator?(nil), do: false
+
+  defp inactive_creator?(id) do
+    case get_user_by_identity_id(id) do
+      %User{} = user -> not user.active
+      nil -> Repo.exists?(from(a in Account, join: u in assoc(a, :user), where: a.id == ^id and not u.active))
+    end
+  end
 
   @doc """
   Lists account tokens for a given account with pagination support via Flop.
@@ -4798,14 +4841,16 @@ defmodule Tuist.Accounts do
   def organization_deleted?(%Account{organization_deleted_at: deleted_at}), do: not is_nil(deleted_at)
 
   @doc """
-  The account a user lands on: their own, or the first organization they belong
-  to once they deleted theirs. Nil when they belong to none.
+  The account a user lands on: their own, the organization they signed up with
+  while they belong to it, or the first one they belong to. Nil when they
+  belong to none. Expects `user.account` to be preloaded.
   """
-  def home_account(%User{account: %Account{} = account} = user) do
-    if organization_deleted?(account) do
-      user |> get_user_organization_accounts() |> Enum.map(& &1.account) |> List.first()
-    else
+  def home_account(%User{account: account, identity_id: identity_id} = user) do
+    if account && not organization_deleted?(account) do
       account
+    else
+      accounts = user |> get_user_organization_accounts() |> Enum.map(& &1.account)
+      Enum.find(accounts, List.first(accounts), &(&1.id == identity_id))
     end
   end
 
