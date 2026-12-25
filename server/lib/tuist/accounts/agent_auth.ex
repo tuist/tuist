@@ -387,7 +387,8 @@ defmodule Tuist.Accounts.AgentAuth do
   fall back to the authorization server's own revocation flow.
   """
   def revoke_protocol_access_token(token) when is_binary(token) do
-    with {:ok, %{"jti" => jti}} <- Tuist.Guardian.decode_and_verify(token),
+    with {:ok, %{"jti" => jti} = claims} <- Tuist.Authentication.access_claims(token),
+         false <- match?(%{"type" => "personal", "client_id" => _}, claims),
          %AgentAuthCredential{} = credential <-
            AgentAuthCredential |> Repo.get_by(jti: jti) |> Repo.preload(:agent_registration) do
       revoke_active_credential(credential)
