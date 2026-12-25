@@ -421,6 +421,18 @@ defmodule Tuist.GitHub.Client do
     )
   end
 
+  @doc "The Git refs whose name starts with `prefix`, such as `heads/release/`, each with the object it points at."
+  def list_matching_refs(%{repository_full_handle: repository_full_handle, installation: installation, prefix: prefix}) do
+    api_url = installation_api_url(installation)
+
+    github_request(&Req.get/1,
+      url:
+        "#{api_url}/repos/#{repository_full_handle}/git/matching-refs/#{URI.encode(prefix, &(URI.char_unreserved?(&1) or &1 == ?/))}",
+      installation: installation,
+      api_url: api_url
+    )
+  end
+
   @doc "The pull requests GitHub associates with a commit, open and closed."
   def list_commit_pull_requests(%{repository_full_handle: repository_full_handle, installation: installation, sha: sha}) do
     api_url = installation_api_url(installation)

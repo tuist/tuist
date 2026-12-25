@@ -67,9 +67,10 @@ defmodule Tuist.Runners.Profile do
     # one, which run on Tahoe (`macos-26`).
     field :os_version, :string
     field :protected, :boolean, default: false
-    # Every branch of the repository saves. Forks and pull_request_target never
-    # have a writer branch, so they never do. When false, only the default
-    # branch, if enabled, and the branches below save.
+    # Every branch of the repository saves, except a merge queue's, which only a
+    # pattern below that names the queue allows (`cache_writer_branch?/2`). Forks
+    # and pull_request_target never have a writer branch, so they never do. When
+    # false, only the default branch, if enabled, and the branches below save.
     field :cache_writer_all_branches, :boolean, default: true
     field :cache_writer_default_branch, :boolean, default: true
     # Branches that save besides the default branch. nil when there are none.
@@ -233,16 +234,25 @@ defmodule Tuist.Runners.Profile do
 
   @doc """
   Whether `branch` matches one of the cache writer patterns. `*` matches any
-  sequence of characters, including `/`.
+  sequence of characters, including `/`. A merge queue's branch only matches a
+  pattern that names the queue, such as `gh-readonly-queue/*`: its changes have
+  not merged and may never, so a broader pattern such as `*` does not cover it.
   """
   def cache_writer_branch?(patterns, branch) when is_list(patterns) and is_binary(branch) do
     Enum.any?(patterns, fn pattern ->
       source = pattern |> String.split("*") |> Enum.map_join(".*", &Regex.escape/1)
-      Regex.match?(Regex.compile!("\\A" <> source <> "\\z"), branch)
+
+      Regex.match?(Regex.compile!("\\A" <> source <> "\\z"), branch) and
+        (String.starts_with?(pattern, "gh-readonly-queue") or not merge_queue_branch?(branch))
     end)
   end
 
   def cache_writer_branch?(_patterns, _branch), do: false
+
+  @doc """
+  Whether `branch` is one GitHub creates for a merge queue entry.
+  """
+  def merge_queue_branch?(branch), do: is_binary(branch) and String.starts_with?(branch, "gh-readonly-queue/")
 
   defp validate_shape(changeset, catalog) do
     vcpus = get_field(changeset, :vcpus)

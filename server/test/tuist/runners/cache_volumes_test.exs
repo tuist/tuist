@@ -6,6 +6,7 @@ defmodule Tuist.Runners.CacheVolumesTest do
 
   alias Tuist.Environment
   alias Tuist.GitHub.Client, as: GitHubClient
+  alias Tuist.KeyValueStore
   alias Tuist.Repo
   alias Tuist.Runners
   alias Tuist.Runners.APIJobs.Job, as: APIJob
@@ -3045,6 +3046,172 @@ defmodule Tuist.Runners.CacheVolumesTest do
       stub_checkout_run(job, %{"head_branch" => "release/1.0", "event" => "push"})
       assert {:ok, %{may_start_master: true}} = CacheVolumes.allocate_checkout(%{params | "pod_uid" => "release-uid"})
     end
+  end
+
+  # Queue refs name the pull request they add and the head of the entry before it.
+  describe "merge queue jobs" do
+    @base_sha String.duplicate("b", 40)
+    @queue_ref "gh-readonly-queue/main/pr-7-" <> @base_sha
+
+    setup %{account: account, job: job} do
+      stub(KeyValueStore, :get_or_update, fn _key, _opts, func -> func.() end)
+      installation = %{installation_id: "99", client_url: nil}
+      stub(VCS, :get_github_app_installation_for_account, fn _ -> {:ok, installation} end)
+      stub(VCS, :installation_api_url, fn _ -> "https://api.github.com" end)
+
+      stub(GitHubClient, :get_repository, fn _, _ ->
+        {:ok, %{"id" => 123, "full_name" => job.repository, "default_branch" => "main"}}
+      end)
+
+      profile = Repo.insert!(%Profile{account_id: account.id, name: "queue", platform: :linux, vcpus: 4, memory_gb: 16})
+
+      %{profile: profile, job: Map.put(job, :requested_dispatch_label, Profile.dispatch_label(profile))}
+    end
+
+    test "a fork's queued pull request never replaces the volume the default branch restores", %{
+      account: account,
+      job: job
+    } do
+      stub_queued_pull_request(456)
+      queued = running_job(job, "queue-pod", "merge_group", @queue_ref)
+      assert {:ok, queue_use} = CacheVolumes.allocate(volume_params("queue-pod"))
+      complete(queued)
+      publish_report("node", queue_use.id)
+
+      running_job(job, "main-pod", "push", "main")
+      assert {:ok, main} = CacheVolumes.allocate(volume_params("main-pod"))
+
+      assert %{base_generation: 0, image_digest: nil, content_digest: nil} = main
+      assert is_nil(volume(account).head_id)
+      refute queue_use.can_publish
+    end
+
+    test "a profile that names the queue saves the repository's own entries and records who wrote them", %{
+      job: job,
+      profile: profile
+    } do
+      set_policy(profile, %{cache_writer_branches: ["gh-readonly-queue/*"]})
+
+      stub_queued_pull_request(456)
+      running_job(job, "fork-pod", "merge_group", @queue_ref)
+
+      assert {:ok, %{can_publish: false, read_only_reason: "no_writer_branch"}} =
+               CacheVolumes.allocate(volume_params("fork-pod"))
+
+      stub_queued_pull_request(123)
+      queued = running_job(job, "queue-pod", "merge_group", @queue_ref)
+      assert {:ok, %{can_publish: true} = queue_use} = CacheVolumes.allocate(volume_params("queue-pod"))
+      complete(queued)
+      publish_report("node", queue_use.id)
+
+      running_job(job, "main-pod", "push", "main")
+      assert {:ok, %{base_generation: 1} = main} = CacheVolumes.allocate(volume_params("main-pod"))
+      assert main.parent_id == queue_use.id
+
+      writer = Repo.get!(Usage, queue_use.id)
+      assert {writer.published_generation, writer.writer_branch} == {1, @queue_ref}
+      assert {writer.workflow_job_id, writer.workflow_run_id} == {queued.workflow_job_id, queued.workflow_run_id}
+      refute writer.writer_default_branch
+    end
+
+    test "only a pattern that names the queue lets its jobs save, whatever else the profile allows", %{
+      job: job,
+      profile: profile
+    } do
+      for {policy, saves?} <- [
+            {%{cache_writer_all_branches: true, cache_writer_branches: nil}, false},
+            {%{cache_writer_all_branches: true, cache_writer_branches: ["*", "gh-*"]}, false},
+            {%{cache_writer_all_branches: true, cache_writer_branches: ["gh-readonly-queue/release/*"]}, false},
+            {%{cache_writer_all_branches: true, cache_writer_branches: ["gh-readonly-queue/*"]}, true},
+            {%{cache_writer_all_branches: false, cache_writer_branches: ["*"]}, false},
+            {%{cache_writer_all_branches: false, cache_writer_branches: ["gh-readonly-queue/main/*"]}, true}
+          ] do
+        set_policy(profile, policy)
+        pod = Ecto.UUID.generate()
+        assert {:ok, use} = CacheVolumes.allocate_for_job(job, branch_identity(@queue_ref), attrs(pod))
+        assert {policy, use.can_publish} == {policy, saves?}
+        assert use.read_only_reason == if(saves?, do: nil, else: "runner_profile")
+      end
+
+      set_policy(profile, %{cache_writer_all_branches: true, cache_writer_branches: ["gh-readonly-queue/*"]})
+      assert {:ok, pending} = CacheVolumes.allocate_for_job(job, branch_identity(@queue_ref), attrs("pending"))
+      assert pending.can_publish
+      set_policy(profile, %{cache_writer_branches: nil})
+      refute Repo.get!(Usage, pending.id).can_publish
+
+      unprofiled = %{job | requested_dispatch_label: ""}
+
+      assert {:ok, %{can_publish: false}} =
+               CacheVolumes.allocate_for_job(unprofiled, branch_identity(@queue_ref), attrs("unprofiled"))
+    end
+
+    test "a fork's queued pull request never starts a checkout master", %{job: job, profile: profile} do
+      set_policy(profile, %{cache_writer_branches: ["gh-readonly-queue/*"]})
+      job = Map.put(job, :head_sha, String.duplicate("a", 40))
+
+      stub_queued_pull_request(456)
+      running_job(job, "fork-pod", "merge_group", @queue_ref)
+      assert {:ok, fork} = CacheVolumes.allocate_checkout(volume_params("fork-pod"))
+      assert {fork.default_branch_job, fork.may_start_master} == {false, false}
+      assert {:error, :conflict} = CacheVolumes.image("node", fork.id, checkout_publish("b"))
+
+      stub_queued_pull_request(123)
+      running_job(job, "queue-pod", "merge_group", @queue_ref)
+
+      assert {:ok, %{default_branch_job: false, may_start_master: true}} =
+               CacheVolumes.allocate_checkout(volume_params("queue-pod"))
+    end
+  end
+
+  # A job of its own, running on a pod of its own, whose run GitHub reports the way
+  # it reports merge groups: the repository is its own head and no pull request is listed.
+  defp running_job(job, pod, event, branch) do
+    id = System.unique_integer([:positive])
+    job = %{job | workflow_job_id: id, workflow_run_id: id}
+
+    Repo.insert!(
+      struct(
+        WorkflowJob,
+        Map.merge(job, %{provider: "github", status: "running", fleet_name: "linux", enqueued_at: DateTime.utc_now()})
+      )
+    )
+
+    Repo.insert!(%RunnerSession{
+      account_id: job.account_id,
+      workflow_job_id: id,
+      executed_workflow_job_id: id,
+      fleet_name: "linux",
+      pod_name: pod,
+      node_name: "node",
+      platform: :linux,
+      vcpus: 4,
+      memory_gb: 16,
+      billing_multiplier: 10_000,
+      started_at: DateTime.utc_now()
+    })
+
+    stub_checkout_run(job, %{"event" => event, "head_branch" => branch, "pull_requests" => []})
+    job
+  end
+
+  defp volume_params(pod) do
+    %{
+      "pod_name" => pod,
+      "pod_uid" => pod,
+      "node_name" => "node",
+      "key" => "gradle/caches",
+      "architecture" => "amd64",
+      "uid" => 1001
+    }
+  end
+
+  # Pull request 7, alone in the queue: the entry before it is already on main.
+  defp stub_queued_pull_request(head_repository_id) do
+    stub(GitHubClient, :get_pull_request, fn %{repository_full_handle: "org/repo", pr_number: 7} ->
+      {:ok, %{"head" => %{"repo" => %{"id" => head_repository_id}}}}
+    end)
+
+    stub(GitHubClient, :compare_commits, fn %{base: @base_sha, head: "main"} -> {:ok, %{"status" => "ahead"}} end)
   end
 
   defp stub_checkout_run(job, run) do

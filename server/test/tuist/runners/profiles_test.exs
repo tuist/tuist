@@ -354,6 +354,14 @@ defmodule Tuist.Runners.ProfilesTest do
       refute Profile.cache_writer_branch?([], "main")
       refute Profile.cache_writer_branch?(["*"], nil)
     end
+
+    test "matches a merge queue's branch only by a pattern that names the queue" do
+      branch = "gh-readonly-queue/main/pr-7-abc"
+      assert Profile.cache_writer_branch?(["gh-readonly-queue/*"], branch)
+      assert Profile.cache_writer_branch?(["gh-readonly-queue*"], branch)
+      assert Profile.cache_writer_branch?(["*", "gh-readonly-queue/main/*"], branch)
+      refute Profile.cache_writer_branch?(["*", "gh-*", "gh-readonly-queue/release/*"], branch)
+    end
   end
 
   describe "cached checkouts" do

@@ -453,6 +453,18 @@ defmodule Tuist.Runners.CacheVolumes.IdentityTest do
     end
   end
 
+  test "Buildkite builds of a merge queue never save, since Buildkite doesn't say whose pull request they build" do
+    {job, payload} = buildkite()
+    payload = put_in(payload, ["env", "BUILDKITE_BRANCH"], "gh-readonly-queue/main/pr-7-abc")
+    assert {:ok, captured} = Identity.buildkite_identity(job, payload)
+    stored = Map.new(captured, fn {key, value} -> {Atom.to_string(key), value} end)
+    stub(Buildkite, :get_installation, fn 7 -> %Buildkite.Installation{enabled: true} end)
+    stub(Buildkite, :get_job, fn 10 -> %{job | account_id: 7, cache_volume_identity: stored} end)
+
+    assert {:ok, %{trusted: false, writer_branch: nil}} =
+             Identity.resolve(%{provider: "buildkite", account_id: 7, workflow_job_id: 10})
+  end
+
   test "Buildkite identities captured without a writer branch resolve without one" do
     {assigned, _} = buildkite()
     stub(Buildkite, :get_installation, fn 7 -> %Buildkite.Installation{enabled: true} end)

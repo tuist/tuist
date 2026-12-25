@@ -16,6 +16,8 @@ defmodule Tuist.Runners.CacheVolumes.Identity do
   alias Tuist.Runners.GitLab
   alias Tuist.Runners.GitLab.Cache, as: GitLabCache
   alias Tuist.Runners.GitLab.Client, as: GitLabClient
+  alias Tuist.Runners.Profile
+  alias Tuist.Runners.Profiles
   alias Tuist.Runners.RemoteBuilds
   alias Tuist.Runners.RemoteBuilds.RemoteBuild
   alias Tuist.Runners.RunnerSession
@@ -23,15 +25,53 @@ defmodule Tuist.Runners.CacheVolumes.Identity do
   alias Tuist.VCS
 
   @default_branch_ttl to_timeout(minute: 5)
+  @merge_queue_ttl to_timeout(hour: 1)
+  # A longer queue saves nothing rather than spend a GitHub request per entry.
+  @max_queue_entries 10
 
-  def resolve(%{provider: "github"} = job) do
+  @doc """
+  The job's identity as its CI provider reports it. `writer_branch` is the
+  branch whose changes the job may save, nil for a job that only reads.
+
+  A merge queue job has one only when its runner profile names the queue and
+  every pull request it builds comes from the repository itself. GitHub reports
+  the job's run as the repository's own even for a fork's pull request, so the
+  queue is read to tell them apart, and a job whose queue cannot be read saves
+  nothing. Without the profile's leave the queue is not read at all.
+  """
+  def resolve(job) do
+    with {:ok, %{writer_branch: branch} = identity} <- provider_identity(job) do
+      cond do
+        not Profile.merge_queue_branch?(branch) ->
+          {:ok, identity}
+
+        not queue_allowed?(job, branch) ->
+          {:ok, Map.merge(identity, %{writer_branch: nil, read_only_reason: "runner_profile"})}
+
+        same_repository_queue?(job, identity) ->
+          {:ok, identity}
+
+        true ->
+          {:ok, %{identity | writer_branch: nil}}
+      end
+    end
+  end
+
+  defp queue_allowed?(job, branch) do
+    case Profiles.get_for_dispatch_label(job.account_id, Map.get(job, :requested_dispatch_label)) do
+      %Profile{cache_writer_branches: patterns} -> Profile.cache_writer_branch?(patterns, branch)
+      nil -> false
+    end
+  end
+
+  defp provider_identity(%{provider: "github"} = job) do
     case execution_identity(job) do
       %{} = claims -> claimed_identity(job, claims)
       nil -> github_api_identity(job)
     end
   end
 
-  def resolve(%{provider: "buildkite", account_id: account_id} = job) do
+  defp provider_identity(%{provider: "buildkite", account_id: account_id} = job) do
     with %Buildkite.Job{account_id: ^account_id, cache_volume_identity: identity} <-
            Buildkite.get_job(job.workflow_job_id),
          %Buildkite.Installation{enabled: true} <- Buildkite.get_installation(account_id),
@@ -53,7 +93,7 @@ defmodule Tuist.Runners.CacheVolumes.Identity do
     end
   end
 
-  def resolve(%{provider: "gitlab", account_id: account_id} = job) do
+  defp provider_identity(%{provider: "gitlab", account_id: account_id} = job) do
     case GitLab.get_job(job.workflow_job_id) do
       %GitLab.Job{account_id: ^account_id, payload: payload, cache_volume_identity: %{} = identity}
       when is_binary(payload) ->
@@ -71,7 +111,7 @@ defmodule Tuist.Runners.CacheVolumes.Identity do
   # connection's API token the first time the build attaches a volume, and is
   # stored on the build's mapping so its other volumes don't call Bitrise.
   # Nothing comes from the build's environment.
-  def resolve(%{provider: "bitrise", account_id: account_id} = job) do
+  defp provider_identity(%{provider: "bitrise", account_id: account_id} = job) do
     with %Bitrise.Build{account_id: ^account_id, connection_id: connection_id} = build <-
            Bitrise.get_build(job.workflow_job_id),
          %Bitrise.Connection{id: ^connection_id, enabled: true} = connection <- Bitrise.get_connection(account_id) do
@@ -88,7 +128,7 @@ defmodule Tuist.Runners.CacheVolumes.Identity do
   # GitHub-scoped volumes, the ones CI saves, the way a pull request does: it
   # builds an uploaded working tree nobody reviewed, so it never saves. Any
   # other API job runs a caller's script and gets no volumes.
-  def resolve(%{provider: "api", account_id: account_id} = job) do
+  defp provider_identity(%{provider: "api", account_id: account_id} = job) do
     case RemoteBuilds.get(account_id, job.workflow_job_id) do
       %RemoteBuild{repository_id: repository_id} when is_integer(repository_id) ->
         read_only(repository_id, true)
@@ -98,7 +138,7 @@ defmodule Tuist.Runners.CacheVolumes.Identity do
     end
   end
 
-  def resolve(_), do: {:error, :unavailable}
+  defp provider_identity(_), do: {:error, :unavailable}
 
   @doc """
   The identity of the cached checkout a job may mount: its `resolve/1`
@@ -301,6 +341,87 @@ defmodule Tuist.Runners.CacheVolumes.Identity do
     end
   end
 
+  # The answer holds for a queue ref's lifetime: the ref names its pull request
+  # and the entry before it, and a pull request never changes its head repository.
+  # Other providers build queue refs too, but don't say whose pull request it is.
+  defp same_repository_queue?(%{provider: "github"} = job, %{repository_id: repository_id, writer_branch: branch}) do
+    {:ok, true} ==
+      KeyValueStore.get_or_update(
+        ["runners", "github_merge_queue_same_repository", job.account_id, repository_id, branch],
+        [ttl: @merge_queue_ttl, cache_errors: false],
+        fn ->
+          with {:ok, installation} <- VCS.get_github_app_installation_for_account(job.account_id),
+               github = %{repository_full_handle: job.repository, installation: installation},
+               {:ok, pull_requests} <- queued_pull_requests(github, branch) do
+            same_repository_pull_requests(github, repository_id, pull_requests)
+          else
+            _ -> {:error, :unavailable}
+          end
+        end
+      )
+  end
+
+  defp same_repository_queue?(_job, _identity), do: false
+
+  # The pull requests a queue ref adds to its base branch. The ref
+  # (`gh-readonly-queue/<base>/pr-<number>-<parent>`) names one and the commit it
+  # builds on, which is the head of the entry before it until that entry merges.
+  defp queued_pull_requests(github, branch) do
+    with :error <- pull_requests_on_base(github, queue_entries(branch, %{}, [])),
+         {:ok, heads} <- queue_heads(github, branch) do
+      pull_requests_on_base(github, queue_entries(branch, heads, []))
+    end
+  end
+
+  defp pull_requests_on_base(github, {base, parent, pull_requests}) do
+    # Unlike `URI.encode/1`, also escapes the `#` and `?` a branch name may hold.
+    head = URI.encode(base, &(URI.char_unreserved?(&1) or &1 == ?/))
+
+    case GitHubClient.compare_commits(Map.merge(github, %{base: parent, head: head})) do
+      {:ok, %{"status" => status}} when status in ["ahead", "identical"] -> {:ok, pull_requests}
+      _ -> :error
+    end
+  end
+
+  defp pull_requests_on_base(_github, :error), do: :error
+
+  defp queue_entries(branch, heads, pull_requests) when length(pull_requests) < @max_queue_entries do
+    case Regex.run(~r/\Agh-readonly-queue\/(.+)\/pr-(\d+)-([0-9a-f]{40})\z/, branch) do
+      [_, base, number, parent] ->
+        pull_requests = [String.to_integer(number) | pull_requests]
+
+        case heads do
+          %{^parent => previous} -> queue_entries(previous, heads, pull_requests)
+          _ -> {base, parent, pull_requests}
+        end
+
+      nil ->
+        :error
+    end
+  end
+
+  defp queue_entries(_branch, _heads, _pull_requests), do: :error
+
+  defp queue_heads(github, branch) do
+    with {base, _parent, _pull_requests} <- queue_entries(branch, %{}, []),
+         {:ok, refs} when is_list(refs) <-
+           GitHubClient.list_matching_refs(Map.put(github, :prefix, "heads/gh-readonly-queue/#{base}/")) do
+      {:ok, for(%{"ref" => "refs/heads/" <> ref, "object" => %{"sha" => sha}} <- refs, into: %{}, do: {sha, ref})}
+    else
+      _ -> :error
+    end
+  end
+
+  defp same_repository_pull_requests(github, repository_id, pull_requests) do
+    Enum.reduce_while(pull_requests, {:ok, true}, fn number, same ->
+      case GitHubClient.get_pull_request(Map.put(github, :pr_number, number)) do
+        {:ok, %{"head" => %{"repo" => %{"id" => ^repository_id}}}} -> {:cont, same}
+        {:ok, %{"head" => _}} -> {:halt, {:ok, false}}
+        _ -> {:halt, {:error, :unavailable}}
+      end
+    end)
+  end
+
   defp read_only(repository_id, same_repository),
     do: {:ok, %{repository_id: repository_id, trusted: false, same_repository: same_repository, writer_branch: nil}}
 
@@ -439,10 +560,10 @@ defmodule Tuist.Runners.CacheVolumes.Identity do
   # itself publication by supplying a branch name or commit input. Forks,
   # pull_request_target and other events never qualify. On push and dispatch
   # runs head_branch can also be a tag name, as for the default-branch check.
-  # A merge_group run saves under its queue ref (`gh-readonly-queue/<base>/pr-...`):
-  # GitHub creates it in the repository for changes a writer queued, and it is
-  # never `trusted`, so like a pull request it never publishes the Docker volume
-  # or moves a checkout master.
+  # A merge_group run's branch is its queue ref (`gh-readonly-queue/<base>/pr-...`).
+  # The run names the repository as its own head even when it builds a fork's pull
+  # request, so `resolve/1` checks the queue before the branch counts. It is never
+  # `trusted`, so it never publishes the Docker volume or moves a checkout master.
   defp github_writer_branch(run, repository_id, true) do
     branch = run["head_branch"]
 

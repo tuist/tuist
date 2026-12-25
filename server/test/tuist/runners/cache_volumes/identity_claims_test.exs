@@ -9,6 +9,7 @@ defmodule Tuist.Runners.CacheVolumes.IdentityClaimsTest do
   alias Tuist.Repo
   alias Tuist.Runners.CacheVolumes.Identity
   alias Tuist.Runners.CacheVolumes.Volume
+  alias Tuist.Runners.Profile
   alias Tuist.Runners.RunnerSession
   alias Tuist.VCS
   alias TuistTestSupport.Fixtures.AccountsFixtures
@@ -92,14 +93,106 @@ defmodule Tuist.Runners.CacheVolumes.IdentityClaimsTest do
     assert {:ok, %{trusted: false, same_repository: true, writer_branch: "main"}} = Identity.resolve(job)
   end
 
-  test "a merge queue job saves under its queue ref but never as the default branch", %{job: job} do
-    default_branch("main")
-    reject(&GitHubClient.get_workflow_run/1)
+  describe "merge queue jobs" do
+    # main <- pull request 7 <- pull request 8: a queue ref names its pull
+    # request and the commit it builds on.
+    @main_sha String.duplicate("a", 40)
+    @first_sha String.duplicate("b", 40)
+    @second_sha String.duplicate("c", 40)
+    @first "gh-readonly-queue/main/pr-7-" <> @main_sha
+    @second "gh-readonly-queue/main/pr-8-" <> @first_sha
 
-    bind(job, %{"event_name" => "merge_group", "ref" => "refs/heads/gh-readonly-queue/main/pr-7-abc"})
+    setup %{account: account, job: job} do
+      default_branch("main")
+      reject(&GitHubClient.get_workflow_run/1)
+      bind(job, %{"event_name" => "merge_group", "ref" => "refs/heads/" <> @second})
 
-    assert {:ok, %{trusted: false, same_repository: true, writer_branch: "gh-readonly-queue/main/pr-7-abc"}} =
-             Identity.resolve(job)
+      profile =
+        Repo.insert!(%Profile{
+          account_id: account.id,
+          name: "queue",
+          platform: :linux,
+          vcpus: 4,
+          memory_gb: 16,
+          cache_writer_branches: ["gh-readonly-queue/*"]
+        })
+
+      %{profile: profile, job: Map.put(job, :requested_dispatch_label, Profile.dispatch_label(profile))}
+    end
+
+    # The head repository of each pull request, the commits on main and the queue refs GitHub lists.
+    defp queue(head_repositories, on_main, refs) do
+      stub(GitHubClient, :get_pull_request, fn %{repository_full_handle: "org/repo", pr_number: number} ->
+        case head_repositories do
+          %{^number => :unavailable} -> {:error, :server_error}
+          %{^number => nil} -> {:ok, %{"head" => %{"repo" => nil}}}
+          %{^number => id} -> {:ok, %{"head" => %{"repo" => %{"id" => id}}}}
+        end
+      end)
+
+      stub(GitHubClient, :compare_commits, fn %{base: sha, head: "main"} ->
+        {:ok, %{"status" => if(sha in on_main, do: "ahead", else: "diverged")}}
+      end)
+
+      stub(GitHubClient, :list_matching_refs, fn %{prefix: "heads/gh-readonly-queue/main/"} ->
+        {:ok, for({ref, sha} <- refs, do: %{"ref" => "refs/heads/" <> ref, "object" => %{"sha" => sha}})}
+      end)
+    end
+
+    test "save under their queue ref, never as the default branch, when the queue holds only the repository's own pull requests",
+         %{job: job} do
+      queue(%{7 => 123, 8 => 123}, [@main_sha], [{@first, @first_sha}, {@second, @second_sha}])
+      assert {:ok, %{trusted: false, same_repository: true, writer_branch: @second}} = Identity.resolve(job)
+    end
+
+    test "never read the queue when the profile doesn't name it", %{job: job, profile: profile} do
+      reject(&GitHubClient.get_pull_request/1)
+      reject(&GitHubClient.compare_commits/1)
+      reject(&GitHubClient.list_matching_refs/1)
+      profile |> Ecto.Changeset.change(cache_writer_branches: ["*"]) |> Repo.update!()
+
+      for job <- [job, Map.delete(job, :requested_dispatch_label)] do
+        assert {:ok, %{same_repository: true, writer_branch: nil, read_only_reason: "runner_profile"}} =
+                 Identity.resolve(job)
+      end
+    end
+
+    test "escape the base branch's name", %{job: job} do
+      base = "release#1/é"
+      ref = "gh-readonly-queue/#{base}/pr-7-#{@main_sha}"
+      Repo.delete_all(RunnerSession)
+      bind(job, %{"event_name" => "merge_group", "ref" => "refs/heads/" <> ref})
+      stub(GitHubClient, :get_pull_request, fn _ -> {:ok, %{"head" => %{"repo" => %{"id" => 123}}}} end)
+
+      expect(GitHubClient, :compare_commits, fn %{head: "release%231/%C3%A9"} -> {:ok, %{"status" => "ahead"}} end)
+
+      assert {:ok, %{writer_branch: ^ref}} = Identity.resolve(job)
+    end
+
+    test "ignore a fork's pull request that already merged", %{job: job} do
+      queue(%{7 => 999, 8 => 123}, [@main_sha, @first_sha], [{@second, @second_sha}])
+      assert {:ok, %{writer_branch: @second}} = Identity.resolve(job)
+    end
+
+    test "never save when any queued pull request they build may come from a fork", %{job: job} do
+      refs = [{@first, @first_sha}, {@second, @second_sha}]
+
+      for {name, head_repositories, on_main, refs} <- [
+            {"its own is a fork's", %{7 => 123, 8 => 999}, [@main_sha], refs},
+            {"the one before it is a fork's", %{7 => 999, 8 => 123}, [@main_sha], refs},
+            {"the fork was deleted", %{7 => nil, 8 => 123}, [@main_sha], refs},
+            {"a pull request can't be read", %{7 => :unavailable, 8 => 123}, [@main_sha], refs},
+            {"the one before it left the queue", %{7 => 123, 8 => 123}, [@main_sha], [{@second, @second_sha}]},
+            {"the queue doesn't start at main", %{7 => 123, 8 => 123}, [], refs}
+          ] do
+        queue(head_repositories, on_main, refs)
+        assert {^name, {:ok, %{same_repository: true, writer_branch: nil}}} = {name, Identity.resolve(job)}
+      end
+
+      queue(%{7 => 123, 8 => 123}, [@main_sha], refs)
+      stub(GitHubClient, :list_matching_refs, fn _ -> {:error, :server_error} end)
+      assert {:ok, %{writer_branch: nil}} = Identity.resolve(job)
+    end
   end
 
   test "the default branch the volumes recorded stands in when GitHub cannot answer", %{account: account, job: job} do
