@@ -1717,6 +1717,11 @@ defmodule Tuist.Runners do
     )
   end
 
+  # A macOS Mac whose runner was just handed a job counts as busy before its
+  # runner session exists (`Tuist.Runners.QuietHosts`).
+  defp note_quiet_host_dispatch(_node_name, nil), do: :ok
+  defp note_quiet_host_dispatch(node_name, _outcome), do: QuietHosts.note_dispatched(node_name)
+
   # Emitted, like the affinity outcome, once per committed dispatch.
   defp record_quiet_host_outcome(_fleet_name, nil), do: :ok
 
@@ -1794,7 +1799,7 @@ defmodule Tuist.Runners do
 
           record_affinity_outcome(fleet_name, affinity_outcome)
           record_quiet_host_outcome(fleet_name, Map.get(context, :quiet_host_outcome))
-          if Map.get(context, :quiet_host_outcome), do: QuietHosts.note_dispatched(context.node_name)
+          note_quiet_host_dispatch(context.node_name, Map.get(context, :quiet_host_outcome))
 
           # Open the per-Pod billing session only after dispatch
           # commits — JIT minted, PG marked running, CH state
