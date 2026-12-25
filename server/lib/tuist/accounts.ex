@@ -38,6 +38,7 @@ defmodule Tuist.Accounts do
   alias Tuist.Accounts.UserSSHKey
   alias Tuist.Accounts.UserToken
   alias Tuist.Accounts.Workers.DeleteAccountArtifactsWorker
+  alias Tuist.Accounts.Workers.DeleteAccountRunArtifactsWorker
   alias Tuist.Accounts.Workers.DeliverConfirmationInstructionsWorker
   alias Tuist.Accounts.Workers.EvaluateSignupWorker
   alias Tuist.Accounts.WorkloadAuthorizationGrants
@@ -1098,6 +1099,9 @@ defmodule Tuist.Accounts do
       CommandEvents.delete_account_events(account.id)
       {:ok, :deleted}
     end)
+    |> Oban.insert_all(:delete_run_artifacts, fn _ ->
+      account |> lock_account() |> DeleteAccountRunArtifactsWorker.new_cleanups()
+    end)
     |> Multi.delete(:delete_account, account)
     |> Multi.delete(:delete_user, user)
     |> delete_owned_organization(organization)
@@ -1145,6 +1149,7 @@ defmodule Tuist.Accounts do
         {:ok, if(user?(account), do: detach_authorship(account), else: [])}
       end)
       |> Multi.run(:reserved_handles, fn _repo, _changes -> {:ok, reserved_handles(account)} end)
+      |> Oban.insert_all(:delete_run_artifacts, &DeleteAccountRunArtifactsWorker.new_cleanups(&1.locked_account))
       |> Multi.delete(:delete_organization, organization)
       |> Multi.run(:identity, fn _repo, changes ->
         {:ok,

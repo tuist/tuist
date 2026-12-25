@@ -57,6 +57,10 @@ defmodule Tuist.Storage.BucketArtifactRetention do
   defp maybe_put_storage_provider(opts, :s3), do: opts
   defp maybe_put_storage_provider(opts, storage_provider), do: Keyword.put(opts, :storage_provider, storage_provider)
 
+  defp expired_objects(objects, %{cutoff: cutoff}) do
+    Enum.filter(objects, &(&1 |> last_modified() |> expired?(cutoff)))
+  end
+
   defp expired_objects(objects, target) do
     plan_for_object = plan_resolver(objects, target)
     retention_artifact_type = Map.fetch!(target, :retention_artifact_type)

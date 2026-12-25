@@ -925,6 +925,9 @@ base_queues = [
   # mirror's cursor lock serializes them across nodes.
   pulse_symptoms: 1,
   storage_retention: 1,
+  # Run artifacts of deleted accounts. New queue, so servers still on the
+  # release before it never claim a job they have no worker for.
+  account_run_artifacts: 1,
   kura_provisioning: 10,
   coverage_deltas: 2,
   # Copies coverage rows into a new layout once per release that changes it.
