@@ -3,6 +3,7 @@ package controllers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -277,6 +278,8 @@ func TestIsIdle(t *testing.T) {
 	}
 	owner := newRunnerPod("p-owner", "img", corev1.PodPending, "p")
 	owner.Labels["tuist.dev/runner-pool-owner"] = "acme"
+	committed := newRunnerPod("p-committed", "img", corev1.PodRunning, "p")
+	committed.Labels["tuist.dev/runner-account"] = "7"
 
 	cases := []struct {
 		name string
@@ -285,6 +288,7 @@ func TestIsIdle(t *testing.T) {
 	}{
 		{"warm, no label, no init status", newRunnerPod("p-warm", "img", corev1.PodPending, "p"), true},
 		{"owner label set", owner, false},
+		{"account label set, owner label never landed", committed, false},
 		// The poller exits the moment it stages a claim, so a
 		// terminated poller means "claimed" even without the
 		// best-effort owner label.
@@ -1933,6 +1937,174 @@ func TestReapRunner_DeletesEvenWhenTheReportFails(t *testing.T) {
 	err := c.Get(context.Background(), nn("tuist-runners", "tuist-pod-unreportable"), remaining)
 	if !apierrors.IsNotFound(err) {
 		t.Errorf("Pod survived a failed report: err = %v", err)
+	}
+}
+
+// The server labels a Pod right after claiming a job for it, and the
+// controller's copy of the Pod can predate that label.
+func TestReapRunner_KeepsARunnerClaimedSinceItWasRead(t *testing.T) {
+	for name, reap := range map[string]func(*RunnerPoolReconciler, *corev1.Pod) error{
+		"scale-down": func(r *RunnerPoolReconciler, p *corev1.Pod) error { return r.reapAlivePod(context.Background(), p) },
+		"seat needed": func(r *RunnerPoolReconciler, p *corev1.Pod) error {
+			return r.retireIdleRunnerForSeat(context.Background(), p)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			sc, rec, stop := newSessionRecorder(t)
+			defer stop()
+			scheme := mustScheme(t)
+			c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(newRunnerPod("claimed", "img", corev1.PodRunning, "p")).Build()
+			r := &RunnerPoolReconciler{Client: c, Scheme: scheme, SessionsClient: sc}
+
+			stale := &corev1.Pod{}
+			key := nn("tuist-runners", "claimed")
+			if err := c.Get(context.Background(), key, stale); err != nil {
+				t.Fatal(err)
+			}
+			claimed := stale.DeepCopy()
+			claimed.Labels["tuist.dev/runner-pool-owner"] = "acme"
+			if err := c.Update(context.Background(), claimed); err != nil {
+				t.Fatal(err)
+			}
+
+			if err := reap(r, stale); !errors.Is(err, errRunnerClaimed) {
+				t.Fatalf("reap = %v, want errRunnerClaimed", err)
+			}
+			if err := c.Get(context.Background(), key, &corev1.Pod{}); err != nil {
+				t.Errorf("the claimed runner was deleted: %v", err)
+			}
+			// A stopped report would release the claim of the kept runner.
+			if got := len(rec.all()); got != 0 {
+				t.Errorf("got %d stopped reports, want 0", got)
+			}
+		})
+	}
+}
+
+// claimBeforeDelete labels a runner for a job in the instant before the
+// controller's first delete of it reaches the API server.
+func claimBeforeDelete(t *testing.T) interceptor.Funcs {
+	claimed := false
+	return interceptor.Funcs{Delete: func(ctx context.Context, cl client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
+		if _, ok := obj.(*corev1.Pod); ok && !claimed {
+			claimed = true
+			live := &corev1.Pod{}
+			if err := cl.Get(ctx, client.ObjectKeyFromObject(obj), live); err != nil {
+				t.Fatal(err)
+			}
+			live.Labels["tuist.dev/runner-pool-owner"] = "acme"
+			if err := cl.Update(ctx, live); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return cl.Delete(ctx, obj, opts...)
+	}}
+}
+
+func TestReconcile_ScaleDownCountsARunnerClaimedBeforeItsDelete(t *testing.T) {
+	scheme := mustScheme(t)
+	pool := newPool("p", "img", 0)
+	c := fake.NewClientBuilder().WithScheme(scheme).
+		WithObjects(pool, newRunnerPod("p-runner-a", "img", corev1.PodRunning, "p")).
+		WithStatusSubresource(&tuistv1.RunnerPool{}).
+		WithInterceptorFuncs(claimBeforeDelete(t)).Build()
+	r := &RunnerPoolReconciler{Client: c, Scheme: scheme, DispatchURL: "http://dispatch"}
+
+	if _, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: nn(pool.Namespace, pool.Name)}); err != nil {
+		t.Fatalf("reconcile: %v", err)
+	}
+	if err := c.Get(context.Background(), nn("tuist-runners", "p-runner-a"), &corev1.Pod{}); err != nil {
+		t.Errorf("the claimed runner was deleted: %v", err)
+	}
+	got := &tuistv1.RunnerPool{}
+	if err := c.Get(context.Background(), nn(pool.Namespace, pool.Name), got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Status.ObservedReplicas != 1 {
+		t.Errorf("observed replicas = %d, want the kept runner counted", got.Status.ObservedReplicas)
+	}
+}
+
+// Releasing the finalizer lets garbage collection delete the pool's Pods.
+func TestReconcile_PoolDeleteWaitsForARunnerClaimedBeforeItsDelete(t *testing.T) {
+	scheme := mustScheme(t)
+	pool := newPool("p", "img", 1)
+	controllerutil.AddFinalizer(pool, runnerPoolFinalizer)
+	pool.DeletionTimestamp = ptr.To(metav1.Now())
+	c := fake.NewClientBuilder().WithScheme(scheme).
+		WithObjects(pool, newRunnerPod("p-runner-a", "img", corev1.PodRunning, "p")).
+		WithStatusSubresource(&tuistv1.RunnerPool{}).
+		WithInterceptorFuncs(claimBeforeDelete(t)).Build()
+	r := &RunnerPoolReconciler{Client: c, Scheme: scheme, DispatchURL: "http://dispatch"}
+
+	if _, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: nn(pool.Namespace, pool.Name)}); err != nil {
+		t.Fatalf("reconcile: %v", err)
+	}
+	if err := c.Get(context.Background(), nn("tuist-runners", "p-runner-a"), &corev1.Pod{}); err != nil {
+		t.Errorf("the claimed runner was deleted: %v", err)
+	}
+	if err := c.Get(context.Background(), nn(pool.Namespace, pool.Name), &tuistv1.RunnerPool{}); err != nil {
+		t.Errorf("the pool was released while its runner has a job: %v", err)
+	}
+}
+
+// A delete with grace period 0 is two writes, so a label can land on a Pod
+// that is already going. The server hands that job back.
+func TestReapRunner_DeletesARunnerLabelledWhileTerminating(t *testing.T) {
+	scheme := mustScheme(t)
+	pod := newRunnerPod("going", "img", corev1.PodPending, "p")
+	pod.Finalizers = []string{"test/hold"}
+	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(pod).Build()
+	r := &RunnerPoolReconciler{Client: c, Scheme: scheme}
+	ctx := context.Background()
+	key := nn("tuist-runners", "going")
+
+	stale := &corev1.Pod{}
+	if err := c.Get(ctx, key, stale); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Delete(ctx, stale.DeepCopy()); err != nil {
+		t.Fatal(err)
+	}
+	going := &corev1.Pod{}
+	if err := c.Get(ctx, key, going); err != nil {
+		t.Fatal(err)
+	}
+	going.Labels["tuist.dev/runner-pool-owner"] = "acme"
+	if err := c.Update(ctx, going); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.retireIdleRunnerForSeat(ctx, stale); err != nil {
+		t.Errorf("retire = %v, want the terminating runner treated as gone", err)
+	}
+}
+
+func TestReapRunner_DeletesAnIdleRunnerWhoseStatusChanged(t *testing.T) {
+	sc, rec, stop := newSessionRecorder(t)
+	defer stop()
+	scheme := mustScheme(t)
+	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(newRunnerPod("beating", "img", corev1.PodRunning, "p")).Build()
+	r := &RunnerPoolReconciler{Client: c, Scheme: scheme, SessionsClient: sc}
+
+	stale := &corev1.Pod{}
+	key := nn("tuist-runners", "beating")
+	if err := c.Get(context.Background(), key, stale); err != nil {
+		t.Fatal(err)
+	}
+	beaten := stale.DeepCopy()
+	beaten.Annotations = map[string]string{guestHeartbeatStateAnnotation: "polling"}
+	if err := c.Update(context.Background(), beaten); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := r.reapRunner(context.Background(), stale); err != nil {
+		t.Fatalf("reapRunner: %v", err)
+	}
+	if err := c.Get(context.Background(), key, &corev1.Pod{}); !apierrors.IsNotFound(err) {
+		t.Errorf("idle runner survived a heartbeat write: err = %v", err)
+	}
+	if got := len(rec.all()); got != 1 {
+		t.Errorf("got %d stopped reports, want 1", got)
 	}
 }
 
