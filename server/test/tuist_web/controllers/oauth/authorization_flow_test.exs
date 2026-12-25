@@ -20,6 +20,8 @@ defmodule TuistWeb.Oauth.AuthorizationFlowTest do
   alias Boruta.Ecto.Codes
   alias Boruta.Ecto.Token
   alias Plug.CSRFProtection.InvalidCSRFTokenError
+  alias Tuist.Accounts.AuthenticatedAccount
+  alias Tuist.Authentication
   alias Tuist.Authentication.RefreshReplays
   alias Tuist.Environment
   alias Tuist.OAuth.Clients
@@ -68,6 +70,15 @@ defmodule TuistWeb.Oauth.AuthorizationFlowTest do
 
     assert refreshed_access_token != access_token
     assert refreshed_refresh_token != refresh_token
+
+    # An in-flight request can still carry the previous access token after rotation.
+    for bearer <- [access_token, refreshed_access_token] do
+      assert %AuthenticatedAccount{scopes: ["mcp"], issued_by: issuer, account: account} =
+               Authentication.authenticated_subject(bearer)
+
+      assert issuer.id == user.id
+      assert account.id == user.account.id
+    end
 
     assert {:ok, refreshed_claims} = Tuist.Guardian.decode_and_verify(refreshed_access_token)
     assert refreshed_claims["user_id"] == user.id
