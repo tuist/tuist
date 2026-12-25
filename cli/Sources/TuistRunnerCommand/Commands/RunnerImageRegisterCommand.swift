@@ -15,7 +15,7 @@ public struct RunnerImageRegisterCommand: AsyncParsableCommand, NooraReadyComman
 
     @Option(
         name: .long,
-        help: "A docker.io or ghcr.io reference by tag or SHA-256 digest, for example docker.io/library/ubuntu:24.04. It must be pullable without credentials and linux/amd64."
+        help: "A docker.io or ghcr.io reference by tag or SHA-256 digest, for example ghcr.io/acme/ci:2026-12. It must be pullable without credentials, linux/amd64, and include git, sudo, e2fsprogs and a user with ID 1000."
     )
     var source: String?
 
