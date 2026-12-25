@@ -1084,8 +1084,10 @@ defmodule Tuist.Accounts do
     # Someone may have joined since the first check. Joining writes a role event
     # that references the organization, so it waits for this lock and then fails.
     |> Multi.run(:sole_member, fn _repo, _changes ->
-      lock_account_owner(account)
+      # Membership changes and organization deletion take the organization
+      # before the user. Renames and revocations take the user before the account.
       if organization, do: lock_organization(organization)
+      lock_account_owner(account)
       if organization_shared?(organization, user), do: {:error, :organization_has_members}, else: {:ok, true}
     end)
     |> Oban.insert(:delete_account_artifacts, DeleteAccountArtifactsWorker.new_cleanup(account))
@@ -1130,11 +1132,13 @@ defmodule Tuist.Accounts do
 
     {:ok, %{delete_organization: deleted}} =
       Multi.new()
+      # DeleteDetailsWorker.for_account/1 locks the account and its projects.
+      # Take the organization and user locks before building that job.
+      |> Multi.run(:mark_provisioned_users, fn _repo, _changes -> {:ok, mark_provisioned_users(organization)} end)
+      |> Multi.run(:locked_account, fn _repo, _changes -> {:ok, lock_account(account)} end)
       |> Oban.insert(:delete_account_artifacts, DeleteAccountArtifactsWorker.new_cleanup(account))
       |> Oban.insert(:delete_once_details, fn _ -> DeleteDetailsWorker.for_account(account.id) end)
       |> Oban.insert_all(:cancel_subscriptions, fn _ -> Billing.cancellation_jobs(account) end)
-      |> Multi.run(:mark_provisioned_users, fn _repo, _changes -> {:ok, mark_provisioned_users(organization)} end)
-      |> Multi.run(:locked_account, fn _repo, _changes -> {:ok, lock_account(account)} end)
       |> Multi.run(:authorship, fn _repo, _changes ->
         {:ok, if(user?(account), do: detach_authorship(account), else: [])}
       end)
