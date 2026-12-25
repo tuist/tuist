@@ -22,6 +22,16 @@ We follow [semantic versioning](https://semver.org/) to ensure predictable versi
 
 See the <.localized_link href="/guides/server/self-host/release/channels">Release channels</.localized_link> page for how each channel is cut, how to pin one in your deployment, and the recommended strategy for keeping production on a slow-moving stable line while a staging environment soaks the upcoming release.
 
+## Personal identity upgrade {#personal-identity-upgrade}
+
+For a rolling upgrade, deploy the changes in this order. Wait for all web and worker processes from each previous release to finish before starting the next step.
+
+1. Change deletion to lock the organization, then the user, then the account. Pause deletions during this first rollout because older processes take these locks in a different order.
+2. Change renames to lock the user before the account. An older deletion can otherwise deadlock with a new rename.
+3. Run the identity migrations only after every writer uses the new rename order.
+
+If you skip either intermediate release, stop all older web and worker processes before upgrading.
+
 ## Browser session upgrade {#browser-session-upgrade}
 
 Browser sessions expire after seven days without authenticated page requests or LiveView interaction, and no later than 30 days after authentication. Remember me restores the same server-side session and cannot extend either deadline. Activity is checkpointed once per minute, so an idle session can expire up to 59 seconds earlier. WebSocket heartbeats, automatic reconnects, and background updates do not renew activity. These deadlines do not change machine credentials or API-token lifetimes.
