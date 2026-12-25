@@ -2237,19 +2237,25 @@ defmodule TuistWeb.AnalyticsControllerTest do
         :ok
       end)
 
-      upload = fn base_path, run_id, action, artifact ->
+      stub(Storage, :multipart_abort, fn key, upload_id, _account ->
+        send(test_pid, {:aborted, key, upload_id})
+        # The archive is stored whether or not the parts could be dropped.
+        {:error, :timeout}
+      end)
+
+      upload_with_id = fn base_path, run_id, action, artifact, upload_id ->
         body =
           case action do
             "start" ->
               artifact
 
             "generate-url" ->
-              %{command_event_artifact: artifact, multipart_upload_part: %{part_number: 1, upload_id: "upload-id"}}
+              %{command_event_artifact: artifact, multipart_upload_part: %{part_number: 1, upload_id: upload_id}}
 
             "complete" ->
               %{
                 command_event_artifact: artifact,
-                multipart_upload_parts: %{parts: [%{part_number: 1, etag: "etag1"}], upload_id: "upload-id"}
+                multipart_upload_parts: %{parts: [%{part_number: 1, etag: "etag1"}], upload_id: upload_id}
               }
           end
 
@@ -2263,9 +2269,20 @@ defmodule TuistWeb.AnalyticsControllerTest do
         |> post("#{base_path}/runs/#{URI.encode_www_form(run_id)}/#{action}", body)
       end
 
+      upload = fn base_path, run_id, action, artifact ->
+        upload_with_id.(base_path, run_id, action, artifact, "upload-id")
+      end
+
       project_path = "/api/projects/#{account.name}/#{project.name}"
 
-      %{upload: upload, run_id: run_id, project_path: project_path, key_prefix: "#{account.name}/#{project.name}/runs"}
+      %{
+        upload: upload,
+        upload_with_id: upload_with_id,
+        project: project,
+        run_id: run_id,
+        project_path: project_path,
+        key_prefix: "#{account.name}/#{project.name}/runs"
+      }
     end
 
     for action <- ["start", "generate-url", "complete"] do
@@ -2311,6 +2328,86 @@ defmodule TuistWeb.AnalyticsControllerTest do
           key = "#{key_prefix}/#{run_id}/#{name}.json"
           assert_received {:key, ^key}
         end
+      end
+    end
+
+    for action <- ["generate-url", "complete"], stored <- [true, false] do
+      test "#{action} refuses an empty upload id when the archive is #{if stored, do: "stored", else: "missing"}", %{
+        upload_with_id: upload_with_id,
+        run_id: run_id,
+        project_path: project_path
+      } do
+        stub(Storage, :object_exists?, fn _key, _account -> unquote(stored) end)
+
+        for base_path <- ["/api", project_path], upload_id <- ["", " "] do
+          conn = upload_with_id.(base_path, run_id, unquote(action), %{type: "session"}, upload_id)
+          assert json_response(conn, :bad_request)["message"] =~ "upload id"
+        end
+
+        refute_received {:key, _key}
+        refute_received {:aborted, _key, _upload_id}
+      end
+    end
+
+    for {type, file} <- [
+          {"result_bundle", "result_bundle.zip"},
+          {"stress_result_bundle", "stress_result_bundle.zip"},
+          {"session", "session.zip"}
+        ] do
+      # CLIs older than 4.179.2 start over when the answer to a completion was lost, so
+      # the client has to see the same answers as the first time.
+      test "uploading a stored #{type} again succeeds and leaves it as it is", %{
+        upload: upload,
+        project: project,
+        run_id: run_id,
+        project_path: project_path,
+        key_prefix: key_prefix
+      } do
+        other_run_id = CommandEventsFixtures.command_event_fixture(project_id: project.id).id
+        # `tuist test` uploads the bundle and then the session under one run.
+        other_type = if unquote(type) == "session", do: "result_bundle", else: "session"
+        stored_key = "#{key_prefix}/#{run_id}/#{unquote(file)}"
+        stub(Storage, :object_exists?, fn key, _account -> key == stored_key end)
+
+        for base_path <- ["/api", project_path] do
+          # Every request of an upload uses the same key, since S3 ties the upload to it.
+          for action <- ["start", "generate-url"] do
+            assert json_response(upload.(base_path, run_id, action, %{type: unquote(type)}), :ok)
+            assert_received {:key, ^stored_key}
+          end
+
+          assert response(upload.(base_path, run_id, "complete", %{type: unquote(type)}), :no_content)
+          assert_received {:aborted, ^stored_key, "upload-id"}
+          refute_received {:key, _key}
+
+          for {run_id, type, file} <- [
+                {other_run_id, unquote(type), unquote(file)},
+                {run_id, other_type, "#{other_type}.zip"}
+              ] do
+            assert response(upload.(base_path, run_id, "complete", %{type: type}), :no_content)
+            key = "#{key_prefix}/#{run_id}/#{file}"
+            assert_received {:key, ^key}
+            refute_received {:aborted, _key, _upload_id}
+          end
+        end
+      end
+
+      test "Azure part URLs can't write a stored #{type}", %{
+        upload: upload,
+        run_id: run_id,
+        project_path: project_path,
+        key_prefix: key_prefix
+      } do
+        stub(Environment, :object_storage_provider, fn -> :azure_blob end)
+        key = "#{key_prefix}/#{run_id}/#{unquote(file)}"
+
+        assert json_response(upload.(project_path, run_id, "generate-url", %{type: unquote(type)}), :ok)
+        assert_received {:key, ^key}
+
+        stub(Storage, :object_exists?, fn checked_key, _account -> checked_key == key end)
+        assert json_response(upload.(project_path, run_id, "generate-url", %{type: unquote(type)}), :ok)
+        discarded_key = "#{key_prefix}/#{run_id}/discarded/#{unquote(file)}"
+        assert_received {:key, ^discarded_key}
       end
     end
   end
