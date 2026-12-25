@@ -12,7 +12,11 @@ cancellable and leaves the reserve intact. See
 - **`RunnerPoolReconciler`** — converges Pods + SAs to match
   `spec.replicas`. Idle Pods (those without the
   `tuist.dev/runner-pool-owner` label) are the only ones eligible for
-  scale-down deletion; runners mid-job are never killed. It also owns
+  scale-down deletion; runners mid-job are never killed. Delete an idle
+  runner only through `reapRunner`: its resourceVersion precondition refuses
+  the delete when the server labelled the Pod for a job first, and the server
+  hands the job back when its label lands on a Pod already going
+  (`patch_pod_labels/4`). It also owns
   a `tuist.dev/runner-pool-drain` finalizer: deleting or renaming a
   RunnerPool (e.g. a helm pool-topology change) would otherwise let
   GC cascade-delete the owned Pods — busy ones included — so the

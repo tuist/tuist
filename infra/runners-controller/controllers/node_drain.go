@@ -2,6 +2,7 @@ package controllers
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	corev1 "k8s.io/api/core/v1"
@@ -94,7 +95,10 @@ func (r *RunnerPoolReconciler) reapIdlePodsOnCordonedNodes(
 					"Runners executing a job are left to complete.",
 				nodeName)
 		}
-		if err := r.reapRunner(ctx, &pod); err != nil {
+		if err := r.reapRunner(ctx, &pod); errors.Is(err, errRunnerClaimed) {
+			kept = append(kept, pod)
+			continue
+		} else if err != nil {
 			return nil, reaped, fmt.Errorf("reap idle pod on draining node %s: %w", nodeName, err)
 		}
 		reaped++
