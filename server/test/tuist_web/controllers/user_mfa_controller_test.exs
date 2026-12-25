@@ -247,6 +247,36 @@ defmodule TuistWeb.UserMFAControllerTest do
     refute Accounts.get_user_session(token).reauthenticated_at
   end
 
+  test "confirming it's the user is refused once the address used up its sign-ins", %{user: user} do
+    signed_in = login(user)
+    stub(Auth, :hit, fn conn -> call_original(Auth, :hit, [conn]) end)
+    for _ <- 1..10, do: assert({:allow, _} = Auth.hit(signed_in))
+
+    limited = signed_in |> recycle() |> post(~p"/users/reauthenticate", %{"password" => valid_user_password()})
+    assert html_response(limited, 401) =~ "exceeded the rate limit"
+
+    assert %{recycle(signed_in) | remote_ip: {198, 51, 100, 7}}
+           |> post(~p"/users/reauthenticate", %{"password" => valid_user_password()})
+           |> redirected_to()
+  end
+
+  test "a user gets ten attempts to confirm it's them, across addresses", %{user: user} do
+    signed_in = login(user)
+    other_user = login(user_fixture())
+    stub(Auth, :hit_user, fn user_id -> call_original(Auth, :hit_user, [user_id]) end)
+
+    attempt = fn conn, host, password ->
+      post(%{recycle(conn) | remote_ip: {198, 51, 100, host}}, ~p"/users/reauthenticate", %{"password" => password})
+    end
+
+    for host <- 1..10 do
+      assert signed_in |> attempt.(host, "wrong password") |> html_response(401) =~ "The password is incorrect."
+    end
+
+    assert signed_in |> attempt.(11, valid_user_password()) |> html_response(401) =~ "exceeded the rate limit"
+    assert other_user |> attempt.(11, valid_user_password()) |> redirected_to()
+  end
+
   test "confirming it's the user with an authenticator app needs a code too", %{user: user, now: now} do
     {signed_in, secret, _codes} = enroll(user, now)
     later = DateTime.add(now, 301)

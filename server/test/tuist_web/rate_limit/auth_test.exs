@@ -20,4 +20,17 @@ defmodule TuistWeb.RateLimit.AuthTest do
       assert Auth.hit(conn) == {:allow, 9}
     end
   end
+
+  describe "hit_user/1" do
+    test "uses a token bucket of the user's own" do
+      refill_rate = 1 / 60
+
+      expect(RateLimit, :hit, fn
+        "auth:reauthenticate:42", [algorithm: :token_bucket, refill_rate: ^refill_rate, capacity: 10] ->
+          {:allow, 9}
+      end)
+
+      assert Auth.hit_user(42) == {:allow, 9}
+    end
+  end
 end
