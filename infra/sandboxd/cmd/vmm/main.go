@@ -14,10 +14,12 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime/debug"
 	"strconv"
 	"syscall"
 	"time"
 
+	"github.com/tuist/tuist/infra/sandboxd/internal/egressproxy"
 	"github.com/tuist/tuist/infra/sandboxd/internal/envfile"
 	"github.com/tuist/tuist/infra/sandboxd/internal/firecracker"
 	"github.com/tuist/tuist/infra/sandboxd/internal/hostinfo"
@@ -27,8 +29,23 @@ import (
 
 var version = "dev"
 
+// proxyCommand is this binary's other role, the egress proxy, which vmm runs
+// as a process of its own (internal/egressproxy).
+const proxyCommand = "egress-proxy"
+
 func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
+	if len(os.Args) == 3 && os.Args[1] == proxyCommand {
+		// The rest of its cap is for its connections' buffers in the kernel.
+		debug.SetMemoryLimit(egressproxy.MaxMemory / 4)
+		// A spliced connection holds six descriptors: two sockets, two pipes.
+		_ = syscall.Setrlimit(syscall.RLIMIT_NOFILE, &syscall.Rlimit{Cur: 1 << 20, Max: 1 << 20})
+		if _, err := egressproxy.Listen(os.Args[2], logger); err != nil {
+			logger.Error("serving the egress proxy", "error", err)
+			os.Exit(1)
+		}
+		select {}
+	}
 	if _, err := envfile.Load(os.Getenv("SANDBOXD_CONFIG")); err != nil {
 		logger.Error("loading the config file", "error", err)
 		os.Exit(1)
@@ -58,6 +75,12 @@ func main() {
 		}
 		cgroup = hostinfo.ParseCgroupPath(string(data))
 	}
+
+	proxyCgroup, err := hostinfo.OpenProxyCgroup(cgroup, egressproxy.MaxMemory)
+	if err != nil {
+		logger.Warn("the egress proxy shares vmm's cgroup", "error", err)
+	}
+	go egressproxy.Supervise(logger, proxyCgroup, proxyCommand, filepath.Join(filepath.Dir(socket), egressproxy.SocketName))
 
 	if err := os.MkdirAll(filepath.Dir(socket), 0o700); err != nil {
 		logger.Error("creating the socket directory", "error", err)

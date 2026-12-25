@@ -502,9 +502,9 @@ type CreateArgs struct {
 }
 
 // Egress is the whole of what a guest may reach: the addresses in CIDRs, and
-// the addresses the names in Domains resolve to through the daemon's DNS
-// filter. A domain is an exact name or `*.` and a suffix, which matches the
-// suffix and its subdomains. Both empty is no network. Mode "observe" lets
+// the web sites in Domains, which the node's proxy tells apart by name. A
+// domain is an exact name or `*.` and a suffix, which matches the suffix and
+// its subdomains. Both empty is no network. Mode "observe" lets
 // everything through and logs what "enforce" (the default, "") would have
 // refused.
 type Egress struct {

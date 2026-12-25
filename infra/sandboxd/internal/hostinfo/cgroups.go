@@ -75,6 +75,30 @@ func SetupVMMCgroups(floorMilli uint64) (string, error) {
 	return base, nil
 }
 
+// proxyMilli weighs the egress proxy as one core, so busy VMs do not starve
+// the connections of the others.
+const proxyMilli = 1000
+
+// OpenProxyCgroup makes the egress proxy's leaf under base, the vmm
+// container's cgroup, held to maxBytes: an OOM there ends the proxy alone.
+func OpenProxyCgroup(base string, maxBytes uint64) (*os.File, error) {
+	return openProxyCgroup(cgroupRoot, base, maxBytes)
+}
+
+func openProxyCgroup(root, base string, maxBytes uint64) (*os.File, error) {
+	dir := filepath.Join(root, base, "egress-proxy")
+	if err := os.Mkdir(dir, 0o755); err != nil && !errors.Is(err, os.ErrExist) {
+		return nil, err
+	}
+	if err := writeWeight(dir, proxyMilli); err != nil {
+		return nil, err
+	}
+	if err := os.WriteFile(filepath.Join(dir, "memory.max"), []byte(strconv.FormatUint(maxBytes, 10)), 0o644); err != nil {
+		return nil, fmt.Errorf("limiting the egress proxy's memory: %w", err)
+	}
+	return os.Open(dir)
+}
+
 // AdoptVMCgroups makes base, the vmm container's cgroup that
 // SetupVMMCgroups prepared, where the daemon creates the VMs' cgroups and
 // reads the memory limit the server resizes. It removes the leaves of VMs

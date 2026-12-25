@@ -79,6 +79,9 @@ type Manager struct {
 	// refuses policies.
 	DNSFilter     *egress.Filter
 	DNSFilterPort int
+	// WebProxy carries restricted sandboxes' web connections; without it
+	// SetEgress refuses policies.
+	WebProxy WebProxy
 	// Traffic receives restricted guests' new connections, which their
 	// chains log to EgressLogGroup; nil logs none.
 	Traffic *egress.Log
@@ -294,6 +297,10 @@ func (m *Manager) setupIPLinks(ctx context.Context, ns string, addrs Addresses) 
 func (m *Manager) Teardown(ctx context.Context, ns string, slot int) error {
 	if m.DNSFilter != nil {
 		m.DNSFilter.Unregister(ns)
+	}
+	// Its sockets hold the namespace, which would outlive its name.
+	if m.WebProxy != nil {
+		m.WebProxy.Remove(ns)
 	}
 	m.unwatchEgress(ns)
 	var errs []error
