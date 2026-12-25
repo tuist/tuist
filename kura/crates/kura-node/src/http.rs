@@ -7974,6 +7974,7 @@ mod tests {
                 "cache_grants": { "project": {
                     "read": ["test-tenant/app-a"],
                     "write": ["test-tenant/app-a"],
+                    "clean": true,
                 } },
                 "exp": 4_102_444_800_u64,
             }),

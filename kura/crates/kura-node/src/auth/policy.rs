@@ -44,6 +44,10 @@ pub fn resolve_request(ctx: &RequestContext) -> Result<ResolvedRequest<'_>, Deny
 
 /// The 403 a target refusal answers with.
 pub fn refusal(request: &ResolvedRequest<'_>) -> DenyDecision {
+    if request.action == Action::Clean {
+        return clean_refusal(&request.target);
+    }
+
     DenyDecision {
         status: 403,
         message: format!(
@@ -52,6 +56,26 @@ pub fn refusal(request: &ResolvedRequest<'_>) -> DenyDecision {
             request.target.identifier,
             request.action.key()
         ),
+    }
+}
+
+/// The 403 a credential that may not clean answers with. The project message is
+/// the one Tuist's server gives for its own clean route (`AuthorizationPlug`):
+/// `tuist clean --remote` reaches either one and prints what it answers.
+fn clean_refusal(target: &RequestTarget<'_>) -> DenyDecision {
+    let identifier = &target.identifier;
+    let message = match target.scope {
+        Scope::Project => format!(
+            "Cleaning the remote cache is not allowed: this credential cannot clean '{identifier}'. CI sign-in and the ci scope can read and write the cache but not clean it. Use a project token, or an account token with the project:cache:write scope. Organization members with cache write access can also clean, unless the account only accepts uploads from CI and account tokens."
+        ),
+        Scope::Account => format!(
+            "Cleaning the remote cache is not allowed: this credential cannot clean the account cache of '{identifier}'. CI sign-in and the ci scope can read and write the cache but not clean it. Use an account token with the account:cache:write scope. Organization members with cache write access can also clean, unless the account only accepts uploads from CI and account tokens."
+        ),
+    };
+
+    DenyDecision {
+        status: 403,
+        message,
     }
 }
 
@@ -326,14 +350,29 @@ fn from_verified_claims(
         return Some(level);
     }
 
+    // Terminal too: the token writes here and says its credential may not
+    // clean. A cache token sent on would come back 401, which would also void
+    // the reads and writes this level allows.
+    if required == Access::Clean && level == Access::ReadWrite {
+        return Some(level);
+    }
+
     // Tokens minted before grants existed carry bare project handles instead.
     // The `scopes` claim marks the newer format, whose handles are not
-    // authorization. A handle carries no action, so it answers as both — which
-    // is exactly what it authorized on its own.
+    // authorization. A handle carries no action, so it answers as all of them,
+    // which is exactly what it authorized on its own. Beside grants it never
+    // allows cleaning, so that is asked of the server.
     if claims.get("scopes").is_none() && target.scope == Scope::Project {
         let projects = normalized_handles(claims.get("projects"));
         if projects.iter().any(|project| project == &target.identifier) {
-            return Some(Access::ReadWrite);
+            let level = if claims.get("cache_grants").is_some() {
+                Access::ReadWrite
+            } else {
+                Access::Clean
+            };
+            if level >= required {
+                return Some(level);
+            }
         }
     }
 
@@ -370,6 +409,13 @@ async fn via_introspection(
         // claims: it sits below `Read`, so it would otherwise read as a level
         // that simply did not reach far enough and send the caller on again.
         if level.is_payment_refusal() {
+            return Authentication::Access(level);
+        }
+
+        // Introspection resolves the credential afresh, so a reader or a writer
+        // it does not let clean is refused here. A cache token would be answered
+        // 401 by the legacy route.
+        if required == Access::Clean && level >= Access::Read {
             return Authentication::Access(level);
         }
 
@@ -424,10 +470,10 @@ async fn via_cache_access(
                 .any(|project| project == &target.identifier)
             {
                 // A server older than the grants sends handles alone. A handle
-                // carries no action, so it answers as both, exactly what it
-                // authorized on its own; refusing it would stop every opaque
+                // carries no action, so it answers as all of them, exactly what
+                // it authorized on its own; refusing it would stop every opaque
                 // credential from writing until the server catches up.
-                Access::ReadWrite
+                Access::Clean
             } else {
                 grants.payment_refusal_for(target).unwrap_or(floor)
             };
@@ -554,7 +600,7 @@ mod tests {
 
         assert_eq!(
             from_verified_claims(&claims, &target_of(&ctx()), Access::Read),
-            Some(Access::ReadWrite)
+            Some(Access::Clean)
         );
     }
 
@@ -604,7 +650,7 @@ mod tests {
 
         assert_eq!(
             from_verified_claims(&legacy, &target, Access::Read),
-            Some(Access::ReadWrite)
+            Some(Access::Clean)
         );
         assert_eq!(from_verified_claims(&scoped, &target, Access::Read), None);
     }

@@ -2966,3 +2966,245 @@ async fn grpc_fast_allow_matches_policy_boundaries_and_falls_back_when_refresh_o
         "artifact.read"
     ));
 }
+
+/// Sends a clean or an upload for `acme/ios` through the public routes.
+async fn send_to_ios(
+    context: &crate::test_support::TestContext,
+    method: &str,
+    path: &str,
+    token: &str,
+) -> (StatusCode, String) {
+    use axum::{body::Body, http::Request};
+    use tower::ServiceExt;
+    let response = crate::http::router(context.state.clone())
+        .oneshot(
+            Request::builder()
+                .method(method)
+                .uri(format!("{path}?tenant_id=acme&namespace_id=ios"))
+                .header("authorization", format!("Bearer {token}"))
+                .body(Body::from("bytes"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = response.status();
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    (status, String::from_utf8_lossy(&body).into_owned())
+}
+
+fn grants_with_clean(clean: Option<bool>) -> Value {
+    let mut grants = cache_grants_payload(&[], &[], &["acme/ios"], &["acme/ios"]);
+    if let Some(clean) = clean {
+        grants["project"]["clean"] = json!(clean);
+    }
+    grants
+}
+
+// Any CI run holds a credential that writes, so writing must not be enough to
+// empty the cache. The legacy route answers a cache token 401 here, as the
+// server does: reaching it would lose the reason and void the credential.
+#[tokio::test]
+async fn cleaning_takes_more_than_write_access() {
+    for (clean, expected) in [
+        (Some(false), StatusCode::FORBIDDEN),
+        (Some(true), StatusCode::NO_CONTENT),
+        // A server older than the flag let every writer clean.
+        (None, StatusCode::NO_CONTENT),
+    ] {
+        let base = spawn_tuist_auth_mock(
+            move |_headers, _payload| {
+                (
+                    StatusCode::OK,
+                    introspection_payload(grants_with_clean(clean)),
+                )
+            },
+            |_| (StatusCode::UNAUTHORIZED, json!({})),
+        )
+        .await;
+        let read_by_the_node = guardian_jwt(json!({ "cache_grants": grants_with_clean(clean) }));
+
+        for token in [read_by_the_node.as_str(), "opaque-token"] {
+            let context = crate::test_support::test_context_with_auth(
+                |config| config.tenant_id = "acme".into(),
+                Some(engine_pointing_at(&base, true)),
+            )
+            .await;
+
+            let (status, body) = send_to_ios(&context, "DELETE", "/api/cache/clean", token).await;
+            assert_eq!(
+                status, expected,
+                "clean={clean:?} token={token} body={body}"
+            );
+            if expected == StatusCode::FORBIDDEN {
+                assert!(body.contains("this credential cannot clean 'acme/ios'"));
+            }
+
+            let (status, _) = send_to_ios(&context, "PUT", "/api/cache/gradle/key", token).await;
+            assert!(
+                status.is_success(),
+                "clean={clean:?} token={token} PUT={status}"
+            );
+        }
+    }
+}
+
+// A login token names only a few recent projects. The flag speaks for the
+// caches it names, so any other project is still asked about.
+#[tokio::test]
+async fn cleaning_a_project_the_token_does_not_name_is_asked_of_the_server() {
+    let base = spawn_tuist_auth_mock(
+        |_headers, _payload| {
+            (
+                StatusCode::OK,
+                introspection_payload(grants_with_clean(Some(true))),
+            )
+        },
+        |_| (StatusCode::UNAUTHORIZED, json!({})),
+    )
+    .await;
+    let context = crate::test_support::test_context_with_auth(
+        |config| config.tenant_id = "acme".into(),
+        Some(engine_pointing_at(&base, true)),
+    )
+    .await;
+    let token = guardian_jwt(json!({
+        "projects": ["acme/ios"],
+        "cache_grants": {
+            "account": { "read": [], "write": [], "clean": false },
+            "project": { "read": [], "write": [], "clean": false },
+        },
+    }));
+
+    let (status, body) = send_to_ios(&context, "DELETE", "/api/cache/clean", &token).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+}
+
+// Nodes without introspection credentials authorize through the legacy route.
+#[tokio::test]
+async fn the_legacy_route_refuses_a_clean_its_grants_do_not_allow() {
+    for (body, expected) in [
+        (
+            json!({ "projects": ["acme/ios"], "cache_grants": grants_with_clean(Some(false)) }),
+            StatusCode::FORBIDDEN,
+        ),
+        (
+            json!({ "projects": ["acme/ios"], "cache_grants": grants_with_clean(Some(true)) }),
+            StatusCode::NO_CONTENT,
+        ),
+        (json!({ "projects": ["acme/ios"] }), StatusCode::NO_CONTENT),
+    ] {
+        let base = spawn_tuist_auth_mock(
+            |_headers, _payload| (StatusCode::OK, json!({ "active": false })),
+            move |_| (StatusCode::OK, body.clone()),
+        )
+        .await;
+        let context = crate::test_support::test_context_with_auth(
+            |config| config.tenant_id = "acme".into(),
+            Some(engine_pointing_at(&base, false)),
+        )
+        .await;
+
+        let (status, body) =
+            send_to_ios(&context, "DELETE", "/api/cache/clean", "opaque-token").await;
+        assert_eq!(status, expected, "{body}");
+    }
+}
+
+// A level learned for one action answers the others, so a clean that follows a
+// read or a write is decided by what the node already holds.
+#[tokio::test]
+async fn a_level_confirmed_for_a_read_or_a_write_decides_a_later_clean() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    // Account and project flags are opposite, so reading the wrong one shows.
+    for project_clean in [true, false] {
+        for namespace in [Some("ios"), None] {
+            for first in ["artifact.read", "artifact.write"] {
+                let calls = Arc::new(AtomicUsize::new(0));
+                let seen = calls.clone();
+                let base = spawn_tuist_auth_mock(
+                    move |_headers, _payload| {
+                        seen.fetch_add(1, Ordering::SeqCst);
+                        let mut grants = cache_grants_payload(
+                            &["acme"],
+                            &["acme"],
+                            &["acme/ios"],
+                            &["acme/ios"],
+                        );
+                        grants["project"]["clean"] = json!(project_clean);
+                        grants["account"]["clean"] = json!(!project_clean);
+                        (StatusCode::OK, introspection_payload(grants))
+                    },
+                    |_| (StatusCode::UNAUTHORIZED, json!({})),
+                )
+                .await;
+                let engine = engine_pointing_at(&base, true);
+                let request = |operation: &str| {
+                    let mut context = ctx();
+                    context.tenant_id = Some("acme".into());
+                    context.namespace_id = namespace.map(Into::into);
+                    context.operation = operation.into();
+                    context
+                        .headers
+                        .insert("authorization".into(), "Bearer opaque-token".into());
+                    context
+                };
+                let case = format!("clean={project_clean} namespace={namespace:?} first={first}");
+
+                assert!(
+                    matches!(
+                        engine.evaluate_access(&request(first)).await,
+                        AccessDecision::Allow
+                    ),
+                    "{case}"
+                );
+                let allowed = if namespace.is_some() {
+                    project_clean
+                } else {
+                    !project_clean
+                };
+                match engine.evaluate_access(&request("namespace.delete")).await {
+                    AccessDecision::Allow => assert!(allowed, "{case}"),
+                    AccessDecision::Deny(deny) => {
+                        assert!(!allowed, "{case}");
+                        assert_eq!(deny.status, 403);
+                        assert!(deny.message.contains("Cleaning the remote cache"));
+                    }
+                }
+                // The refusal costs neither the reads nor the writes.
+                assert!(
+                    matches!(
+                        engine.evaluate_access(&request("artifact.write")).await,
+                        AccessDecision::Allow
+                    ),
+                    "{case}"
+                );
+                assert_eq!(calls.load(Ordering::SeqCst), 1, "{case}");
+            }
+        }
+    }
+}
+
+// The token says all there is to know, so the server is never asked.
+#[tokio::test]
+async fn a_cache_token_the_node_can_read_settles_a_clean_by_itself() {
+    let engine = engine_pointing_at("http://127.0.0.1:1", true);
+    for (clean, status) in [(false, Some(403)), (true, None)] {
+        let mut context = ctx();
+        context.tenant_id = Some("acme".into());
+        context.namespace_id = Some("ios".into());
+        context.operation = "namespace.delete".into();
+        let token = guardian_jwt(json!({ "cache_grants": grants_with_clean(Some(clean)) }));
+        context
+            .headers
+            .insert("authorization".into(), format!("Bearer {token}"));
+
+        let refused = match engine.evaluate_access(&context).await {
+            AccessDecision::Allow => None,
+            AccessDecision::Deny(deny) => Some(deny.status),
+        };
+        assert_eq!(refused, status);
+    }
+}
