@@ -7,7 +7,7 @@
 ---
 # Checks {#checks}
 
-Checks run your CI, and any other verification, on every change. You write them in [Struo](https://struo.run) and declare what runs with `trigger` in the `struo.star` at the root of your repository. When someone pushes or opens a pull request, Tuist runs the targets the matching triggers name, each on its own <.localized_link href="/guides/features/runners">Tuist Runner</.localized_link>, and reports the result as a GitHub check.
+Checks run your CI, and any other verification, on every change. You write them in [Struo](https://struo.run?utm_source=tuist.dev&utm_medium=referral&utm_campaign=cross-site&utm_content=docs-checks) and declare what runs with `trigger` in the `struo.star` at the root of your repository. When someone pushes or opens a pull request, Tuist runs the targets the matching triggers name, each on its own <.localized_link href="/guides/features/runners">Tuist Runner</.localized_link>, and reports the result as a GitHub check.
 
 > [!NOTE]
 > Checks are in early access. Contact us to turn them on for your account.

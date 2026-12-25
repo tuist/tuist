@@ -10,10 +10,12 @@ defmodule Tuist.IngestRepo.Migrations.CreateCheckLogs do
   """
   use Ecto.Migration
 
+  alias Tuist.IngestRepo.Migration
+
   def up do
     create table(:check_logs,
              primary_key: false,
-             engine: "ReplacingMergeTree(inserted_at)",
+             engine: Migration.engine("ReplacingMergeTree(inserted_at)"),
              options:
                "PARTITION BY toYYYYMM(inserted_at) ORDER BY (job_id, target_id, epoch_ms, struo_run_id, seq) TTL toDateTime(inserted_at) + INTERVAL 90 DAY"
            ) do
