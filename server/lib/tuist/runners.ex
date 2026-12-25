@@ -139,6 +139,7 @@ defmodule Tuist.Runners do
   alias Tuist.Runners.Workers.PruneVolumeMasterOrphanWorker
   alias Tuist.Runners.Workers.PruneVolumeMasterWorker
   alias Tuist.Runners.WorkflowJobs
+  alias Tuist.Runners.WorkflowRuns
   alias Tuist.Storage
   alias Tuist.VCS
 
@@ -2054,6 +2055,11 @@ defmodule Tuist.Runners do
   # withheld and the job runs cold rather than risk a fork poisoning the shared
   # master. Runs in the committed-dispatch path, so an error here only costs
   # warmth, never correctness.
+  #
+  # GitHub's answer comes from the run its `workflow_run` webhook reported
+  # (`WorkflowRuns`), and from its API only when that run is not stored or does
+  # not name both repositories: one API call per job would spend a busy
+  # installation's hourly limit.
   defp job_trusted?(candidate, account) do
     case provider(candidate) do
       "api" -> false
@@ -2066,8 +2072,33 @@ defmodule Tuist.Runners do
 
   defp github_job_trusted?(candidate, account) do
     with run_id when is_integer(run_id) <- Map.get(candidate, :workflow_run_id),
-         repository when is_binary(repository) and repository != "" <- Map.get(candidate, :repository),
-         {:ok, installation} <- VCS.get_github_app_installation_for_account(account.id),
+         repository when is_binary(repository) and repository != "" <- Map.get(candidate, :repository) do
+      case stored_same_repository(candidate, account, run_id, repository) do
+        {:ok, same_repository?} -> same_repository?
+        :unknown -> api_same_repository?(account, run_id, repository)
+      end
+    else
+      _ -> false
+    end
+  rescue
+    _ -> false
+  end
+
+  defp stored_same_repository(%{run_attempt: attempt}, account, run_id, repository) when is_integer(attempt) do
+    with %{"head_repository" => %{"id" => head_id}, "repository" => %{"id" => base_id, "full_name" => full_name}}
+         when is_integer(head_id) and is_integer(base_id) and is_binary(full_name) <-
+           WorkflowRuns.get(account.id, run_id, attempt),
+         true <- String.downcase(full_name) == String.downcase(repository) do
+      {:ok, head_id == base_id}
+    else
+      _ -> :unknown
+    end
+  end
+
+  defp stored_same_repository(_candidate, _account, _run_id, _repository), do: :unknown
+
+  defp api_same_repository?(account, run_id, repository) do
+    with {:ok, installation} <- VCS.get_github_app_installation_for_account(account.id),
          {:ok, run} <-
            GitHubClient.get_workflow_run(%{
              repository_full_handle: repository,
@@ -2080,8 +2111,6 @@ defmodule Tuist.Runners do
     else
       _ -> false
     end
-  rescue
-    _ -> false
   end
 
   defp patch_pod_labels(namespace, pod_name, patch, attempts_left) do

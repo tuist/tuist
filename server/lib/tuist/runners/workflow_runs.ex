@@ -4,8 +4,9 @@ defmodule Tuist.Runners.WorkflowRuns do
   them when GitHub created them, before their jobs were queued.
   `Tuist.Runners.CacheVolumes.Identity.github_run/1` reads them, so a job's
   Actions cache scope and cache volume identity resolve without the two GitHub
-  API requests (about 750 ms) it otherwise makes; it still asks the API for a
-  run the webhook has not reported.
+  API requests (about 750 ms) it otherwise makes, and dispatch reads them to
+  tell a fork's job from the repository's own. Both still ask the API for a run
+  the webhook has not reported.
 
   A run keeps only what scope and identity read, in the shape GitHub's API
   answers: its ID, attempt, event and head branch, its head repository's ID, its

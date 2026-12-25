@@ -38,6 +38,7 @@ defmodule Tuist.RunnersTest do
   alias Tuist.Runners.Workers.PruneVolumeMasterWorker
   alias Tuist.Runners.WorkflowJob
   alias Tuist.Runners.WorkflowJobs
+  alias Tuist.Runners.WorkflowRun
   alias Tuist.Sandboxes.SandboxEvent.Buffer
   alias Tuist.VCS
   alias TuistTestSupport.Fixtures.SandboxesFixtures
@@ -967,6 +968,62 @@ defmodule Tuist.RunnersTest do
       refute Map.has_key?(result, :volume_head)
       assert_receive {:patched, %{"tuist.dev/runner-account" => _} = labels}
       refute Map.has_key?(labels, "tuist.dev/runner-cache-untrusted")
+    end
+
+    # GitHub's API is stubbed to give the opposite answer where the stored run
+    # should decide. The check rescues every error, so a call is reported by
+    # message rather than rejected.
+    for {name, stored, api_head, asks_github?, trusted?} <- [
+          {"trusts a stored same-repository run without asking GitHub", %{}, "attacker/app", false, true},
+          {"refuses a stored fork run without asking GitHub", %{"head_repository" => %{"id" => 999}}, "acme/app", false,
+           false},
+          {"asks GitHub when the stored run names no head repository", %{"head_repository" => %{"id" => nil}}, "acme/app",
+           true, true},
+          {"asks GitHub when the stored run is of another repository",
+           %{"repository" => %{"id" => 123, "full_name" => "acme/other"}}, "attacker/app", true, false},
+          {"asks GitHub when only another attempt of the run is stored", %{"run_attempt" => 1}, "attacker/app", true,
+           false}
+        ] do
+      test name do
+        account = account_fixture()
+        test_pid = self()
+
+        candidate =
+          account
+          |> candidate_with_label("tuist-default")
+          |> Map.merge(%{repository: "acme/app", workflow_run_id: 7_001, run_attempt: 2})
+
+        stub_dispatch_path(account, candidate, test_pid)
+
+        run =
+          Map.merge(
+            %{
+              "run_attempt" => 2,
+              "head_repository" => %{"id" => 123},
+              "repository" => %{"id" => 123, "full_name" => "acme/app"}
+            },
+            unquote(Macro.escape(stored))
+          )
+
+        Repo.insert!(%WorkflowRun{
+          account_id: account.id,
+          workflow_run_id: 7_001,
+          run_attempt: run["run_attempt"],
+          run: run
+        })
+
+        stub(GitHubClient, :get_workflow_run, fn %{run_id: 7_001} ->
+          send(test_pid, :asked_github)
+
+          {:ok, %{"head_repository" => %{"full_name" => unquote(api_head)}, "repository" => %{"full_name" => "acme/app"}}}
+        end)
+
+        stub(CacheGrant, :mint, fn _account_id, _opts -> "signed-grant" end)
+
+        assert {:ok, %{cache_signing_grant: grant}} = Runners.dispatch_for_sa("tuist-runners", "pod-1")
+        assert grant == if(unquote(trusted?), do: "signed-grant")
+        if unquote(asks_github?), do: assert_received(:asked_github), else: refute_received(:asked_github)
+      end
     end
 
     test "gives a Bitrise build the cache signing grant" do
