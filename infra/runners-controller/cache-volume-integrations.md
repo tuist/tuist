@@ -8,7 +8,7 @@ for the managed `tuist-xcode` and `tuist-module` volumes. Provider and platform 
 
 | Provider | Entry point | Publication policy after a successful job |
 | --- | --- | --- |
-| GitHub Actions | `tuist/cache-volume@v1`, key, one or more paths (one per line) and `cache-hit` output | Same-repository push, schedule, workflow_dispatch, merge_group or pull request on any branch, narrowed by the runner profile |
+| GitHub Actions | `tuist/cache-volume@v1`, key, one or more paths (one per line) and `cache-hit` output | Same-repository push, schedule, workflow_dispatch or pull request on any branch, narrowed by the runner profile; merge_group only when the profile names `gh-readonly-queue/` and no queued pull request it builds comes from a fork |
 | Buildkite | `tuist/cache-volume#v1` plugin with a list of volumes, each with a key and one or more paths | Webhook or schedule on any branch, no tag; PRs only from the pipeline's repository; narrowed by the runner profile |
 | GitLab CI | Installed `tuist-cache-volume` command or reusable before_script include | Push, schedule or web branch pipeline on any branch, no tag; MR pipelines only for same-project MRs with a connection API token; narrowed by the runner profile |
 | Bitrise | `git::https://github.com/tuist/cache-volume-bitrise.git@v1` step with a key, up to 16 paths (one per line) and an optional size | Any branch build, no tag and no pull request; never the default branch, which Bitrise does not report; narrowed by the runner profile. Wired for Linux runners only |
@@ -102,7 +102,8 @@ permission from the mount request or job environment.
   waiting for the `in_progress` webhook (`Runners.ExecutionTokens`). Its
   claims then settle the identity of push, schedule, workflow_dispatch and merge_group jobs
   without reading the run; pull request jobs still read it, and attach read-only
-  when GitHub cannot answer.
+  when GitHub cannot answer. A merge_group job also reads its queue's pull
+  requests, since its run looks like the repository's own even for a fork's.
 - **Buildkite:** before returning the job acquisition token, retrieve the account-owned job UUID through the existing
   [Stacks job API](https://buildkite.com/docs/apis/agent-api/stacks). Check job,
   build, build number, organization slug and pipeline slug against the assignment.

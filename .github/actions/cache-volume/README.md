@@ -117,7 +117,8 @@ Account administrators configure **Save cache from** on each runner profile unde
 **Runners → Profiles**. The settings apply to every custom volume attached by
 jobs that run on the profile, including volumes created later.
 
-By default every successful job from the repository saves its changes. Turn on
+By default every successful job from the repository saves its changes, except
+merge queue jobs. Turn on
 **Limit to specific branches** to save only from some branches:
 
 - **Default branch** lets jobs on each repository's default branch save. Turn it
@@ -129,10 +130,13 @@ Successful push, schedule and manual-dispatch jobs, pull requests from the
 same repository, and merge queue jobs save their changes when their branch
 matches. On push and manual-dispatch runs, a tag with a matching name also
 matches. A merge queue job's branch is its queue ref, such as
-`gh-readonly-queue/main/pr-42-<sha>`, so add `gh-readonly-queue/*` to
-**Additional branches** when only the default branch saves.
+`gh-readonly-queue/main/pr-42-<sha>`. It builds changes that may never merge, so
+it saves only when **Additional branches** names the queue, as
+`gh-readonly-queue/*` does; `*` alone doesn't cover it. To keep every other
+branch saving, add both.
 
-Fork pull requests and `pull_request_target` never save. Buildkite and GitLab CI
+Fork pull requests and `pull_request_target` never save, and neither do merge
+queue jobs that build a fork's pull request. Buildkite and GitLab CI
 jobs follow the same settings. Narrowing these settings or deleting
 the profile revokes pending saves they no longer allow; a deleted profile falls
 back to saving from every branch. Additions apply to new volume attachments. A
