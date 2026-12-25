@@ -154,7 +154,7 @@ defmodule TuistWeb.RemoteIpTest do
 
     test "gets the connection address when forwarding headers are not present" do
       # Given
-      conn = build_conn()
+      conn = %{build_conn() | remote_ip: {127, 0, 0, 1}}
 
       # When
       got = TuistWeb.RemoteIp.get(conn)
