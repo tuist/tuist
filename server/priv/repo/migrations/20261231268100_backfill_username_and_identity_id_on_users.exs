@@ -7,7 +7,7 @@ defmodule Tuist.Repo.Migrations.BackfillUsernameAndIdentityIdOnUsers do
   @disable_ddl_transaction true
 
   def up do
-    execute(fn -> backfill(repo()) end)
+    execute(fn -> backfill(repo(), nil) end)
 
     # Partial indexes keep a rename at NO KEY UPDATE. Repair interrupted
     # builds without dropping a valid index on retry.
@@ -18,7 +18,7 @@ defmodule Tuist.Repo.Migrations.BackfillUsernameAndIdentityIdOnUsers do
         sql = "SELECT indisvalid FROM pg_index WHERE indexrelid = to_regclass($1)"
 
         if repo().query!(sql, [name]).rows == [[false]],
-          do: repo().query!("DROP INDEX CONCURRENTLY #{name}")
+          do: repo().query!("DROP INDEX CONCURRENTLY #{name}", [], timeout: :infinity)
       end)
 
       create_if_not_exists unique_index(:users, [field],
@@ -33,29 +33,33 @@ defmodule Tuist.Repo.Migrations.BackfillUsernameAndIdentityIdOnUsers do
     drop_if_exists index(:users, [:username], concurrently: true)
   end
 
-  defp backfill(repo) do
-    # A concurrent rename can fill the entire batch while UPDATE waits. The
-    # outer predicate protects its spelling; only an empty selection ends us.
-    {:ok, %{rows: [[remaining]]}} =
+  defp backfill(repo, cursor) do
+    # Walk accounts_user_id_index in bounded pages, including already filled
+    # rows on retry. A concurrent rename can fill the whole page while we wait,
+    # so advance by the last selected ID even when the UPDATE writes nothing.
+    {:ok, %{rows: [[last_id]]}} =
       repo.transaction(fn ->
         repo.query!("SET LOCAL lock_timeout = '1s'")
         repo.query!("SET LOCAL statement_timeout = '5s'")
 
-        repo.query!("""
-        WITH batch AS (
-          SELECT a.user_id, a.id, a.name
-          FROM accounts a JOIN users u ON u.id = a.user_id
-          WHERE u.identity_id IS NULL
-          ORDER BY a.user_id
-          LIMIT 1000
-        ), filled AS (
-          UPDATE users SET username = batch.name, identity_id = batch.id
-          FROM batch WHERE users.id = batch.user_id AND users.identity_id IS NULL
+        repo.query!(
+          """
+          WITH batch AS (
+            SELECT user_id, id, name FROM accounts
+            WHERE user_id IS NOT NULL AND ($1::bigint IS NULL OR user_id > $1)
+            ORDER BY user_id
+            LIMIT 1000
+          ), filled AS (
+            UPDATE users SET username = batch.name, identity_id = batch.id
+            FROM batch WHERE users.id = batch.user_id AND users.identity_id IS NULL
+          )
+          SELECT max(user_id) FROM batch
+          """,
+          [cursor],
+          prepare: :unnamed
         )
-        SELECT EXISTS (SELECT FROM batch)
-        """)
       end)
 
-    if remaining, do: backfill(repo), else: :ok
+    if last_id, do: backfill(repo, last_id), else: :ok
   end
 end
