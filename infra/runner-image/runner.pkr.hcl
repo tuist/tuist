@@ -252,7 +252,8 @@ locals {
   axe_tag = can(regex("^staging-", var.axe_version)) ? var.axe_version : "v${var.axe_version}"
 }
 
-# VM CPU/memory baked into the Tart image. Kept at 4 / 8 (same
+# VM CPU/memory baked into the Tart image, except on macOS 27 guests (see
+# `source` below). Kept at 4 / 8 (same
 # shape as the xcresult-processor image) so the build runs on
 # the existing M1-M `vm-image-builder` Mac mini — the host has
 # 16 GB total, so a 16 GB VM exceeds Tart's
@@ -308,8 +309,13 @@ variable "profile" {
 source "tart-cli" "runner" {
   vm_base_name = var.base_image
   vm_name      = var.output_image
-  cpu_count    = var.cpu_count
-  memory_gb    = var.memory_gb
+  # prepare-simulators.sh boots iPhones on macOS 27 guests, which needs the size
+  # macos-xcode-image.yml warms simulators at: with 4 vCPU and 8 GB, iOS's
+  # first-boot work kept every core busy, and the first iPhone could not shut
+  # down within 120 s (release 51779153699). tart-kubelet sets a job VM's own
+  # size when it starts one.
+  cpu_count    = can(regex("/macos-golden-gate-xcode", var.base_image)) ? 8 : var.cpu_count
+  memory_gb    = can(regex("/macos-golden-gate-xcode", var.base_image)) ? 16 : var.memory_gb
   ssh_username = "admin"
   ssh_password = "admin"
   # First boot of a freshly-cloned Tart base image runs macOS first-time

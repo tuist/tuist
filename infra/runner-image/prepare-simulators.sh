@@ -29,12 +29,15 @@ iPhone 16e"}
 
 sim() { xcrun simctl --set "$SET" "$@"; }
 simcpu() { ps -A -o %cpu=,comm= | awk '/CoreSimulator/ {s+=$1} END {printf "%d", s}'; }
-# Runs a command for up to $1 seconds; on macOS 27 a boot or shutdown can hang.
+# Runs a simctl command for up to $1 seconds. A device short of CPU can take over
+# an hour to shut down (release 51779153699). `set -m` gives simctl a process group
+# of its own, and the kill takes all of it: a survivor would hold the output
+# Packer waits on, and the build would hang instead of failing.
 bounded() {
   local limit=$1 pid start; shift; start=$(date +%s)
-  "$@" >/dev/null & pid=$!
+  set -m; xcrun simctl --set "$SET" "$@" </dev/null >/dev/null & pid=$!; set +m
   while kill -0 "$pid" 2>/dev/null; do
-    [ $(($(date +%s) - start)) -lt "$limit" ] || { kill "$pid"; echo "prepare-simulators: no end within $limit s: $*" >&2; return 1; }
+    [ $(($(date +%s) - start)) -lt "$limit" ] || { kill -9 -- "-$pid" || kill -9 "$pid" || true; echo "prepare-simulators: no end within $limit s: $*" >&2; return 1; }
     sleep 1
   done
   wait "$pid"
@@ -51,14 +54,14 @@ while IFS= read -r name; do
   state="/private/var/tmp/com.apple.CoreSimulator.SimDevice.$udid"
   mkdir -p "$state"
   /usr/libexec/PlistBuddy -c "Add :com.apple.PosterBoard bool true" "$state/disabled.plist" >/dev/null
-  bounded 300 sim bootstatus "$udid" -b
+  bounded 300 bootstatus "$udid" -b
   t1=$(date +%s) quiet=0
   while [ "$quiet" -lt 3 ] && [ $(($(date +%s) - t1)) -lt 180 ]; do
     sleep 5
     if [ "$(simcpu)" -lt 60 ]; then quiet=$((quiet + 1)); else quiet=0; fi
   done
   t2=$(date +%s)
-  bounded 120 sim shutdown "$udid"
+  bounded 120 shutdown "$udid"
   # Siri and speech assets iOS downloaded, 1.1 of the device's 1.8 GB. The
   # server boots clones without the services that use them.
   rm -rf "$SET/$udid/data/private/var/MobileAsset"
