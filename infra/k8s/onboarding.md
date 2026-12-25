@@ -322,9 +322,12 @@ Each env ships with `dryRun: true`. Read one run's logs in Pulse (the `pulse-sql
 
 ### Luft production vault
 
-Luft Server and Luft Git share the `luft` namespace and its `onepassword`
-SecretStore. Bootstrap it after ESO and the namespace exist, **before**
-deploying either chart. The application deployers cannot create stores.
+Luft Server and Luft Git share the `luft` namespace and the `onepassword-luft`
+ClusterSecretStore, which serves only that namespace. Its token is
+`onepassword/luft-onepassword-sa-token`: never put it in `luft`, where the
+Luft deployers can read every Secret. Bootstrap the store after ESO and the
+`onepassword` namespace exist, **before** deploying either chart. The
+application deployers cannot create stores.
 
 1. In `tuist-k8s-production-luft`, save a read-only service account token for
    that vault alone as `ESO_SERVICE_ACCOUNT_TOKEN/credential`. If the token
@@ -340,16 +343,30 @@ deploying either chart. The application deployers cannot create stores.
 4. Deploy Luft Server and dispatch Luft Git Deployment. Check the store and refresh time:
 
    ```bash
-   kubectl -n luft get externalsecrets -o 'custom-columns=NAME:.metadata.name,STORE:.spec.secretStoreRef.kind,REFRESH:.status.refreshTime,STATUS:.status.conditions[0].reason'
+   kubectl -n luft get externalsecrets -o 'custom-columns=NAME:.metadata.name,STORE:.spec.secretStoreRef.name,REFRESH:.status.refreshTime,STATUS:.status.conditions[0].reason'
    ```
 
-   Require `SecretStore`, a fresh sync and `SecretSynced` for every item.
+   Require `onepassword-luft`, a fresh sync and `SecretSynced` for every item.
    Verify sign-in and Git access. Until then keep the original items and
    shared store access so both charts can roll back.
 5. Only after both releases pass, reapply the [shared store](mgmt/bootstrap/onepassword-secretstore.yaml)
    without `luft`. Check the other namespaces against live consumers first:
    applying conditions to an unrestricted store affects the whole cluster.
    Before deploying backups apply the updated [CI item policy](mgmt/ci-deployers.yaml).
+
+A cluster bootstrapped before the token moved still has it in `luft`. A person
+runs step 3 **before** the charts that name `onepassword-luft` deploy, then
+step 4. Once both releases sync from `onepassword-luft`, delete the old copy.
+The Secret outlives its ExternalSecret, so delete it by name:
+
+```bash
+kubectl -n luft delete externalsecret onepassword-sa-token
+kubectl -n luft delete secretstore onepassword
+kubectl -n luft delete secret onepassword-sa-token
+```
+
+Then [rotate the token](../credential-rotation.md#rotate-an-eso-token), since
+every Luft deploy could read the old one.
 
 ## 5e. Durable server distribution cookies
 

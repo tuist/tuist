@@ -323,6 +323,20 @@ done
 check "tuist-ci-namespace-secrets is never bound in observability" "" "$(jq -r '.items[]
   | select(.kind == "RoleBinding" and .metadata.namespace == "observability" and .roleRef.name == "tuist-ci-namespace-secrets")
   | .metadata.name' "$work/rbac.json")"
+# A 1Password token opens a whole vault and outlives the job, so no scoped
+# deployer may reach the namespace a store keeps its token in: not by reading
+# the Secret, and not by mounting it in a pod.
+stores="$(yq -N 'select(.kind == "SecretStore" or .kind == "ClusterSecretStore") | . as $s
+  | .spec.provider.onepasswordSDK.auth.serviceAccountSecretRef
+  | $s.metadata.name + " " + (.namespace // $s.metadata.namespace) + " " + .name' "$ROOT"/infra/k8s/mgmt/bootstrap/*onepassword*.yaml)"
+check "the 1Password stores" "onepassword onepassword-luft" "$(cut -d' ' -f1 <<<"$stores" | sort | paste -sd' ')"
+while read -r store ns name; do
+  kc admin create namespace "$ns" --dry-run=client -o yaml | kc admin apply -f - >/dev/null 2>&1
+  for wf in "${!scoped[@]}"; do
+    check "$wf: read the token of store $store" no "$(can "$wf" get "secrets/$name" -n "$ns")"
+    check "$wf: create pods next to the token of store $store" no "$(can "$wf" create pods -n "$ns")"
+  done
+done <<<"$stores"
 pod() { # pod <file> <name> <pod-spec-json>
   printf '{"apiVersion":"v1","kind":"Pod","metadata":{"name":"%s","namespace":"observability"},"spec":%s}' "$2" "$3" >"$work/$1"
 }
@@ -372,6 +386,9 @@ es luft-git.json luft luft-git-s3 "{$store,\"dataFrom\":[{\"extract\":{\"key\":\
 check "symptoms-deployment: ExternalSecret of its own item" yes "$(admits symptoms-deployment "$work/symptoms-own.json")"
 check "symptoms-deployment: ExternalSecret of another app's item" no "$(admits symptoms-deployment "$work/symptoms-other.json")"
 check "luft-git-deployment: ExternalSecret of its own item" yes "$(admits luft-git-deployment "$work/luft-git.json")"
+es luft-token.json luft luft-token '{"secretStoreRef":{"kind":"ClusterSecretStore","name":"onepassword-luft"},"data":[{"secretKey":"a","remoteRef":{"key":"ESO_SERVICE_ACCOUNT_TOKEN/credential"}}]}'
+check "luft-git-deployment: ExternalSecret of its store's token" no "$(admits luft-git-deployment "$work/luft-token.json")"
+check "luft-server-deployment: ExternalSecret of its store's token" no "$(admits luft-server-deployment "$work/luft-token.json")"
 check "noora-storybook-deployment: any ExternalSecret" no "$(admits noora-storybook-deployment "$work/noora.json")"
 check "server-deployment: ExternalSecret is not limited" yes "$(admits server-deployment "$work/server.json")"
 

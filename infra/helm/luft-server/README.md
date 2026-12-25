@@ -69,8 +69,8 @@ op item create --vault tuist-k8s-production-luft --category Password \
   --title LUFT_SERVER_CLUSTER_COOKIE --generate-password=letters,digits,64 >/dev/null
 ```
 
-Production enables `cluster.externalSecret.enabled`: the `onepassword`
-[SecretStore](../../k8s/onboarding.md#luft-production-vault) syncs `LUFT_SERVER_CLUSTER_COOKIE/password` into the dedicated
+Production enables `cluster.externalSecret.enabled`: the `onepassword-luft`
+[ClusterSecretStore](../../k8s/onboarding.md#luft-production-vault) syncs `LUFT_SERVER_CLUSTER_COOKIE/password` into the dedicated
 `luft-server-cluster-cookie` Secret in namespace `luft`, key `release-cookie`.
 The ExternalSecret uses `refreshPolicy: OnChange` to avoid timer-driven rotation
 and `deletionPolicy: Retain` to preserve the runtime copy on source loss. Missing

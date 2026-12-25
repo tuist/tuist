@@ -143,8 +143,8 @@ takes for a rotated value to be used.
 #### Rotate an ESO token
 
 For Luft, the item is `tuist-k8s-production-luft/ESO_SERVICE_ACCOUNT_TOKEN/credential`.
-Its [namespaced store](k8s/onboarding.md#luft-production-vault) reads only that vault.
-With both tokens valid, update the item, force-sync `luft/onepassword-sa-token`
+Its [own store](k8s/onboarding.md#luft-production-vault), `onepassword-luft`, reads only that vault.
+With both tokens valid, update the item, force-sync `onepassword/luft-onepassword-sa-token`
 and check its refresh time advanced with `Ready=True` before restarting the
 platform ESO deployment. Force-sync Luft's ExternalSecrets and verify fresh
 successful syncs before revoking the old token. The per-env break-glass task

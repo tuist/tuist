@@ -6,7 +6,7 @@ bucket:
 externalSecret:
   enabled: true
   storeRef:
-    kind: SecretStore
+    name: onepassword-luft
 
 storage:
   className: hcloud-volumes

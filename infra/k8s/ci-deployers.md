@@ -11,7 +11,7 @@ cluster-admin.
 | --- | --- |
 | Each deploy job read `kubeconfig: tuist-<env>`, an x509 cluster-admin certificate that cannot be revoked without rotating the cluster CA, from the `tuist-k8s-<env>` vault. | Deploy jobs present the job's GitHub OIDC token (valid for minutes). The admin kubeconfig moves to `tuist-k8s-<env>-admin`, which only people read. |
 | The same 1Password service account backed the in-cluster `onepassword` ClusterSecretStore and CI. | The ESO token stays in the cluster and its own vault, which it syncs itself from ([Rotate an ESO token](../credential-rotation.md#rotate-an-eso-token)). GitHub holds no copy. |
-| The ClusterSecretStore served every namespace. | It serves an explicit namespace list (`mgmt/bootstrap/onepassword-secretstore.yaml`, `mgmt/external-secrets.yaml`). Luft uses its own [namespaced store](onboarding.md#luft-production-vault). Until commit 4 the list still includes `observability`, `slack`, `typesense`, `mdm` and `tuist-ops`. The `tuist-ci-externalsecret-items` admission policy holds scoped deployers to their own items. |
+| The ClusterSecretStore served every namespace. | It serves an explicit namespace list (`mgmt/bootstrap/onepassword-secretstore.yaml`, `mgmt/external-secrets.yaml`). Luft uses its own [store](onboarding.md#luft-production-vault). Until commit 4 the list still includes `observability`, `slack`, `typesense`, `mdm` and `tuist-ops`. The `tuist-ci-externalsecret-items` admission policy holds scoped deployers to their own items. |
 | `github-actions-deployer` ServiceAccounts with long-lived token Secrets, bound to cluster-admin (workload clusters and Atlas). | No ServiceAccount. RBAC binds each workflow file; only workflows that own cluster-scoped objects keep cluster-admin. |
 | `ATLAS_OP_SERVICE_ACCOUNT_TOKEN`, Atlas's ESO service account, was a repository secret for the inbox worker deploy. | The inbox worker reads one item from its own `atlas-inbox-worker` vault with its own service account, held by the `production` environment. |
 
@@ -334,8 +334,10 @@ Only after staging rolled and authenticated a branch run.
 ### Before commit 4: per-app vaults
 
 Pushing commit 4 deploys Slack, Typesense, tuist-ops, MDM and Pulse
-with ExternalSecrets that read a namespaced `SecretStore`, so each store must
-be Ready first.
+with ExternalSecrets that read their app's own `ClusterSecretStore`, limited by
+`conditions` to the app's namespace, so each store must be Ready first. Not a
+namespaced `SecretStore`: that one reads its token from the app's namespace,
+where the app's deployer can read it, directly or by mounting it in a pod.
 
 1. Create the vaults and copy the items (copy, keep the originals until
    step 4 below):
@@ -353,15 +355,16 @@ be Ready first.
    Its token lives in the Luft vault and its store has its own manifest.
 
 2. For each vault, create a 1Password service account that can read only
-   that vault, and keep its token in `Founders`. Put the app tokens in their
-   namespaces and apply the stores:
+   that vault, and keep its token in `Founders`. Put the app tokens in
+   `onepassword`, named after their app, and apply the stores
+   ([Luft's](mgmt/bootstrap/luft-onepassword.yaml) is the model):
 
    ```bash
-   kubectl -n <namespace> create secret generic onepassword-sa-token \
+   kubectl -n onepassword create secret generic <app>-onepassword-sa-token \
      --from-literal=token="$(op read 'op://Founders/<item>/credential')"
    sed 's/__ENV__/<env>/g' infra/k8s/mgmt/app-secret-stores.yaml | kubectl apply -f -   # every env
    kubectl apply -f infra/k8s/mgmt/app-secret-stores-production.yaml                       # production
-   kubectl get secretstore -A   # every onepassword store Ready
+   kubectl get clustersecretstore   # every onepassword store Ready
    ```
 
    Store the `atlas-inbox-worker` token as secret

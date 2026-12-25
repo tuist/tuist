@@ -95,7 +95,7 @@ class ChartTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         secret = document(result.stdout, "externalsecret.yaml")
         for expected in ('name: "isolated-s3"', 'key: "ISOLATED_S3"',
-                         "name: onepassword", "kind: SecretStore",
+                         "name: onepassword-luft", "kind: ClusterSecretStore",
                          "creationPolicy: Owner", "engineVersion: v2",
                          'AWS_ACCESS_KEY_ID: "{{ .access_key_id | trim }}"',
                          'AWS_SECRET_ACCESS_KEY: "{{ .secret_access_key | trim }}"'):

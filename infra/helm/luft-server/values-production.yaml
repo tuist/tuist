@@ -10,7 +10,7 @@ cluster:
 externalSecret:
   enabled: true
   storeRef:
-    kind: SecretStore
+    name: onepassword-luft
 
 # The CHATGPT_OAUTH item the Tuist server used before ChatGPT sign-in moved
 # to Luft. It holds a public client ID.
