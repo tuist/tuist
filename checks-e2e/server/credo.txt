@@ -1,0 +1,9 @@
+Checking 2184 source files (this might take a while) ...
+
+  \033[33mSoftware Design\033[0m
+\033[33m┃\033[0m
+\033[33m┃ [D] ↘\033[0m Nested modules could be aliased at the top of the invoking module.
+\033[33m┃\033[0m       lib/tuist/checks/example.ex:78:7 #(Tuist.Checks.Example.ingest)
+
+Analysis took 4.6 seconds
+stamp e2e

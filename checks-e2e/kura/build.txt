@@ -1,0 +1,8 @@
+   \033[32mCompiling\033[0m bytes v1.11.0
+   \033[32mCompiling\033[0m tokio v1.50.0
+   \033[32mCompiling\033[0m hyper v1.9.0
+   \033[32mCompiling\033[0m tonic v0.14.2
+   \033[32mCompiling\033[0m kura-proto v0.1.0
+   \033[32mCompiling\033[0m kura v0.1.0
+    \033[32mFinished\033[0m `dev` profile [unoptimized]
+stamp e2e

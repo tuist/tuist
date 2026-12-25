@@ -1,0 +1,12 @@
+==> tuist_common
+Compiling 38 files (.ex)
+Generated tuist_common app
+==> noora
+Compiling 71 files (.ex)
+Generated noora app
+==> tuist
+Compiling 2184 files (.ex)
+\033[33mwarning:\033[0m unused alias Repo
+  lib/tuist/checks/example.ex:12:3
+Generated tuist app
+stamp e2e
