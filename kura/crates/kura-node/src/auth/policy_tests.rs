@@ -3039,13 +3039,14 @@ async fn cleaning_takes_more_than_write_access() {
             );
             if expected == StatusCode::FORBIDDEN {
                 assert!(body.contains("this credential cannot clean 'acme/ios'"));
-            }
 
-            let (status, _) = send_to_ios(&context, "PUT", "/api/cache/gradle/key", token).await;
-            assert!(
-                status.is_success(),
-                "clean={clean:?} token={token} PUT={status}"
-            );
+                // The refusal does not cost the credential its writes. Not
+                // checked after an allowed clean, whose tombstone rejects an
+                // upload made in the same millisecond.
+                let (status, body) =
+                    send_to_ios(&context, "PUT", "/api/cache/gradle/key", token).await;
+                assert!(status.is_success(), "token={token} PUT={status} {body}");
+            }
         }
     }
 }
