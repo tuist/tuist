@@ -79,7 +79,7 @@ defmodule Tuist.Automations do
     |> before_alert_revision(Keyword.get(opts, :before))
     |> order_by(desc: :recorded_at, desc: :id)
     |> limit_alert_revisions(Keyword.get(opts, :limit))
-    |> preload(actor: :account)
+    |> preload(:actor)
     |> Repo.all()
   end
 
@@ -105,7 +105,7 @@ defmodule Tuist.Automations do
   defp revision_actor(%{actor: nil}), do: nil
 
   defp revision_actor(%{actor: actor}) do
-    %{id: actor.id, name: actor.account.name, email: actor.email}
+    %{id: actor.id, name: actor.username, email: actor.email}
   end
 
   defp redact_revision_changes(changes) when is_map(changes) do
@@ -320,7 +320,7 @@ defmodule Tuist.Automations do
     users = if account.organization, do: Accounts.get_organization_members(account.organization), else: [account.user]
 
     for %{confirmed_at: confirmed} = user <- users, not is_nil(confirmed), uniq: true do
-      "@" <> if(account.organization, do: user.account.name, else: account.name)
+      "@" <> if(account.organization, do: user.username, else: account.name)
     end
   end
 

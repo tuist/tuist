@@ -9,6 +9,7 @@ defmodule TuistWeb.AccountTokensLive do
 
   alias Tuist.Accounts
   alias Tuist.Accounts.AccountToken
+  alias Tuist.Accounts.Actor
   alias Tuist.Authorization
   alias Tuist.Authorization.Checks
   alias Tuist.Authorization.TokenGrants
@@ -122,7 +123,7 @@ defmodule TuistWeb.AccountTokensLive do
              Accounts.create_account_token(%{
                account: socket.assigns.selected_account,
                scopes: scopes,
-               created_by_account: socket.assigns.current_user.account,
+               created_by_account: Actor.from_user(socket.assigns.current_user),
                name: name,
                expires_at: expires_at,
                all_projects: project_access.all_projects,

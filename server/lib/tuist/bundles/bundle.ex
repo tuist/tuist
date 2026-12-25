@@ -74,7 +74,7 @@ defmodule Tuist.Bundles.Bundle do
 
     belongs_to :project, Tuist.Projects.Project, type: :integer, define_field: false
 
-    belongs_to :uploaded_by_account, Tuist.Accounts.Account,
+    belongs_to :uploaded_by_account, Tuist.Accounts.Actor,
       type: :integer,
       define_field: false
 

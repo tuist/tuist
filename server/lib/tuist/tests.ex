@@ -21,7 +21,7 @@ defmodule Tuist.Tests do
 
   import Ecto.Query
 
-  alias Tuist.Accounts.Account
+  alias Tuist.Accounts.Actor
   alias Tuist.Accounts.AuthenticatedAccount
   alias Tuist.Authentication
   alias Tuist.Automations
@@ -4371,7 +4371,7 @@ defmodule Tuist.Tests do
       |> Enum.uniq()
 
     if Enum.any?(actor_ids) do
-      Repo.all(from(a in Account, where: a.id in ^actor_ids))
+      Repo.all(from(a in Actor, where: a.id in ^actor_ids))
     else
       []
     end
@@ -4409,7 +4409,7 @@ defmodule Tuist.Tests do
       |> Enum.uniq()
 
     if Enum.any?(actor_ids) do
-      from(a in Account, where: a.id in ^actor_ids)
+      from(a in Actor, where: a.id in ^actor_ids)
       |> Repo.all()
       |> Map.new(&{&1.id, &1.name})
     else

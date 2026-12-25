@@ -66,6 +66,7 @@ defmodule TuistWeb.API.InvitationsController do
         _params
       ) do
     subject = Authentication.authenticated_subject(conn)
+    inviter = inviter_from_subject(subject)
     role = Map.get(body, :role, "user")
 
     organization = Accounts.get_organization_by_handle(organization_name)
@@ -90,7 +91,7 @@ defmodule TuistWeb.API.InvitationsController do
         |> put_status(:forbidden)
         |> json(%{message: "The authenticated subject is not authorized to perform this action"})
 
-      is_nil(inviter_from_subject(subject)) ->
+      is_nil(inviter) ->
         conn
         |> put_status(:forbidden)
         |> json(%{message: "The authenticated subject is not authorized to perform this action"})
@@ -116,9 +117,6 @@ defmodule TuistWeb.API.InvitationsController do
         |> json(%{message: "The invitee email address is not a valid email address."})
 
       true ->
-        inviter = inviter_from_subject(subject)
-        inviter_account = Accounts.get_account_from_user(inviter)
-
         result =
           Accounts.invite_user_to_organization(
             invitee_email,
@@ -140,7 +138,7 @@ defmodule TuistWeb.API.InvitationsController do
               inviter: %{
                 id: inviter.id,
                 email: inviter.email,
-                name: inviter_account.name
+                name: inviter.username
               },
               token: invitation.token,
               organization_id: invitation.organization_id,
@@ -240,10 +238,7 @@ defmodule TuistWeb.API.InvitationsController do
   defp inviter_from_subject(%AuthenticatedAccount{created_by_account_id: nil}), do: nil
 
   defp inviter_from_subject(%AuthenticatedAccount{created_by_account_id: created_by_account_id}) do
-    case Accounts.get_account_by_id(created_by_account_id) do
-      {:ok, %{user_id: user_id}} when not is_nil(user_id) -> Accounts.get_user_by_id(user_id)
-      _ -> nil
-    end
+    Accounts.get_user_by_identity_id(created_by_account_id)
   end
 
   defp inviter_from_subject(_subject), do: nil

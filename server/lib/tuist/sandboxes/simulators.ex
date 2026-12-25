@@ -884,10 +884,8 @@ defmodule Tuist.Sandboxes.Simulators do
   def creator(%Simulator{created_by_user_id: user_id}) when not is_nil(user_id) do
     query =
       from(u in User,
-        join: a in Account,
-        on: a.user_id == u.id,
         where: u.id == ^user_id and u.active == true and is_nil(u.disabled_at),
-        select: a.name
+        select: u.username
       )
 
     case Repo.one(query) do
@@ -963,10 +961,8 @@ defmodule Tuist.Sandboxes.Simulators do
       Map.new(
         Repo.all(
           from(u in User,
-            join: a in Account,
-            on: a.user_id == u.id,
             where: u.id in ^user_ids and u.active == true and is_nil(u.disabled_at),
-            select: {u.id, a.name}
+            select: {u.id, u.username}
           )
         )
       )

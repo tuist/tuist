@@ -5,6 +5,7 @@ defmodule TuistWeb.Plugs.ReportActorPlug do
   """
   use TuistWeb, :controller
 
+  alias Tuist.Accounts.Actor
   alias Tuist.ReportActor
   alias TuistWeb.Authentication
 
@@ -34,7 +35,7 @@ defmodule TuistWeb.Plugs.ReportActorPlug do
 
     conn
     |> ReportActor.attributes()
-    |> Map.put(:actor_account, if(user, do: user.account))
+    |> Map.put(:actor_account, if(user, do: Actor.from_user(user)))
     |> ReportActor.actor()
   end
 
@@ -42,7 +43,7 @@ defmodule TuistWeb.Plugs.ReportActorPlug do
     actor_account_id =
       case Authentication.attributed_user(conn) do
         nil -> 0
-        user -> user.account.id
+        user -> user.identity_id
       end
 
     assign(conn, :report_actor, %{

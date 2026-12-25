@@ -31,7 +31,7 @@ defmodule Tuist.AppBuilds.Preview do
 
     has_many :app_builds, Tuist.AppBuilds.AppBuild, where: [upload_completed: true]
     belongs_to :project, Project
-    belongs_to :created_by_account, Tuist.Accounts.Account
+    belongs_to :created_by_account, Tuist.Accounts.Actor
     field :display_name, :string
     field :bundle_identifier, :string
     field :version, :string

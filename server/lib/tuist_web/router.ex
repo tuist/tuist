@@ -1977,6 +1977,7 @@ defmodule TuistWeb.Router do
   scope "/", TuistWeb do
     pipe_through [:browser_app, :require_authenticated_user, :analytics]
 
+    get "/users/settings", UserMFAController, :show
     get "/users/settings/mfa", UserMFAController, :show
     post "/users/settings/mfa/enroll", UserMFAController, :enroll
     post "/users/settings/mfa/confirm", UserMFAController, :confirm

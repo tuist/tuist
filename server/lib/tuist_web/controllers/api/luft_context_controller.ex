@@ -24,7 +24,7 @@ defmodule TuistWeb.API.LuftContextController do
         account_id: account.id,
         organization_id: if(personal?(user, account), do: nil, else: account.organization_id),
         can_create_threads: Authorization.authorize(:account_luft_update, user, account) == :ok,
-        people: Enum.map(people, &%{id: &1.id, handle: &1.account.name, active: &1.active})
+        people: Enum.map(people, &%{id: &1.id, handle: &1.username, active: &1.active})
       })
     else
       {:error, :app_required} ->

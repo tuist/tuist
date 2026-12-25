@@ -8,6 +8,7 @@ defmodule TuistWeb.SnapshotCommitLive do
   use TuistWeb, :live_view
   use Noora
 
+  alias Tuist.Accounts.Actor
   alias Tuist.Authorization
   alias Tuist.FeatureFlags
   alias Tuist.Snapshots
@@ -81,8 +82,8 @@ defmodule TuistWeb.SnapshotCommitLive do
     if Authorization.authorize(:test_update, user, project) == :ok do
       _ =
         if event == "approve",
-          do: Snapshots.approve_commit(project, commit.git_commit_sha, user.account),
-          else: Snapshots.reject_commit(project, commit.git_commit_sha, user.account)
+          do: Snapshots.approve_commit(project, commit.git_commit_sha, Actor.from_user(user)),
+          else: Snapshots.reject_commit(project, commit.git_commit_sha, Actor.from_user(user))
 
       {:noreply, socket |> load_commit(commit.git_commit_sha) |> assign_view(socket.assigns.params)}
     else

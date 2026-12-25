@@ -21,6 +21,11 @@ defmodule TuistWeb.UserMFAControllerTest do
     %{user: user_fixture(preload: [:account]), now: current}
   end
 
+  test "the personal settings link reaches the signed-in user's authentication page", %{user: user} do
+    assert user |> login() |> recycle() |> get(~p"/users/settings") |> redirected_to() ==
+             ~p"/#{user.account.name}/settings/authentication"
+  end
+
   @tag :session_compatibility
   test "MFA enrollment rotates the isolated credential", %{user: user, now: now} do
     signed_in = login(user)

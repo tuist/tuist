@@ -5,6 +5,7 @@ defmodule TuistWeb.API.AccountTokensController do
   alias OpenApiSpex.Schema
   alias Tuist.Accounts
   alias Tuist.Accounts.AccountToken
+  alias Tuist.Accounts.Actor
   alias Tuist.Authorization
   alias Tuist.Authorization.TokenGrants
   alias Tuist.Projects
@@ -147,7 +148,7 @@ defmodule TuistWeb.API.AccountTokensController do
       attrs = %{
         account: selected_account,
         scopes: scopes,
-        created_by_account: current_user.account,
+        created_by_account: Actor.from_user(current_user),
         name: name,
         expires_at: expires_at,
         all_projects: all_projects,

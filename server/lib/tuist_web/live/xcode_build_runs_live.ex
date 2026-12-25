@@ -316,11 +316,11 @@ defmodule TuistWeb.XcodeBuildRunsLive do
             display_name: dgettext("dashboard_builds", "Ran by"),
             type: :option,
             searchable: true,
-            options: [:ci] ++ Enum.map(users, fn user -> user.account.id end),
+            options: [:ci] ++ Enum.map(users, fn user -> user.identity_id end),
             options_display_names:
               Map.merge(
                 %{ci: "CI"},
-                Map.new(users, fn user -> {user.account.id, user.account.name} end)
+                Map.new(users, fn user -> {user.identity_id, user.username} end)
               ),
             operator: :==,
             value: nil

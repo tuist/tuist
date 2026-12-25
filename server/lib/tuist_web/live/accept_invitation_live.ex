@@ -172,7 +172,7 @@ defmodule TuistWeb.AcceptInvitationLive do
                     {dgettext(
                       "dashboard_account",
                       "%{inviter} has invited you to join the %{organization} organization",
-                      inviter: @invitation.inviter.account.name,
+                      inviter: @invitation.inviter.username,
                       organization: @organization_name
                     )}
                   </span>

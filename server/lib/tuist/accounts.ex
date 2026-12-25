@@ -10,6 +10,7 @@ defmodule Tuist.Accounts do
   alias Tuist.Accounts.AccountCacheEndpoint
   alias Tuist.Accounts.AccountToken
   alias Tuist.Accounts.AccountTokenProject
+  alias Tuist.Accounts.Actor
   alias Tuist.Accounts.AgentAuth
   alias Tuist.Accounts.AgentRegistration
   alias Tuist.Accounts.AmpWorkspaceConnection
@@ -240,6 +241,10 @@ defmodule Tuist.Accounts do
     end
   end
 
+  def get_user_by_username(username) do
+    if String.valid?(username), do: Repo.get_by(User, username: username)
+  end
+
   @doc """
   Batch lookup for `get_account_by_handle/1`. Returns a map of
   `handle => account_id` for every handle that resolves, keyed by the handle
@@ -306,14 +311,12 @@ defmodule Tuist.Accounts do
   def get_organization_members(%Organization{id: organization_id}) do
     Repo.all(
       from(u in User,
-        preload: [:account],
         join: ur in UserRole,
         on: ur.user_id == u.id,
         join: r in Role,
         on: ur.role_id == r.id,
-        join: a in assoc(u, :account),
         where: r.resource_type == "Organization" and r.resource_id == ^organization_id,
-        order_by: a.name
+        order_by: u.username
       )
     )
   end
@@ -328,7 +331,6 @@ defmodule Tuist.Accounts do
         on: ur.user_id == u.id,
         join: r in Role,
         on: ur.role_id == r.id,
-        join: a in assoc(u, :account),
         where: r.resource_type == "Organization" and r.resource_id == ^organization_id
       )
 
@@ -339,19 +341,18 @@ defmodule Tuist.Accounts do
 
         search ->
           pattern = "%#{escape_like(search)}%"
-          from([u, _ur, _r, a] in query, where: ilike(u.email, ^pattern) or ilike(a.name, ^pattern))
+          from([u, ...] in query, where: ilike(u.email, ^pattern) or ilike(u.username, ^pattern))
       end
 
     total_count = Repo.one(from([u, ...] in query, select: count(u.id, :distinct)))
 
     members =
       Repo.all(
-        from([u, _ur, r, a] in query,
-          distinct: [asc: a.name, asc: u.id],
-          order_by: [asc: a.name, asc: u.id],
+        from([u, _ur, r] in query,
+          distinct: [asc: u.username, asc: u.id],
+          order_by: [asc: u.username, asc: u.id],
           limit: ^page_size,
           offset: ^((page - 1) * page_size),
-          preload: [account: a],
           select: [u, r.name]
         )
       )
@@ -1135,14 +1136,10 @@ defmodule Tuist.Accounts do
       |> Oban.insert_all(:cancel_subscriptions, fn _ -> Billing.cancellation_jobs(account) end)
       |> Multi.run(:mark_provisioned_users, fn _repo, _changes -> {:ok, mark_provisioned_users(organization)} end)
       |> Multi.run(:locked_account, fn _repo, _changes -> {:ok, lock_account(account)} end)
-      |> Multi.run(:authorship, fn _repo, _changes ->
-        {:ok, if(user?(account), do: detach_authorship(account), else: [])}
-      end)
       |> Multi.run(:reserved_handles, fn _repo, _changes -> {:ok, reserved_handles(account)} end)
       |> Multi.delete(:delete_organization, organization)
       |> Multi.run(:identity, fn _repo, changes ->
-        {:ok,
-         if(user?(account), do: restore_identity(changes.locked_account, changes.authorship, changes.reserved_handles))}
+        {:ok, if(user?(account), do: restore_identity(changes.locked_account, changes.reserved_handles))}
       end)
       |> Repo.transaction()
 
@@ -1166,27 +1163,6 @@ defmodule Tuist.Accounts do
     Repo.one(from(o in Organization, where: o.id == ^organization_id, lock: "FOR UPDATE"))
   end
 
-  # What a person made in other accounts, by the account that made it. Deleting
-  # the row would delete or clear these, so they are set aside while it goes.
-  @authorship [
-    {"previews", :created_by_account_id},
-    {"account_tokens", :created_by_account_id},
-    {"artifact_publications", :created_by_account_id},
-    {"snapshot_commits", :approved_by_account_id},
-    {"snapshot_commits", :rejected_by_account_id},
-    {"snapshot_builds", :approved_by_account_id},
-    {"snapshot_builds", :rejected_by_account_id}
-  ]
-
-  defp detach_authorship(%Account{id: account_id}) do
-    for {table, column} <- @authorship do
-      {_count, ids} =
-        Repo.update_all(from(r in table, where: field(r, ^column) == ^account_id, select: r.id), set: [{column, nil}])
-
-      {table, column, ids}
-    end
-  end
-
   defp reserved_handles(%Account{id: account_id}) do
     Repo.all(
       from(r in "account_handle_reservations",
@@ -1205,7 +1181,7 @@ defmodule Tuist.Accounts do
   # keeps the row's ID and handle: "ran by" history, the tokens apps hold for
   # them, and their username refer to it. Cleanup of the deleted organization
   # still runs by this ID, so the row never owns anything again.
-  defp restore_identity(%Account{} = account, authorship, reserved_handles) do
+  defp restore_identity(%Account{} = account, reserved_handles) do
     identity =
       Repo.insert!(%Account{
         id: account.id,
@@ -1220,10 +1196,6 @@ defmodule Tuist.Accounts do
     # Inserting the row reserves its current handle. The retired ones stay
     # reserved too, so nobody can take over links to the person's old name.
     Repo.insert_all("account_handle_reservations", reserved_handles, on_conflict: :nothing)
-
-    for {table, column, ids} <- authorship do
-      Repo.update_all(from(r in table, where: r.id in ^ids), set: [{column, account.id}])
-    end
 
     identity
   end
@@ -4343,10 +4315,7 @@ defmodule Tuist.Accounts do
   defp inactive_creator?(nil), do: false
 
   defp inactive_creator?(id) do
-    case get_user_by_identity_id(id) do
-      %User{} = user -> not user.active
-      nil -> Repo.exists?(from(a in Account, join: u in assoc(a, :user), where: a.id == ^id and not u.active))
-    end
+    Repo.exists?(from(a in Actor, join: u in assoc(a, :user), where: a.id == ^id and not u.active))
   end
 
   @doc """
@@ -4447,7 +4416,7 @@ defmodule Tuist.Accounts do
     :crypto.mac(:hmac, :sha256, key, token_hash)
   end
 
-  def avatar_color(%Account{name: name}) do
+  def avatar_color(%struct{name: name}) when struct in [Account, Actor] do
     index = :erlang.phash2(name, Enum.count(available_avatar_colors()))
 
     Enum.at(available_avatar_colors(), index)

@@ -17,7 +17,7 @@ defmodule Tuist.Snapshots.Commit do
   """
   use Ecto.Schema
 
-  alias Tuist.Accounts.Account
+  alias Tuist.Accounts.Actor
 
   @primary_key {:id, UUIDv7, autogenerate: true}
   @statuses ~w(processing failed rejected needs_review approved passed baseline)
@@ -48,8 +48,8 @@ defmodule Tuist.Snapshots.Commit do
     field :last_uploaded_at, :utc_datetime
 
     belongs_to :project, Tuist.Projects.Project, type: :integer
-    belongs_to :approved_by_account, Account, type: :integer
-    belongs_to :rejected_by_account, Account, type: :integer
+    belongs_to :approved_by_account, Actor, type: :integer
+    belongs_to :rejected_by_account, Actor, type: :integer
 
     timestamps(type: :utc_datetime)
   end

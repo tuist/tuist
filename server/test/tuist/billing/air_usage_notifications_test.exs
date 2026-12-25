@@ -24,7 +24,7 @@ defmodule Tuist.Billing.AirUsageNotificationsTest do
       |> Enum.map(fn index ->
         owner
         |> Map.take(User.__schema__(:fields))
-        |> Map.delete(:id)
+        |> Map.drop([:id, :username, :identity_id])
         |> Map.put(:email, "admin-#{index}-#{organization.id}@example.com")
       end)
       |> Enum.chunk_every(500)

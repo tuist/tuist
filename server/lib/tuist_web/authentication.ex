@@ -131,12 +131,15 @@ defmodule TuistWeb.Authentication do
   when CI used a token of the account or of one of its projects.
   """
   def credited_account_id(conn) do
-    %{id: id, user_id: owner_id} = authenticated_subject_account(conn)
-
     case attributed_user(conn) do
-      _user when is_nil(owner_id) -> id
-      %User{id: ^owner_id} -> id
-      _ -> nil
+      %User{} = user ->
+        user.identity_id
+
+      nil ->
+        case authenticated_subject_account(conn) do
+          %{id: id, user_id: nil} -> if is_nil(Accounts.get_user_by_identity_id(id)), do: id
+          _ -> nil
+        end
     end
   end
 

@@ -13,7 +13,7 @@ defmodule Tuist.Notifications.Events.PreviewPublished do
 
   import Ecto.Query
 
-  alias Tuist.Accounts.Account
+  alias Tuist.Accounts.Actor
   alias Tuist.AppBuilds.Preview
   alias Tuist.Repo
 
@@ -133,7 +133,7 @@ defmodule Tuist.Notifications.Events.PreviewPublished do
   defp published_by?(%Preview{created_by_account_id: nil}, _user_id), do: false
 
   defp published_by?(%Preview{created_by_account_id: account_id}, user_id) do
-    Account |> where([a], a.id == ^account_id and a.user_id == ^user_id) |> Repo.exists?()
+    Actor |> where([a], a.id == ^account_id and a.user_id == ^user_id) |> Repo.exists?()
   end
 
   @doc """

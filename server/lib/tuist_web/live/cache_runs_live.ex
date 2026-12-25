@@ -107,7 +107,7 @@ defmodule TuistWeb.CacheRunsLive do
             options_display_names:
               Map.merge(
                 %{ci: "CI"},
-                Map.new(users, fn user -> {user.id, user.account.name} end)
+                Map.new(users, fn user -> {user.id, user.username} end)
               ),
             operator: :==,
             value: nil

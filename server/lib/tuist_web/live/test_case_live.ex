@@ -470,11 +470,11 @@ defmodule TuistWeb.TestCaseLive do
             display_name: dgettext("dashboard_tests", "Ran by"),
             type: :option,
             searchable: true,
-            options: [:ci] ++ Enum.map(users, fn user -> user.account.id end),
+            options: [:ci] ++ Enum.map(users, fn user -> user.identity_id end),
             options_display_names:
               Map.merge(
                 %{ci: dgettext("dashboard_tests", "CI")},
-                Map.new(users, fn user -> {user.account.id, user.account.name} end)
+                Map.new(users, fn user -> {user.identity_id, user.username} end)
               ),
             operator: :==,
             value: nil
@@ -629,7 +629,7 @@ defmodule TuistWeb.TestCaseLive do
       Tests.update_test_case(
         test_case_id,
         %{is_flaky: false},
-        actor_id: current_user.account.id
+        actor_id: current_user.identity_id
       )
 
     {:noreply,
@@ -649,7 +649,7 @@ defmodule TuistWeb.TestCaseLive do
       Tests.update_test_case(
         test_case_id,
         %{is_flaky: true},
-        actor_id: current_user.account.id
+        actor_id: current_user.identity_id
       )
 
     test_case_detail = Map.merge(test_case_detail, Map.take(updated_test_case, [:is_flaky, :state]))
@@ -672,7 +672,7 @@ defmodule TuistWeb.TestCaseLive do
       Tests.update_test_case(
         test_case_id,
         %{state: new_state},
-        actor_id: current_user.account.id
+        actor_id: current_user.identity_id
       )
 
     test_case_detail =

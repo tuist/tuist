@@ -16,6 +16,7 @@ defmodule Tuist.Accounts.AgentAuth do
   alias Ecto.Changeset
   alias Tuist.Accounts
   alias Tuist.Accounts.AccountToken
+  alias Tuist.Accounts.Actor
   alias Tuist.Accounts.AgentAuthCredential
   alias Tuist.Accounts.AgentAuthJTI
   alias Tuist.Accounts.AgentAuthSigningKey
@@ -64,7 +65,7 @@ defmodule Tuist.Accounts.AgentAuth do
          {:ok, {account_token, _discarded_api_key}} <-
            Accounts.create_account_token(%{
              account: anonymous_user.account,
-             created_by_account: anonymous_user.account,
+             created_by_account: Actor.from_user(anonymous_user),
              scopes: @scopes,
              name: token_name(),
              all_projects: true
@@ -576,7 +577,7 @@ defmodule Tuist.Accounts.AgentAuth do
          {:ok, {account_token, api_key}} <-
            Accounts.create_account_token(%{
              account: anonymous_user.account,
-             created_by_account: anonymous_user.account,
+             created_by_account: Actor.from_user(anonymous_user),
              scopes: @scopes,
              name: token_name(),
              all_projects: true
@@ -1970,7 +1971,7 @@ defmodule Tuist.Accounts.AgentAuth do
 
     {:ok, account_token} =
       account_token
-      |> Changeset.change(account_id: user.account.id, created_by_account_id: user.account.id)
+      |> Changeset.change(account_id: user.account.id, created_by_account_id: user.identity_id)
       |> Repo.update()
 
     {:ok,
@@ -2017,7 +2018,7 @@ defmodule Tuist.Accounts.AgentAuth do
     {:ok, {account_token, api_key}} =
       Accounts.create_account_token(%{
         account: user.account,
-        created_by_account: user.account,
+        created_by_account: Actor.from_user(user),
         scopes: @scopes,
         name: token_name(),
         all_projects: true

@@ -150,7 +150,7 @@
             </div>
             <div data-part="metadata">
               <div data-part="title">{dgettext("dashboard_builds", "Ran by")}</div>
-              <.run_ran_by_badge_cell run={@run} ran_by_name={@user && @user.account.name} />
+              <.run_ran_by_badge_cell run={@run} ran_by_name={@user && @user.username} />
             </div>
             <div data-part="metadata">
               <div data-part="title">{dgettext("dashboard_builds", "Ran at")}</div>

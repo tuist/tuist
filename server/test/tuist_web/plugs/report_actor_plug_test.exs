@@ -29,7 +29,7 @@ defmodule TuistWeb.Plugs.ReportActorPlugTest do
   end
 
   test "personal and OAuth identity come only from the authenticated individual" do
-    user = %User{id: 7, account: %Account{id: 17, name: "verified"}}
+    user = %User{id: 7, identity_id: 17, username: "verified"}
 
     for {key, subject} <- [
           {:current_user, user},
@@ -73,7 +73,7 @@ defmodule TuistWeb.Plugs.ReportActorPlugTest do
   end
 
   test "absent, invalid, oversized, and duplicate claims do not replace verified identity" do
-    user = %User{id: 7, account: %Account{id: 17, name: "verified"}}
+    user = %User{id: 7, identity_id: 17, username: "verified"}
 
     for headers <- [
           [],

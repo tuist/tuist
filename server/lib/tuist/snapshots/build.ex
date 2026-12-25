@@ -14,7 +14,7 @@ defmodule Tuist.Snapshots.Build do
 
   import Ecto.Changeset
 
-  alias Tuist.Accounts.Account
+  alias Tuist.Accounts.Actor
 
   @primary_key {:id, UUIDv7, autogenerate: true}
   @foreign_key_type UUIDv7
@@ -50,9 +50,9 @@ defmodule Tuist.Snapshots.Build do
 
     belongs_to :project, Tuist.Projects.Project, type: :integer
     belongs_to :baseline_build, __MODULE__
-    belongs_to :approved_by_account, Account, type: :integer
+    belongs_to :approved_by_account, Actor, type: :integer
     belongs_to :approved_from_build, __MODULE__
-    belongs_to :rejected_by_account, Account, type: :integer
+    belongs_to :rejected_by_account, Actor, type: :integer
     has_many :images, Tuist.Snapshots.Image
 
     timestamps(type: :utc_datetime)

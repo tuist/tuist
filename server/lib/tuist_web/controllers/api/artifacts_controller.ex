@@ -27,8 +27,7 @@ defmodule TuistWeb.API.ArtifactsController do
 
   def commit(conn, %{"key" => key}) do
     intent = conn.body_params
-    subject = Authentication.authenticated_subject(conn)
-    creator = if is_map(subject), do: get_in(subject, [Access.key(:account), Access.key(:id)])
+    creator = Authentication.credited_account_id(conn)
 
     case Artifacts.commit(conn.assigns.selected_project, key, intent, creator) do
       {:ok, publication} -> json(conn, receipt(conn, publication))

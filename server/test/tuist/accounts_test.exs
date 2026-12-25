@@ -2519,6 +2519,26 @@ defmodule Tuist.AccountsTest do
       assert Repo.reload!(other_preview).created_by_account_id == member.account.id
     end
 
+    test "credits follow the person until they are deleted, even without their original account", context do
+      %{user: user, account: account, organization: organization} = context
+      preview = AppBuildsFixtures.preview_fixture(created_by_account_id: account.id)
+      token = AccountsFixtures.account_token_fixture()
+      token = token |> Ecto.Changeset.change(created_by_account_id: account.id) |> Repo.update!()
+
+      Repo.update_all(from(a in Account, where: a.id == ^account.id), set: [user_id: nil])
+      Accounts.delete_organization!(organization)
+
+      preview = preview |> Repo.reload!() |> Repo.preload(:created_by_account)
+      assert preview.created_by_account.name == user.username
+      assert Repo.reload!(token).created_by_account_id == account.id
+      another = AppBuildsFixtures.preview_fixture(created_by_account_id: account.id)
+
+      Repo.delete!(user)
+      assert is_nil(Repo.reload(preview))
+      assert is_nil(Repo.reload(another))
+      assert is_nil(Repo.reload!(token).created_by_account_id)
+    end
+
     test "nobody can use the account once its organization is deleted", context do
       %{user: user, account: account, organization: organization} = context
       member = AccountsFixtures.user_fixture()
@@ -4878,7 +4898,7 @@ defmodule Tuist.AccountsTest do
   end
 
   describe "list_organization_members_with_role/2" do
-    test "paginates members ordered by account name with the total count" do
+    test "paginates members ordered by username with the total count" do
       creator = AccountsFixtures.user_fixture(handle: "aaa-creator#{System.unique_integer([:positive])}")
       organization = AccountsFixtures.organization_fixture(creator: creator)
 
@@ -4903,16 +4923,17 @@ defmodule Tuist.AccountsTest do
       assert Enum.map(first_page ++ second_page, fn [user, role] -> {user.id, role} end) ==
                [{creator.id, "admin"} | Enum.map(members, &{&1.id, "user"})]
 
-      assert Enum.all?(first_page, fn [user, _role] -> user.account.name end)
+      assert Enum.all?(first_page, fn [user, _role] -> user.username end)
     end
 
-    test "filters members by email or account name, case-insensitively" do
+    test "filters members by email or username even without a linked account" do
       creator = AccountsFixtures.user_fixture()
       organization = AccountsFixtures.organization_fixture(creator: creator)
       by_email = AccountsFixtures.user_fixture(email: "Alice-#{System.unique_integer([:positive])}@example.com")
       by_name = AccountsFixtures.user_fixture(handle: "alice-#{System.unique_integer([:positive])}")
       Accounts.add_user_to_organization(by_email, organization)
       Accounts.add_user_to_organization(by_name, organization)
+      Repo.update_all(from(a in Account, where: a.id == ^by_name.account.id), set: [user_id: nil])
 
       # When
       {members, total} = Accounts.list_organization_members_with_role(organization, search: "ALICE")

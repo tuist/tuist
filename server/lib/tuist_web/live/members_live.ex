@@ -5,6 +5,7 @@ defmodule TuistWeb.MembersLive do
 
   alias Phoenix.LiveView.JS
   alias Tuist.Accounts
+  alias Tuist.Accounts.Actor
   alias Tuist.Accounts.User
   alias Tuist.Authorization
   alias Tuist.Environment
@@ -133,13 +134,13 @@ defmodule TuistWeb.MembersLive do
                 row_key={fn [member, _role] -> "member-#{member.id}" end}
               >
                 <:col :let={[member, _role]} label={dgettext("dashboard_account", "Member")}>
-                  <.text_and_description_cell label={member.account.name}>
+                  <.text_and_description_cell label={member.username}>
                     <:image>
                       <.avatar
                         id={"member-#{member.id}-avatar"}
-                        name={member.account.name}
+                        name={member.username}
                         image_href={User.gravatar_url(member)}
-                        color={Accounts.avatar_color(member.account)}
+                        color={Accounts.avatar_color(Actor.from_user(member))}
                       />
                     </:image>
                   </.text_and_description_cell>
@@ -249,7 +250,7 @@ defmodule TuistWeb.MembersLive do
                       {dgettext(
                         "dashboard_account",
                         "Are you sure you want to remove %{name} from this organization?",
-                        name: member.account.name
+                        name: member.username
                       )}
                     </p>
                     <:footer>

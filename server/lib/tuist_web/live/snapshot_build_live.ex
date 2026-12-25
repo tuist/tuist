@@ -10,6 +10,7 @@ defmodule TuistWeb.SnapshotBuildLive do
 
   alias Tuist.Accounts
   alias Tuist.Accounts.Account
+  alias Tuist.Accounts.Actor
   alias Tuist.Accounts.User
   alias Tuist.Authorization
   alias Tuist.FeatureFlags
@@ -150,8 +151,8 @@ defmodule TuistWeb.SnapshotBuildLive do
     if Authorization.authorize(:test_update, user, project) == :ok do
       {:ok, _} =
         if event == "approve",
-          do: Snapshots.approve_build(build, user.account),
-          else: Snapshots.reject_build(build, user.account)
+          do: Snapshots.approve_build(build, Actor.from_user(user)),
+          else: Snapshots.reject_build(build, Actor.from_user(user))
 
       {:ok, build} = Snapshots.get_build(project, build.id)
       {:noreply, assign(socket, :build, build)}
@@ -800,7 +801,7 @@ defmodule TuistWeb.SnapshotBuildLive do
 
   def reviewer(_build), do: nil
 
-  defp reviewer_of(%Account{} = account, _handle, verdict, at) do
+  defp reviewer_of(%Actor{} = account, _handle, verdict, at) do
     image = with %User{} = user <- account.user, do: User.gravatar_url(user)
     %{name: account.name, image_href: image, color: Accounts.avatar_color(account), verdict: verdict, at: at}
   end

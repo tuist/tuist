@@ -7,6 +7,7 @@ defmodule TuistWeb.API.OrganizationsControllerTest do
   alias Tuist.Billing
   alias Tuist.Billing.UsagePricing
   alias Tuist.Environment
+  alias Tuist.Repo
   alias Tuist.Runners.Allowance
   alias TuistTestSupport.Fixtures.AccountsFixtures
   alias TuistTestSupport.Fixtures.BillingFixtures
@@ -1340,19 +1341,20 @@ defmodule TuistWeb.API.OrganizationsControllerTest do
       assert Accounts.organization_admin?(user, organization)
     end
 
-    test "updates a member to an admin role", %{conn: conn, user: user} do
+    test "updates a member by username after their account was unlinked", %{conn: conn, user: user} do
       # Given
       conn = Authentication.put_current_user(conn, user)
 
       organization = AccountsFixtures.organization_fixture(name: "tuist-org", creator: user)
       member = AccountsFixtures.user_fixture(email: "tuist-member@tuist.io")
       Accounts.add_user_to_organization(member, organization)
+      member.account |> Ecto.Changeset.change(user_id: nil) |> Repo.update!()
 
       # When
       conn =
         conn
         |> put_req_header("content-type", "application/json")
-        |> put(~p"/api/organizations/tuist-org/members/tuist-member", role: "admin")
+        |> put(~p"/api/organizations/tuist-org/members/TUIST-MEMBER", role: "admin")
 
       # Then
       response = json_response(conn, :ok)

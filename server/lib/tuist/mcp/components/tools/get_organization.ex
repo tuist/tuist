@@ -121,7 +121,7 @@ defmodule Tuist.MCP.Components.Tools.GetOrganization do
       Accounts.list_organization_members_with_role(organization, page: page, page_size: page_size)
 
     {Enum.map(members, fn [member, role] ->
-       %{id: member.id, email: member.email, name: member.account.name, role: role}
+       %{id: member.id, email: member.email, name: member.username, role: role}
      end), total_count}
   end
 
