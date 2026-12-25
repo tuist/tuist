@@ -1,3 +1,5 @@
+max_unapproved_amount = "25000.00"
+
 defmodule Atlas.MCP.Tools.FinanceRequestMercuryPayment do
   @moduledoc """
   Queues a payment from a Mercury account to one of the organization's saved
@@ -9,6 +11,13 @@ defmodule Atlas.MCP.Tools.FinanceRequestMercuryPayment do
   API token. The token therefore cannot approve its own payments, whatever the
   approval rules say. Recipients are only ever created in Mercury, so bank
   details from a forged email cannot reach a payment through this tool.
+
+  The amount, memo, and note still come from an agent that may have read a
+  forged invoice, and the note is what the approver in Mercury reads. So a
+  request above #{max_unapproved_amount} USD also needs the caller's approval
+  of that exact payment in Atlas before it reaches Mercury. It is not refused,
+  because capital contributions are routinely larger. The limit applies to each
+  request: Atlas does not add up several smaller ones.
   """
 
   use Atlas.MCP.Tool,
@@ -62,6 +71,7 @@ defmodule Atlas.MCP.Tools.FinanceRequestMercuryPayment do
         },
         "purpose_details" => %{
           "type" => "string",
+          "maxLength" => 140,
           "description" =>
             "Name or description that goes with the purpose. Required for vendor, contractor, and other; optional for subsidiary."
         },
@@ -104,37 +114,69 @@ defmodule Atlas.MCP.Tools.FinanceRequestMercuryPayment do
   alias Atlas.Finance.Providers.Mercury
   alias Atlas.MCP.Tool
 
+  @max_unapproved_amount max_unapproved_amount
+
+  @routing_info %{
+    "ach" => "electronicRoutingInfo",
+    "domesticWire" => "domesticWireRoutingInfo",
+    "internationalWire" => "internationalWireRoutingInfo"
+  }
+
   @impl EMCP.Tool
   def description do
-    "Request a USD payment from a Mercury account to a recipient already saved in Mercury, for example a transfer from Tuist Inc. to Tuist GmbH. It moves nothing: Mercury holds it until a member with send-money permission, other than the person who created Atlas's Mercury write token, approves it in Mercury. New recipients and changed bank details are added in Mercury directly. Retrying the same request does not create a duplicate. Requires the finance:write scope, and only the configured payment initiators may call it, over their own MCP connection."
+    "Request a USD payment from a Mercury account to a recipient already saved in Mercury, for example a transfer from Tuist Inc. to Tuist GmbH. It moves nothing: Mercury holds it until a member with send-money permission, other than the person who created Atlas's Mercury write token, approves it in Mercury. Above #{@max_unapproved_amount} USD, the person you work for must first approve the exact request in Atlas: the first call returns a link, and the same call with identical arguments then queues it once. Never approve it yourself. New recipients and changed bank details are added in Mercury directly. Retrying the same request does not create a duplicate. Requires the finance:write scope, and only the configured payment initiators may call it, over their own MCP connection."
   end
 
-  def execute(conn, %{"source_key" => source_key, "recipient" => recipient, "amount" => amount} = args) do
-    amount = String.trim(amount)
+  # The MCP server does not enforce string-keyed schemas, so an unlisted payment
+  # method, which Mercury may well accept, would otherwise get through.
+  def execute(conn, args) do
+    # Some clients send null for an argument they leave out.
+    args = compact(args)
+
+    case ExJsonSchema.Validator.validate(ExJsonSchema.Schema.resolve(input_schema()), args) do
+      :ok ->
+        request_payment(conn, args)
+
+      {:error, errors} ->
+        {:error, "Invalid arguments: " <> Enum.map_join(errors, " ", fn {message, path} -> "#{path}: #{message}" end)}
+    end
+  end
+
+  defp request_payment(conn, args) do
     method = args["payment_method"] || "ach"
-    memo = String.trim(args["external_memo"] || "")
+
+    args =
+      args
+      |> Map.new(fn {key, value} -> {key, String.trim(value)} end)
+      |> Map.reject(fn {key, value} -> value == "" and key in ["note", "purpose_details", "account_id"] end)
+
+    memo = args["external_memo"]
 
     with :ok <- Tool.authorize_scope(conn, "finance:write", "Finance tools"),
          :ok <- Tool.authorize_named_caller(conn, Config.payment_initiator_emails(), "Mercury payment requests"),
-         {:ok, source} <- fetch_mercury_source(source_key),
-         :ok <- validate(amount, memo, method, args),
+         {:ok, source} <- fetch_mercury_source(args["source_key"]),
+         {:ok, amount} <- normalize_amount(args["amount"]),
+         :ok <- validate(memo, method, args),
          {:ok, account} <- resolve_account(source, args["account_id"]),
-         {:ok, recipient} <- resolve_recipient(source, String.trim(recipient)),
+         {:ok, recipient} <- resolve_recipient(source, args["recipient"]),
+         {:ok, recipient_account} <- recipient_account(recipient, method),
          body = request_body(source, account, recipient, amount, method, memo, args),
-         {:ok, request} <- mercury(Mercury.request_send_money(source, account.external_id, body)) do
+         payment = %{
+           "source_key" => source.key,
+           "account_id" => account.external_id,
+           "recipient_id" => recipient["id"],
+           "recipient_name" => recipient["name"],
+           "recipient_account" => recipient_account,
+           "amount" => amount,
+           "payment_method" => method
+         },
+         :ok <- authorize_amount(conn, payment, account, body),
+         {:ok, request, repeated} <- send_request(source, account, body, payment) do
       Audit.record("finance_mercury_payment.requested", %{
         target_type: "finance_mercury_payment",
         target_id: to_string(request["requestId"]),
         target_label: memo,
-        metadata: %{
-          "source_key" => source_key,
-          "account_id" => account.external_id,
-          "recipient_id" => recipient["id"],
-          "recipient_name" => recipient["name"],
-          "amount" => amount,
-          "payment_method" => method,
-          "external_memo" => memo
-        }
+        metadata: Map.merge(payment, %{"external_memo" => memo, "status" => request["status"], "repeated" => repeated})
       })
 
       {:ok,
@@ -146,17 +188,118 @@ defmodule Atlas.MCP.Tools.FinanceRequestMercuryPayment do
          account: account.name,
          payment_method: method,
          approvers_required: request["numberOfApproversRequired"],
-         message:
-           "The payment waits for approval in Mercury. Ask a teammate with send-money permission, other than the person who created Atlas's Mercury write token, to approve it in Mercury's Approvals; nothing is sent before that."
+         message: message(request["status"], repeated)
        }}
     end
   end
 
-  def execute(_conn, _args), do: {:error, "source_key, recipient, amount, and external_memo are required."}
+  defp message(status, true) do
+    "Mercury already had this exact request, so nothing new was queued. For a separate payment, change external_memo; Mercury refuses the same amount to the same recipient within 24 hours. " <>
+      message(status, false)
+  end
+
+  defp message("pendingApproval", false) do
+    "The payment waits for approval in Mercury. Ask a teammate with send-money permission, other than the person who created Atlas's Mercury write token, to approve it in Mercury's Approvals; nothing is sent before that."
+  end
+
+  defp message(status, false) when status in [nil, ""],
+    do: "Mercury did not report the request's status. Check it in Mercury."
+
+  defp message(status, false), do: "Mercury reports the request's status as #{status}. Check it in Mercury."
+
+  defp send_request(source, account, body, payment) do
+    result = Mercury.request_send_money(source, account.external_id, body)
+
+    case result do
+      {:ok, %{"requestId" => id} = request} when is_binary(id) ->
+        {:ok, request, false}
+
+      # Mercury answers a repeated idempotency key with the request it already has.
+      {:error, {:http, 409, %{"requestId" => id} = request}} when is_binary(id) ->
+        {:ok, request, true}
+
+      {:error, reason} when reason in [:write_token_missing, :invalid_id] ->
+        mercury(result)
+
+      {:error, {:http, status, _body}} when status < 500 and status not in [408, 409] ->
+        mercury(result)
+
+      # Mercury may have queued the payment without telling us so.
+      _unknown ->
+        Audit.record("finance_mercury_payment.outcome_unknown", %{
+          target_type: "finance_mercury_payment",
+          target_id: body["idempotencyKey"],
+          target_label: body["externalMemo"],
+          metadata: Map.put(payment, "external_memo", body["externalMemo"])
+        })
+
+        {:error,
+         "Mercury did not confirm the payment request, so it may or may not be queued. Check Mercury's Approvals before trying again, and only repeat the call with identical arguments."}
+    end
+  end
+
+  # The approval page prints keys in alphabetical order, so what the agent wrote
+  # comes after, and cannot push out of view, where the money goes.
+  defp authorize_amount(conn, payment, account, body) do
+    if Decimal.compare(Decimal.new(payment["amount"]), Decimal.new(@max_unapproved_amount)) == :gt do
+      approval_args = %{
+        "payment" => Map.merge(payment, %{"account_name" => account.name, "currency" => "USD"}),
+        "text_written_by_agent" => Map.take(body, ["externalMemo", "note", "purpose"])
+      }
+
+      Tool.authorize_send(
+        conn,
+        "request-mercury-payment",
+        approval_args,
+        "A Mercury payment above #{@max_unapproved_amount} USD"
+      )
+    else
+      :ok
+    end
+  end
+
+  # Where the money goes for this payment method. A recipient's bank details
+  # can be edited in Mercury later, so its ID alone does not tell who was paid.
+  # The fingerprint covers all of them, so an approval stops matching when any
+  # changes, without storing the full account number. It is keyed because an
+  # account number is short enough to guess from a plain hash.
+  defp recipient_account(recipient, method) do
+    info = recipient[@routing_info[method]] || %{}
+    required = if method == "internationalWire", do: ["iban", "swiftCode"], else: ["accountNumber", "routingNumber"]
+
+    if Enum.all?(required, &(is_binary(info[&1]) and String.trim(info[&1]) != "")) do
+      fingerprint =
+        :hmac
+        |> :crypto.mac(
+          :sha256,
+          AtlasWeb.Endpoint.config(:secret_key_base),
+          :erlang.term_to_binary(info, [:deterministic])
+        )
+        |> Base.encode16(case: :lower)
+
+      {:ok, info |> visible_details(method) |> Map.put("details_fingerprint", fingerprint)}
+    else
+      {:error, "#{recipient["name"]} has no #{method} bank details saved in Mercury. Add them in Mercury first."}
+    end
+  end
+
+  defp visible_details(info, "internationalWire") do
+    compact(%{
+      "iban" => info["iban"],
+      "swift_code" => info["swiftCode"],
+      "bank_name" => get_in(info, ["bankDetails", "bankName"])
+    })
+  end
+
+  defp visible_details(info, _method) do
+    compact(%{
+      "account_number_last4" => String.slice(info["accountNumber"], -4..-1//1),
+      "routing_number" => info["routingNumber"],
+      "bank_name" => info["bankName"]
+    })
+  end
 
   defp request_body(source, account, recipient, amount, method, memo, args) do
-    note = args["note"] && String.trim(args["note"])
-
     purpose =
       if method != "ach" do
         %{"simple" => compact(%{"category" => args["purpose"], "additionalInfo" => args["purpose_details"]})}
@@ -167,34 +310,66 @@ defmodule Atlas.MCP.Tools.FinanceRequestMercuryPayment do
       "amount" => Decimal.to_float(Decimal.new(amount)),
       "paymentMethod" => method,
       "externalMemo" => memo,
-      "note" => if(note != "", do: note),
-      "purpose" => purpose,
-      "idempotencyKey" => idempotency_key([source.key, account.external_id, recipient["id"], amount, method, memo])
+      "note" => args["note"],
+      "purpose" => purpose
     })
+    |> then(fn body ->
+      Map.put(body, "idempotencyKey", idempotency_key(source.key, account.external_id, body))
+    end)
   end
 
-  defp validate(amount, memo, method, args) do
-    cond do
-      not Regex.match?(~r/\A\d+(\.\d{1,2})?\z/, amount) or Decimal.compare(Decimal.new(amount), 0) != :gt ->
-        {:error, "amount must be a positive USD amount with at most two decimals, for example 100000.00."}
-
-      memo == "" or String.length(memo) > 299 ->
-        {:error, "external_memo must be 1 to 299 characters."}
-
-      method != "ach" and is_nil(args["purpose"]) ->
-        {:error, "purpose is required for #{method} payments."}
-
-      true ->
-        :ok
+  # One spelling per amount, so "25000" and "025000.0" are the same payment.
+  defp normalize_amount(amount) do
+    if Regex.match?(~r/\A\d{1,12}(\.\d{1,2})?\z/, amount) and Decimal.compare(Decimal.new(amount), 0) == :gt do
+      {:ok, amount |> Decimal.new() |> Decimal.round(2) |> Decimal.to_string(:normal)}
+    else
+      {:error, "amount must be a positive USD amount with at most two decimals, for example 100000.00."}
     end
   end
 
+  defp validate(memo, method, args) do
+    cond do
+      memo == "" ->
+        {:error, "external_memo must be 1 to 299 characters."}
+
+      # NUL cannot be stored in the audit trail, and text direction controls
+      # can disguise what an approver reads.
+      Enum.any?(Map.values(args), &(&1 =~ ~r/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u)) ->
+        {:error, "Arguments must be single lines without control or formatting characters."}
+
+      # maxLength counts an "e" with any number of accents as one character.
+      field = Enum.find(Map.keys(args), &(length(String.codepoints(args[&1])) > max_length(&1))) ->
+        {:error,
+         "#{field} must have at most #{max_length(field)} characters, counting accents and joined symbols separately."}
+
+      true ->
+        validate_purpose(method, args["purpose"], args["purpose_details"])
+    end
+  end
+
+  # Mercury refuses the wrong combination, which would waste an approval.
+  defp validate_purpose("ach", _purpose, _details), do: :ok
+  defp validate_purpose(method, nil, _details), do: {:error, "purpose is required for #{method} payments."}
+
+  defp validate_purpose(_method, purpose, nil) when purpose in ["vendor", "contractor", "other"],
+    do: {:error, "purpose_details is required when purpose is #{purpose}."}
+
+  defp validate_purpose(_method, purpose, details)
+       when is_binary(details) and purpose not in ["vendor", "contractor", "other", "subsidiary"],
+       do: {:error, "Leave out purpose_details when purpose is #{purpose}."}
+
+  defp validate_purpose(_method, _purpose, _details), do: :ok
+
+  defp max_length(field), do: input_schema()["properties"][field]["maxLength"] || 299
+
   defp resolve_account(source, account_id) do
     with {:ok, accounts} <- mercury(Mercury.list_accounts(source)) do
+      accounts = Enum.filter(accounts, &(&1.status == "active" and &1.currency == "USD"))
+
       candidates =
         if account_id,
           do: Enum.filter(accounts, &(&1.external_id == account_id)),
-          else: Enum.filter(accounts, &(&1.main and &1.account_type == "checking" and &1.status == "active"))
+          else: Enum.filter(accounts, &(&1.main and &1.account_type == "checking"))
 
       case candidates do
         [account] ->
@@ -205,7 +380,7 @@ defmodule Atlas.MCP.Tools.FinanceRequestMercuryPayment do
 
           {:error,
            if(account_id,
-             do: "No Mercury account with ID #{account_id}. Mercury accounts: #{list}.",
+             do: "No active USD Mercury account with ID #{account_id}. Mercury accounts: #{list}.",
              else: "Pass account_id to pick the Mercury account to pay from: #{list}."
            )}
       end
@@ -282,6 +457,11 @@ defmodule Atlas.MCP.Tools.FinanceRequestMercuryPayment do
   defp compact(map), do: map |> Enum.reject(fn {_key, value} -> is_nil(value) end) |> Map.new()
 
   # Mercury treats a repeated idempotency key as the same request, so deriving
-  # it from the request makes a retry return the first one.
-  defp idempotency_key(parts), do: :sha256 |> :crypto.hash(Enum.join(parts, "\n")) |> Base.encode16(case: :lower)
+  # it from the whole request makes a retry return the first one, and a
+  # corrected note a new one.
+  defp idempotency_key(source_key, account_id, body) do
+    :sha256
+    |> :crypto.hash(:erlang.term_to_binary({source_key, account_id, body}, [:deterministic]))
+    |> Base.encode16(case: :lower)
+  end
 end

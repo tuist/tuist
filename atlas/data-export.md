@@ -166,9 +166,15 @@ keeps as arguments. `finance_wise_transfer.created` events store the Wise
 transfer ID, source amount and currency, target amount and currency, the
 destination Qonto IBAN and the reference. `finance_mercury_payment.requested`
 events store the Mercury payment request ID, account ID, recipient ID and name,
-amount, payment method and reference, and `finance_mercury_transaction.updated`
-events store the transaction ID with its new note and category. All of them
-follow existing audit retention and export by actor. A configured Wise source syncs into the existing
+the recipient's bank name with its IBAN and SWIFT code or its routing number and
+the last four digits of its account number, a keyed fingerprint of its saved bank
+details, amount, payment method, reference, Mercury's status and whether Mercury
+already had the request. `finance_mercury_payment.outcome_unknown` events store
+the bank details, amount, payment method and reference under the request's
+idempotency key when Mercury fails or never answers. A request above 25,000 USD
+first stores them, with its note and purpose, in `mcp_tool_approvals` and that
+approval's audit events. `finance_mercury_transaction.updated` events store the
+transaction ID with its new note and category. All of them follow existing audit retention and export by actor. A configured Wise source syncs into the existing
 `finance_sources`, `finance_accounts` (one per Wise currency balance) and
 `finance_transactions` tables with provider `wise`; each transaction keeps the
 Wise activity it came from in `raw`, including its title, which names the payer

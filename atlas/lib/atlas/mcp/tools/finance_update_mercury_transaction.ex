@@ -130,6 +130,11 @@ defmodule Atlas.MCP.Tools.FinanceUpdateMercuryTransaction do
       {:error,
        "The Mercury source has no write token. Set MERCURY_WRITE_API_TOKEN to a Custom token with the Update Transactions scope."}
 
+  defp mercury({:error, :invalid_id}),
+    do:
+      {:error,
+       "transaction_external_id must be a Mercury transaction ID, a UUID (external_id from list_finance_transactions)."}
+
   defp mercury({:error, {:http, status, body}}),
     do: {:error, "Mercury rejected the request (HTTP #{status}): #{inspect(body)}"}
 

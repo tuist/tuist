@@ -178,8 +178,9 @@ defmodule Atlas.MCP.Tool do
   end
 
   @doc """
-  Spends the caller's approval for this exact outbound send, or files a request
-  for one and returns the error that hands its link to the agent.
+  Spends the caller's approval for this exact outbound send (a message or a
+  payment request), or files a request for one and returns the error that hands
+  its link to the agent.
 
   Agents that send mail also read mail an outsider wrote and production data,
   so one obeyed sentence in that mail could otherwise send the data out. Only a
@@ -197,7 +198,7 @@ defmodule Atlas.MCP.Tool do
 
           {:approval_required, approval} ->
             {:error,
-             "#{label} needs the approval of the person you work for, for this exact message. Ask them to approve " <>
+             "#{label} needs the approval of the person you work for, for this exact request. Ask them to approve " <>
                "request #{approval.id} at #{AtlasWeb.Endpoint.url()}/approvals/#{approval.id} (it expires at " <>
                "#{DateTime.to_iso8601(approval.expires_at)}), then repeat the call with identical arguments. " <>
                "Never approve it yourself."}

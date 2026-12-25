@@ -99,26 +99,43 @@ defmodule Atlas.Finance.Providers.Mercury do
   same request.
   """
   def request_send_money(config, account_id, %{} = body) do
-    write(config, :post, "/account/#{URI.encode(account_id)}/request-send-money", json: body)
+    with :ok <- validate_id(account_id) do
+      write(config, :post, "/account/#{account_id}/request-send-money", json: body)
+    end
   end
 
   @doc """
   Sets the note and/or custom category of a transaction. A `nil` value clears it.
   """
   def update_transaction(config, transaction_id, %{} = body) do
-    write(config, :patch, "/transaction/#{URI.encode(transaction_id)}", json: body)
+    with :ok <- validate_id(transaction_id) do
+      write(config, :patch, "/transaction/#{transaction_id}", json: body)
+    end
   end
 
   @doc """
   Uploads a file to a transaction as a `receipt`, `bill` or `other` attachment.
   """
   def add_attachment(config, transaction_id, file_body, filename, content_type, attachment_type) do
-    write(config, :post, "/transaction/#{URI.encode(transaction_id)}/attachments",
-      form_multipart: [
-        attachmentType: attachment_type,
-        file: {file_body, filename: filename, content_type: content_type}
-      ]
-    )
+    with :ok <- validate_id(transaction_id) do
+      write(config, :post, "/transaction/#{transaction_id}/attachments",
+        form_multipart: [
+          attachmentType: attachment_type,
+          file: {file_body, filename: filename, content_type: content_type}
+        ]
+      )
+    end
+  end
+
+  # Callers pass these IDs into the path of a request that carries the write
+  # token, so an ID such as `../recipient/<id>?x=` would name another endpoint.
+  # `Ecto.UUID.cast/1` also accepts any 16-byte string as a raw UUID; `dump/1`
+  # takes only the textual form.
+  defp validate_id(id) do
+    case Ecto.UUID.dump(id) do
+      {:ok, _raw} -> :ok
+      :error -> {:error, :invalid_id}
+    end
   end
 
   defp fetch_pages(config, path, key, cursor, items) do

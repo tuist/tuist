@@ -465,8 +465,10 @@ defmodule Atlas.MCP.Server do
   `finance_request_mercury_payment` with a recipient already saved in Mercury,
   the USD amount, and the reference as `external_memo`. Mercury holds it until
   a teammate other than the creator of Atlas's Mercury write token approves it;
-  tell the user who has to approve. It never creates recipients: new bank
-  details are added in Mercury directly.
+  tell the user who has to approve. Above 25,000 USD the user first approves the
+  exact request in Atlas; give them the link the tool returns, then repeat the
+  identical call. It never creates recipients: new bank details are added in
+  Mercury directly.
 
   To set a Mercury transaction's note or custom category, use
   `finance_update_mercury_transaction`. Mercury's API cannot change the

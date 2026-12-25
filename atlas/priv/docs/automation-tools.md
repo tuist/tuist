@@ -215,9 +215,13 @@ purpose) and the reference the recipient sees.
 
 Nothing moves until a teammate approves the payment in Mercury. Mercury never
 lets the person who created the API token approve its own requests, so the
-approver is always someone else. The tool never creates recipients: add a new
-recipient or changed bank details in Mercury after checking them through a
-channel you trust. Retrying the same request returns the same payment request.
+approver is always someone else. A request above 25,000 USD also needs the
+caller's own approval in Atlas before it reaches Mercury: the first call returns
+an approval link showing the recipient's account, amount, reference and note,
+and repeating the identical call then queues the payment once. The limit applies
+to each request; several smaller ones are not added up. The tool never
+creates recipients: add a new recipient or changed bank details in Mercury after
+checking them through a channel you trust. Retrying the same request returns the same payment request.
 It needs the `finance:write` scope and is never mounted in Pip threads or
 workflows.
 

@@ -108,6 +108,10 @@ defmodule Atlas.MCP.Tools.FinanceAddTransactionAttachment do
           {:error,
            "The #{source_key} Mercury source has no write token. Set MERCURY_WRITE_API_TOKEN to a Custom token with the Update Transactions scope."}
 
+        {:error, :invalid_id} ->
+          {:error,
+           "transaction_external_id must be a Mercury transaction ID, a UUID (external_id from list_finance_transactions)."}
+
         {:error, reason} ->
           {:error, "Failed to upload attachment: #{inspect(reason)}"}
       end
