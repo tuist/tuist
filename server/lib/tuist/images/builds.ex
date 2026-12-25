@@ -18,6 +18,7 @@ defmodule Tuist.Images.Builds do
   alias Tuist.Images.CleanupBuildWorker
   alias Tuist.Images.Image
   alias Tuist.Images.Registry
+  alias Tuist.Images.RegistryCleanupWorker
   alias Tuist.Kubernetes.Client
   alias Tuist.Repo
   alias Tuist.Storage
@@ -94,6 +95,32 @@ defmodule Tuist.Images.Builds do
   @run_seconds 20 * 60
   @queue_seconds 30 * 60
   @deadline_seconds @queue_seconds + @run_seconds
+
+  @doc "How long a build may take, and so how long its registry and upload credentials last."
+  def deadline_seconds, do: @deadline_seconds
+
+  @doc """
+  Whether a Dockerfile build may be pushing to the registry, or that is
+  unknown. Only true to its word under the lease builds start with
+  (`RegistryCleanupWorker.with_pushes_held_off/1`).
+  """
+  def pushing? do
+    sourceless =
+      Repo.all(
+        from i in Image, where: i.state in ["queued", "building"] and not is_nil(i.dockerfile) and is_nil(i.source)
+      )
+
+    # A queued one has a Job when the node stopped before marking it building.
+    # Pods outlive their Job's deletion while they terminate.
+    Enum.any?(
+      sourceless,
+      &(&1.state == "building" or Client.get(source_job_path(&1.build_id), timeout: 5_000) != {:error, :not_found})
+    ) or
+      case Client.list_pods(@source_namespace, "app.kubernetes.io/component=account-image-builder") do
+        {:ok, pods} -> Enum.any?(pods, &(get_in(&1, ["status", "phase"]) not in ["Succeeded", "Failed"]))
+        _ -> true
+      end
+  end
 
   def request(%Account{} = account, id) do
     # An update's candidate builds too (`Images.update_source/3`).
@@ -182,10 +209,17 @@ defmodule Tuist.Images.Builds do
   # goes back to `queued` with that digest as its source to convert.
   defp advance(%Image{dockerfile: dockerfile, source: nil} = image, _builder) when is_binary(dockerfile) do
     case Client.get(source_job_path(image.build_id), timeout: 5_000) do
-      {:error, :not_found} when image.state == "queued" -> start_source_job(image)
-      {:error, :not_found} -> finish(image, %{state: "failed", build_error: "build_job_lost"})
-      {:ok, job} -> observe_source(image, job)
-      _ -> {:snooze, 15}
+      {:error, :not_found} when image.state == "queued" ->
+        with :busy <- RegistryCleanupWorker.with_pushes_held_off(fn -> start_source_job(image) end), do: {:snooze, 15}
+
+      {:error, :not_found} ->
+        finish(image, %{state: "failed", build_error: "build_job_lost"})
+
+      {:ok, job} ->
+        observe_source(image, job)
+
+      _ ->
+        {:snooze, 15}
     end
   end
 

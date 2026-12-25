@@ -2816,6 +2816,16 @@ defmodule Tuist.Environment do
   def account_image_registry_signing_cert, do: System.get_env("TUIST_ACCOUNT_IMAGE_REGISTRY_SIGNING_CERT")
   def account_image_registry_pull_password, do: System.get_env("TUIST_ACCOUNT_IMAGE_REGISTRY_PULL_PASSWORD")
 
+  # Where that registry keeps its layers and the image that collects them
+  # (Tuist.Images.RegistryCleanupWorker). Unset when it has a store of its own,
+  # which the server's credentials cannot reach.
+  def account_image_registry_storage do
+    case System.get_env("TUIST_ACCOUNT_IMAGE_REGISTRY_STORAGE") do
+      value when value in [nil, ""] -> nil
+      value -> JSON.decode!(value)
+    end
+  end
+
   # Set by the chart when it renders each Linux shape's shared `-images`
   # RunnerPool, so profiles can select account images only where a pool runs them.
   def runner_linux_image_pools?, do: System.get_env("TUIST_RUNNER_LINUX_IMAGE_POOLS") == "1"

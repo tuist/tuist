@@ -51,6 +51,7 @@ defmodule Tuist.Accounts do
   alias Tuist.Ecto.Utils
   alias Tuist.Environment
   alias Tuist.FeatureFlags
+  alias Tuist.Images.RegistryCleanupWorker
   alias Tuist.Kura
   alias Tuist.Kura.Demand
   alias Tuist.Kura.Identity
@@ -1090,6 +1091,9 @@ defmodule Tuist.Accounts do
     |> Oban.insert(:delete_account_artifacts, DeleteAccountArtifactsWorker.new_cleanup(account))
     |> Oban.insert(:delete_once_details, fn _ -> DeleteDetailsWorker.for_account(account.id) end)
     |> Oban.insert_all(:cancel_subscriptions, fn _ -> Billing.cancellation_jobs(account) end)
+    |> Multi.run(:delete_registry_images, fn repo, _changes ->
+      RegistryCleanupWorker.enqueue_for_account(repo, account)
+    end)
     |> Multi.run(:delete_command_events, fn _repo, _changes ->
       CommandEvents.delete_account_events(account.id)
       {:ok, :deleted}
@@ -1132,6 +1136,9 @@ defmodule Tuist.Accounts do
       |> Oban.insert(:delete_account_artifacts, DeleteAccountArtifactsWorker.new_cleanup(account))
       |> Oban.insert(:delete_once_details, fn _ -> DeleteDetailsWorker.for_account(account.id) end)
       |> Oban.insert_all(:cancel_subscriptions, fn _ -> Billing.cancellation_jobs(account) end)
+      |> Multi.run(:delete_registry_images, fn repo, _changes ->
+        RegistryCleanupWorker.enqueue_for_account(repo, account)
+      end)
       |> Multi.run(:mark_provisioned_users, fn _repo, _changes -> {:ok, mark_provisioned_users(organization)} end)
       |> Multi.run(:locked_account, fn _repo, _changes -> {:ok, lock_account(account)} end)
       |> Multi.run(:authorship, fn _repo, _changes ->

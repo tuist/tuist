@@ -19,6 +19,8 @@ defmodule Tuist.Images do
   alias Tuist.Images.Builds
   alias Tuist.Images.Image
   alias Tuist.Images.Reference
+  alias Tuist.Images.Registry
+  alias Tuist.Images.RegistryCleanupWorker
   alias Tuist.Images.Version
   alias Tuist.Repo
   alias Tuist.Runners.Profile
@@ -697,8 +699,12 @@ defmodule Tuist.Images do
     |> Changeset.foreign_key_constraint(:id, name: :sandbox_agent_environments_account_image_id_fkey)
     |> Repo.delete()
     |> case do
-      {:ok, image} -> image
-      {:error, _changeset} -> Repo.rollback(:in_use)
+      {:ok, image} ->
+        if Registry.configured?(), do: image |> RegistryCleanupWorker.for_image() |> Oban.insert!()
+        image
+
+      {:error, _changeset} ->
+        Repo.rollback(:in_use)
     end
   end
 end

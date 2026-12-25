@@ -96,6 +96,13 @@ environment.
             {{- $registrySecret := .Values.accountImages.registry.auth.existingSecret | default (include "tuist.componentName" (dict "root" . "component" "account-image-registry")) }}
             - name: TUIST_ACCOUNT_IMAGE_REGISTRY_HOST
               value: {{ .Values.accountImages.registry.host | quote }}
+            {{- $registry := .Values.accountImages.registry }}
+            {{- if and (not $registry.s3.existingSecret) (not $registry.s3.endpoint) (eq .Values.objectStorage.mode "external") (eq $registry.s3.bucket (include "tuist.objectStorageBucketDefault" .)) }}
+            # The registry shares the server's own store, so the server can
+            # erase deleted images from it.
+            - name: TUIST_ACCOUNT_IMAGE_REGISTRY_STORAGE
+              value: {{ dict "image" (printf "%s:%s" $registry.image.repository $registry.image.tag) "root_directory" $registry.s3.rootDirectory "region" ($registry.s3.region | default (include "tuist.objectStorageRegion" .)) "endpoint" (include "tuist.objectStorageEndpoint" .) "node_selector" (mergeOverwrite (deepCopy .Values.global.nodeSelector) $registry.nodeSelector) | toJson | quote }}
+            {{- end }}
             - name: TUIST_ACCOUNT_IMAGE_SOURCE_BUILDER
               value: {{ .Values.accountImages.sourceBuilderImage | quote }}
             {{- if and .Values.runnersFleetLinux.enabled .Values.runnersFleetLinux.cacheVolumes.enabled }}
