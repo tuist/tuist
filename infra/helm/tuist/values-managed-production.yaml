@@ -3396,7 +3396,11 @@ runnersFleetLinux:
     # (both SMT threads pinned, guestVCPUs online); only sandboxes share
     # cores. Idle warm runners yield to any pool's queued jobs.
     - { vcpus: 1, memoryGb: 2, exclusiveCPUs: true, guestVCPUs: 1 }
-    - { vcpus: 2, memoryGb: 4, exclusiveCPUs: true, guestVCPUs: 2 }
+    # This and the next two shapes borrow idle large-shape hosts like
+    # 8vcpu-32gb below. On 2026-12-25 one account's load filled the 20 hosts
+    # these shapes may use while two of the seven large-shape hosts sat
+    # empty, and 4vcpu-16gb Pods waited up to 58 minutes for a reservation.
+    - { vcpus: 2, memoryGb: 4, exclusiveCPUs: true, guestVCPUs: 2, borrowLargeShapeHosts: true }
     # Default shape: all `tuist-default` + `linux` default-profile
     # (`tuist-linux`) traffic lands here, so it carries the fleet's warm
     # floor. Sized against RAM, not slots: request == limit == the
@@ -3425,10 +3429,11 @@ runnersFleetLinux:
       default: true
       exclusiveCPUs: true
       guestVCPUs: 2
+      borrowLargeShapeHosts: true
       autoscaling:
         minWarmPoolFloor: 4
     - { vcpus: 4, memoryGb: 8, exclusiveCPUs: true, guestVCPUs: 4 }
-    - { vcpus: 4, memoryGb: 16, exclusiveCPUs: true, guestVCPUs: 4 }
+    - { vcpus: 4, memoryGb: 16, exclusiveCPUs: true, guestVCPUs: 4, borrowLargeShapeHosts: true }
     - { vcpus: 8, memoryGb: 16, exclusiveCPUs: true, guestVCPUs: 8 }
     # Exclusive CPUs again since 2026-11-19, under kata-qemu-32g (5120Mi
     # podFixed), so each idle 32 GiB runner reserves 37 GiB.
