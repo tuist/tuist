@@ -23,10 +23,13 @@ defmodule Tuist.Runners.Workers.ExecutionLookupWorker do
   runner yet. A miss snoozes and asks again every two seconds for as long as
   the agent waits. Each of the agent's repeated requests enqueues its own
   lookup: the worker has no Oban `unique` option, because that check costs a
-  query on `oban_jobs` on a request path, and binding is idempotent, so extra
-  lookups only cost GitHub API calls. Until the binding lands, a job
-  displaced by the runner shuffle stays attached to the claim it was minted
-  under and cannot be handed over or re-queued.
+  query on `oban_jobs` on a request path, and binding is idempotent. Lookups
+  running at the same time share each run's listing for one retry interval, so
+  they don't multiply the GitHub requests: the installation's hourly limit also
+  covers minting runners and fetching logs. A lookup ends at the first
+  rate-limited answer, since the limit outlasts the agent's wait. Until the
+  binding lands, a job displaced by the runner shuffle stays attached to the
+  claim it was minted under and cannot be handed over or re-queued.
   """
   use Oban.Worker,
     queue: :webhooks,
@@ -35,6 +38,7 @@ defmodule Tuist.Runners.Workers.ExecutionLookupWorker do
   import Ecto.Query
 
   alias Tuist.GitHub.Client
+  alias Tuist.KeyValueStore
   alias Tuist.Repo
   alias Tuist.Runners.Dispatch
   alias Tuist.Runners.RunnerSession
@@ -63,7 +67,12 @@ defmodule Tuist.Runners.Workers.ExecutionLookupWorker do
          {:ok, installation} <- VCS.get_github_app_installation_for_account(session.account_id) do
       session
       |> candidate_runs(minted)
-      |> Enum.find_value(&executed_job_id(installation, &1, runner_name))
+      |> Enum.reduce_while(nil, fn run, nil ->
+        case executed_job_id(installation, session.account_id, run, runner_name) do
+          nil -> {:cont, nil}
+          result -> {:halt, result}
+        end
+      end)
       |> record(session, inserted_at)
     else
       _ -> :ok
@@ -91,8 +100,8 @@ defmodule Tuist.Runners.Workers.ExecutionLookupWorker do
     |> Enum.take(@max_runs)
   end
 
-  defp executed_job_id(installation, {repository, run_id}, runner_name) do
-    case Client.list_workflow_run_jobs(installation, repository, run_id) do
+  defp executed_job_id(installation, account_id, {repository, run_id}, runner_name) do
+    case list_jobs(installation, account_id, repository, run_id) do
       {:ok, jobs} ->
         Enum.find_value(jobs, fn
           %{id: id, status: status, runner_name: ^runner_name} when status in ["in_progress", "queued"] -> {id, status}
@@ -105,8 +114,27 @@ defmodule Tuist.Runners.Workers.ExecutionLookupWorker do
           reason: inspect(reason)
         )
 
-        nil
+        if match?("Rate limit exceeded" <> _, reason), do: :rate_limited
     end
+  end
+
+  # Not locked: a lock wait could outlast the agent's, and two lookups missing
+  # at once only cost one extra request.
+  defp list_jobs(installation, account_id, repository, run_id) do
+    KeyValueStore.get_or_update(
+      [__MODULE__, "run_jobs", account_id, repository, run_id],
+      [
+        ttl: to_timeout(second: @retry_seconds),
+        persist_across_deployments: true,
+        locking: false,
+        cache_errors: false
+      ],
+      fn ->
+        with {:ok, jobs} <- Client.list_workflow_run_jobs(installation, repository, run_id) do
+          {:ok, Enum.map(jobs, &Map.take(&1, [:id, :status, :runner_name]))}
+        end
+      end
+    )
   end
 
   # GitHub reports the job a runner picked up late, by webhook and API alike, so
@@ -124,6 +152,8 @@ defmodule Tuist.Runners.Workers.ExecutionLookupWorker do
       :ok
     end
   end
+
+  defp record(:rate_limited, _session, _inserted_at), do: :ok
 
   defp record({executed_workflow_job_id, github_status}, %RunnerSession{} = session, _inserted_at) do
     outcome = Dispatch.record_execution(session.runner_name, executed_workflow_job_id, session.account_id)

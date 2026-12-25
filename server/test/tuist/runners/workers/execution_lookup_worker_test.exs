@@ -144,6 +144,34 @@ defmodule Tuist.Runners.Workers.ExecutionLookupWorkerTest do
     assert is_nil(Repo.reload!(session).executed_workflow_job_id)
   end
 
+  test "lookups running at the same time share one listing of a run", %{account: account} do
+    minted = workflow_job(account, %{})
+    first = session(account, minted)
+    second = session(account, minted, %{pod_name: "pod-2", runner_name: "pod-2-runner"})
+
+    expect(Client, :list_workflow_run_jobs, 1, fn _installation, _repository, _run_id ->
+      {:ok, [%{id: minted.workflow_job_id, status: "in_progress", runner_name: "pod-2-runner", job: %{}}]}
+    end)
+
+    assert {:snooze, 2} = perform(first)
+    assert {:snooze, 2} = perform(first)
+    assert :ok = perform(second)
+    assert Repo.reload!(second).executed_workflow_job_id == minted.workflow_job_id
+  end
+
+  test "stops at the first rate-limited answer instead of asking for every run", %{account: account} do
+    minted = workflow_job(account, %{})
+    workflow_job(account, %{repository: "org/other"})
+    session = session(account, minted)
+
+    expect(Client, :list_workflow_run_jobs, 1, fn _installation, _repository, _run_id ->
+      {:error, "Rate limit exceeded: status 403. Body: {}"}
+    end)
+
+    assert :ok = perform(session)
+    assert is_nil(Repo.reload!(session).executed_workflow_job_id)
+  end
+
   test "binds on a retry once GitHub names the runner", %{account: account} do
     minted = workflow_job(account, %{})
     session = session(account, minted)
