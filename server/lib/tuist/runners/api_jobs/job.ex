@@ -50,8 +50,7 @@ defmodule Tuist.Runners.APIJobs.Job do
     ])
     |> validate_required([:account_id, :name, :repository, :repository_url, :commit_sha, :payload])
     |> validate_required(:cached_checkout)
-    |> validate_format(:default_branch, ~r/\A[A-Za-z0-9._\/-]{1,255}\z/)
-    |> validate_change(:default_branch, &validate_branch/2)
+    |> validate_change(:default_branch, &if(branch?(&2), do: [], else: [{&1, "must be a branch name"}]))
     |> validate_length(:idempotency_key, min: 1, max: 255)
     |> validate_length(:name, min: 1, max: 255)
     |> validate_length(:repository, min: 1, max: 255)
@@ -73,9 +72,9 @@ defmodule Tuist.Runners.APIJobs.Job do
 
   # The hosts accept only branch names git itself would (runner-cache's
   # `checkoutBranch`), and the name reaches their `update-ref`.
-  defp validate_branch(field, branch) do
-    if String.contains?(branch, "..") or String.starts_with?(branch, ["-", "/"]) or String.ends_with?(branch, "/"),
-      do: [{field, "must be a branch name"}],
-      else: []
+  @doc "Whether a `default_branch` can have this name."
+  def branch?(name) do
+    name =~ ~r/\A[A-Za-z0-9._\/-]{1,255}\z/ and not String.contains?(name, "..") and
+      not String.starts_with?(name, ["-", "/"]) and not String.ends_with?(name, "/")
   end
 end

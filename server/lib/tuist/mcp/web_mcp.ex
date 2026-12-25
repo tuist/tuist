@@ -178,6 +178,7 @@ defmodule Tuist.MCP.WebMCP do
   defp account_page(["projects"]), do: "projects"
   defp account_page(["pulse" | _]), do: "pulse"
   defp account_page(["runners" | _]), do: "runners"
+  defp account_page(["checks" | _]), do: "checks"
   defp account_page(["webhooks" | _]), do: "webhooks"
   defp account_page(["sandboxes" | _]), do: "sandboxes"
   defp account_page(["settings", "tokens" | _]), do: "account-tokens"
@@ -238,6 +239,10 @@ defmodule Tuist.MCP.WebMCP do
     ]
 
   defp page_tools("runners", _build_system), do: @runner_tools
+
+  defp page_tools("checks", _build_system),
+    do: [Tools.ListCheckRuns, Tools.GetCheckRun, Tools.GetRunnerJob, Tools.ListRunnerJobSteps, Tools.ListRunnerJobLogs]
+
   defp page_tools("webhooks", _build_system), do: @webhook_tools
 
   defp page_tools("sandboxes", _build_system),

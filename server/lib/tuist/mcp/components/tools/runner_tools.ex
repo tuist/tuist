@@ -484,7 +484,7 @@ defmodule Tuist.MCP.Components.Tools.RunnerTools do
     %{line_number: line.line_number, ts: Formatter.iso8601(line.ts), message: line.message}
   end
 
-  # A public account's remote builds are its members' only
+  # A public account's remote builds and checks' jobs are its members' only
   # (`RemoteBuilds.job_readable?/3`); others get the error a missing job gets.
   def with_job(assigns, account, workflow_job_id, fun) do
     with true <- RemoteBuilds.job_readable?(MCPTool.authenticated_subject(assigns), account, workflow_job_id),

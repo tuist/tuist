@@ -3,6 +3,7 @@ defmodule TuistWeb.Webhooks.GitHubControllerTest do
   use Mimic
 
   alias Tuist.Bundles
+  alias Tuist.Checks.Workers.StartRunWorker
   alias Tuist.Projects
   alias Tuist.Repo
   alias Tuist.Runners.Claims
@@ -32,6 +33,26 @@ defmodule TuistWeb.Webhooks.GitHubControllerTest do
 
       # Then
       assert result.status == 200
+    end
+
+    test "a push starts the checks of its repository", %{conn: conn} do
+      result =
+        conn
+        |> put_req_header("x-github-event", "push")
+        |> GitHubController.handle(%{
+          "ref" => "refs/heads/main",
+          "before" => String.duplicate("a", 40),
+          "after" => String.duplicate("b", 40),
+          "repository" => %{"full_name" => "acme/app", "default_branch" => "main"},
+          "installation" => %{"id" => 12_345}
+        })
+
+      assert result.status == 200
+
+      assert_enqueued(
+        worker: StartRunWorker,
+        args: %{repository: "acme/app", installation_id: 12_345, revision: String.duplicate("b", 40)}
+      )
     end
 
     test "handles installation deleted event successfully", %{conn: conn} do

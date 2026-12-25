@@ -195,7 +195,7 @@ defmodule Tuist.Sandboxes.RepositorySetups do
   # to attach read-only.
   def parse(content, :remote) do
     with {:ok, macos} <- parse(content, :macos),
-         {:ok, remote} <- remote_table(content, "macos"),
+         {:ok, remote} <- platform_table(content, "remote", "macos"),
          {:ok, prepare} <- script_path(remote["prepare"]),
          {:ok, caches} <- remote_caches(remote["caches"]) do
       macos = macos || %{prebuild: nil, boot: nil, xcode: nil, os: nil}
@@ -209,13 +209,26 @@ defmodule Tuist.Sandboxes.RepositorySetups do
   # `profile` to build on and the `java` feature release the job installs.
   def parse(content, :remote_linux) do
     with {:ok, linux} <- parse(content, :linux),
-         {:ok, remote} <- remote_table(content, "linux"),
+         {:ok, remote} <- platform_table(content, "remote", "linux"),
          {:ok, prepare} <- script_path(remote["prepare"]),
          {:ok, caches} <- remote_caches(remote["caches"]),
          {:ok, profile} <- version(remote["profile"], @profile_name),
          {:ok, java} <- version(remote["java"], @java_version) do
       linux = linux || %{prebuild: nil, boot: nil}
       {:ok, Map.merge(linux, %{prepare: prepare || linux.boot, caches: caches, profile: profile, java: java})}
+    end
+  end
+
+  # What check jobs (`Tuist.Checks`) read: the `[checks.linux]` or
+  # `[checks.macos]` table, which names the `prepare` script a job runs
+  # before Struo and the runner `profile` it runs on.
+  def parse(content, kind) when kind in [:checks_linux, :checks_macos] do
+    platform = if kind == :checks_linux, do: "linux", else: "macos"
+
+    with {:ok, table} <- platform_table(content, "checks", platform),
+         {:ok, prepare} <- script_path(table["prepare"]),
+         {:ok, profile} <- version(table["profile"], @profile_name) do
+      {:ok, %{prepare: prepare, profile: profile}}
     end
   end
 
@@ -228,16 +241,16 @@ defmodule Tuist.Sandboxes.RepositorySetups do
     end
   end
 
-  defp remote_table(content, platform) do
+  defp platform_table(content, name, platform) do
     case Toml.decode(content) do
-      {:ok, %{"remote" => %{} = remote}} ->
-        case remote[platform] do
+      {:ok, %{^name => %{} = tables}} ->
+        case tables[platform] do
           nil -> {:ok, %{}}
           %{} = table -> {:ok, table}
           _table -> {:error, :invalid_repository_config}
         end
 
-      {:ok, %{"remote" => _remote}} ->
+      {:ok, %{^name => _tables}} ->
         {:error, :invalid_repository_config}
 
       {:ok, _config} ->

@@ -5,6 +5,7 @@ defmodule TuistWeb.DashboardNavigation do
 
   alias Tuist.Accounts
   alias Tuist.Authorization
+  alias Tuist.Checks
   alias Tuist.Environment
   alias Tuist.FeatureFlags
   alias Tuist.Projects.Project
@@ -29,6 +30,12 @@ defmodule TuistWeb.DashboardNavigation do
     Enum.reject(
       [
         item(dgettext("dashboard", "Projects"), root <> "/projects", "folders"),
+        item(
+          dgettext("dashboard", "Checks"),
+          root <> "/checks",
+          "schema",
+          Checks.available?(account) and Authorization.authorize(:runners_read, user, account) == :ok
+        ),
         group(
           Environment.runners_available?(),
           "sidebar-runners",

@@ -284,6 +284,9 @@ defmodule Tuist.GitHub.App do
           {:ok, expires_at, _} = DateTime.from_iso8601(expires_at)
           {:ok, %{token: token, expires_at: expires_at}}
 
+        {:ok, %Req.Response{status: status}} when status == 429 or status >= 500 ->
+          {:error, "GitHub API unavailable: HTTP #{status}"}
+
         {:ok, %Req.Response{status: _status, body: _body}} ->
           {:error, "Failed to get installation token"}
 

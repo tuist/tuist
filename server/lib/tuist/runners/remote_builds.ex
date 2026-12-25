@@ -52,6 +52,7 @@ defmodule Tuist.Runners.RemoteBuilds do
   alias Tuist.AppBuilds.AppBuild
   alias Tuist.AppBuilds.Preview
   alias Tuist.Authorization
+  alias Tuist.Checks
   alias Tuist.Environment
   alias Tuist.GitHub.Client, as: GitHubClient
   alias Tuist.Projects.Project
@@ -389,13 +390,22 @@ defmodule Tuist.Runners.RemoteBuilds do
 
   @doc """
   Whether `subject` may read the account's job and its logs, as far as remote
-  builds go: a job that is not a remote build is left to the runners read
-  policy. A remote build runs a working tree's uncommitted changes, so even a
-  public account's remote builds are its members' only, as their Previews are.
+  builds and checks go: any other job is left to the runners read policy. A
+  remote build runs a working tree's uncommitted changes, so even a public
+  account's remote builds are its members' only, as their Previews are. So are
+  its checks' logs (`Tuist.Checks.logs_readable?/2`).
   """
   def job_readable?(subject, %{id: _} = account, workflow_job_id) do
-    is_nil(get(account.id, workflow_job_id)) or
-      Authorization.authorize(:runners_remote_build_read, subject, account) == :ok
+    cond do
+      get(account.id, workflow_job_id) != nil ->
+        Authorization.authorize(:runners_remote_build_read, subject, account) == :ok
+
+      Checks.runner_job?(workflow_job_id) ->
+        Checks.logs_readable?(subject, account)
+
+      true ->
+        true
+    end
   end
 
   @doc """

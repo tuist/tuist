@@ -1,0 +1,275 @@
+defmodule TuistWeb.CheckLog do
+  @moduledoc """
+  What one target of a check job printed (`Tuist.Checks.Logs`), next to the
+  graph or the timeline it was chosen in.
+  """
+  use Phoenix.Component
+  use Gettext, backend: TuistWeb.Gettext
+  use Noora
+
+  import TuistWeb.Components.Skeleton
+
+  alias Tuist.Checks.Logs
+  alias Tuist.Runners.LogFormatter
+  alias TuistWeb.CheckGraph
+  alias TuistWeb.CheckTargets
+
+  @done [:passed, :cached]
+  # A target can be dozens of steps away from the requested one.
+  @max_crumbs 4
+
+  @doc """
+  The IDs from the requested target to `id`, by the fewest steps. The
+  requested target is `requested`, or else the first that nothing waits for.
+  """
+  def route(targets, requested, id) do
+    dependents =
+      Enum.group_by(for(target <- targets, dep <- target.deps, do: {dep, target.target_id}), &elem(&1, 0), &elem(&1, 1))
+
+    route([[id]], [], dependents, requested, MapSet.new([id])) || [id]
+  end
+
+  defp route([], [], _dependents, _requested, _seen), do: nil
+  defp route([], next, dependents, requested, seen), do: route(Enum.reverse(next), [], dependents, requested, seen)
+
+  defp route([[id | _] = path | paths], next, dependents, requested, seen) do
+    waiting = Map.get(dependents, id, [])
+
+    if id == requested or waiting == [] do
+      path
+    else
+      new = Enum.reject(waiting, &(&1 in seen))
+      next = Enum.reduce(new, next, &[[&1 | path] | &2])
+      route(paths, next, dependents, requested, MapSet.union(seen, MapSet.new(new)))
+    end
+  end
+
+  attr :id, :string, required: true
+  attr :target, :map, required: true
+  attr :targets, :list, required: true, doc: "Every target, as `TuistWeb.CheckGraph.resolve/2` returns them."
+  attr :route, :list, required: true, doc: "What `route/3` returns."
+
+  attr :log, :any,
+    required: true,
+    doc: "What `Tuist.Checks.Logs.read/2` returns, `:loading`, `:failed` or `:members_only`."
+
+  attr :search, :string, required: true
+  attr :now, DateTime, required: true
+  attr :job_path, :string, default: nil, doc: "The page with the whole log of the job."
+  attr :path, :any, required: true, doc: "The page's path with these params changed; nil removes one."
+
+  def check_log(assigns) do
+    has_lines =
+      assigns.target.log_bytes > 0 and assigns.log != :members_only and not match?(%{total: 0}, assigns.log)
+
+    assigns = assign(assigns, crumbs: assigns.route |> Enum.drop(-1) |> crumbs(), has_lines: has_lines)
+
+    ~H"""
+    <section
+      id={@id}
+      class="check-log"
+      aria-label={dgettext("dashboard_checks", "Log of %{target}", target: @target.target_id)}
+    >
+      <div data-part="header">
+        <div data-part="heading">
+          <div :if={@crumbs != []} data-part="route">
+            <%= for crumb <- @crumbs do %>
+              <span :if={is_integer(crumb)}>
+                {dngettext("dashboard_checks", "%{count} more", "%{count} more", crumb)}
+              </span>
+              <.link
+                :if={is_binary(crumb)}
+                patch={@path.(%{"target" => crumb, "page" => nil})}
+                title={crumb}
+              >
+                {CheckGraph.name(crumb)}
+              </.link>
+              <.chevron_right />
+            <% end %>
+          </div>
+          <div data-part="title">
+            <h3 title={@target.target_id}>{@target.target_id}</h3>
+            <.status_badge
+              label={CheckGraph.status_label(@target.status)}
+              status={CheckTargets.badge_status(@target.status)}
+            />
+            <span :if={duration = CheckGraph.duration(@target, @now)} data-part="duration">
+              <.history />{duration}
+            </span>
+          </div>
+        </div>
+        <.button
+          id={"#{@id}-close"}
+          variant="secondary"
+          size="small"
+          icon_only
+          patch={@path.(%{"target" => "", "page" => nil})}
+          aria-label={dgettext("dashboard_checks", "Close log")}
+        >
+          <.close />
+        </.button>
+      </div>
+      <div :if={@has_lines or @job_path} data-part="tools">
+        <.form
+          :if={@has_lines}
+          for={%{}}
+          id={"#{@id}-search-form"}
+          phx-change="search_log"
+          phx-submit="search_log"
+        >
+          <.text_input
+            type="search"
+            id={"#{@id}-search-#{CheckGraph.digest(@target.target_id)}"}
+            name="search"
+            placeholder={dgettext("dashboard_checks", "Search log...")}
+            show_suffix={false}
+            value={@search}
+            phx-debounce="200"
+          />
+        </.form>
+        <span :if={@has_lines and is_map(@log)} data-part="count" aria-live="polite">{count(
+          @log,
+          @search
+        )}</span>
+        <.link_button
+          :if={@job_path}
+          navigate={@job_path}
+          label={dgettext("dashboard_checks", "Job log")}
+          variant="secondary"
+          size="medium"
+          underline
+        />
+      </div>
+      <p :if={notice = notice(@log, @target)} data-part="notice">{notice}</p>
+      <div
+        id={"#{@id}-lines-#{CheckGraph.digest(@target.target_id)}"}
+        data-part="lines"
+        phx-hook="ScrollToTail"
+        tabindex="0"
+        role="log"
+        aria-live="off"
+        aria-label={dgettext("dashboard_checks", "Log")}
+      >
+        <div :if={@log == :loading and @target.log_bytes > 0} data-part="loading" aria-busy="true">
+          <.skeleton_box width="40%" height="14px" />
+          <.skeleton_box width="70%" height="14px" />
+          <.skeleton_box width="55%" height="14px" />
+        </div>
+        <%= if is_map(@log) and @log.lines != [] do %>
+          <div :for={line <- @log.lines} data-part="line">
+            <span data-part="number">{line.number}</span><span data-part="text">{text(
+              line.text,
+              @search
+            )}</span>
+          </div>
+        <% else %>
+          <p :if={@log != :loading or @target.log_bytes == 0} data-part="empty">
+            {empty_message(@log, @search, @target, @targets)}
+          </p>
+        <% end %>
+      </div>
+    </section>
+    """
+  end
+
+  defp crumbs(route) when length(route) <= @max_crumbs, do: route
+  defp crumbs([first | rest]), do: [first, length(rest) - 2 | Enum.take(rest, -2)]
+
+  defp count(%{total: total}, ""), do: dngettext("dashboard_checks", "%{count} line", "%{count} lines", total)
+
+  defp count(%{matches: matches, total: total}, _search),
+    do: dgettext("dashboard_checks", "%{matches} of %{total} lines", matches: matches, total: total)
+
+  defp notice(log, target) do
+    cond do
+      log == :members_only ->
+        nil
+
+      target.log_bytes >= Logs.max_target_bytes() ->
+        dgettext("dashboard_checks", "This target printed too much to keep. The job log has the rest.")
+
+      is_map(log) and log.truncated? ->
+        dgettext(
+          "dashboard_checks",
+          "This log is long, so only its end is shown and searched. The job log has all of it."
+        )
+
+      is_map(log) and log.matches > length(log.lines) ->
+        dngettext(
+          "dashboard_checks",
+          "Showing the last %{count} line.",
+          "Showing the last %{count} lines.",
+          length(log.lines)
+        )
+
+      true ->
+        nil
+    end
+  end
+
+  # A match is marked in the line without its colors, which could start or end
+  # inside it.
+  defp text(line, ""), do: LogFormatter.render_message(line)
+
+  defp text(line, search) do
+    ~r/#{Regex.escape(search)}/iu
+    |> Regex.split(Logs.plain(line), include_captures: true)
+    |> Enum.with_index()
+    |> Enum.map(fn {part, index} ->
+      escaped = part |> Phoenix.HTML.html_escape() |> Phoenix.HTML.safe_to_string()
+      if rem(index, 2) == 1, do: ["<mark>", escaped, "</mark>"], else: escaped
+    end)
+    |> Phoenix.HTML.raw()
+  end
+
+  defp empty_message(:failed, _search, _target, _targets),
+    do: dgettext("dashboard_checks", "The log couldn't be loaded. Close it and open it again to retry.")
+
+  defp empty_message(:members_only, _search, %{log_bytes: bytes}, _targets) when bytes > 0,
+    do: dgettext("dashboard_checks", "Only members of the organization can read logs.")
+
+  defp empty_message(%{total: total}, search, _target, _targets) when total > 0 and search != "",
+    do: dgettext("dashboard_checks", "No lines match.")
+
+  defp empty_message(_log, _search, %{status: :cached}, _targets),
+    do: dgettext("dashboard_checks", "Its result came from the cache, so it didn't run this time.")
+
+  defp empty_message(_log, _search, %{status: :queued} = target, targets) do
+    statuses = Map.new(targets, &{&1.target_id, &1.status})
+
+    case Enum.reject(target.deps, &(statuses[&1] in [nil | @done])) do
+      [] ->
+        dgettext("dashboard_checks", "Waiting for a free CPU.")
+
+      [dep] ->
+        dgettext("dashboard_checks", "Waiting for %{target}.", target: dep)
+
+      [dep | rest] ->
+        dngettext(
+          "dashboard_checks",
+          "Waiting for %{target} and %{count} more.",
+          "Waiting for %{target} and %{count} more.",
+          length(rest),
+          target: dep
+        )
+    end
+  end
+
+  defp empty_message(_log, _search, %{status: :not_run, started_at: nil}, targets) do
+    case Enum.find(targets, &(&1.status == :failed)) do
+      nil ->
+        dgettext("dashboard_checks", "It didn't run, because the job ended first.")
+
+      failed ->
+        dgettext("dashboard_checks", "It didn't run, because %{target} failed.", target: failed.target_id)
+    end
+  end
+
+  defp empty_message(_log, _search, %{status: :running}, _targets),
+    do: dgettext("dashboard_checks", "It hasn't printed anything yet.")
+
+  defp empty_message(%{stored?: false}, _search, _target, _targets),
+    do: dgettext("dashboard_checks", "The log is gone. Tuist keeps logs for 90 days.")
+
+  defp empty_message(_log, _search, _target, _targets), do: dgettext("dashboard_checks", "It didn't print anything.")
+end

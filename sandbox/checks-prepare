@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# The [checks.linux] prepare in tuist.toml: Tuist runs it on the fresh Linux
+# runner of each check job, before Struo builds the job's target. It
+# installs the tools the targets of the root struo.star use.
+set -euo pipefail
+export PATH="$HOME/.local/bin:$PATH"
+if ! command -v mise >/dev/null 2>&1; then
+  # The version checks install, which is pinned only there.
+  MISE_VERSION="$(sed -n 's/^ *version: "\(.*\)"$/\1/p' .github/actions/mise/action.yml)"
+  export MISE_VERSION
+  curl -fsSL --retry 3 https://mise.run | sh
+fi
+mise trust --quiet mise.toml
+MISE_YES=1 mise install --quiet erlang elixir

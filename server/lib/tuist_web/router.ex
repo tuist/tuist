@@ -336,8 +336,8 @@ defmodule TuistWeb.Router do
     plug :disable_robot_indexing
   end
 
-  pipeline :pulse_project_fallback do
-    plug TuistWeb.Plugs.PulseRoutesPlug, :project_fallback
+  pipeline :account_page_project_fallback do
+    plug TuistWeb.Plugs.AccountRoutesPlug, :project_fallback
   end
 
   pipeline :browser_docs do
@@ -1137,6 +1137,14 @@ defmodule TuistWeb.Router do
         get "/jobs/:workflow_job_id/volumes", RunnerVolumesController, :job_volumes
       end
 
+      scope "/checks" do
+        get "/runs", ChecksController, :index
+        post "/runs", ChecksController, :create
+        get "/runs/:check_run_id", ChecksController, :show
+        post "/runs/:check_run_id/cancel", ChecksController, :cancel
+        post "/runs/:check_run_id/rerun", ChecksController, :rerun
+      end
+
       # Provider bodies hold API keys, so their params are never logged.
       scope "/ai" do
         get "/", OrganizationAIController, :show
@@ -1791,10 +1799,13 @@ defmodule TuistWeb.Router do
     post "/sandboxes/ssh", SandboxSSHController, :create, log: false
   end
 
-  # The runner image release workflow, authenticated by its GitHub Actions
-  # OIDC token (`Tuist.Runners.ImageReleases`).
+  # The image release routes are the runner image release workflow's,
+  # authenticated by its GitHub Actions OIDC token (`Tuist.Runners.ImageReleases`).
   scope "/api/internal", TuistWeb.Internal do
     pipe_through [:non_authenticated_api]
+
+    # A check run's planning job, authenticated by the run's plan token.
+    post "/checks/plan", CheckPlansController, :create, log: false
 
     post "/runners/image-releases", RunnerImageReleasesController, :create
     post "/runners/image-releases/probes", RunnerImageReleasesController, :probes
@@ -2256,13 +2267,13 @@ defmodule TuistWeb.Router do
 
   # Pulse pages lived under `/:account/~/pulse` before.
   scope "/:account_handle/~/pulse", TuistWeb.Plugs do
-    get "/", PulseRoutesPlug, :legacy
-    get "/*path", PulseRoutesPlug, :legacy
+    get "/", AccountRoutesPlug, :legacy
+    get "/*path", AccountRoutesPlug, :legacy
   end
 
   scope "/:account_handle", TuistWeb do
     pipe_through [
-      :pulse_project_fallback,
+      :account_page_project_fallback,
       :open_api,
       :browser_app,
       :load_operator_grant,
@@ -2301,6 +2312,9 @@ defmodule TuistWeb.Router do
       live "/pulse/errors", PulseLive, :errors
       live "/pulse/errors/issues/:fingerprint", PulseErrorLive
       live "/pulse/errors/issues/:fingerprint/events/:event_id", PulseErrorLive
+      live "/checks", ChecksLive
+      # `/checks/runs/:id` would shadow the run pages of a project named `checks`.
+      live "/checks/run/:check_run_id", CheckRunLive
       live "/runners/profiles", RunnerProfilesLive
       live "/runners/volumes", RunnerVolumesLive
       live "/runners/volumes/:id", RunnerVolumesLive

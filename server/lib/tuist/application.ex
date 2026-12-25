@@ -388,6 +388,11 @@ defmodule Tuist.Application do
           Supervisor.child_spec(SandboxEvent.Buffer, id: SandboxEvent.Buffer),
           Supervisor.child_spec(SimulatorCreate.Buffer, id: SimulatorCreate.Buffer),
           Supervisor.child_spec(SandboxEgressEvent.Buffer, id: SandboxEgressEvent.Buffer),
+          # Someone may be reading it as it is printed.
+          Supervisor.child_spec(
+            {Tuist.Checks.LogChunk.Buffer, flush_interval_ms: Tuist.Checks.Logs.flush_interval_ms()},
+            id: Tuist.Checks.LogChunk.Buffer
+          ),
           Supervisor.child_spec(SandboxUsageEvent.Buffer, id: SandboxUsageEvent.Buffer),
           Supervisor.child_spec(RemoteExecutionUsageEvent.Buffer, id: RemoteExecutionUsageEvent.Buffer),
           Supervisor.child_spec(RemoteExecutionAction.Buffer, id: RemoteExecutionAction.Buffer),

@@ -901,60 +901,6 @@
     }
   }
 
-  & [data-part="log-message"] {
-    & .ansi-bold {
-      font-weight: var(--noora-font-weight-bold);
-    }
-    & .ansi-fg-0 {
-      color: var(--noora-neutral-light-1000);
-    }
-    & .ansi-fg-1 {
-      color: var(--noora-red-500);
-    }
-    & .ansi-fg-2 {
-      color: var(--noora-green-500);
-    }
-    & .ansi-fg-3 {
-      color: var(--noora-yellow-500);
-    }
-    & .ansi-fg-4 {
-      color: var(--noora-azure-500);
-    }
-    & .ansi-fg-5 {
-      color: var(--noora-purple-500);
-    }
-    & .ansi-fg-6 {
-      color: var(--noora-azure-400);
-    }
-    & .ansi-fg-7 {
-      color: var(--noora-surface-label-primary);
-    }
-    & .ansi-fg-bright-0 {
-      color: var(--noora-neutral-light-900);
-    }
-    & .ansi-fg-bright-1 {
-      color: var(--noora-red-400);
-    }
-    & .ansi-fg-bright-2 {
-      color: var(--noora-green-400);
-    }
-    & .ansi-fg-bright-3 {
-      color: var(--noora-yellow-400);
-    }
-    & .ansi-fg-bright-4 {
-      color: var(--noora-azure-400);
-    }
-    & .ansi-fg-bright-5 {
-      color: var(--noora-purple-400);
-    }
-    & .ansi-fg-bright-6 {
-      color: var(--noora-azure-300);
-    }
-    & .ansi-fg-bright-7 {
-      color: var(--noora-surface-label-primary);
-    }
-  }
-
   & [data-part="interactive-section"] {
     display: flex;
     flex-direction: column;

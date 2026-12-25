@@ -55,6 +55,13 @@ Tuist uses the `check_run` webhook event to handle bundle-size check actions. Th
 
 Apps registered before November 2026 also requested **Contents** (read), **Issues** (read and write), and the `Pull request` and `Issue comment` events. Tuist does not use them. You can remove them in the App's settings on your GitHub Enterprise Server instance; removing permissions takes effect without reinstalling the App.
 
+#### App permissions for Checks {#github-app-checks}
+
+<.localized_link href="/guides/features/checks">Checks</.localized_link> need more than the manifest flow requests. Add these in the App's settings on your instance, then accept the new permissions where the App is installed:
+
+- **Contents** (`contents`), read-only, to receive pushes and clone private repositories.
+- The `Push` and `Pull request` events, which start runs.
+
 #### Rotating credentials {#rotating-credentials}
 
 Tuist stores the App's private key and webhook secret for your instance. An organization admin can replace both from the GitHub card on the organization's integrations page without reinstalling the App:

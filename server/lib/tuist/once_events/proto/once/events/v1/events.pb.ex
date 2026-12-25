@@ -99,6 +99,25 @@ defmodule Once.Events.V1.SourceFileStatus do
   field :SOURCE_FILE_STATUS_UNKNOWN, 3
 end
 
+defmodule Once.Events.V1.SecretFingerprintScope do
+  @moduledoc false
+  use Protobuf, enum: true, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
+
+  field :SECRET_FINGERPRINT_SCOPE_UNSPECIFIED, 0
+  field :SECRET_FINGERPRINT_SCOPE_SHARED, 1
+  field :SECRET_FINGERPRINT_SCOPE_MACHINE, 2
+end
+
+defmodule Once.Events.V1.SecretAccessOutcome do
+  @moduledoc false
+  use Protobuf, enum: true, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
+
+  field :SECRET_ACCESS_OUTCOME_UNSPECIFIED, 0
+  field :SECRET_ACCESS_OUTCOME_GRANTED, 1
+  field :SECRET_ACCESS_OUTCOME_UNAVAILABLE, 2
+  field :SECRET_ACCESS_OUTCOME_FAILED, 3
+end
+
 defmodule Once.Events.V1.TestCaseResult do
   @moduledoc false
   use Protobuf, enum: true, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
@@ -177,6 +196,16 @@ defmodule Once.Events.V1.ResourceScope do
   field :RESOURCE_SCOPE_CONTAINER, 2
   field :RESOURCE_SCOPE_PROCESS, 3
   field :RESOURCE_SCOPE_WORKER, 4
+end
+
+defmodule Once.Events.V1.LoopWaitKind do
+  @moduledoc false
+  use Protobuf, enum: true, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
+
+  field :LOOP_WAIT_KIND_UNSPECIFIED, 0
+  field :LOOP_WAIT_KIND_ANSWER, 1
+  field :LOOP_WAIT_KIND_OBSERVED_CONDITION, 2
+  field :LOOP_WAIT_KIND_GRANT, 3
 end
 
 defmodule Once.Events.V1.GetServerCapabilitiesRequest do
@@ -342,6 +371,7 @@ defmodule Once.Events.V1.RunEvent do
     json_name: "dependencyInventoryCompleted",
     oneof: 0
 
+  field :graph_planned, 24, type: Once.Events.V1.GraphPlanned, json_name: "graphPlanned", oneof: 0
   field :target_queued, 30, type: Once.Events.V1.TargetQueued, json_name: "targetQueued", oneof: 0
 
   field :target_started, 31,
@@ -446,6 +476,43 @@ defmodule Once.Events.V1.RunEvent do
   field :system_sampled, 80,
     type: Once.Events.V1.SystemSampled,
     json_name: "systemSampled",
+    oneof: 0
+
+  field :secret_accessed, 90,
+    type: Once.Events.V1.SecretAccessed,
+    json_name: "secretAccessed",
+    oneof: 0
+
+  field :loop_run_advanced, 100,
+    type: Once.Events.V1.LoopRunAdvanced,
+    json_name: "loopRunAdvanced",
+    oneof: 0
+
+  field :loop_step_started, 101,
+    type: Once.Events.V1.LoopStepStarted,
+    json_name: "loopStepStarted",
+    oneof: 0
+
+  field :loop_step_completed, 102,
+    type: Once.Events.V1.LoopStepCompleted,
+    json_name: "loopStepCompleted",
+    oneof: 0
+
+  field :loop_sent_back, 103,
+    type: Once.Events.V1.LoopSentBack,
+    json_name: "loopSentBack",
+    oneof: 0
+
+  field :loop_waiting, 104, type: Once.Events.V1.LoopWaiting, json_name: "loopWaiting", oneof: 0
+
+  field :loop_grant_requested, 105,
+    type: Once.Events.V1.LoopGrantRequested,
+    json_name: "loopGrantRequested",
+    oneof: 0
+
+  field :loop_grant_observed, 106,
+    type: Once.Events.V1.LoopGrantObserved,
+    json_name: "loopGrantObserved",
     oneof: 0
 end
 
@@ -665,6 +732,23 @@ defmodule Once.Events.V1.GraphCompiled do
   field :roots, 4, repeated: true, type: :string
 end
 
+defmodule Once.Events.V1.GraphPlanned do
+  @moduledoc false
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
+
+  field :targets, 1, repeated: true, type: Once.Events.V1.PlannedTarget
+end
+
+defmodule Once.Events.V1.PlannedTarget do
+  @moduledoc false
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
+
+  field :target_execution_id, 1, type: :string, json_name: "targetExecutionId"
+  field :kind, 2, type: :string
+  field :dep_target_executions, 3, repeated: true, type: :string, json_name: "depTargetExecutions"
+  field :generated_by, 4, proto3_optional: true, type: :string, json_name: "generatedBy"
+end
+
 defmodule Once.Events.V1.TargetInstance do
   @moduledoc false
   use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
@@ -826,6 +910,51 @@ defmodule Once.Events.V1.ActionHistoryKey do
 
   field :namespace, 1, type: :string
   field :key, 2, type: :string
+end
+
+defmodule Once.Events.V1.SecretAccessed do
+  @moduledoc false
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
+
+  oneof(:subject, 0)
+
+  field :secret, 1, type: :string
+  field :outcome, 2, type: Once.Events.V1.SecretAccessOutcome, enum: true
+  field :source_kind, 3, type: :string, json_name: "sourceKind"
+  field :provider, 4, type: :string
+  field :from_user_config, 5, type: :bool, json_name: "fromUserConfig"
+  field :reason, 6, type: :string
+  field :fingerprint, 7, type: :string
+
+  field :fingerprint_scope, 8,
+    type: Once.Events.V1.SecretFingerprintScope,
+    json_name: "fingerprintScope",
+    enum: true
+
+  field :version, 9, type: :string
+  field :action, 10, type: Once.Events.V1.SecretActionSubject, oneof: 0
+  field :step, 11, type: Once.Events.V1.SecretStepSubject, oneof: 0
+end
+
+defmodule Once.Events.V1.SecretActionSubject do
+  @moduledoc false
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
+
+  field :target_execution_id, 1, type: :string, json_name: "targetExecutionId"
+  field :capability, 2, type: :string
+  field :action_index, 3, type: :uint32, json_name: "actionIndex"
+  field :attempt, 4, type: :uint32
+end
+
+defmodule Once.Events.V1.SecretStepSubject do
+  @moduledoc false
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
+
+  field :loop_run_id, 1, type: :string, json_name: "loopRunId"
+  field :step, 2, type: :string
+  field :attempt, 3, type: :uint32
+  field :action_digest, 4, type: :string, json_name: "actionDigest"
+  field :lease_epoch, 5, type: :uint64, json_name: "leaseEpoch"
 end
 
 defmodule Once.Events.V1.ActionAttemptStarted do
@@ -1187,6 +1316,263 @@ defmodule Once.Events.V1.SystemSampled do
   field :resource_id, 6, type: :string, json_name: "resourceId"
   field :scope, 7, type: Once.Events.V1.ResourceScope, enum: true
   field :interval_ms, 8, type: :uint32, json_name: "intervalMs"
+end
+
+defmodule Once.Events.V1.LoopStepSubject do
+  @moduledoc false
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
+
+  field :loop_run_id, 1, type: :string, json_name: "loopRunId"
+  field :step, 2, type: :string
+  field :attempt, 3, type: :uint32
+  field :action_digest, 4, type: :string, json_name: "actionDigest"
+  field :lease_epoch, 5, type: :uint64, json_name: "leaseEpoch"
+end
+
+defmodule Once.Events.V1.LoopRunAdvanced do
+  @moduledoc false
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
+
+  field :loop_run_id, 1, type: :string, json_name: "loopRunId"
+  field :loop_target, 2, type: :string, json_name: "loopTarget"
+  field :key, 3, type: :string
+  field :definition_revision, 4, type: :string, json_name: "definitionRevision"
+  field :revision, 5, type: :string
+  field :lease_epoch, 6, type: :uint64, json_name: "leaseEpoch"
+end
+
+defmodule Once.Events.V1.LoopStepStarted do
+  @moduledoc false
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
+
+  field :subject, 1, type: Once.Events.V1.LoopStepSubject
+  field :revision, 2, type: :string
+end
+
+defmodule Once.Events.V1.LoopStepCompleted do
+  @moduledoc false
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
+
+  field :subject, 1, type: Once.Events.V1.LoopStepSubject
+  field :status, 2, type: :string
+  field :revision, 3, type: :string
+  field :actions, 4, type: :uint32
+  field :actions_cached, 5, type: :uint32, json_name: "actionsCached"
+end
+
+defmodule Once.Events.V1.LoopFinding do
+  @moduledoc false
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
+
+  field :key, 1, type: :string
+  field :severity, 2, type: :string
+end
+
+defmodule Once.Events.V1.LoopReason do
+  @moduledoc false
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
+
+  field :step, 1, type: :string
+  field :condition, 2, type: :string
+  field :findings, 3, repeated: true, type: Once.Events.V1.LoopFinding
+end
+
+defmodule Once.Events.V1.LoopSentBack do
+  @moduledoc false
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
+
+  field :loop_run_id, 1, type: :string, json_name: "loopRunId"
+  field :from_step, 2, type: :string, json_name: "fromStep"
+  field :to_step, 3, type: :string, json_name: "toStep"
+  field :retries, 4, type: :uint32
+  field :reasons, 5, repeated: true, type: Once.Events.V1.LoopReason
+end
+
+defmodule Once.Events.V1.LoopWaiting do
+  @moduledoc false
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
+
+  field :loop_run_id, 1, type: :string, json_name: "loopRunId"
+  field :kind, 2, type: Once.Events.V1.LoopWaitKind, enum: true
+  field :on, 3, type: :string
+end
+
+defmodule Once.Events.V1.LoopGrantRequested do
+  @moduledoc false
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
+
+  field :loop_run_id, 1, type: :string, json_name: "loopRunId"
+  field :name, 2, type: :string
+  field :role, 3, type: :string
+  field :digest, 4, type: :string
+  field :request_json, 5, type: :string, json_name: "requestJson"
+end
+
+defmodule Once.Events.V1.LoopGrantObserved do
+  @moduledoc false
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
+
+  field :loop_run_id, 1, type: :string, json_name: "loopRunId"
+  field :name, 2, type: :string
+  field :digest, 3, type: :string
+  field :granted_by, 4, type: :string, json_name: "grantedBy"
+end
+
+defmodule Once.Events.V1.StartLoopRunRequest do
+  @moduledoc false
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
+
+  field :project_id, 1, type: :string, json_name: "projectId"
+  field :loop_target, 2, type: :string, json_name: "loopTarget"
+  field :commit, 3, type: :string
+  field :inputs_json, 4, type: :string, json_name: "inputsJson"
+  field :request_id, 5, type: :string, json_name: "requestId"
+  field :restart, 6, type: :bool
+end
+
+defmodule Once.Events.V1.ContinueLoopRunRequest do
+  @moduledoc false
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
+
+  field :loop_run_id, 1, type: :string, json_name: "loopRunId"
+end
+
+defmodule Once.Events.V1.AnswerLoopStepRequest do
+  @moduledoc false
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
+
+  field :loop_run_id, 1, type: :string, json_name: "loopRunId"
+  field :step, 2, type: :string
+  field :answer_json, 3, type: :string, json_name: "answerJson"
+end
+
+defmodule Once.Events.V1.LoopRunHandle do
+  @moduledoc false
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
+
+  field :loop_run_id, 1, type: :string, json_name: "loopRunId"
+  field :key, 2, type: :string
+  field :definition_revision, 3, type: :string, json_name: "definitionRevision"
+  field :status_url, 4, type: :string, json_name: "statusUrl"
+  field :status, 5, type: :string
+end
+
+defmodule Once.Events.V1.AcquireLoopRunRequest do
+  @moduledoc false
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
+
+  field :loop_run_id, 1, type: :string, json_name: "loopRunId"
+end
+
+defmodule Once.Events.V1.LoopRunLease do
+  @moduledoc false
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
+
+  field :loop_run_id, 1, type: :string, json_name: "loopRunId"
+  field :lease_epoch, 2, type: :uint64, json_name: "leaseEpoch"
+  field :loop_target, 3, type: :string, json_name: "loopTarget"
+  field :key, 4, type: :string
+  field :commit, 5, type: :string
+  field :definition_revision, 6, type: :string, json_name: "definitionRevision"
+  field :inputs_json, 7, type: :string, json_name: "inputsJson"
+  field :state_json, 8, type: :string, json_name: "stateJson"
+  field :answers_json, 9, type: :string, json_name: "answersJson"
+  field :fenced, 10, type: :bool
+  field :definition_digest, 11, type: :string, json_name: "definitionDigest"
+  field :worker_token, 12, type: :string, json_name: "workerToken"
+end
+
+defmodule Once.Events.V1.SaveLoopRunRequest do
+  @moduledoc false
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
+
+  field :loop_run_id, 1, type: :string, json_name: "loopRunId"
+  field :lease_epoch, 2, type: :uint64, json_name: "leaseEpoch"
+  field :state_json, 3, type: :string, json_name: "stateJson"
+  field :status, 4, type: :string
+  field :release, 5, type: :bool
+end
+
+defmodule Once.Events.V1.SaveLoopRunResponse do
+  @moduledoc false
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
+end
+
+defmodule Once.Events.V1.CheckLoopGrantRequest do
+  @moduledoc false
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
+
+  field :loop_run_id, 1, type: :string, json_name: "loopRunId"
+  field :lease_epoch, 2, type: :uint64, json_name: "leaseEpoch"
+  field :name, 3, type: :string
+  field :role, 4, type: :string
+  field :digest, 5, type: :string
+  field :request_json, 6, type: :string, json_name: "requestJson"
+end
+
+defmodule Once.Events.V1.LoopGrantState do
+  @moduledoc false
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
+
+  field :granted, 1, type: :bool
+  field :granted_by, 2, type: :string, json_name: "grantedBy"
+  field :granted_at_epoch_ms, 3, type: :int64, json_name: "grantedAtEpochMs"
+end
+
+defmodule Once.Events.V1.LoopActivation do
+  @moduledoc false
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
+
+  field :loop_target, 1, type: :string, json_name: "loopTarget"
+  field :input_schemas_json, 2, type: :string, json_name: "inputSchemasJson"
+  field :key_path, 3, type: :string, json_name: "keyPath"
+  field :definition_digest, 4, type: :string, json_name: "definitionDigest"
+end
+
+defmodule Once.Events.V1.PublishLoopActivationRequest do
+  @moduledoc false
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
+
+  field :project_id, 1, type: :string, json_name: "projectId"
+  field :revision, 2, type: :string
+  field :loops, 3, repeated: true, type: Once.Events.V1.LoopActivation
+end
+
+defmodule Once.Events.V1.PublishLoopActivationResponse do
+  @moduledoc false
+  use Protobuf, protoc_gen_elixir_version: "0.17.1", syntax: :proto3
+end
+
+defmodule Once.Events.V1.LoopRunService.Service do
+  @moduledoc false
+
+  use GRPC.Service, name: "once.events.v1.LoopRunService", protoc_gen_elixir_version: "0.17.1"
+
+  alias Once.Events.V1.LoopRunHandle
+
+  rpc(:StartLoopRun, Once.Events.V1.StartLoopRunRequest, LoopRunHandle)
+
+  rpc(:ContinueLoopRun, Once.Events.V1.ContinueLoopRunRequest, LoopRunHandle)
+
+  rpc(:AnswerLoopStep, Once.Events.V1.AnswerLoopStepRequest, LoopRunHandle)
+
+  rpc(:AcquireLoopRun, Once.Events.V1.AcquireLoopRunRequest, Once.Events.V1.LoopRunLease)
+
+  rpc(:SaveLoopRun, Once.Events.V1.SaveLoopRunRequest, Once.Events.V1.SaveLoopRunResponse)
+
+  rpc(:CheckLoopGrant, Once.Events.V1.CheckLoopGrantRequest, Once.Events.V1.LoopGrantState)
+
+  rpc(
+    :PublishLoopActivation,
+    Once.Events.V1.PublishLoopActivationRequest,
+    Once.Events.V1.PublishLoopActivationResponse
+  )
+end
+
+defmodule Once.Events.V1.LoopRunService.Stub do
+  @moduledoc false
+
+  use GRPC.Stub, service: Once.Events.V1.LoopRunService.Service
 end
 
 defmodule Once.Events.V1.RunEventService.Service do

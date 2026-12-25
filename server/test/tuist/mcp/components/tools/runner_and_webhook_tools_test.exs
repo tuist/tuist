@@ -4,6 +4,7 @@ defmodule Tuist.MCP.Components.Tools.RunnerAndWebhookToolsTest do
 
   alias Tuist.Accounts
   alias Tuist.Accounts.AuthenticatedAccount
+  alias Tuist.Checks.Run
   alias Tuist.Docs.CLI
   alias Tuist.GitHub.Client
   alias Tuist.MCP.Components.Tools.CreateRunnerProfile
@@ -21,6 +22,7 @@ defmodule Tuist.MCP.Components.Tools.RunnerAndWebhookToolsTest do
   alias Tuist.MCP.Components.Tools.UpdateRunnerProfile
   alias Tuist.Repo
   alias Tuist.Runners.Allowance
+  alias Tuist.Runners.APIJobs
   alias Tuist.Runners.Dispatch
   alias Tuist.Runners.JobMetrics
   alias Tuist.Runners.Jobs
@@ -115,7 +117,7 @@ defmodule Tuist.MCP.Components.Tools.RunnerAndWebhookToolsTest do
     end
   end
 
-  describe "a public account's remote builds" do
+  describe "a public account's remote builds and checks" do
     test "are readable by its members only, through every job tool" do
       user = AccountsFixtures.user_fixture(preload: [:account])
       {:ok, account} = Accounts.update_account_visibility(user.account, :public)
@@ -151,9 +153,28 @@ defmodule Tuist.MCP.Components.Tools.RunnerAndWebhookToolsTest do
           commit_sha: String.duplicate("a", 40)
         })
 
-      arguments = %{"account_handle" => account.name, "workflow_job_id" => job.workflow_job_id}
+      {:ok, planning, :created} =
+        APIJobs.create_job(account, %{
+          profile: "remote-macos",
+          repository_url: "https://github.com/acme/app.git",
+          commit_sha: String.duplicate("a", 40),
+          script: "true"
+        })
 
-      for tool <- [GetRunnerJob, ListRunnerJobSteps, ListRunnerJobMetrics, ListRunnerJobLogs] do
+      Repo.insert!(%Run{
+        account_id: account.id,
+        repository: "acme/app",
+        idempotency_key: "key",
+        event: "manual",
+        ref: "refs/heads/main",
+        revision: String.duplicate("a", 40),
+        definition_revision: String.duplicate("a", 40),
+        plan_workflow_job_id: planning.workflow_job_id
+      })
+
+      for %{workflow_job_id: id} <- [job, planning],
+          arguments = %{"account_handle" => account.name, "workflow_job_id" => id},
+          tool <- [GetRunnerJob, ListRunnerJobSteps, ListRunnerJobMetrics, ListRunnerJobLogs] do
         assert %{"isError" => true, "content" => [%{"text" => "Runner job not found: " <> _}]} =
                  tool.call(%Plug.Conn{assigns: %{current_user: outsider}}, arguments)
 
@@ -529,7 +550,7 @@ defmodule Tuist.MCP.Components.Tools.RunnerAndWebhookToolsTest do
 
       script =
         job["workflow_job_id"]
-        |> Tuist.Runners.APIJobs.get_job()
+        |> APIJobs.get_job()
         |> Map.fetch!(:payload)
         |> JSON.decode!()
         |> Map.fetch!("script")

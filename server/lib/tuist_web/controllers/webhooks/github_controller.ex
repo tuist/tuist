@@ -2,6 +2,7 @@ defmodule TuistWeb.Webhooks.GitHubController do
   use TuistWeb, :controller
 
   alias Tuist.Bundles
+  alias Tuist.Checks.Workers.StartRunWorker
   alias Tuist.Environment
   alias Tuist.Projects
   alias Tuist.Projects.Project
@@ -231,6 +232,9 @@ defmodule TuistWeb.Webhooks.GitHubController do
       "workflow_run" ->
         handle_workflow_run(conn, params)
 
+      event when event in ["push", "pull_request"] ->
+        handle_repository_event(conn, event, params)
+
       _ ->
         conn
         |> put_status(:ok)
@@ -352,6 +356,26 @@ defmodule TuistWeb.Webhooks.GitHubController do
 
         {:error, reason} ->
           Logger.warning("runners: failed to enqueue workflow run; returning 503", reason: inspect(reason))
+          conn |> put_status(:service_unavailable) |> json(%{status: "error", reason: "transient"})
+      end
+    else
+      _ -> conn |> put_status(:ok) |> json(%{status: "ok"})
+    end
+  end
+
+  # What can start checks. The worker finds the installation's account and
+  # drops the event when it has no checks.
+  defp handle_repository_event(conn, event, params) do
+    with %{"installation" => %{"id" => installation_id}} when is_integer(installation_id) <- params,
+         %{} = args <- StartRunWorker.args_from_webhook(event, params) do
+      args = Map.merge(Map.put(args, "installation_id", installation_id), bound_account_args(conn))
+
+      case args |> StartRunWorker.new() |> Oban.insert() do
+        {:ok, _job} ->
+          conn |> put_status(:ok) |> json(%{status: "ok"})
+
+        {:error, reason} ->
+          Logger.warning("checks: failed to enqueue repository event; returning 503", reason: inspect(reason))
           conn |> put_status(:service_unavailable) |> json(%{status: "error", reason: "transient"})
       end
     else

@@ -1,4 +1,4 @@
-defmodule TuistWeb.Plugs.PulseRoutesPlugTest do
+defmodule TuistWeb.Plugs.AccountRoutesPlugTest do
   use TuistTestSupport.Cases.ConnCase, async: true
   use Mimic
 
@@ -29,6 +29,23 @@ defmodule TuistWeb.Plugs.PulseRoutesPlugTest do
     stub(Tuist.Environment, :pulse_config, fn -> [account_id: account.id] end)
     stub(Tuist.FeatureFlags, :pulse_enabled?, fn _ -> true end)
     refute conn |> recycle() |> get("/#{account.name}/pulse") |> redirected_to(302) =~ "/analytics"
+  end
+
+  test "a project named checks from before the reservation keeps its pages", %{conn: conn} do
+    account = AccountsFixtures.organization_fixture().account
+    project = ProjectsFixtures.project_fixture(account: account, visibility: :public)
+    Repo.update_all(from(p in Project, where: p.id == ^project.id), set: [name: "checks"])
+
+    assert conn |> get("/#{account.name}/checks") |> redirected_to(302) == "/#{account.name}/checks/analytics"
+    # The check run page's path must not shadow the run pages every project has.
+    assert_raise TuistWeb.Errors.NotFoundError, ~r/The run you are looking for/, fn ->
+      conn |> recycle() |> get("/#{account.name}/checks/runs/#{UUIDv7.generate()}")
+    end
+
+    # Where checks are on, the Checks page wins.
+    stub(Tuist.Environment, :runners_available?, fn -> true end)
+    stub(FunWithFlags, :enabled?, fn flag, _opts -> flag == :ci end)
+    refute conn |> recycle() |> get("/#{account.name}/checks") |> redirected_to(302) =~ "/analytics"
   end
 
   test "without a pulse project, the Pulse page is left alone", %{conn: conn} do

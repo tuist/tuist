@@ -606,6 +606,20 @@ defmodule Tuist.Authorization do
       allow([:authenticated_as_account, scopes_permit: {"account:remote_builds:write", "account:remote_builds:read"}])
     end
 
+    # What checks print stays with the account's members even when the account
+    # is public. Its runs are read with :read.
+    action :check_logs_read do
+      desc("Allows members of an account to read its checks' logs.")
+      allow([:authenticated_as_user, permits: "account:runners:read"])
+
+      desc("Allows users with ops access to read any account's checks' logs.")
+      allow([:authenticated_as_user, :ops_access])
+
+      desc("Allows an account token with account:runners:read or account:runners:write scope to read checks' logs.")
+      allow([:authenticated_as_account, :accounts_match, scopes_permit: "account:runners:read"])
+      allow([:authenticated_as_account, :accounts_match, scopes_permit: "account:runners:write"])
+    end
+
     # Starting and cancelling remote builds, without the rest of :update
     # (runner profiles, other API jobs, volumes, secrets). Agents get this
     # through account:remote_builds:write; the project's :remote_build check
