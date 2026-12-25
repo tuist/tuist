@@ -191,19 +191,11 @@ defmodule TuistWeb.UserPermissionsLive do
         ["account:members:write"]
       ),
       sw(
-        "billing-view",
-        :billing,
-        dgettext("dashboard_account", "View billing"),
-        dgettext("dashboard_account", "See the plan, invoices and payment details."),
-        ["account:billing:read"]
-      ),
-      sw(
         "billing-manage",
         :billing,
         dgettext("dashboard_account", "Manage billing"),
-        dgettext("dashboard_account", "Change the plan and payment method."),
-        ["account:billing:write"],
-        requires: "billing-view"
+        dgettext("dashboard_account", "See the plan and invoices, and change the plan and payment method."),
+        ["account:billing:read", "account:billing:write"]
       ),
       sw(
         "tokens-view",

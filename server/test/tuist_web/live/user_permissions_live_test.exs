@@ -89,7 +89,7 @@ defmodule TuistWeb.UserPermissionsLiveTest do
     path: path
   } do
     {:ok, view, _html} = conn |> log_in_user(admin) |> live(path)
-    toggle(view, "billing-view")
+    toggle(view, "billing-manage")
 
     other_admin = AccountsFixtures.user_fixture()
     Accounts.add_user_to_organization(other_admin, organization, role: :admin)
