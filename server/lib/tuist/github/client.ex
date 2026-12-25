@@ -734,6 +734,42 @@ defmodule Tuist.GitHub.Client do
   end
 
   @doc """
+  The IDs of a repository's workflow runs GitHub has not finished, as a
+  `MapSet`. Only these can hold a job still waiting for a runner. Costs one
+  request per status, plus one per further 100 runs.
+
+  See: https://docs.github.com/en/rest/actions/workflow-runs#list-workflow-runs-for-a-repository
+  """
+  def list_active_workflow_run_ids(installation, repository_full_handle) when is_binary(repository_full_handle) do
+    Enum.reduce_while(["queued", "in_progress", "waiting"], {:ok, MapSet.new()}, fn status, {:ok, ids} ->
+      case list_workflow_run_ids(installation, repository_full_handle, status, 1, ids) do
+        {:ok, ids} -> {:cont, {:ok, ids}}
+        {:error, reason} -> {:halt, {:error, reason}}
+      end
+    end)
+  end
+
+  defp list_workflow_run_ids(installation, repository_full_handle, status, page, ids) do
+    api_url = installation_api_url(installation)
+    url = "#{api_url}/repos/#{repository_full_handle}/actions/runs?status=#{status}&per_page=100&page=#{page}"
+
+    case github_request(&Req.get/1, url: url, installation: installation, api_url: api_url) do
+      {:ok, %{"workflow_runs" => runs}} when is_list(runs) ->
+        ids = MapSet.union(ids, MapSet.new(runs, & &1["id"]))
+
+        if length(runs) == 100,
+          do: list_workflow_run_ids(installation, repository_full_handle, status, page + 1, ids),
+          else: {:ok, ids}
+
+      {:ok, _body} ->
+        {:error, :malformed}
+
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
+
+  @doc """
   Lists the App's recent webhook deliveries (the App's central
   delivery log — App-wide, not per-installation). Used by
   `Tuist.Runners.Workers.WebhookRedeliveryWorker` to discover

@@ -360,6 +360,38 @@ defmodule Tuist.GitHub.ClientTest do
     end
   end
 
+  describe "list_active_workflow_run_ids/2" do
+    test "collects every page of the queued, in progress and waiting runs" do
+      stub(Req, :get, fn opts ->
+        %URI{path: "/repos/tuist/tuist/actions/runs", query: query} = URI.parse(opts[:url])
+
+        ids =
+          case URI.decode_query(query) do
+            %{"status" => "queued", "page" => "1"} -> Enum.to_list(1..100)
+            %{"status" => "queued", "page" => "2"} -> [101]
+            %{"status" => "in_progress", "page" => "1"} -> [101, 200]
+            %{"status" => "waiting", "page" => "1"} -> [300]
+          end
+
+        {:ok, %Req.Response{status: 200, body: %{"workflow_runs" => Enum.map(ids, &%{"id" => &1})}}}
+      end)
+
+      assert Client.list_active_workflow_run_ids(%{installation_id: "installation-id"}, "tuist/tuist") ==
+               {:ok, MapSet.new(Enum.to_list(1..101) ++ [200, 300])}
+    end
+
+    test "fails when one status cannot be listed, so a partial list is never taken as complete" do
+      stub(Req, :get, fn opts ->
+        if opts[:url] =~ "status=in_progress",
+          do: {:ok, %Req.Response{status: 502, body: ""}},
+          else: {:ok, %Req.Response{status: 200, body: %{"workflow_runs" => [%{"id" => 1}]}}}
+      end)
+
+      assert {:error, _reason} =
+               Client.list_active_workflow_run_ids(%{installation_id: "installation-id"}, "tuist/tuist")
+    end
+  end
+
   describe "create_comment/1" do
     test "creates a new comment" do
       # Given
