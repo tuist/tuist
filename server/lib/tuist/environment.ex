@@ -1554,11 +1554,6 @@ defmodule Tuist.Environment do
     get([:atlas, :email_api_key], secrets)
   end
 
-  def github_token_update_package_releases(secrets \\ secrets()) do
-    System.get_env("TUIST_GITHUB_TOKEN_UPDATE_PACKAGE_RELEASES") ||
-      get([:github, :token, :update_package_releases], secrets)
-  end
-
   @doc """
   The read-only GitHub App whose installation tokens authenticate Tuist's own
   reads of public repositories (`TUIST_GITHUB_PUBLIC_READ_APP_ID`,

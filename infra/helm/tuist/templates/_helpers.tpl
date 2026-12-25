@@ -1302,11 +1302,6 @@ License env vars. Resolves to one mutually exclusive source:
     secretKeyRef:
       name: {{ $secret | quote }}
       key: app-private-key
-- name: TUIST_GITHUB_TOKEN_UPDATE_PACKAGE_RELEASES
-  valueFrom:
-    secretKeyRef:
-      name: {{ $secret | quote }}
-      key: token-update-package-releases
 {{- end }}
 {{- end -}}
 

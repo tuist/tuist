@@ -23,7 +23,6 @@ defmodule Tuist.GitHub.PublicAPITest do
     stub(KeyValueStore, :get, fn _, _ -> nil end)
     stub(KeyValueStore, :get_or_update, fn _, _, fetch -> fetch.() end)
     stub(Environment, :github_public_read_app, fn -> %{app_id: "123", installation_id: "456", private_key: pem} end)
-    stub(Environment, :github_token_update_package_releases, fn -> "pat" end)
     :ok
   end
 
@@ -49,25 +48,16 @@ defmodule Tuist.GitHub.PublicAPITest do
     assert Enum.uniq(credentials) == ["Bearer app-token"]
   end
 
-  test "uses the personal access token when no App is configured" do
-    stub(Environment, :github_public_read_app, fn -> nil end)
-    stub_github(200)
-
-    Releases.get_latest_app_release()
-
-    assert credentials() == ["Bearer pat"]
-  end
-
-  test "uses the personal access token when GitHub does not mint a token" do
+  test "reads without a credential when GitHub does not mint a token" do
     stub_mint(401)
     stub_github(200)
 
     Releases.get_latest_app_release()
 
-    assert credentials() == ["Bearer pat"]
+    assert credentials() == [nil]
   end
 
-  test "uses the personal access token when the App's private key is malformed, without logging the key", %{pem: pem} do
+  test "reads without a credential when the App's private key is malformed, without logging the key", %{pem: pem} do
     # Without its first line of base64 the key decodes to bytes that the
     # exception's message quotes.
     [header, _first | rest] = String.split(pem, "\n")
@@ -81,7 +71,7 @@ defmodule Tuist.GitHub.PublicAPITest do
 
     log = capture_log(fn -> Releases.get_latest_app_release() end)
 
-    assert credentials() == ["Bearer pat"]
+    assert credentials() == [nil]
     assert [line] = log |> String.split("\n") |> Enum.filter(&(&1 =~ "Could not mint"))
     assert line =~ ~r/Could not mint a public read token: \w+$/
   end
@@ -111,9 +101,8 @@ defmodule Tuist.GitHub.PublicAPITest do
     refute_received {:mint_options, _}
   end
 
-  test "reads without a credential when none is configured" do
+  test "reads without a credential when no App is configured" do
     stub(Environment, :github_public_read_app, fn -> nil end)
-    stub(Environment, :github_token_update_package_releases, fn -> nil end)
     stub_github(200)
 
     Releases.get_latest_app_release()
@@ -123,7 +112,7 @@ defmodule Tuist.GitHub.PublicAPITest do
 
   for status <- [401, 403] do
     test "repeats the read without the credential when GitHub answers #{status}" do
-      stub(Environment, :github_public_read_app, fn -> nil end)
+      stub_mint(201)
 
       release = %{
         "published_at" => "2026-12-20T12:00:00Z",
