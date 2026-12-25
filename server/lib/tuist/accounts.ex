@@ -1163,7 +1163,10 @@ defmodule Tuist.Accounts do
   end
 
   defp lock_account_owner(%Account{user_id: user_id}) do
-    if user_id, do: Repo.one!(from(u in User, where: u.id == ^user_id, lock: "FOR UPDATE", select: u.id))
+    # An admission can already hold the account and need KEY SHARE on its
+    # creator. Serialize writers without blocking that foreign key check.
+    # Only deleting the user needs the stronger lock, after the account.
+    if user_id, do: Repo.one!(from(u in User, where: u.id == ^user_id, lock: "FOR NO KEY UPDATE", select: u.id))
   end
 
   defp lock_organization(%Organization{id: organization_id}) do
