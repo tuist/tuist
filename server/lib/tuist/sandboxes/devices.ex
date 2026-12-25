@@ -304,6 +304,8 @@ defmodule Tuist.Sandboxes.Devices do
   # `$TUIST_RUNTIME` (such as `iOS 27.2`) limits it to that runtime, whose
   # identifier, one that runs the device type, lands in `runtime_id`; a Mac
   # without one exits `@runtime_not_found`, naming those it has.
+  # With `prepared` set, a device of that set comes first; `src_set` is the
+  # set `src` is in, empty for the default one.
   @pick_source """
   mkdir -p "$HOME/.tuist" && touch "$created" || exit 1
   devices="$HOME/Library/Developer/CoreSimulator/Devices"
@@ -317,7 +319,13 @@ defmodule Tuist.Sandboxes.Devices do
         '[.runtimes[] | select(.isAvailable and any(.supportedDeviceTypes[]; .name == $n)) | .name] | unique | join(", ")' >&2
       exit #{@runtime_not_found}; }
   fi
-  src="$(xcrun simctl list devices available -j | /opt/homebrew/bin/jq -r --arg n "$TUIST_DEVICE" --arg rid "$runtime_id" \\
+  src=""; src_set=""
+  if [ -n "${prepared:-}" ] && [ -d "$prepared" ]; then
+    src="$(xcrun simctl --set "$prepared" list devices available -j | /opt/homebrew/bin/jq -r --arg n "$TUIST_DEVICE" --arg rid "$runtime_id" \\
+      '[.devices | to_entries[] | select($rid == "" or .key == $rid) | .value[] | select(.name == $n and .state == "Shutdown") | .udid] | first // empty')"
+    [ -z "$src" ] || src_set="$prepared"
+  fi
+  [ -n "$src" ] || src="$(xcrun simctl list devices available -j | /opt/homebrew/bin/jq -r --arg n "$TUIST_DEVICE" --arg rid "$runtime_id" \\
     '.devices | to_entries[] | .key as $rt | select($rid == "" or $rt == $rid) | .value[] | select(.name == $n and .state == "Shutdown") | "\\($rt | split(".") | last) \\(.udid)"' |
     while read -r runtime udid; do
       grep -qx "$udid" "$created" && continue
@@ -381,29 +389,77 @@ defmodule Tuist.Sandboxes.Devices do
   # a minute after boot it took 26 s, or timed out after 15 s, and the next
   # read answered in under a second (iOS 27.2, production, 2026-12-11). So the
   # boot pays it instead of the caller's first describe-ui.
+  # A device that kept its app database (`app_database`) answers that read in
+  # about 3 seconds, so its boot does not wait for one.
   @boot_created """
   overrides="/private/var/tmp/com.apple.CoreSimulator.SimDevice.$udid"
   #{@disable_services_script}
   sim boot "$udid" >&2 || exit 1
   sim bootstatus "$udid" -b >/dev/null 2>&1 &
   waiter=$!
-  for _ in $(seq #{@create_wait_seconds}); do kill -0 "$waiter" 2>/dev/null || break; sleep 1; done
+  for _ in $(seq #{@create_wait_seconds * 10}); do kill -0 "$waiter" 2>/dev/null || break; sleep 0.1; done
   kill "$waiter" 2>/dev/null
-  if [ -x /opt/axe/axe ]; then
+  if [ -z "${app_database:-}" ] && [ -x /opt/axe/axe ]; then
     env ${set_dir:+AXE_DEVICE_SET_PATH="$set_dir"} /opt/axe/axe describe-ui --udid "$udid" >/dev/null 2>&1 &
     warmer=$!
     for _ in $(seq #{@axe_warm_seconds}); do kill -0 "$warmer" 2>/dev/null || break; sleep 1; done
     kill "$warmer" 2>/dev/null
   fi
-  enable_network "$udid"
+  enable_network "$udid" &
+  network=$!
   # The second line says whether the device got its resident helper.
   helper=0
   [ -z "${TUIST_HELPER_PORT:-}" ] || ! install_helper "$udid" || helper=1
+  wait "$network"
   printf '%s\\n%s\\n' "$udid" "$helper"
   sim list devices available -j
   """
 
+  # The devices the image prepared for cloning, in a device set of their own
+  # (infra/runner-image/prepare-simulators.sh). They booted at `prepared_as`,
+  # the path their files name, as long as a session's, and then moved, so a
+  # path a clone still carries leads nowhere: Siri's `assistant` in each clone
+  # wrote to the source's Shortcuts database while it did (2026-12-24).
+  @prepared """
+  prepared="$HOME/.tuist/prepared-simulators"
+  prepared_as="$HOME/.tuist/simulator-sessions/prepared-0000-0000-0000-000000000000"
+  """
+
+  # Points a clone's LaunchServices database at the clone: `$1` is the
+  # database, `$2` the folder it names and `$3` the clone's, equally long.
+  # A clone's copy names its source's folder, and iOS then runs the clone's
+  # apps in the source's containers, so Safari's cookies in one simulator
+  # reached the next (iOS 27.3, 2026-12-24). Without a database iOS rebuilds
+  # it, showing the Apple logo for about 5 s more. The file's header holds
+  # its length at byte 12 and, at byte 6, the low 16 bits of a CRC-32 of what
+  # follows byte 100, seeded with 0x6e797267; iOS rebuilds a database whose
+  # checksum is wrong. Fails without writing on any other format.
+  @move_app_database ~S"""
+  move_app_database() {
+    /usr/bin/perl - "$@" <<'PERL'
+  use strict;
+  use Compress::Raw::Zlib ();
+  my ($file, $from, $to) = @ARGV;
+  sub checksum { Compress::Raw::Zlib::crc32(substr($_[0], 100, unpack('V', substr($_[0], 12, 4)) - 100), 0x6e797267) & 0xffff }
+  length $from == length $to or die "The clone's folder is not as long as its source's.\n";
+  open my $in, '<:raw', $file or die "$file: $!\n";
+  my $data = do { local $/; <$in> };
+  length $data > 100 && substr($data, 0, 4) eq 'bdsl' && checksum($data) == unpack('v', substr($data, 6, 2))
+    or die "Unknown LaunchServices database format.\n";
+  $data =~ s/\Q$from\E/$to/g or die "The LaunchServices database does not name its device.\n";
+  $data =~ m{/CoreSimulator/Devices/} and die "The LaunchServices database names another device.\n";
+  substr($data, 6, 2) = pack('v', checksum($data));
+  open my $out, '>:raw', "$file.new" or die "$file.new: $!\n";
+  print $out $data;
+  close $out or die "$file.new: $!\n";
+  rename "$file.new", $file or die "$file: $!\n";
+  PERL
+  }
+  """
+
   @create_script @prelude <>
+                   @prepared <>
+                   @move_app_database <>
                    @pick_source <>
                    @helper <>
                    @network <>
@@ -411,13 +467,16 @@ defmodule Tuist.Sandboxes.Devices do
                    count="$(sim list devices | grep -cF -e "    $TUIST_DEVICE (" -e "    $TUIST_DEVICE #")"
                    name="$TUIST_DEVICE"; [ "$count" -eq 0 ] || name="$TUIST_DEVICE #$((count + 1))"
                    if [ -n "$src" ]; then
-                     udid="$(xcrun simctl clone "$src" "$name" ${set_dir:+"$set_dir"})" || exit 1
-                     # The image warmed its devices as `admin`, so the clone's
-                     # LaunchServices database names app containers under
-                     # /Users/admin. Safari then lists a nil URL at launch and
-                     # aborts (production, 2026-12-10). The device rebuilds the
-                     # database at boot, so drop the stale copy.
-                     rm -rf "${set_dir:-$devices}/$udid/data/var/db/lsd"
+                     udid="$(xcrun simctl ${src_set:+--set "$src_set"} clone "$src" "$name" ${set_dir:+"$set_dir"})" || exit 1
+                     # Only a prepared device's database can move to the clone:
+                     # the image warmed the default set's devices as `admin`, and
+                     # with their database Safari listed a nil URL at launch and
+                     # aborted (production, 2026-12-10). The device rebuilds a
+                     # missing one at boot.
+                     lsd="${set_dir:-$devices}/$udid/data/var/db/lsd"
+                     if [ -n "$src_set" ] &&
+                       move_app_database "$lsd"/com.apple.LaunchServices-*.csstore "$prepared_as/$src" "${set_dir:-$devices}/$udid" >&2
+                     then app_database=1; else rm -rf "$lsd"; fi
                    else
                      err="$(mktemp /tmp/tuist-create.XXXXXX)"; trap 'rm -f "$err"' EXIT
                      udid="$(sim create "$name" "$TUIST_DEVICE" ${runtime_id:+"$runtime_id"} 2>"$err")" || {
