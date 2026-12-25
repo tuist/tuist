@@ -1293,6 +1293,22 @@ build {
     ]
   }
 
+  # Prepare the iPhones cloud simulators are cloned from, in runner's desktop
+  # session. Only macOS 27 guests host cloud simulators. See "Prepared
+  # simulators" in AGENTS.md.
+  provisioner "file" {
+    source      = "${path.root}/prepare-simulators.sh"
+    destination = "/tmp/prepare-simulators.sh"
+  }
+
+  provisioner "shell" {
+    inline = [
+      "set -euo pipefail",
+      "if [ \"$(sw_vers -productVersion | cut -d. -f1)\" -lt 27 ]; then echo \"prepare-simulators: skipped on macOS $(sw_vers -productVersion)\"; else sudo launchctl asuser $(id -u runner) sudo -u runner -H /bin/bash /tmp/prepare-simulators.sh; fi",
+      "rm -f /tmp/prepare-simulators.sh"
+    ]
+  }
+
   provisioner "file" {
     source      = "${path.root}/setup-assistant_test.sh"
     destination = "/tmp/setup-assistant_test.sh"

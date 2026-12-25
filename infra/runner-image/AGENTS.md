@@ -833,6 +833,26 @@ and shutdown are each bounded by wall-clock time. macOS 27 guests skip the step:
 took over two hours to shut down (bundle-27-macos-27, 2026-12-17), and the
 clone failure was only seen on bundle-26.
 
+### Prepared simulators
+
+Cloud simulators are clones (`Tuist.Sandboxes.Devices`), and a clone of a
+warmed device still spends most of its boot rebuilding the LaunchServices
+database, whose paths name another device. On macOS 27 guests
+`prepare-simulators.sh` therefore boots each iPhone the dashboard offers once
+as runner, on the newest iOS, and leaves them in
+`~/.tuist/prepared-simulators`, a device set `simctl list` does not show to
+jobs. The server clones one and rewrites the paths in the clone's database, so
+the simulator is ready in 9 to 10 s instead of 17 to 24 (8 vCPU / 24 GiB
+sandbox, iOS 27.3, 2026-12-24).
+
+- **Paths.** The devices boot in `~/.tuist/simulator-sessions/prepared-0000-…`,
+  as long as a simulator's own folder, and are then moved, leaving an empty
+  file there. Do not drop the move: while the old path led to the source,
+  processes in every clone wrote to the source's files.
+- **Cost.** About 0.75 GB and 65 s of build per device.
+- **Older images.** Without the set, or when the database is not in the format
+  the server knows, a create clones the warmed device and rebuilds, as before.
+
 ### Stacked images
 
 Every release also publishes each profile as a Tart stacked image,
