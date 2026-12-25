@@ -13,6 +13,32 @@ defmodule Tuist.Accounts.MembershipConcurrencyTest do
   alias Tuist.SCIM
   alias TuistTestSupport.DatabaseRace
 
+  test "renaming an account lets a concurrent sandbox reference its creator" do
+    :ok = Sandbox.checkout(Repo, sandbox: false)
+    owner = personal_user_fixture()
+
+    try do
+      Repo.transaction(fn ->
+        assert {:ok, _} = Accounts.update_account(owner.account, %{name: "renamed-#{owner.id}"})
+
+        # Admission can hold the account before the rename. Its creator FK
+        # must still be able to take KEY SHARE without waiting on the rename.
+        creator =
+          Task.async(fn ->
+            Sandbox.unboxed_run(Repo, fn ->
+              Repo.one!(from(u in User, where: u.id == ^owner.id, lock: "FOR KEY SHARE NOWAIT", select: u.id))
+            end)
+          end)
+
+        assert Task.await(creator) == owner.id
+      end)
+    after
+      Repo.delete!(owner.account)
+      Repo.delete!(owner)
+      Sandbox.checkin(Repo)
+    end
+  end
+
   test "concurrent enrollment creates one membership that can be changed and removed" do
     :ok = Sandbox.checkout(Repo, sandbox: false)
     owner = user_fixture()

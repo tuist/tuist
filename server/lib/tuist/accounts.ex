@@ -1086,7 +1086,7 @@ defmodule Tuist.Accounts do
     # that references the organization, so it waits for this lock and then fails.
     |> Multi.run(:sole_member, fn _repo, _changes ->
       # Membership changes and organization deletion take the organization
-      # before the user. Revocations take the user before the account.
+      # before the user. Renames and revocations take the user before the account.
       if organization, do: lock_organization(organization)
       lock_account_owner(account)
       if organization_shared?(organization, user), do: {:error, :organization_has_members}, else: {:ok, true}
@@ -3452,6 +3452,12 @@ defmodule Tuist.Accounts do
       else
         [name: "cannot be changed until the cache supports account renames"]
       end
+    end)
+    # The identity trigger writes the user on rename. Take the same lock order
+    # as credential revocation and deletion before updating the account.
+    |> Changeset.prepare_changes(fn changeset ->
+      if Changeset.changed?(changeset, :name), do: lock_account_owner(account)
+      changeset
     end)
     |> Repo.update()
   end
