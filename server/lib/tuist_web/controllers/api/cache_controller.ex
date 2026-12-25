@@ -16,6 +16,7 @@ defmodule TuistWeb.API.CacheController do
   alias Tuist.Kura
   alias Tuist.Kura.Identity
   alias Tuist.Storage
+  alias TuistWeb.API.Authorization.AuthorizationPlug
   alias TuistWeb.API.Authorization.BillingPlug
   alias TuistWeb.API.Responses
   alias TuistWeb.API.Schemas
@@ -37,9 +38,11 @@ defmodule TuistWeb.API.CacheController do
 
   plug TuistWeb.Plugs.LoaderPlug when action not in [:access, :endpoint, :endpoints, :token]
 
-  plug TuistWeb.API.Authorization.AuthorizationPlug,
+  plug AuthorizationPlug,
        [category: :cache]
-       when action not in [:access, :endpoint, :endpoints, :token]
+       when action not in [:access, :endpoint, :endpoints, :token, :clean]
+
+  plug AuthorizationPlug, [category: :cache, action: :clean] when action == :clean
 
   plug BillingPlug when action not in [:access, :endpoint, :endpoints, :token]
 
@@ -432,7 +435,7 @@ defmodule TuistWeb.API.CacheController do
   # free tier is still minted: it carries the billing refusal nodes answer with.
   defp grants_nothing?(%{"cache_grants" => grants} = claims, full_handle) do
     no_grants? =
-      Enum.all?(grants, fn {_kind, actions} -> Enum.all?(actions, fn {_action, handles} -> handles == [] end) end)
+      Enum.all?(grants, fn {_kind, bucket} -> bucket["read"] == [] and bucket["write"] == [] end)
 
     no_grants? and (scoped?(full_handle) or claims["cache_payment_required"] == [])
   end

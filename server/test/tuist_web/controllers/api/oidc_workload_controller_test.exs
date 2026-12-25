@@ -116,7 +116,8 @@ defmodule TuistWeb.API.OIDCWorkloadControllerTest do
     assert {:ok, claims} = Guardian.decode_and_verify(response["access_token"])
     assert {:ok, subject} = Guardian.resource_from_claims(claims)
     assert claims["all_projects"] == true
-    assert Authorization.authorize(:project_cache_update, subject, project) == :ok
+    assert Authorization.authorize(:project_cache_create, subject, project) == :ok
+    assert Authorization.authorize(:project_cache_clean, subject, project) == {:error, :forbidden}
     assert Authorization.authorize(:run_create, subject, project) == :ok
 
     for {action, resource} <- [

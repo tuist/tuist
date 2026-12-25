@@ -283,7 +283,7 @@ The command accepts the following options:
 | `project:admin:read` | Read projects and their settings |
 | `project:admin:write` | Create, update, and delete projects. Creating a project requires a token with access to all projects |
 | `project:cache:read` | Download cached binaries |
-| `project:cache:write` | Upload cached binaries |
+| `project:cache:write` | Upload cached binaries, and clean the remote cache |
 | `project:bundles:read` | View bundles |
 | `project:bundles:write` | Upload bundles |
 | `project:tests:read` | Read test results |
@@ -296,6 +296,8 @@ The command accepts the following options:
 ### Scope groups {#scope-groups}
 
 Scope groups provide a convenient way to grant multiple related scopes with a single identifier. When you use a scope group, it automatically expands to include all the individual scopes it contains.
+
+The `ci` group and CI OIDC authentication can read and write the remote cache, but not clean it. To run `tuist clean --remote` in CI, use a project token, or an account token created with the `project:cache:write` scope itself.
 
 | Scope Group | Included Scopes |
 | --- | --- |

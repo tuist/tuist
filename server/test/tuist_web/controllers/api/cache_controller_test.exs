@@ -1070,8 +1070,12 @@ defmodule TuistWeb.API.CacheControllerTest do
                "accounts" => [],
                "projects" => ["#{organization.account.name}/#{project.name}"],
                "cache_grants" => %{
-                 "account" => %{"read" => [], "write" => []},
-                 "project" => %{"read" => ["#{organization.account.name}/#{project.name}"], "write" => []}
+                 "account" => %{"read" => [], "write" => [], "clean" => false},
+                 "project" => %{
+                   "read" => ["#{organization.account.name}/#{project.name}"],
+                   "write" => [],
+                   "clean" => false
+                 }
                }
              }
     end
@@ -2136,8 +2140,60 @@ defmodule TuistWeb.API.CacheControllerTest do
       # Then
       response = json_response(conn, :forbidden)
 
-      assert response["message"] ==
-               "#{user.account.name} is not authorized to update cache"
+      assert response["message"] =~ "this credential cannot clean '#{account.name}/#{project.name}'"
+    end
+
+    # Any workflow run gets a `ci` token, including one for a pull request, so
+    # writing the cache must not be enough to delete it.
+    test "takes a credential someone allowed to write by name, not one CI is handed", %{conn: conn, cache: cache} do
+      organization = AccountsFixtures.organization_fixture(preload: [:account])
+      account = organization.account
+      project = ProjectsFixtures.project_fixture(account_id: account.id, preload: [:account])
+      viewer = AccountsFixtures.user_fixture()
+      Accounts.add_user_to_organization(viewer, organization, role: :viewer)
+
+      token = %AuthenticatedAccount{
+        account: account,
+        scopes: ["project:cache:write"],
+        all_projects: true,
+        token_id: UUIDv7.generate()
+      }
+
+      clean = fn subject ->
+        conn
+        |> assign(:current_subject, subject)
+        |> assign(:cache, cache)
+        |> put(~p"/api/projects/#{account.name}/#{project.name}/cache/clean")
+      end
+
+      for subject <- [
+            %{token | scopes: ["ci"]},
+            %{token | scopes: ["ci"], token_id: nil},
+            # What narrowing an exchanged `ci` token can leave it with.
+            %{token | token_id: nil},
+            %{token | scopes: ["project:cache:read"]},
+            %{token | all_projects: false, project_ids: []}
+          ] do
+        assert json_response(clean.(subject), :forbidden)["message"] =~
+                 "this credential cannot clean '#{account.name}/#{project.name}'"
+      end
+
+      assert conn
+             |> Authentication.put_current_user(viewer)
+             |> assign(:cache, cache)
+             |> put(~p"/api/projects/#{account.name}/#{project.name}/cache/clean")
+             |> json_response(:forbidden)
+
+      refute_enqueued(worker: CleanProjectWorker)
+
+      assert response(clean.(token), :no_content)
+      assert response(clean.(%{token | scopes: ["ci", "project:cache:write"]}), :no_content)
+
+      assert conn
+             |> Authentication.put_current_project(project)
+             |> assign(:cache, cache)
+             |> put(~p"/api/projects/#{account.name}/#{project.name}/cache/clean")
+             |> response(:no_content)
     end
 
     test "not found error is returned when project doesn't exist",

@@ -128,6 +128,17 @@ defmodule Tuist.Authorization do
       ])
     end
 
+    action :cache_clean do
+      desc("Allows members of an account who can write to the account cache to clean it.")
+      allow([:authenticated_as_user, :cache_write_policy_permits_subject, permits: "account:cache:write"])
+
+      desc(
+        "Allows an account token that names the account:cache:write scope to clean the account cache. The ci scope and tokens issued by an exchange don't qualify."
+      )
+
+      allow([:authenticated_as_account, :cache_write_policy_permits_subject, scopes_granted: "account:cache:write"])
+    end
+
     action :cache_read do
       desc("Allows members of an account to read the account cache.")
       allow([:authenticated_as_user, permits: "account:cache:read"])
@@ -412,15 +423,21 @@ defmodule Tuist.Authorization do
       allow([:authenticated_as_account, scopes_permit: {"project:cache:write", "project:cache:read"}])
     end
 
-    action :cache_update do
-      desc("Allows members of a project's account to update the project cache.")
+    # Cleaning deletes what every other build relies on, so it takes more than
+    # the write access CI has: any workflow run gets a `ci` token, including one
+    # for a pull request.
+    action :cache_clean do
+      desc("Allows members of a project's account who can write to the project cache to clean it.")
       allow([:authenticated_as_user, :cache_write_policy_permits_subject, permits: "project:cache:write"])
 
-      desc("Allows the authenticated project to update project cache if it matches the project.")
+      desc("Allows the authenticated project to clean its own cache.")
       allow([:authenticated_as_project, :projects_match])
 
-      desc("Allows an account token with project:cache:write scope to update project cache.")
-      allow([:authenticated_as_account, :cache_write_policy_permits_subject, scopes_permit: "project:cache:write"])
+      desc(
+        "Allows an account token that names the project:cache:write scope to clean the project cache. The ci scope and tokens issued by an exchange don't qualify."
+      )
+
+      allow([:authenticated_as_account, :cache_write_policy_permits_subject, scopes_granted: "project:cache:write"])
     end
 
     action :create do

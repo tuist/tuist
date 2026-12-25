@@ -311,6 +311,69 @@ defmodule Tuist.OAuth.IntrospectionTest do
     end
   end
 
+  # A cache node reads a missing `clean` as permission, for servers that predate
+  # it. A path that drops the flag would let `ci` tokens clean again.
+  describe "the clean flag" do
+    test "reaches a cache node whichever way it learns the grants" do
+      organization = AccountsFixtures.organization_fixture(preload: [:account])
+      account = organization.account
+      project = ProjectsFixtures.project_fixture(account: account)
+      full_handle = "#{account.name}/#{project.name}"
+
+      for {scopes, clean} <- [
+            {["ci"], false},
+            {["project:cache:write", "account:cache:write"], true}
+          ] do
+        {:ok, {_record, token}} =
+          Accounts.create_account_token(%{
+            account: account,
+            scopes: scopes,
+            name: "clean-#{clean}",
+            all_projects: true
+          })
+
+        subject = Tuist.Authentication.authenticated_subject(token)
+        {:ok, cache_token, _claims} = Cache.issue_cache_token(subject)
+        {:ok, scoped_cache_token, _claims} = Cache.issue_cache_token(subject, scope: full_handle)
+
+        for grants <- [
+              Introspection.token_response(token).cache_grants,
+              Introspection.token_response(token, account).cache_grants,
+              Introspection.token_response(cache_token).cache_grants,
+              Introspection.token_response(cache_token, account).cache_grants,
+              Cache.accessible_handles(subject).cache_grants,
+              Cache.embedded_cache_claims(subject)["cache_grants"]
+            ] do
+          assert %{"write" => [^full_handle], "clean" => ^clean} = grants["project"]
+          assert %{"write" => [_], "clean" => ^clean} = grants["account"]
+        end
+
+        for grants <- [
+              Introspection.token_response(scoped_cache_token).cache_grants,
+              Introspection.token_response(scoped_cache_token, account).cache_grants
+            ] do
+          assert %{"write" => [^full_handle], "clean" => ^clean} = grants["project"]
+          assert %{"write" => [], "clean" => false} = grants["account"]
+        end
+      end
+    end
+
+    test "allows members who may write, unless uploads are for tokens only" do
+      user = AccountsFixtures.user_fixture(preload: [:account])
+      organization = AccountsFixtures.organization_fixture(creator: user, preload: [:account])
+      project = ProjectsFixtures.project_fixture(account: organization.account)
+      full_handle = "#{organization.account.name}/#{project.name}"
+
+      assert %{"write" => [^full_handle], "clean" => true} =
+               Cache.embedded_cache_claims(user)["cache_grants"]["project"]
+
+      {:ok, _account} = Accounts.update_account(organization.account, %{cache_write_policy: :tokens_only})
+
+      assert %{"read" => [^full_handle], "write" => [], "clean" => false} =
+               Cache.embedded_cache_claims(user)["cache_grants"]["project"]
+    end
+  end
+
   describe "token_response/2 (tenant-scoped)" do
     test "returns inactive for unknown tokens" do
       account = AccountsFixtures.organization_fixture().account
