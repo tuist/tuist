@@ -1,19 +1,30 @@
-# excellent_migrations:safety-assured-for-this-file raw_sql_executed
+# excellent_migrations:safety-assured-for-this-file raw_sql_executed index_concurrently_without_disable_migration_lock
 defmodule Tuist.Repo.Migrations.BackfillUsernameAndIdentityIdOnUsers do
   use Ecto.Migration
 
+  # Keep Ecto's advisory lock through the schema_migrations insert so a
+  # second runner never mistakes an in-progress build for a failed one.
   @disable_ddl_transaction true
-  @disable_migration_lock true
 
   def up do
     execute(fn -> backfill(repo()) end)
 
-    # An interrupted concurrent build can leave an invalid index. Rebuild it
-    # on retry. Partial indexes avoid making these columns foreign key targets
-    # and taking FOR UPDATE instead of NO KEY UPDATE on every rename.
+    # Partial indexes keep a rename at NO KEY UPDATE. Repair interrupted
+    # builds without dropping a valid index on retry.
     for field <- [:username, :identity_id] do
-      drop_if_exists index(:users, [field], concurrently: true)
-      create unique_index(:users, [field], where: "#{field} IS NOT NULL", concurrently: true)
+      name = "users_#{field}_index"
+
+      execute(fn ->
+        sql = "SELECT indisvalid FROM pg_index WHERE indexrelid = to_regclass($1)"
+
+        if repo().query!(sql, [name]).rows == [[false]],
+          do: repo().query!("DROP INDEX CONCURRENTLY #{name}")
+      end)
+
+      create_if_not_exists unique_index(:users, [field],
+                             where: "#{field} IS NOT NULL",
+                             concurrently: true
+                           )
     end
   end
 
