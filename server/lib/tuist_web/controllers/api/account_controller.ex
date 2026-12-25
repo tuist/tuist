@@ -8,6 +8,7 @@ defmodule TuistWeb.API.AccountController do
   alias Tuist.Accounts.User
   alias Tuist.Authorization
   alias Tuist.OAuth.Clients
+  alias Tuist.Push
   alias TuistWeb.API.Schemas.Account, as: AccountSchema
   alias TuistWeb.API.Schemas.Error
   alias TuistWeb.API.Schemas.ValidationError
@@ -164,17 +165,24 @@ defmodule TuistWeb.API.AccountController do
     end
   end
 
-  # Keep account deletion separate from general Luft app access. Native clients
-  # retain their existing path; only this configured confidential client opts in.
+  # The Tuist apps act as the person signed in. The Luft server's grant needs a
+  # scope of its own, separate from general Luft app access.
   defp oauth_account_deleter(conn) do
     with %User{} = user <- Authentication.oauth_user(conn),
-         client_id when is_binary(client_id) <- Clients.luft_server_client_id(),
          bearer when is_binary(bearer) <- Authentication.get_authorization_token_from_conn(conn),
-         %{client: %{id: ^client_id}, scope: scope} <- Boruta.AccessTokensAdapter.get_by(value: bearer),
-         true <- "account:delete" in String.split(scope || "", " ", trim: true) do
+         true <- match?({:ok, _session}, Push.oauth_session(bearer, user)) or luft_server_deleter?(bearer) do
       user
     else
       _ -> nil
+    end
+  end
+
+  defp luft_server_deleter?(bearer) do
+    with client_id when is_binary(client_id) <- Clients.luft_server_client_id(),
+         %{client: %{id: ^client_id}, scope: scope} <- Boruta.AccessTokensAdapter.get_by(value: bearer) do
+      "account:delete" in String.split(scope || "", " ", trim: true)
+    else
+      _ -> false
     end
   end
 

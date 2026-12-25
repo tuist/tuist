@@ -651,6 +651,55 @@ defmodule TuistWeb.Oauth.AuthorizationFlowTest do
              |> json_response(200)
   end
 
+  test "the Tuist app deletes only the signed-in person's account", %{conn: conn, user: user} do
+    client_id = Ecto.UUID.generate()
+    stub(Environment, :oauth_client_id, fn -> client_id end)
+    other = AccountsFixtures.user_fixture(preload: [:account])
+
+    exchange = fn client_id, redirect_uri, code ->
+      build_conn()
+      |> post(~p"/oauth2/token", %{
+        "grant_type" => "authorization_code",
+        "client_id" => client_id,
+        "redirect_uri" => redirect_uri,
+        "code" => code,
+        "code_verifier" => @code_verifier
+      })
+      |> json_response(200)
+      |> Map.fetch!("access_token")
+    end
+
+    delete_account = fn token, handle ->
+      build_conn()
+      |> put_req_header("authorization", "Bearer " <> token)
+      |> delete("/api/accounts/#{handle}")
+    end
+
+    registered_client_id = register_client(conn)
+    registered_token = exchange.(registered_client_id, @redirect_uri, authorize(conn, registered_client_id))
+    assert registered_token |> delete_account.(user.account.name) |> json_response(403)
+
+    app_params =
+      client_id
+      |> authorize_params()
+      |> Map.delete("scope")
+      |> Map.put("redirect_uri", "tuist://oauth-callback")
+
+    %{"code" => code} =
+      conn
+      |> get(~p"/oauth2/authorize", app_params)
+      |> redirected_to()
+      |> URI.parse()
+      |> Map.fetch!(:query)
+      |> URI.decode_query()
+
+    app_token = exchange.(client_id, "tuist://oauth-callback", code)
+    assert app_token |> delete_account.(other.account.name) |> json_response(403)
+    assert app_token |> delete_account.(user.account.name) |> response(204)
+    assert Tuist.Accounts.get_user_by_id(user.id) == nil
+    assert Tuist.Accounts.get_user_by_id(other.id)
+  end
+
   test "the Tuist app client can't refresh another client's token or widen its scopes", %{conn: conn} do
     app_client_id = "00000000-0000-0000-0000-000000000001"
     verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
