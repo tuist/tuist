@@ -98,6 +98,7 @@ defmodule Tuist.Runners.QuietHostsTest do
     running_job(account, "mac-01")
     old = queued(60)
     assert QuietHosts.decide(fleet, "mac-01", [old], old, :no_residency) == {:ok, old, :overdue}
+    stub(VolumeAffinities, :costly_to_miss?, fn _job -> true end)
     assert QuietHosts.decide(fleet, "mac-01", [job], job, :resident) == {:ok, job, :resident_kept}
   end
 
@@ -108,6 +109,7 @@ defmodule Tuist.Runners.QuietHostsTest do
     running_job(account, "mac-01")
     VolumeAffinities.note_idle(fleet, "mac-02")
     VolumeAffinities.note_idle(fleet, "mac-03")
+    stub(VolumeAffinities, :costly_to_miss?, fn _job -> true end)
     stub(VolumeAffinities, :holds_candidate?, fn ^fleet, node, _job -> node == "mac-03" end)
     [first, second, third] = candidates = [queued(4), queued(3), queued(2)]
 
@@ -116,6 +118,32 @@ defmodule Tuist.Runners.QuietHostsTest do
 
     stub(VolumeAffinities, :holds_candidate?, fn _fleet, _node, _job -> false end)
     assert QuietHosts.decide(fleet, "mac-01", candidates, third, :resident) == {:ok, third, :resident_kept}
+
+    # 23 December 2026: the runnersbench job's only volume is a cached checkout,
+    # which a quiet Mac without it replaces with a clone.
+    assert QuietHosts.decide(fleet, "mac-01", candidates, second, :resident) == {:ok, second, :resident_kept}
+    stub(VolumeAffinities, :costly_to_miss?, fn _job -> false end)
+    assert QuietHosts.decide(fleet, "mac-01", candidates, second, :resident) == {:ok, second, :would_defer}
+  end
+
+  test "a Mac whose other runner was just handed a job is busy, and is no quiet Mac", %{fleet: fleet, account: account} do
+    # The dispatched mark is shared by every pool of a Mac, so these Macs are this test's own.
+    [mac_a, mac_b, mac_c] = macs = for i <- 1..3, do: "mac-#{System.unique_integer([:positive])}-#{i}"
+    spares = ["spare-1", "spare-2", "spare-3"]
+
+    stub(K8sClient, :list_nodes, fn _selector ->
+      {:ok, %{"items" => for(name <- macs ++ spares, do: %{"metadata" => %{"name" => name, "labels" => %{}}})}}
+    end)
+
+    VolumeAffinities.note_idle(fleet, mac_b)
+    job = queued(2)
+
+    QuietHosts.note_dispatched(mac_a)
+    assert QuietHosts.decide(fleet, mac_a, [job], job, :no_residency) == {:ok, job, :would_defer}
+
+    running_job(account, mac_c)
+    QuietHosts.note_dispatched(mac_b)
+    assert QuietHosts.decide(fleet, mac_c, [job], job, :no_residency) == {:ok, job, :no_quiet_runner}
   end
 
   test "never fills the last three empty Macs, which whole-host guests reserve at once", %{
@@ -147,6 +175,25 @@ defmodule Tuist.Runners.QuietHostsTest do
 
     old = queued(60)
     assert QuietHosts.decide(fleet, "mac-01", [old], old, :no_residency) == {:ok, old, :overdue}
+  end
+
+  test "an enforced pool falls back to normal dispatch when few Macs are quiet or the quiet runner never takes the job",
+       %{account: account} do
+    fleet = "macos-#{System.unique_integer([:positive])}-b27-macos-27"
+    stub(K8sClient, :get_runner_pool, fn _namespace, ^fleet -> {:ok, %{"spec" => %{"fleetSelector" => fleet}}} end)
+    running_job(account, "mac-01")
+    VolumeAffinities.note_idle(fleet, "mac-02")
+    job = queued(2)
+
+    # The quiet runner on mac-02 never polls the job away: once it is past the
+    # tolerance, the busy Mac takes it.
+    assert QuietHosts.decide(fleet, "mac-01", [job], job, :no_residency) == :defer
+    later = %{job | enqueued_at: DateTime.add(DateTime.utc_now(), -11)}
+    assert QuietHosts.decide(fleet, "mac-01", [later], later, :no_residency) == {:ok, later, :overdue}
+
+    # Only three Macs left empty (the whole-host reserve): no deferral at all.
+    for spare <- ["mac-03", "spare-1"], do: running_job(account, spare)
+    assert QuietHosts.decide(fleet, "mac-01", [job], job, :no_residency) == {:ok, job, :whole_hosts_kept}
   end
 
   test "reports an error instead of failing dispatch", %{fleet: fleet} do

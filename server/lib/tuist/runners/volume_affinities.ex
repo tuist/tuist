@@ -294,6 +294,13 @@ defmodule Tuist.Runners.VolumeAffinities do
     end
   end
 
+  @doc """
+  Whether the queued `candidate` would lose more than seconds on a Node that
+  holds none of its predicted volumes: any predicted volume other than a cached
+  checkout, which a job without it replaces with an ordinary clone.
+  """
+  def costly_to_miss?(candidate), do: Enum.any?(predicted_volumes(candidate), &(Map.get(&1, :key) != "checkout"))
+
   defp idle?(fleet_name, node_name),
     do: KeyValueStore.get(idle_key(fleet_name, node_name), persist_across_deployments: true) == true
 

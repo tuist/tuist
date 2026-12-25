@@ -15,10 +15,14 @@ defmodule Tuist.Runners.QuietHosts do
   The rule, in candidate order: skip as many young jobs (younger than
   `:runner_quiet_host_tolerance_seconds`) as there are quiet Nodes, other
   Nodes of the pool with an idle runner (`VolumeAffinities.note_idle/2`) and no
-  open runner session, then take the next. A job this Node holds cache volumes
-  for (`:resident` and `:head_resident` affinity outcomes) counts only quiet
-  Nodes that hold them too, so it never goes cold to find a quiet Mac. A
-  fan-out larger than the quiet idle stock still goes out at once.
+  open runner session, then take the next. A Mac counts as busy from the moment
+  dispatch hands one of its runners a job (`note_dispatched/1`), before its
+  session row exists, so the two idle runners of one quiet Mac do not both take
+  jobs of the same fan-out. A job this Node holds cache volumes for (`:resident`
+  and `:head_resident` affinity outcomes) counts only quiet Nodes that hold them
+  too, so it never goes cold to find a quiet Mac, unless all it would lose is a
+  cached checkout (`VolumeAffinities.costly_to_miss?/1`). A fan-out larger than
+  the quiet idle stock still goes out at once.
 
   The rule never fills the last `@whole_host_reserve` Macs with no running job.
   The runners controller reserves those at once for a guest that takes a whole
@@ -72,6 +76,11 @@ defmodule Tuist.Runners.QuietHosts do
 
   @resident_outcomes [:resident, :head_resident]
 
+  # Covers a claim's session insert and the busy counts' cache, which on
+  # 23 December 2026 let a quiet Mac's second runner take a second rep of the
+  # same fan-out a second after its first.
+  @dispatched_ttl to_timeout(second: 15)
+
   # Empty Macs the rule leaves for whole-host guests: the runners controller's
   # `maxParallelReservations` (infra/runners-controller/controllers/reservation.go).
   @whole_host_reserve 3
@@ -101,12 +110,29 @@ defmodule Tuist.Runners.QuietHosts do
 
   def decide(_fleet_name, _node_name, _candidates, picked, _affinity_outcome), do: {:ok, picked, :error}
 
+  @doc """
+  Records that dispatch handed a runner on `node_name` a job, so the Mac counts
+  as busy until its runner session shows up in the busy counts.
+  """
+  def note_dispatched(node_name) when is_binary(node_name) and node_name != "" do
+    KeyValueStore.put(dispatched_key(node_name), true, ttl: @dispatched_ttl, persist_across_deployments: true)
+    :ok
+  end
+
+  def note_dispatched(_node_name), do: :ok
+
+  defp dispatched?(node_name), do: KeyValueStore.get(dispatched_key(node_name), persist_across_deployments: true) == true
+
+  defp dispatched_key(node_name), do: [:runner_quiet_host_dispatched, node_name]
+
+  defp busy?(busy, node_name), do: Map.get(busy, node_name, 0) > 0 or dispatched?(node_name)
+
   defp outcome(fleet_name, node_name, candidates, picked, affinity_outcome) do
     nodes = VolumeAffinities.fleet_node_names(fleet_name)
     busy = busy_counts(fleet_name, nodes)
 
     cond do
-      Map.get(busy, node_name, 0) == 0 ->
+      not busy?(busy, node_name) ->
         :not_busy
 
       VolumeAffinities.head_overdue?(picked, tolerance_seconds()) ->
@@ -118,13 +144,14 @@ defmodule Tuist.Runners.QuietHosts do
   end
 
   defp busy_outcome(fleet_name, node_name, nodes, busy, candidates, picked, affinity_outcome) do
-    quiet = quiet_idle_nodes(fleet_name, node_name, nodes, busy, picked, affinity_outcome)
+    resident = affinity_outcome in @resident_outcomes and VolumeAffinities.costly_to_miss?(picked)
+    quiet = quiet_idle_nodes(fleet_name, node_name, nodes, busy, picked, resident)
     empty_hosts = Enum.count(nodes, &(Map.get(busy, &1, 0) == 0))
     usable = min(length(quiet), empty_hosts - @whole_host_reserve)
     young_ahead = young_position(candidates, picked)
 
     cond do
-      quiet == [] and affinity_outcome in @resident_outcomes ->
+      quiet == [] and resident ->
         :resident_kept
 
       quiet == [] ->
@@ -159,12 +186,13 @@ defmodule Tuist.Runners.QuietHosts do
     end
   end
 
-  defp quiet_idle_nodes(fleet_name, node_name, nodes, busy, picked, affinity_outcome) do
+  defp quiet_idle_nodes(fleet_name, node_name, nodes, busy, picked, resident) do
     for node <- nodes,
         node != node_name,
         Map.get(busy, node, 0) == 0,
         VolumeAffinities.idle_node?(fleet_name, node),
-        affinity_outcome not in @resident_outcomes or VolumeAffinities.holds_candidate?(fleet_name, node, picked),
+        not resident or VolumeAffinities.holds_candidate?(fleet_name, node, picked),
+        not dispatched?(node),
         do: node
   end
 

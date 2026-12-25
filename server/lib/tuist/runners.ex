@@ -1794,6 +1794,7 @@ defmodule Tuist.Runners do
 
           record_affinity_outcome(fleet_name, affinity_outcome)
           record_quiet_host_outcome(fleet_name, Map.get(context, :quiet_host_outcome))
+          if Map.get(context, :quiet_host_outcome), do: QuietHosts.note_dispatched(context.node_name)
 
           # Open the per-Pod billing session only after dispatch
           # commits — JIT minted, PG marked running, CH state

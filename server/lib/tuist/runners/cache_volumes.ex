@@ -1513,7 +1513,7 @@ defmodule Tuist.Runners.CacheVolumes do
 
   @doc """
   What dispatch predicts for each live volume of `volume_ids`, keyed by ID:
-  `%{id, scope, generation, reserved_bytes}`, the volume, its lineage scope,
+  `%{id, key, scope, generation, reserved_bytes}`, the volume, its key, its lineage scope,
   the generation of its saved HEAD (`nil` when it has none), and the cache
   disk room a host reserves when a job attaches it. A deleted volume is left
   out.
@@ -1532,6 +1532,7 @@ defmodule Tuist.Runners.CacheVolumes do
       {volume.id,
        %{
          id: volume.id,
+         key: volume.key,
          scope: scope(volume),
          generation: head_generation,
          reserved_bytes: reserved_bytes(volume.key, next_volume_bytes(volume, head_volume_bytes), head_size_bytes)
