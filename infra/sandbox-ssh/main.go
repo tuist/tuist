@@ -539,7 +539,10 @@ func (g *gateway) run(conn *ssh.ServerConn, channel ssh.Channel, req *request) i
 			return 1
 		}
 		t := term.NewTerminal(channel, "")
-		answer, _ := ask(t, fmt.Sprintf("%s has no running or paused sandbox. Create a Linux one? [Y/n/macos] ", resolved.Account))
+		answer, err := ask(t, fmt.Sprintf("%s has no running or paused sandbox. Create a Linux one? [Y/n/macos] ", resolved.Account))
+		if err != nil {
+			return 1
+		}
 		platform := map[string]string{"": "linux", "y": "linux", "yes": "linux", "macos": "macos", "mac": "macos"}[strings.ToLower(strings.TrimSpace(answer))]
 		if platform == "" {
 			return 1

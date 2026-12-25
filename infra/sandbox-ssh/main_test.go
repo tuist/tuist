@@ -149,7 +149,9 @@ func (f *fakeControl) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]string{"code": "browser_required", "message": "Add keys at https://tuist.dev/."})
 		return
 	case "resolve":
-		if body["target"] != "abcd" {
+		if body["target"] == "empty-org" {
+			answers["resolve"] = map[string]any{"result": "none", "account": "empty-org"}
+		} else if body["target"] != "abcd" {
 			answers["resolve"] = map[string]any{"result": "lobby"}
 		}
 	case "forward":
@@ -552,6 +554,35 @@ func TestHelpAndNewShowTheHostnameForm(t *testing.T) {
 	out, code = run(t, dial(t, addr, "", member), "new", "")
 	if code != 0 || !strings.Contains(out, "Next time: ssh brisk-otter@tuist.run") || !strings.Contains(out, "Or ssh brisk-otter.tuist.run, once ~/.ssh/config has the rule `tuist sandbox ssh-config` prints") {
 		t.Fatalf("code %d, output %q", code, out)
+	}
+}
+
+func TestEmptyAccountDoesNotCreateOnCancel(t *testing.T) {
+	for _, cancel := range []string{"\x03", "\x04"} {
+		member := newSigner(t)
+		calls := make(chan map[string]string, 16)
+		addr := startGateway(t, &fakeControl{known: keyLine(member.PublicKey()), calls: calls}, time.Minute)
+		session, err := dial(t, addr, "empty-org", member).NewSession()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := session.RequestPty("xterm", 24, 80, ssh.TerminalModes{}); err != nil {
+			t.Fatal(err)
+		}
+		session.Stdin = strings.NewReader(cancel)
+		var out bytes.Buffer
+		session.Stdout = &out
+		if err := session.Shell(); err != nil {
+			t.Fatal(err)
+		}
+		if err := session.Wait(); err == nil || !strings.Contains(out.String(), "empty-org") {
+			t.Fatalf("expected refusal, got %v: %q", err, out.String())
+		}
+		for len(calls) > 0 {
+			if call := <-calls; call["operation"] == "create" {
+				t.Fatalf("unexpected create: %v", call)
+			}
+		}
 	}
 }
 
