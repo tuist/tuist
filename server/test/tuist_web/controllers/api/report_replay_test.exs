@@ -245,6 +245,69 @@ defmodule TuistWeb.API.ReportReplayTest do
     end
   end
 
+  describe "POST /api/analytics with the id of another project's run" do
+    setup do
+      owner = AccountsFixtures.user_fixture(preload: [:account])
+      owner_project = ProjectsFixtures.project_fixture(account_id: owner.account.id)
+      body = command_event_body(%{id: UUIDv7.generate()})
+
+      build_conn()
+      |> Authentication.put_current_user(owner)
+      |> post_json("/api/analytics?project_id=#{owner.account.name}/#{owner_project.name}", body)
+      |> json_response(:ok)
+
+      flush_buffers()
+
+      %{owner: owner, owner_project: owner_project, body: body}
+    end
+
+    test "is refused before writing anything, and the owner's run still loads", %{
+      conn: conn,
+      user: user,
+      project: project,
+      owner: owner,
+      owner_project: owner_project,
+      body: body
+    } do
+      # Without a CLI version header, a `test` event also creates a test run.
+      response =
+        conn
+        |> post_json("/api/analytics?project_id=#{user.account.name}/#{project.name}", %{body | name: "test"})
+        |> json_response(:bad_request)
+
+      assert response == %{"message" => "The request parameters are invalid"}
+
+      flush_buffers()
+      assert count(Event, project) == 0
+      assert count(Test, project) == 0
+      assert count(Tuist.Xcode.XcodeTarget, project) == 0
+
+      generation =
+        build_conn()
+        |> Authentication.put_current_user(owner)
+        |> get("/api/projects/#{owner.account.name}/#{owner_project.name}/generations/#{body.id}")
+        |> json_response(:ok)
+
+      assert generation["id"] == body.id
+    end
+
+    test "doesn't stop the owner from reporting its id again once the claim expired", %{
+      owner: owner,
+      owner_project: owner_project,
+      body: body
+    } do
+      Tuist.Repo.delete_all(Tuist.IdempotentRequests.Claim)
+
+      response =
+        build_conn()
+        |> Authentication.put_current_user(owner)
+        |> post_json("/api/analytics?project_id=#{owner.account.name}/#{owner_project.name}", body)
+        |> json_response(:ok)
+
+      assert response["id"] == body.id
+    end
+  end
+
   describe "POST /api/projects/:account_handle/:project_handle/gradle/builds" do
     test "a retry with the same id returns the first response and creates nothing", %{
       conn: conn,

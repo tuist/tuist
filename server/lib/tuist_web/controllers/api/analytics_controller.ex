@@ -553,8 +553,12 @@ defmodule TuistWeb.API.AnalyticsController do
     request_id = Map.get(body_params, :id)
 
     case IdempotentRequests.run("command_event", selected_project.id, request_id, fn record ->
-           response = create_command_event(conn, body_params, selected_project, record)
-           {:ok, %{body: response, followed_up: true}}
+           if CommandEvents.id_of_another_project?(request_id, selected_project.id) do
+             {:error, :id_conflict}
+           else
+             response = create_command_event(conn, body_params, selected_project, record)
+             {:ok, %{body: response, followed_up: true}}
+           end
          end) do
       {:ok, %{body: response}} ->
         conn
@@ -571,6 +575,11 @@ defmodule TuistWeb.API.AnalyticsController do
         |> put_status(:service_unavailable)
         |> put_resp_header("retry-after", "1")
         |> json(%{message: "A run with this id is still being created; retry this request"})
+
+      {:error, :id_conflict} ->
+        conn
+        |> put_status(:bad_request)
+        |> json(%{message: "The request parameters are invalid"})
     end
   end
 

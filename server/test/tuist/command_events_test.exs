@@ -162,6 +162,41 @@ defmodule Tuist.CommandEventsTest do
     end
   end
 
+  describe "id_of_another_project?/2" do
+    test "is true only for an id that other projects hold and the project doesn't" do
+      event = CommandEventsFixtures.command_event_fixture()
+      other_project = ProjectsFixtures.project_fixture()
+
+      assert CommandEvents.id_of_another_project?(String.upcase(event.id), other_project.id)
+      refute CommandEvents.id_of_another_project?(event.id, event.project_id)
+      refute CommandEvents.id_of_another_project?(UUIDv7.generate(), other_project.id)
+      refute CommandEvents.id_of_another_project?(nil, other_project.id)
+      refute CommandEvents.id_of_another_project?("not-a-uuid", other_project.id)
+
+      # Stored before ids were checked: both projects keep reporting it.
+      CommandEventsFixtures.command_event_fixture(id: event.id, project_id: other_project.id)
+      refute CommandEvents.id_of_another_project?(event.id, other_project.id)
+    end
+
+    test "accepts the id when ClickHouse can't be read, so an outage loses no reports" do
+      event = CommandEventsFixtures.command_event_fixture()
+      other_project = ProjectsFixtures.project_fixture()
+      assert CommandEvents.id_of_another_project?(event.id, other_project.id)
+
+      stub(ClickHouseRepo, :all, fn _query -> raise DBConnection.ConnectionError, "unavailable" end)
+      refute CommandEvents.id_of_another_project?(event.id, other_project.id)
+
+      stub(ClickHouseRepo, :all, fn _query -> exit(:noproc) end)
+      refute CommandEvents.id_of_another_project?(event.id, other_project.id)
+
+      # The CLI gives up on a report after 15 seconds.
+      stub(ClickHouseRepo, :all, fn _query -> Process.sleep(:infinity) end)
+      {elapsed, held?} = :timer.tc(fn -> CommandEvents.id_of_another_project?(event.id, other_project.id) end, :second)
+      refute held?
+      assert elapsed < 10
+    end
+  end
+
   describe "get_command_event_by_id/1" do
     test "returns a command event by uuid string" do
       # Given
@@ -197,6 +232,18 @@ defmodule Tuist.CommandEventsTest do
                Tuist.ReportActor.actor(reloaded)
 
       assert name == user.account.name
+    end
+
+    test "returns the first run reported with an id that several projects hold" do
+      now = Tuist.Time.utc_now()
+      id = UUIDv7.generate()
+      # The client chooses `ran_at`, so it doesn't decide which run was first.
+      later = CommandEventsFixtures.command_event_fixture(id: id, created_at: now, ran_at: DateTime.add(now, -1, :day))
+      first = CommandEventsFixtures.command_event_fixture(id: id, created_at: DateTime.add(now, -60, :second))
+
+      assert {:ok, event} = CommandEvents.get_command_event_by_id(id)
+      assert event.project_id == first.project_id
+      refute event.project_id == later.project_id
     end
 
     test "returns {:error, :not_found} for valid UUID that doesn't exist in database" do
