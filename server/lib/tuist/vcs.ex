@@ -977,7 +977,7 @@ defmodule Tuist.VCS do
       #{Enum.map(bundles, fn {bundle, last_bundle} ->
         {install_size_deviation, download_size_deviation} = bundle_size_deviations(bundle, last_bundle)
         """
-        | [#{bundle.name}](#{bundle_url.(%{project: project, bundle: bundle})}) | #{commit_link(bundle.git_commit_sha, git_remote_url_origin)} | <div align="center">#{ByteFormatter.format_bytes(bundle.install_size)}#{install_size_deviation}</div> | <div align="center">#{format_bundle_download_size(bundle.download_size)}#{download_size_deviation}</div> |
+        | [#{escape_table_cell(code_span(bundle.name))}](#{bundle_url.(%{project: project, bundle: bundle})}) | #{commit_link(bundle.git_commit_sha, git_remote_url_origin)} | <div align="center">#{ByteFormatter.format_bytes(bundle.install_size)}#{install_size_deviation}</div> | <div align="center">#{format_bundle_download_size(bundle.download_size)}#{download_size_deviation}</div> |
         """
       end)}
       """
@@ -1212,7 +1212,7 @@ defmodule Tuist.VCS do
 
         | File | Patch | Missing lines |
         | - | - | - |
-        #{Enum.map_join(shown, "\n", &"| `#{escape_table_cell(&1.path)}` | #{&1.coverage}% | #{missing_ranges(&1.missing_lines)} |")}
+        #{Enum.map_join(shown, "\n", &"| #{escape_table_cell(code_span(&1.path))} | #{&1.coverage}% | #{missing_ranges(&1.missing_lines)} |")}
         #{if more > 0, do: "\n<sub>#{more} more files with missing lines not shown.</sub>\n", else: ""}
         </details>
         """
@@ -1359,7 +1359,7 @@ defmodule Tuist.VCS do
   end
 
   defp coverage_target_row(target, patch_column?) do
-    cells = [escape_table_cell(target.name), "#{target.coverage}%", coverage_change_cell(target.change)]
+    cells = [escape_table_cell(code_span(target.name)), "#{target.coverage}%", coverage_change_cell(target.change)]
 
     cells =
       if patch_column?,
@@ -1387,7 +1387,7 @@ defmodule Tuist.VCS do
 
     | File | Coverage | Δ |
     | - | - | - |
-    #{Enum.map_join(files, "\n", fn file -> "| `#{escape_table_cell(file.path)}` | #{Coverage.percentage(file.covered_lines, file.executable_lines)}% | #{coverage_change_cell(file.change)} |" end)}
+    #{Enum.map_join(files, "\n", fn file -> "| #{escape_table_cell(code_span(file.path))} | #{Coverage.percentage(file.covered_lines, file.executable_lines)}% | #{coverage_change_cell(file.change)} |" end)}
 
     </details>
     """
@@ -1405,15 +1405,17 @@ defmodule Tuist.VCS do
 
   defp escape_table_cell(text), do: String.replace(text, "|", "\\|")
 
-  # Uploaders choose test, scheme, module and suite names and failure messages
-  # and paths, and the comment goes out under the Tuist bot's name. A code span
+  # Uploaders choose every name, task, failure message and path in the report,
+  # and the comment goes out under the Tuist bot's name. A code span
   # shows that text literally: no links, images, HTML, mentions or emphasis.
-  # Line breaks would end the span, so they become spaces. In a table cell, also
-  # pass the span through `escape_table_cell/1`, since GFM splits cells first.
+  # Line breaks would end the span, so they become spaces. GitHub's parser ignores
+  # fences of more than 80 backticks, so longer runs are cut to fit in one. In a
+  # table cell, also pass the span through `escape_table_cell/1`, since GFM splits
+  # cells first.
   defp code_span(text) when text in [nil, ""], do: ""
 
   defp code_span(text) do
-    text = String.replace(text, ~r/\r\n|\r|\n/, " ")
+    text = text |> String.replace(~r/\r\n|\r|\n/, " ") |> String.replace(~r/`{80,}/, String.duplicate("`", 79))
     fence = String.duplicate("`", longest_backtick_run([text]) + 1)
 
     if String.starts_with?(text, ["`", " "]) or String.ends_with?(text, ["`", " "]),
@@ -1498,7 +1500,7 @@ defmodule Tuist.VCS do
         qr_code_image = get_qr_code_image(%{project: project, preview: preview, contains_ipas: contains_ipas, preview_qr_code_url: preview_qr_code_url})
 
         """
-        | [#{preview.display_name}](#{preview_url})#{run_command(preview, preview_url)} | #{commit_link(preview.git_commit_sha, git_remote_url_origin)} |#{qr_code_image}
+        | [#{escape_table_cell(code_span(preview.display_name))}](#{preview_url})#{run_command(preview, preview_url)} | #{commit_link(preview.git_commit_sha, git_remote_url_origin)} |#{qr_code_image}
         """
       end)}
       """
@@ -2039,7 +2041,7 @@ defmodule Tuist.VCS do
         url = build_url.(%{project: project, build: %{id: build.id}})
         duration = DateFormatter.format_duration_from_milliseconds(build.duration)
 
-        "| [#{build.scheme}](#{url}) | #{get_build_status_text(build)} | #{duration} | #{commit_link(build.git_commit_sha, git_remote_url_origin)} |\n"
+        "| [#{escape_table_cell(code_span(build.scheme))}](#{url}) | #{get_build_status_text(build)} | #{duration} | #{commit_link(build.git_commit_sha, git_remote_url_origin)} |\n"
       end)
 
     "| Scheme | Status | Duration | Commit |\n" <>
@@ -2060,10 +2062,9 @@ defmodule Tuist.VCS do
         url = build_url.(%{project: project, build: %{id: build.id}})
         duration = DateFormatter.format_duration_from_milliseconds(build.duration_ms)
 
-        tasks =
-          build.requested_tasks |> Enum.join(" ") |> String.replace("|", "&#124;") |> String.replace(~r/[\r\n]+/, " ")
+        tasks = build.requested_tasks |> Enum.join(" ") |> code_span() |> escape_table_cell()
 
-        "| [#{build.root_project_name}](#{url}) | #{tasks} | #{get_build_status_text(build)} | #{duration} | #{commit_link(build.git_commit_sha, git_remote_url_origin)} |\n"
+        "| [#{escape_table_cell(code_span(build.root_project_name))}](#{url}) | #{tasks} | #{get_build_status_text(build)} | #{duration} | #{commit_link(build.git_commit_sha, git_remote_url_origin)} |\n"
       end)
 
     "| Project | Requested tasks | Status | Duration | Commit |\n" <>

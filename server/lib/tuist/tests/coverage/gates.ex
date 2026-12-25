@@ -410,7 +410,8 @@ defmodule Tuist.Tests.Coverage.Gates do
   end
 
   defp row(result) do
-    module = result.module && "`#{String.replace(result.module, ["|", "`"], "")}`"
+    # Uploaders choose module names: none of these may end the code span or the row.
+    module = result.module && "`#{String.replace(result.module, ["|", "`", "\r", "\n"], "")}`"
 
     subject =
       case {result.rule, module} do

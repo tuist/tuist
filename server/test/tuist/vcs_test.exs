@@ -10,6 +10,7 @@ defmodule Tuist.VCSTest do
   alias Tuist.KeyValueStore
   alias Tuist.Tests
   alias Tuist.Tests.Coverage.Commits
+  alias Tuist.Tests.Coverage.Gates
   alias Tuist.VCS
   alias Tuist.VCS.Comment
   alias Tuist.VCS.GitHubAppInstallation
@@ -30,6 +31,10 @@ defmodule Tuist.VCSTest do
   ]
 
   @run_report_footer "\n<sub>Reported by [Tuist](https://tuist.dev), faster builds and reliable tests for Xcode, Gradle, Bazel, and more.</sub>\n"
+
+  # GitHub's Markdown parser ignores code span delimiters of more than 80 backticks,
+  # so a span can't be fenced around a run this long.
+  @longest_fence String.duplicate("`", 80)
 
   setup do
     stub(GitHub.App, :get_installation_token, fn _installation_id, _opts ->
@@ -313,6 +318,57 @@ defmodule Tuist.VCSTest do
       refute body =~ "github.com"
     end
 
+    test "shows build, Gradle, bundle and preview names literally, without links or mentions", %{
+      project: project,
+      params: params
+    } do
+      attrs = [
+        project_id: project.id,
+        account_id: project.account_id,
+        git_commit_sha: params.git_commit_sha,
+        git_ref: "refs/pull/7/head"
+      ]
+
+      injection = fn field ->
+        "#{field} | x](https://evil.example/#{field}) @org/team **re-authorize** #{@longest_fence} <img src=x>\r\n\n[y](//evil.example) `"
+      end
+
+      readable = "My App_v2.0-beta 🚀"
+
+      for name <- [injection.("scheme"), readable], do: RunsFixtures.build_fixture([scheme: name] ++ attrs)
+
+      for {name, tasks} <- [
+            {injection.("root"), [":app:a", injection.("task"), "`"]},
+            {readable, [":app:assembleDebug", "--info"]}
+          ],
+          do: GradleFixtures.build_fixture([root_project_name: name, requested_tasks: tasks] ++ attrs)
+
+      for name <- [injection.("bundle"), readable] do
+        BundlesFixtures.bundle_fixture(
+          project: project,
+          name: name,
+          git_commit_sha: params.git_commit_sha,
+          git_ref: "refs/pull/7/head"
+        )
+      end
+
+      for name <- [injection.("preview"), readable],
+          do: AppBuildsFixtures.preview_fixture([project: project, display_name: name] ++ attrs)
+
+      html = params |> VCS.get_run_report() |> render_comment()
+
+      assert_only_tuist_markup(html)
+
+      # The names are still shown, in their own cell and linked to Tuist.
+      for field <- ["scheme", "root", "bundle", "preview"] do
+        assert html =~ ~r{<td[^>]*><a href="https://tuist.dev/[^"]*"><code>#{field} \| x\]\([^<]*</code></a></td>}
+      end
+
+      assert html =~ ~r{<td[^>]*><code>:app:a task \| x\]\([^<]*</code></td>}
+      assert length(Regex.scan(~r{"><code>My App_v2.0-beta 🚀</code></a></td>}, html)) == 4
+      assert html =~ "<code>:app:assembleDebug --info</code>"
+    end
+
     test "returns nil when there are no results", %{params: params} do
       assert VCS.get_run_report(params) == nil
       assert VCS.get_run_report(Map.delete(params, :git_commit_sha)) == nil
@@ -457,8 +513,8 @@ defmodule Tuist.VCSTest do
 
                | Module | Coverage | Δ |
                | - | - | - |
-               | Core | 75.0% | `+50.0%` |
-               | Search | 50.0% | — |
+               | `Core` | 75.0% | `+50.0%` |
+               | `Search` | 50.0% | — |
 
                <sub>2 modules unchanged.</sub>
 
@@ -539,13 +595,69 @@ defmodule Tuist.VCSTest do
                String.trim("""
                | Module | Coverage | Δ | Patch |
                | - | - | - | - |
-               | Core | 42.9% | — | 20.0% (1/5) |
-               | Other | 50.0% | — | — |
-               | Kit | 100.0% | — | 100.0% (1/1) |
+               | `Core` | 42.9% | — | 20.0% (1/5) |
+               | `Other` | 50.0% | — | — |
+               | `Kit` | 100.0% | — | 100.0% (1/1) |
                """)
 
       # The diff's line numbers are cached: a second comment asks GitHub nothing.
       assert post.("bead") =~ "| Patch | **33.3%** |"
+    end
+
+    test "shows module names and file paths literally, without links or mentions", %{
+      account: account,
+      project: project,
+      post: post
+    } do
+      injection = fn field ->
+        "#{field} | ` x](https://evil.example/#{field}) [z](https://evil.example/#{field}) @org/team **re-authorize** #{@longest_fence}\r\r[y](//evil.example)\n\n[y](//evil.example)"
+      end
+
+      module = injection.("module")
+      path = injection.("path")
+
+      run = fn sha, counts, attrs ->
+        files = [
+          CoverageFixtures.file(path, counts, targets: [module]),
+          CoverageFixtures.file("Sources/Kit.swift", [1, 1], targets: ["Kit"])
+        ]
+
+        CoverageFixtures.run_with_coverage(project, account, files, Map.put(attrs, :git_commit_sha, sha))
+        Commits.signal_complete(project, sha)
+      end
+
+      run.("ba5e", [1, 1, 1, 1], %{})
+
+      run.("bead", [1, 0, 0, 0], %{
+        git_branch: "feature",
+        git_ref: "refs/pull/7/merge",
+        is_pull_request: true,
+        pull_request_number: 7,
+        base_branch: "main",
+        merge_base_sha: "ba5e"
+      })
+
+      {:ok, _policy} = Gates.update_policy(project, %{enabled: true})
+      {:ok, _rule} = Gates.create_rule(project, %{module: module, total_minimum_fail: 80.0})
+
+      stub(Client, :compare_commits, fn _ ->
+        patch = "@@ -1,4 +1,4 @@\n-a\n-b\n-c\n-d\n+a\n+b\n+c\n+d"
+        {:ok, %{"files" => [%{"filename" => path, "status" => "modified", "changes" => 8, "patch" => patch}]}}
+      end)
+
+      comment = post.("bead")
+
+      for section <- ["**Coverage rules**", "Changed lines no test covers", "Files whose coverage changed most"],
+          do: assert(comment =~ section)
+
+      html = render_comment(comment)
+      assert_only_tuist_markup(html)
+
+      # Each table keeps its columns.
+      assert html =~ ~r{<td><code>module \| ` x\]\([^<]*</code></td>\s*<td>25.0%</td>}
+      assert html =~ ~r{<td><code>path \| ` x\]\([^<]*</code></td>\s*<td>25.0%</td>\s*<td>2-4</td>}
+      assert html =~ ~r{<td><code>path \| ` x\]\([^<]*</code></td>\s*<td>25.0%</td>\s*<td><code>-75.0%</code></td>}
+      assert html =~ ~r{<td>Minimum coverage</td>\s*<td><code>[^<]*</code></td>\s*<td>25.0%, below 80.0%</td>}
     end
 
     test "counts a scheme only a checkout with uncommitted changes ran", %{account: account, project: project, post: post} do
@@ -881,8 +993,8 @@ defmodule Tuist.VCSTest do
 
         | App | Commit |
         | - | - |
-        | [App](https://tuist.dev/previews/#{preview_one.id}) | #{commit_link} |
-        | [WatchApp](https://tuist.dev/previews/#{preview_three.id}) | #{commit_link} |
+        | [`App`](https://tuist.dev/previews/#{preview_one.id}) | #{commit_link} |
+        | [`WatchApp`](https://tuist.dev/previews/#{preview_three.id}) | #{commit_link} |
 
 
         #### Tests 🧪
@@ -990,8 +1102,8 @@ defmodule Tuist.VCSTest do
 
         | App | Commit | Open on device |
         | - | - | - |
-        | [App](https://tuist.dev/previews/#{preview_one.id}) | #{commit_link} | <img width=100px src="https://tuist.dev/#{project.name}/previews/#{preview_one.id}/qr-code.svg" /> |
-        | [WatchApp](https://tuist.dev/previews/#{preview_two.id}) | #{commit_link} | |
+        | [`App`](https://tuist.dev/previews/#{preview_one.id}) | #{commit_link} | <img width=100px src="https://tuist.dev/#{project.name}/previews/#{preview_one.id}/qr-code.svg" /> |
+        | [`WatchApp`](https://tuist.dev/previews/#{preview_two.id}) | #{commit_link} | |
 
         """
 
@@ -1074,8 +1186,8 @@ defmodule Tuist.VCSTest do
 
         | App | Commit |
         | - | - |
-        | [App](https://tuist.dev/previews/#{app_preview.id}) | #{commit_link} |
-        | [tuist](https://tuist.dev/previews/#{cli_preview.id})<br/>`tuist run https://tuist.dev/previews/#{cli_preview.id}` | #{commit_link} |
+        | [`App`](https://tuist.dev/previews/#{app_preview.id}) | #{commit_link} |
+        | [`tuist`](https://tuist.dev/previews/#{cli_preview.id})<br/>`tuist run https://tuist.dev/previews/#{cli_preview.id}` | #{commit_link} |
 
         """
 
@@ -1142,7 +1254,7 @@ defmodule Tuist.VCSTest do
 
         | App | Commit |
         | - | - |
-        | [App](https://tuist.dev/previews/#{preview.id}) |  |
+        | [`App`](https://tuist.dev/previews/#{preview.id}) |  |
 
         """
 
@@ -1204,7 +1316,7 @@ defmodule Tuist.VCSTest do
 
         | Bundle | Commit | Install size | Download size |
         | - | - | - | - |
-        | [App](https://tuist.dev/bundles/#{bundle.id}) |  | <div align=\"center\">1.0 KB</div> | <div align=\"center\">3.0 KB</div> |
+        | [`App`](https://tuist.dev/bundles/#{bundle.id}) |  | <div align=\"center\">1.0 KB</div> | <div align=\"center\">3.0 KB</div> |
 
         """
 
@@ -1767,7 +1879,7 @@ defmodule Tuist.VCSTest do
 
         | Bundle | Commit | Install size | Download size |
         | - | - | - | - |
-        | [App](https://tuist.dev/bundles/#{bundle_ios_app.id}) | #{commit_link} | <div align=\"center\">1.0 KB<br/>`Δ -1.0 KB (-50.00%)`</div> | <div align=\"center\">3.0 KB<br/>`Δ +1.0 KB (+50.00%)`</div> |
+        | [`App`](https://tuist.dev/bundles/#{bundle_ios_app.id}) | #{commit_link} | <div align=\"center\">1.0 KB<br/>`Δ -1.0 KB (-50.00%)`</div> | <div align=\"center\">3.0 KB<br/>`Δ +1.0 KB (+50.00%)`</div> |
 
         """
 
@@ -1832,7 +1944,7 @@ defmodule Tuist.VCSTest do
 
         | Scheme | Status | Duration | Commit |
         |:-:|:-:|:-:|:-:|
-        | [MyApp](https://tuist.dev/build-runs/#{build_run.id}) | ✅ | 45.0s | #{commit_link} |
+        | [`MyApp`](https://tuist.dev/build-runs/#{build_run.id}) | ✅ | 45.0s | #{commit_link} |
 
         """
 
@@ -1955,7 +2067,7 @@ defmodule Tuist.VCSTest do
 
         | Scheme | Status | Duration | Commit |
         |:-:|:-:|:-:|:-:|
-        | [MyApp](https://tuist.dev/build-runs/#{finished_build.id}) | ✅ | 45.0s | #{commit_link} |
+        | [`MyApp`](https://tuist.dev/build-runs/#{finished_build.id}) | ✅ | 45.0s | #{commit_link} |
 
         """
 
@@ -2105,7 +2217,7 @@ defmodule Tuist.VCSTest do
 
         | Project | Requested tasks | Status | Duration | Commit |
         |:-:|:-:|:-:|:-:|:-:|
-        | [MyAndroidApp](https://tuist.dev/build-runs/#{gradle_build_id}) | :app:assembleDebug | ✅ | 30.0s | #{commit_link} |
+        | [`MyAndroidApp`](https://tuist.dev/build-runs/#{gradle_build_id}) | `:app:assembleDebug` | ✅ | 30.0s | #{commit_link} |
 
         """
 
@@ -2618,7 +2730,7 @@ defmodule Tuist.VCSTest do
 
         | App | Commit |
         | - | - |
-        | [App](https://tuist.dev/previews/#{preview.id}) | #{commit_link} |
+        | [`App`](https://tuist.dev/previews/#{preview.id}) | #{commit_link} |
 
 
         #### Tests 🧪
@@ -2632,14 +2744,14 @@ defmodule Tuist.VCSTest do
 
         | Scheme | Status | Duration | Commit |
         |:-:|:-:|:-:|:-:|
-        | [MyApp](https://tuist.dev/build-runs/#{build_run.id}) | ✅ | 45.0s | #{commit_link} |
+        | [`MyApp`](https://tuist.dev/build-runs/#{build_run.id}) | ✅ | 45.0s | #{commit_link} |
 
 
         #### Bundles 🧰
 
         | Bundle | Commit | Install size | Download size |
         | - | - | - | - |
-        | [App](https://tuist.dev/bundles/#{bundle.id}) | #{commit_link} | <div align=\"center\">1.0 KB</div> | <div align=\"center\">3.0 KB</div> |
+        | [`App`](https://tuist.dev/bundles/#{bundle.id}) | #{commit_link} | <div align=\"center\">1.0 KB</div> | <div align=\"center\">3.0 KB</div> |
 
         """
 
@@ -2702,7 +2814,7 @@ defmodule Tuist.VCSTest do
 
         | Bundle | Commit | Install size | Download size |
         | - | - | - | - |
-        | [App](https://tuist.dev/bundles/#{bundle_ios_app.id}) | #{commit_link} | <div align=\"center\">1.0 KB</div> | <div align=\"center\">3.0 KB</div> |
+        | [`App`](https://tuist.dev/bundles/#{bundle_ios_app.id}) | #{commit_link} | <div align=\"center\">1.0 KB</div> | <div align=\"center\">3.0 KB</div> |
 
         """
 
@@ -2764,7 +2876,7 @@ defmodule Tuist.VCSTest do
 
         | Bundle | Commit | Install size | Download size |
         | - | - | - | - |
-        | [App](https://tuist.dev/bundles/#{bundle_ios_app.id}) | #{commit_link} | <div align=\"center\">1.0 KB</div> | <div align=\"center\">Unknown</div> |
+        | [`App`](https://tuist.dev/bundles/#{bundle_ios_app.id}) | #{commit_link} | <div align=\"center\">1.0 KB</div> | <div align=\"center\">Unknown</div> |
 
         """
 
@@ -3412,7 +3524,7 @@ defmodule Tuist.VCSTest do
               test_suites: [%{name: "<img src=https://evil.example/d.png>", status: "failure", duration: 1000}],
               test_cases: [
                 %{
-                  name: "fail ``` " <> injection,
+                  name: "fail ``` " <> injection <> @longest_fence,
                   test_suite_name: "<img src=https://evil.example/d.png>",
                   status: "failure",
                   duration: 250,
@@ -5630,5 +5742,22 @@ defmodule Tuist.VCSTest do
       assert is_nil(replacement.previous_webhook_secret)
       assert GitHubAppInstallation.accepted_webhook_secrets(replacement) == ["replacement-app-secret"]
     end
+  end
+
+  # Renders a comment as GitHub does: GFM, raw HTML allowed.
+  defp render_comment(body) do
+    MDEx.to_html!(body,
+      extension: [table: true, autolink: true, strikethrough: true],
+      render: [unsafe: true]
+    )
+  end
+
+  # Nothing an uploader wrote became a link, image, mention, HTML or emphasis.
+  defp assert_only_tuist_markup(html) do
+    links = ~r/(?:href|src)="([^"]*)"/ |> Regex.scan(html) |> Enum.map(&List.last/1)
+    assert Enum.reject(links, &String.starts_with?(&1, ["https://tuist.dev/", "https://github.com/tuist/"])) == []
+
+    outside_code = Regex.replace(~r{<code>.*?</code>|(?:href|src)="[^"]*"}s, html, "")
+    for text <- ["@org/team", "evil.example", "re-authorize", "<img"], do: refute(outside_code =~ text)
   end
 end
