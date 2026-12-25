@@ -626,12 +626,8 @@ defmodule TuistWeb.AppLayoutComponents do
       />
       <.tab_menu_horizontal_item
         :if={
-          Tuist.Accounts.organization_deleted?(@selected_account) or
-            Authorization.authorize(
-              :account_authentication_update,
-              @current_user,
-              @selected_account
-            ) == :ok
+          Authorization.authorize(:account_authentication_update, @current_user, @selected_account) ==
+            :ok
         }
         label={dgettext("dashboard", "Authentication")}
         selected={String.starts_with?(@current_path, authentication_path)}
@@ -652,6 +648,12 @@ defmodule TuistWeb.AppLayoutComponents do
         label={dgettext("dashboard", "AI")}
         selected={String.starts_with?(@current_path, ai_path)}
         navigate={ai_path}
+      />
+      <.tab_menu_horizontal_item
+        :if={@current_user.id == @selected_account.user_id}
+        label={dgettext("dashboard", "Personal settings")}
+        selected={false}
+        navigate={~p"/users/settings"}
       />
     </.tab_menu_horizontal>
     """

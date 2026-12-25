@@ -78,7 +78,8 @@ defmodule TuistWeb.AccountSettingsLiveTest do
     render_hook(view, "create_cache_endpoint", %{"account_cache_endpoint" => %{"url" => "https://cache.example.com"}})
     assert Accounts.list_account_cache_endpoints(account) == []
 
-    {:ok, view, _html} = live(conn, ~p"/#{account.name}/settings/authentication")
+    assert conn |> get(~p"/#{account.name}/settings/authentication") |> redirected_to() == ~p"/users/settings"
+    {:ok, view, _html} = live(conn, ~p"/users/settings")
     assert has_element?(view, "#two-factor-settings")
     refute has_element?(view, "#sso-form")
     refute has_element?(view, "#oidc-trust-policies")
@@ -112,22 +113,20 @@ defmodule TuistWeb.AccountSettingsLiveTest do
     refute has_element?(view, "#passkeys-settings")
     refute has_element?(view, "#two-factor-settings")
     assert has_element?(view, "a[href='/#{user.account.name}/settings/authentication']", "Authentication")
+    assert has_element?(view, ".noora-tab-menu-horizontal a[href='/users/settings']", "Personal settings")
   end
 
-  test "credential management uses the authentication settings page and action-specific confirmation dialogs", %{
+  test "credential management uses personal settings and action-specific confirmation dialogs", %{
     conn: conn
   } do
     user = AccountsFixtures.user_fixture(preload: [:account])
     conn = log_in_user(conn, user)
 
-    assert conn |> get(~p"/users/settings/passkeys") |> redirected_to() ==
-             ~p"/#{user.account.name}/settings/authentication"
+    assert conn |> get(~p"/users/settings/passkeys") |> redirected_to() == ~p"/users/settings"
+    assert conn |> get(~p"/users/settings/mfa") |> redirected_to() == ~p"/users/settings"
 
-    assert conn |> get(~p"/users/settings/mfa") |> redirected_to() ==
-             ~p"/#{user.account.name}/settings/authentication"
-
-    {:ok, view, html} = live(conn, ~p"/#{user.account.name}/settings/authentication")
-    assert has_element?(view, "#authentication-settings #passkeys-settings")
+    {:ok, view, html} = live(conn, ~p"/users/settings")
+    assert has_element?(view, "#user-settings #passkeys-settings")
     assert has_element?(view, "#passkey-add", "Add passkey")
     refute html =~ "passkey-registration"
 
@@ -138,14 +137,14 @@ defmodule TuistWeb.AccountSettingsLiveTest do
       UserMFA.confirm_enrollment(user, session, NimbleTOTP.verification_code(factor.secret))
 
     conn = put_session(conn, :user_token, result.session.token)
-    {:ok, view, html} = live(conn, ~p"/#{user.account.name}/settings/authentication")
+    {:ok, view, html} = live(conn, ~p"/users/settings")
     refute has_element?(view, "#mfa-recovery-count")
     document = Floki.parse_document!(html)
 
     assert Floki.find(document, "#regenerate-recovery-modal-portal form[action='/users/settings/mfa/recovery']") != []
     assert Floki.find(document, "#disable-mfa-modal-portal form[action='/users/settings/mfa/disable']") != []
     refute html =~ "<summary>"
-    assert has_element?(view, "#authentication-settings #two-factor-settings")
+    assert has_element?(view, "#user-settings #two-factor-settings")
   end
 
   test "credential settings cannot be opened for an organization", %{conn: conn, account: account} do
