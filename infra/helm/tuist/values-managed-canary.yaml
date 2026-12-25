@@ -1124,7 +1124,7 @@ sandboxes:
 # end to end on staging (2026-12-07). Same builder digest as staging.
 accountImages:
   enabled: true
-  builderImage: ghcr.io/tuist/tuist-sandbox-template@sha256:2ec113dc7ec12a2c18b260c3e6d39d14ce8b3a51f8fbb3a8eba6a6069c84dd0a
+  builderImage: ghcr.io/tuist/tuist-sandbox-template@sha256:388d46133a160346dbda478a1da7233eb5231ccc57aa88345ba191d458f62c5f
   # Private registry for images built from a Dockerfile, as on staging and
   # production. Its token signing material and fleet pull password are
   # generated on first install.
