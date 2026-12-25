@@ -180,7 +180,9 @@ defmodule Tuist.Runners.RemoteBuildsTest do
       assert script =~
                ~S(tuist-cache-volume --key 'tuist-gradle' --path "$HOME"/'.gradle/caches' --path "$HOME"/'.gradle/wrapper')
 
-      assert script =~ "tuist_java=''\n"
+      # The image's JDK when it has one, else the default release.
+      assert script =~ "if ! command -v java >/dev/null 2>&1; then\n"
+      assert script =~ "/temurin17-binaries/releases/download/jdk-17."
       assert script =~ "cd 'android'\n"
       assert script =~ "./gradlew ':app:assembleDebug'\n"
       assert script =~ "tuist_version='4.221.0'\n"
@@ -196,6 +198,36 @@ defmodule Tuist.Runners.RemoteBuildsTest do
       assert {remote_build.action, remote_build.scheme} == {"gradle", ":app:assembleDebug"}
     end
 
+    @tag :tmp_dir
+    test "never unpacks a JDK that does not match its pinned checksum", %{tmp_dir: tmp_dir} do
+      script =
+        RemoteBuilds.gradle_script(
+          %{directory: ".", arguments: ["test"], preview: false},
+          %{prepare: nil, caches: [], java: "21"},
+          "acme/app"
+        )
+
+      # The job's JDK step alone, with a curl that writes something else.
+      [step] = Regex.run(~r/^if true; then\n.*?^java -version[^\n]*\n/ms, script)
+
+      File.write!(Path.join(tmp_dir, "curl"), ~S"""
+      #!/bin/sh
+      while [ "$1" != -o ]; do shift; done
+      echo tampered > "$2"
+      """)
+
+      File.chmod!(Path.join(tmp_dir, "curl"), 0o755)
+
+      assert {output, 1} =
+               System.cmd("bash", ["-c", "set -eo pipefail\n" <> step],
+                 env: [{"HOME", tmp_dir}, {"TMPDIR", tmp_dir}, {"PATH", tmp_dir <> ":" <> System.get_env("PATH")}],
+                 stderr_to_stdout: true
+               )
+
+      assert output =~ "could not be verified against the checksum"
+      refute File.exists?(Path.join(tmp_dir, ".cache"))
+    end
+
     test "follows [remote.linux] and quotes arguments", %{project: project} do
       stub(RepositorySetups, :config, fn _, _, :remote_linux ->
         {:ok, %{prebuild: nil, boot: nil, prepare: "bin/prepare", caches: [], profile: "linux-large", java: "21"}}
@@ -205,7 +237,10 @@ defmodule Tuist.Runners.RemoteBuildsTest do
                RemoteBuilds.create(project, gradle_attrs(%{arguments: ["test", "-Pa='; rm -rf ~"], preview: false}))
 
       script = payload(job)["script"]
-      assert script =~ "tuist_java='21'\n"
+      assert script =~ "/temurin21-binaries/releases/download/jdk-21."
+      refute script =~ "command -v java"
+      # Adoptium's API picks the release and sends no checksum.
+      refute script =~ "api.adoptium.net"
       assert script =~ "./'bin/prepare'\n"
       assert script =~ ~S(./gradlew 'test' '-Pa='\''; rm -rf ~')
       refute script =~ "tuist share"
@@ -218,6 +253,13 @@ defmodule Tuist.Runners.RemoteBuildsTest do
       end)
 
       assert {:error, :no_linux_profile} = RemoteBuilds.create(project, gradle_attrs())
+
+      stub(RepositorySetups, :config, fn _, _, :remote_linux ->
+        {:ok, %{prebuild: nil, boot: nil, prepare: nil, caches: [], profile: nil, java: "15"}}
+      end)
+
+      assert {:error, :unsupported_java} = RemoteBuilds.create(project, gradle_attrs())
+      assert RemoteBuilds.error_message(:unsupported_java) =~ "Use one of 8, 11, 16,"
       assert {:error, {:invalid, "arguments"}} = RemoteBuilds.create(project, gradle_attrs(%{arguments: []}))
       assert {:error, {:invalid, "directory"}} = RemoteBuilds.create(project, gradle_attrs(%{directory: "../x"}))
     end

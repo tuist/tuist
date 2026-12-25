@@ -290,6 +290,26 @@ defmodule TuistWeb.API.RunnersAndWebhooksControllerTest do
       end
     end
 
+    test "answers 422 for a java version Gradle builds cannot install", %{conn: conn, user: user, account: account} do
+      project =
+        ProjectsFixtures.project_fixture(account_id: account.id, vcs_connection: [repository_full_handle: "acme/a"])
+
+      response =
+        conn
+        |> Authentication.put_current_user(user)
+        |> put_req_header("content-type", "application/json")
+        |> post(~p"/api/accounts/#{account.name}/runners/remote-builds", %{
+          project: project.name,
+          action: "gradle",
+          arguments: ["test"],
+          commit_sha: String.duplicate("a", 40),
+          config: ~s([remote.linux]\njava = "15"\n)
+        })
+        |> json_response(:unprocessable_entity)
+
+      assert response["message"] =~ "can't install the java version"
+    end
+
     test "answers 422 for a project without a connected repository", %{conn: conn, user: user, account: account} do
       project = ProjectsFixtures.project_fixture(account_id: account.id)
 

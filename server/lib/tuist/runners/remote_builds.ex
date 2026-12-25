@@ -70,6 +70,56 @@ defmodule Tuist.Runners.RemoteBuilds do
   # Temurin's feature release when `[remote.linux]` pins none and the image
   # has no JDK: every Android Gradle Plugin since 7.0 runs on it.
   @default_java "17"
+  # The Temurin release each `[remote.linux] java` installs, with the SHA-256
+  # of its x64 and aarch64 Linux JDK archives. Pinned here, so neither
+  # Adoptium's API nor a replaced release asset can change what a build runs.
+  # To bump one, compare the archives' hashes with the ESUM values in the
+  # history of Docker Hub's eclipse-temurin image for that release. A signature
+  # is not enough: Adoptium's signing key may have leaked on 2026-12-24.
+  @jdks %{
+    "8" =>
+      {"jdk8u514-b01", "27eda854481d20806d918b30cdd417c6bed4fd15882e24f3595dc8ae7fb5d095",
+       "41e3284f630ba8d3543e7f7395ae433406bedff926c23ce70a97373aa8930f92"},
+    "11" =>
+      {"jdk-11.0.33.1+1", "3119b6dd17543e8e61fd0186f9325414bf2601270bf1edf8a314b9a51c5fb89d",
+       "275b8e9f4c8892d6cbe1a2009e39124d46f8a22944c9b5722c81edd327947692"},
+    "16" =>
+      {"jdk-16.0.2+7", "323d6d7474a359a28eff7ddd0df8e65bd61554a8ed12ef42fd9365349e573c2c",
+       "cb77d9d126f97898dfdc8b5fb694d1e0e5d93d13a0a6cb2aeda76f8635384340"},
+    "17" =>
+      {"jdk-17.0.21.1+2", "0b0ac5eab6db6abaec68c9913bcddb31321e5da411c45073d520d9c125e6f7b4",
+       "1d808f4b558e9de63d8ba3ead21ffc8b9de204894eff3c19d52c1480aa17cc58"},
+    "18" =>
+      {"jdk-18.0.2.1+1", "7d6beba8cfc0a8347f278f7414351191a95a707d46b6586e9a786f2669af0f8b",
+       "262be608e266fd76d7496af83b2832be853c3aaf7460d6a4da198cd40db74553"},
+    "19" =>
+      {"jdk-19.0.2+7", "3a3ba7a3f8c3a5999e2c91ea1dca843435a0d1c43737bd2f6822b2f02fc52165",
+       "1c4be9aa173cb0deb0d215643d9509c8900e5497290b29eee4bee335fa57984f"},
+    "20" =>
+      {"jdk-20.0.2+9", "3d91842e9c172967ac397076523249d05a82ead51b0006838f5f0315ad52222c",
+       "b475bcc23db0bd618c815bb8f11d8e084dc58288ea3bcdf4e7f389ed41c89f56"},
+    "21" =>
+      {"jdk-21.0.13.1+2", "bb8a93f9ae6e7a693b2b721e85dbeff26ae1a77447985a8d7afcdd9c7cf6222e",
+       "8c72816a6b308842d5ed1f13e5826b69c567da4784f7238d7e800efa71fe54b1"},
+    "22" =>
+      {"jdk-22.0.2+9", "05cd9359dacb1a1730f7c54f57e0fed47942a5292eb56a3a0ee6b13b87457a43",
+       "dac62747b5158c4bf4c4636432e3bdb9dea47f80f0c9d1d007f19bd5483b7d29"},
+    "23" =>
+      {"jdk-23.0.2+7", "870ac8c05c6fe563e7a3878a47d0234b83c050e83651d2c47e8b822ec74512dd",
+       "fb43ae1202402842559cb6223886ec1663b90ffbec48479abbcb92c92c9012eb"},
+    "24" =>
+      {"jdk-24.0.2+12", "aea1cc55e51cf651c85f2f00ad021603fe269c4bb6493fa97a321ad770c9b096",
+       "6f8725d186d05c627176db9c46c732a6ef3ba41d9e9b3775c4727fc8ac642bb2"},
+    "25" =>
+      {"jdk-25.0.5.1+2", "760f91b22c3efc9bd1b64ff950598231be82928cc807e30691a0e7a2995a62c0",
+       "c37879e0d08eeb1baa69fcbb7758cd455b7b1c0ceab1e2a136ccb1713c530984"},
+    "26" =>
+      {"jdk-26.0.2.1+1", "451c12e68747bcfa2fb5a2c16b00483fedb9fa6d77bc962d30957f76ac17044d",
+       "9f6ad9856a7dd880061adaf88db3c4da0642113d59b7960a892f0e551c0c948c"},
+    "27" =>
+      {"jdk-27.0.1.1+4", "005e57ee860978acfeeff1be2b30f770664fe2b941e9b803c61c76992086d107",
+       "fc6986815165fc9506eb6a01ace00942f5c91c993102355ab01cea3e2de9736d"}
+  }
   @cli_version ~r"\A[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?\z"
   @default_configuration "Debug"
   @build_destination "generic/platform=iOS Simulator"
@@ -180,7 +230,7 @@ defmodule Tuist.Runners.RemoteBuilds do
   Returns what `APIJobs.create_job/2` returns, or `{:error, reason}` where
   reason is `{:invalid, field}`, `:repository_not_connected`,
   `:repository_config_unavailable`, `:invalid_repository_config`,
-  `:no_macos_profile` or `:no_linux_profile`.
+  `:unsupported_java`, `:no_macos_profile` or `:no_linux_profile`.
   """
   def create(%Project{} = project, attrs) when is_map(attrs) do
     project = Repo.preload(project, [:account, vcs_connection: :github_app_installation])
@@ -189,6 +239,7 @@ defmodule Tuist.Runners.RemoteBuilds do
          :ok <- source_unused(request.source_id),
          {:ok, repository, installation} <- repository(project),
          {:ok, setup} <- setup(project.account, repository, request.config, setup_kind(request)),
+         :ok <- java_supported(setup[:java]),
          {:ok, profile} <- profile(project.account, setup, request) do
       APIJobs.create_job(project.account, %{
         profile: profile.name,
@@ -243,6 +294,11 @@ defmodule Tuist.Runners.RemoteBuilds do
   def error_message(:no_linux_profile),
     do:
       "The account has no Linux runner profile on Tuist's image, or none named as the repository's [remote.linux] table asks. Create one, or change the table."
+
+  def error_message(:unsupported_java) do
+    versions = @jdks |> Map.keys() |> Enum.sort_by(&String.to_integer/1) |> Enum.join(", ")
+    "Remote builds can't install the java version the repository's [remote.linux] table asks for. Use one of #{versions}."
+  end
 
   def error_message(:invalid_repository_config),
     do: "The [sandbox] or [remote] tables of the repository's tuist.toml are invalid."
@@ -676,6 +732,9 @@ defmodule Tuist.Runners.RemoteBuilds do
     end
   end
 
+  defp java_supported(java) when is_nil(java) or is_map_key(@jdks, java), do: :ok
+  defp java_supported(_java), do: {:error, :unsupported_java}
+
   # The profile `[remote.linux]` names, whatever image it runs, or else the
   # first by name on Tuist's image: an account image may lack the Android SDK.
   defp profile(account, setup, %{action: "gradle"}) do
@@ -958,31 +1017,39 @@ defmodule Tuist.Runners.RemoteBuilds do
     |> Enum.join()
   end
 
-  # Tuist's Linux image carries the Android SDK but no JDK, which CI jobs
-  # install themselves. Without a pin, a JDK the image has (an account image
-  # may) is used. The JDK lives outside the checkout, so a cached volume never
-  # holds it.
+  # Without a pin, a JDK the image has is used. Otherwise the job downloads the
+  # pinned release from GitHub and checks it before unpacking anything. It
+  # never reuses a JDK already in the directory, which nothing has checked.
   defp jdk(java) do
+    install? = if java, do: "true", else: "! command -v java >/dev/null 2>&1"
+    java = java || @default_java
+    {release, x64_sha256, aarch64_sha256} = Map.fetch!(@jdks, java)
+
+    # jdk-21.0.13.1+2 -> 21.0.13.1_2, jdk8u514-b01 -> 8u514b01
+    version = release |> String.replace(~r/\Ajdk-?/, "") |> String.replace("+", "_") |> String.replace("-b", "b")
+
     """
-    tuist_java=#{if java, do: quote_arg(java), else: "''"}
-    if [ -n "$tuist_java" ] || ! command -v java >/dev/null 2>&1; then
-      tuist_java=${tuist_java:-#{@default_java}}
+    if #{install?}; then
       case "$(uname -m)" in
-        aarch64 | arm64) tuist_java_arch=aarch64 ;;
-        *) tuist_java_arch=x64 ;;
+        aarch64 | arm64) tuist_jdk_arch=aarch64 tuist_jdk_sha256=#{aarch64_sha256} ;;
+        *) tuist_jdk_arch=x64 tuist_jdk_sha256=#{x64_sha256} ;;
       esac
-      tuist_jdk="$HOME/.cache/tuist-remote-build/jdk-$tuist_java"
-      if [ ! -x "$tuist_jdk/bin/java" ]; then
-        echo "Installing Temurin JDK $tuist_java"
-        rm -rf "$tuist_jdk"
-        mkdir -p "$tuist_jdk"
-        curl -fsSL --retry 3 "https://api.adoptium.net/v3/binary/latest/$tuist_java/ga/linux/$tuist_java_arch/jdk/hotspot/normal/eclipse" | tar -xz -C "$tuist_jdk" --strip-components=1
+      echo "Installing Temurin #{release}"
+      tuist_jdk="$HOME/.cache/tuist-remote-build/jdk-#{java}"
+      tuist_jdk_archive=$(mktemp)
+      curl -fsSL --retry 3 -o "$tuist_jdk_archive" "https://github.com/adoptium/temurin#{java}-binaries/releases/download/#{URI.encode_www_form(release)}/OpenJDK#{java}U-jdk_${tuist_jdk_arch}_linux_hotspot_#{version}.tar.gz"
+      if ! echo "$tuist_jdk_sha256  $tuist_jdk_archive" | sha256sum -c - >/dev/null; then
+        echo "The downloaded JDK could not be verified against the checksum Tuist pins for #{release}, so it was not installed." >&2
+        exit 1
       fi
+      rm -rf "$tuist_jdk"
+      mkdir -p "$tuist_jdk"
+      tar -xzf "$tuist_jdk_archive" -C "$tuist_jdk" --strip-components=1
+      rm -f "$tuist_jdk_archive"
       export JAVA_HOME="$tuist_jdk"
       export PATH="$JAVA_HOME/bin:$PATH"
-      unset tuist_java_arch tuist_jdk
+      unset tuist_jdk tuist_jdk_arch tuist_jdk_archive tuist_jdk_sha256
     fi
-    unset tuist_java
     java -version 2>&1 | head -n 1
     """
   end

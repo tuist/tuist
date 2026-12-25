@@ -886,6 +886,7 @@ defmodule TuistWeb.API.RunnersController do
              :no_macos_profile,
              :no_linux_profile,
              :invalid_repository_config,
+             :unsupported_java,
              :repository_config_unavailable,
              :allowance_exhausted,
              :unknown_profile

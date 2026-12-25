@@ -52,7 +52,7 @@ tuist gradle :app:lintDebug -Pci=true --info --remote
 
 1. **Checkout.** The job checks out the commit your checkout is on and applies your uncommitted changes, untracked files included. The runner never clones the repository.
 2. **Caches.** The job attaches the Gradle caches and wrapper distributions your CI keeps in the `tuist-gradle` <.localized_link href="/guides/features/runners/cache-volumes">cache volume</.localized_link>, plus the [ones you list](#configuration). It reads them and never saves them. When the project applies the <.localized_link href="/guides/features/cache/gradle-cache">Tuist Gradle plugin</.localized_link>, Gradle also reads its remote build cache.
-3. **JDK.** It installs Temurin JDK 17, or the version you pin, unless the runner image has a JDK and you pin none.
+3. **JDK.** It installs Temurin JDK 17, or the version you pin, unless the runner image has a JDK and you pin none. Tuist fixes the exact release of each version and checks its checksum before unpacking it.
 4. **Setup.** It runs your prepare script, if any.
 5. **Build.** It runs `./gradlew` with your arguments in the directory of the wrapper nearest to where you ran the command. With the Tuist Gradle plugin, the build and its tests appear in <.localized_link href="/guides/features/build-insights/gradle">Build Insights</.localized_link> and <.localized_link href="/guides/features/test-insights">Test Insights</.localized_link>.
 6. **Preview.** When the build wrote exactly one signed APK, such as `app-debug.apk`, it shares the APK as a private Preview that sends no notifications. Test and unsigned APKs don't count. When it wrote several, such as one per flavor, build one variant to get a Preview.
@@ -79,7 +79,7 @@ paths = ["~/.npm"]
 | Key | Description |
 | --- | --- |
 | `[remote.linux] profile` | The Linux runner profile to build on |
-| `[remote.linux] java` | The Temurin JDK major version, such as `"21"`. Defaults to `"17"` |
+| `[remote.linux] java` | The Temurin JDK major version: `"8"`, `"11"` or `"16"` to `"27"`. Defaults to `"17"` when the runner image has no JDK |
 | `[remote.linux] prepare` | A script, relative to the repository's root, that runs before Gradle |
 | `[[remote.linux.caches]]` | CI caches to attach, as in <.localized_link href="/guides/features/remote-builds/xcode#ci-caches">Xcode remote builds</.localized_link> |
 
