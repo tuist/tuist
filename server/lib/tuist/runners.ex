@@ -1781,15 +1781,15 @@ defmodule Tuist.Runners do
              # Last, so only a Pod that receives its credential is recorded: an
              # earlier failure leaves it free to poll again. Durable, unlike the
              # account label below: Claims.attempt/6 refuses the Pod for good.
-             :ok <- Claims.record_dispatch(pod_name, candidate.account_id, candidate.workflow_job_id) do
+             :ok <- Claims.record_dispatch(pod_name, candidate.account_id, candidate.workflow_job_id),
+             # Stamped only now that dispatch has fully committed. Fails only
+             # when the Pod is going, which the owner label misses if its own
+             # patch failed.
+             :ok <- stamp_account_label(namespace, pod_name, account) do
           # Fork-exclusion: only a trusted (same-repo, non-fork) job gets the
           # account's cache-signing grant. Trust is determined fail-closed.
           trusted = job_trusted?(candidate, account)
           assigned_job? = provider(candidate) in ["api", "buildkite", "gitlab"]
-
-          # Stamped only now that dispatch has fully committed. See
-          # stamp_account_label/3.
-          stamp_account_label(namespace, pod_name, account)
 
           record_affinity_outcome(fleet_name, affinity_outcome)
           record_quiet_host_outcome(fleet_name, Map.get(context, :quiet_host_outcome))
@@ -2086,8 +2086,11 @@ defmodule Tuist.Runners do
 
   defp patch_pod_labels(namespace, pod_name, patch, attempts_left) do
     case K8sClient.patch_pod(namespace, pod_name, patch) do
-      {:ok, _} ->
-        :ok
+      # A Pod deleted gracefully still takes the patch while its guest halts.
+      # The controller deletes an idle Pod only if nothing changed on it, so
+      # either this label came first and kept the Pod, or this sees it going.
+      {:ok, pod} ->
+        if retiring?(pod), do: {:error, :pod_retiring}, else: :ok
 
       # Deleted since `check_not_stale/3` read it: the guest is halting and
       # will not run a job, so the caller hands the job back to the queue.

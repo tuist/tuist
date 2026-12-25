@@ -1870,44 +1870,69 @@ defmodule Tuist.RunnersTest do
       assert String.starts_with?(runner_name, "pod-1-")
     end
 
-    test "returns the job to the queue when the Pod is deleted between its read and the owner-label stamp" do
+    test "withholds the credential when the owner-label stamp failed and the Pod turns out to be terminating" do
       account = account_fixture()
       candidate = candidate_with_label(account, "tuist-default")
-      claimed_at = DateTime.utc_now()
-      test_pid = self()
+      stub_dispatch_path(account, candidate, self())
 
-      expect(K8sClient, :get_pod, fn "tuist-runners", "pod-1" ->
-        {:ok, pod_with_image("pod-1", "ghcr.io/tuist/tuist-runner@sha256:current")}
+      stub(K8sClient, :patch_pod, fn _ns, _pod, %{"metadata" => %{"labels" => labels}} ->
+        if Map.has_key?(labels, "tuist.dev/runner-account"),
+          do: {:ok, %{"metadata" => %{"deletionTimestamp" => "2026-12-24T16:04:15Z"}}},
+          else: {:error, :timeout}
       end)
 
-      expect(K8sClient, :get_service_account, fn "tuist-runners", "pod-1" ->
-        {:ok, sa_with_pool_label("pod-1", "fleet-a")}
-      end)
-
-      expect(K8sClient, :get_runner_pool, fn "tuist-runners", "fleet-a" -> {:error, :not_found} end)
-      expect(Jobs, :pick_queued_top_k, fn "fleet-a", [], [], [], _k -> {:ok, [candidate]} end)
-
-      expect(Claims, :attempt, fn 90_001, _account_id, "fleet-a", "pod-1", _resources, nil ->
-        {:ok, %{claimed_at: claimed_at}}
-      end)
-
-      expect(Jobs, :record_claimed, fn ^candidate, "pod-1", ^claimed_at -> :ok end)
-
-      expect(Dispatch, :pool_summary_by_name, fn "fleet-a" ->
-        {:ok, %{dispatch_label: "shape-linux-4vcpu-16gb", runner_labels: ["self-hosted", "Linux", "X64"]}}
-      end)
-
-      stub(K8sClient, :patch_pod, fn "tuist-runners", "pod-1", _patch -> {:error, :not_found} end)
-      reject(&GitHubClient.generate_jit_config/3)
-
-      expect(Claims, :release, fn 90_001, ^claimed_at, _reason ->
-        send(test_pid, :released)
-        :ok
-      end)
+      expect(Claims, :release, fn 90_001, _claimed_at, "dispatch_failed" -> :ok end)
+      reject(&RunnerSessions.open/1)
 
       assert {:error, :pod_retiring} = Runners.dispatch_for_sa("tuist-runners", "pod-1")
-      assert_received :released
-      refute Repo.get(PodDispatch, "pod-1")
+    end
+
+    # A Linux Pod dropped at once is gone; one deleted gracefully still takes the
+    # patch and answers with its deletion time.
+    for {state, response} <- [
+          {"gone", {:error, :not_found}},
+          {"terminating", {:ok, %{"metadata" => %{"deletionTimestamp" => "2026-12-24T16:04:15Z"}}}}
+        ] do
+      @response response
+      test "returns the job to the queue when the Pod is #{state} by the owner-label stamp" do
+        account = account_fixture()
+        candidate = candidate_with_label(account, "tuist-default")
+        claimed_at = DateTime.utc_now()
+        test_pid = self()
+
+        expect(K8sClient, :get_pod, fn "tuist-runners", "pod-1" ->
+          {:ok, pod_with_image("pod-1", "ghcr.io/tuist/tuist-runner@sha256:current")}
+        end)
+
+        expect(K8sClient, :get_service_account, fn "tuist-runners", "pod-1" ->
+          {:ok, sa_with_pool_label("pod-1", "fleet-a")}
+        end)
+
+        expect(K8sClient, :get_runner_pool, fn "tuist-runners", "fleet-a" -> {:error, :not_found} end)
+        expect(Jobs, :pick_queued_top_k, fn "fleet-a", [], [], [], _k -> {:ok, [candidate]} end)
+
+        expect(Claims, :attempt, fn 90_001, _account_id, "fleet-a", "pod-1", _resources, nil ->
+          {:ok, %{claimed_at: claimed_at}}
+        end)
+
+        expect(Jobs, :record_claimed, fn ^candidate, "pod-1", ^claimed_at -> :ok end)
+
+        expect(Dispatch, :pool_summary_by_name, fn "fleet-a" ->
+          {:ok, %{dispatch_label: "shape-linux-4vcpu-16gb", runner_labels: ["self-hosted", "Linux", "X64"]}}
+        end)
+
+        stub(K8sClient, :patch_pod, fn "tuist-runners", "pod-1", _patch -> @response end)
+        reject(&GitHubClient.generate_jit_config/3)
+
+        expect(Claims, :release, fn 90_001, ^claimed_at, _reason ->
+          send(test_pid, :released)
+          :ok
+        end)
+
+        assert {:error, :pod_retiring} = Runners.dispatch_for_sa("tuist-runners", "pod-1")
+        assert_received :released
+        refute Repo.get(PodDispatch, "pod-1")
+      end
     end
   end
 
