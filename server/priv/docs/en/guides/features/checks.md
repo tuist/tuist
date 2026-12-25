@@ -122,6 +122,8 @@ infrastructure(name = "tuist", kind = "tuist", account = "acme", project = "app"
 use_infrastructure(cache = {"provider": "tuist"})
 ```
 
+Struo uses `https://tuist.dev` unless you name another server. If you host Tuist yourself, add its address, such as `url = "https://tuist.your-company.com"`, to `infrastructure(...)`. Otherwise the server gets no progress from your jobs, and the run page has no graph or step logs.
+
 A job is signed in to the projects connected to its repository only, and to none when there isn't one.
 
 ## The API and MCP {#api}
