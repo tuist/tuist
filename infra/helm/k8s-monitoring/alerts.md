@@ -3757,6 +3757,40 @@ When it fires:
 3. Whether warm Macs (`sandboxes.simulatorsIosWarm`) hold slots customers
    need.
 
+### Cloud simulator restores refused
+
+Someone opened a paused cloud simulator in the last 15 minutes and no Mac took
+it within the 2 minutes a restore waits for one. The simulator stays paused
+with its data, and opening it again retries. Rule
+`sandboxes-simulator-restores-refused`, folder `Alerts`, group `Sandboxes`, in
+the same file and created the same way as the rule above.
+
+```sql
+SELECT count() AS value
+FROM tuist.simulator_restores
+WHERE inserted_at > now() - INTERVAL 15 MINUTE
+  AND outcome = 'refused' AND error_code IN ('fleet_busy', 'no_node')
+```
+
+with a threshold of `A > 0`.
+
+- No pending period; severity warning. `noDataState` OK.
+- `simulator_restores` has a row for every restore's outcome. Restores the
+  account's allowance refused are left out here, and one past its simulator
+  limit writes no row.
+- On 2026-12-24 a production deploy refused four restores in a row, probably
+  because the Macs were still reconnecting to the new servers, and only the
+  server logs showed it. Restores gave up after 25 s then.
+
+When it fires:
+
+1. Whether a server deploy just ran.
+2. The Cloud simulators dashboard's Simulator packing panel: whether every Mac
+   under `TUIST_SIMULATORS_MAC_CAP` is taken.
+3. `SELECT account_id, simulator_id, duration_ms, inserted_at FROM
+   simulator_restores WHERE outcome = 'refused' AND inserted_at > now() -
+   INTERVAL 1 DAY`.
+
 ### Cloud simulators ready within 10 s for under 90% of creates
 
 The p90 time to a ready simulator is over its 10 s target on one platform:

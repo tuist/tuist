@@ -258,5 +258,91 @@
       "description": "The p90 time to a ready simulator is over the 10 s target on this platform: fewer than 90% of the last 24 hours' creates (at least 10) got a ready simulator within 10 s of the create call. A failed create and a fleet_busy or no_node refusal count as a miss, since someone waited and got no simulator. Left out: Tuist's own tuist account (id 3), whose testing is most of the traffic before GA, refusals for the account's own limits and allowance, warm pool and spare boots, and Tuist's simulators probe (simulator_creates.probe), whose post-deploy run boots cold on purpose.\n\nCheck which path is slow: SELECT boot_source, outcome, error_code, count(), quantileExact(0.5)(duration_ms), quantileExact(0.9)(duration_ms) FROM simulator_creates WHERE inserted_at > now() - INTERVAL 1 DAY AND account_id NOT IN (0, 3) AND boot_source != 'refill' AND NOT probe AND platform = '{{ $labels.platform }}' GROUP BY ALL. Warm and spare claims take milliseconds; packed (a new device on the account's Mac) and cold (a new host) boots take 20 s to over a minute, so the share follows how often creates miss the warm pool and spares.",
       "runbook_url": "https://github.com/tuist/tuist/blob/main/infra/helm/k8s-monitoring/alerts.md#cloud-simulators-ready-within-10-s-for-under-90-of-creates"
     }
+  },
+  {
+    "uid": "sandboxes-simulator-restores-refused",
+    "orgID": 1,
+    "folderUID": "df5dn1g4rckxsf",
+    "ruleGroup": "Sandboxes",
+    "title": "Cloud simulator restores refused",
+    "condition": "C",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "table",
+        "relativeTimeRange": {
+          "from": 900,
+          "to": 0
+        },
+        "datasourceUid": "cg1vnyjs65blsc",
+        "model": {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "cg1vnyjs65blsc"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "table",
+          "rawSql": "SELECT count() AS value FROM tuist.simulator_restores WHERE inserted_at > now() - INTERVAL 15 MINUTE AND outcome = 'refused' AND error_code IN ('fleet_busy', 'no_node')",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [
+                  0
+                ],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "C"
+                ]
+              },
+              "reducer": {
+                "type": "last"
+              }
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "A",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "C",
+          "type": "threshold"
+        }
+      }
+    ],
+    "noDataState": "OK",
+    "execErrState": "Error",
+    "for": "0s",
+    "keep_firing_for": "0s",
+    "isPaused": false,
+    "labels": {
+      "severity": "warning"
+    },
+    "annotations": {
+      "summary": "{{ $values.A.Value | printf \"%.0f\" }} paused cloud simulators could not be restored for lack of a Mac in 15 minutes",
+      "description": "Someone opened a paused cloud simulator and no Mac took it within 2 minutes. It stays paused with its data, and opening it again retries.\n\nCheck: whether a server deploy just ran (Macs take about 45 s to reconnect to the new servers), the Simulator packing panel on the Cloud simulators dashboard (TUIST_SIMULATORS_MAC_CAP taken), and SELECT account_id, simulator_id, duration_ms, inserted_at FROM simulator_restores WHERE outcome = 'refused' AND inserted_at > now() - INTERVAL 1 DAY.",
+      "runbook_url": "https://github.com/tuist/tuist/blob/main/infra/helm/k8s-monitoring/alerts.md#cloud-simulator-restores-refused"
+    }
   }
 ]
