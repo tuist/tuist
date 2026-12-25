@@ -224,7 +224,10 @@ defmodule Tuist.Authentication do
   # Access tokens of deactivated users are already rejected, so don't keep
   # extending their refresh chain either.
   defp refresh_subject(%User{active: false}), do: {:error, :inactive_user}
-  defp refresh_subject(%User{} = user), do: {:ok, {Accounts.login_identity(user).username, user}}
+
+  defp refresh_subject(%User{} = user) do
+    with {:ok, user} <- Accounts.token_identity(user), do: {:ok, {user.username, user}}
+  end
 
   defp refresh_subject(%AuthenticatedAccount{issued_by: %User{active: false}}), do: {:error, :inactive_user}
   defp refresh_subject(%AuthenticatedAccount{account: %{name: name}} = resource), do: {:ok, {name, resource}}

@@ -1726,9 +1726,8 @@ defmodule Tuist.Accounts.AgentAuth do
   defp ensure_protocol_assertion_current(_registration, _claims), do: {:error, :invalid_grant}
 
   defp issue_protocol_access_token(%AgentRegistration{} = registration) do
-    with {:ok, user} <- protocol_registration_user(registration) do
-      user = Repo.preload(user, :account)
-
+    with {:ok, user} <- protocol_registration_user(registration),
+         {:ok, user} <- Accounts.token_identity(user) do
       expires_at =
         Time.utc_now()
         |> DateTime.truncate(:second)
@@ -1742,7 +1741,7 @@ defmodule Tuist.Accounts.AgentAuth do
             "scopes" => @scopes,
             "all_projects" => true,
             "user_id" => user.id,
-            "preferred_username" => Accounts.login_identity(user).username,
+            "preferred_username" => user.username,
             "email" => user.email,
             "agent_registration_id" => registration.id
           },
@@ -1987,30 +1986,32 @@ defmodule Tuist.Accounts.AgentAuth do
   end
 
   defp issue_credential(user, :access_token) do
-    access_token_expires_at = DateTime.add(Time.utc_now(), @access_token_ttl_seconds, :second)
+    with {:ok, user} <- Accounts.token_identity(user) do
+      access_token_expires_at = DateTime.add(Time.utc_now(), @access_token_ttl_seconds, :second)
 
-    {:ok, access_token, claims} =
-      Tuist.Guardian.encode_and_sign(
-        Accounts.identity_account(user),
-        %{
-          "type" => "account",
-          "scopes" => @scopes,
-          "all_projects" => true,
-          "user_id" => user.id,
-          "preferred_username" => Accounts.login_identity(user).username,
-          "email" => user.email
-        },
-        token_type: "access_token",
-        ttl: {@access_token_ttl_seconds, :second}
-      )
+      {:ok, access_token, claims} =
+        Tuist.Guardian.encode_and_sign(
+          Accounts.identity_account(user),
+          %{
+            "type" => "account",
+            "scopes" => @scopes,
+            "all_projects" => true,
+            "user_id" => user.id,
+            "preferred_username" => user.username,
+            "email" => user.email
+          },
+          token_type: "access_token",
+          ttl: {@access_token_ttl_seconds, :second}
+        )
 
-    {:ok,
-     %{
-       credential: access_token,
-       expires_at: access_token_expires_at,
-       account_token_id: nil,
-       credential_jti: claims["jti"]
-     }}
+      {:ok,
+       %{
+         credential: access_token,
+         expires_at: access_token_expires_at,
+         account_token_id: nil,
+         credential_jti: claims["jti"]
+       }}
+    end
   end
 
   defp issue_credential(user, :api_key) do

@@ -200,30 +200,32 @@ defmodule TuistWeb.API.AuthController do
   # revokes the approval either lands first, deleting the code, or after,
   # revoking the tokens.
   defp issue_device_code_tokens(conn, device_code) do
-    user = device_code.user_id |> Accounts.get_user!(preload: [:account]) |> Accounts.login_identity()
+    user = Accounts.get_user!(device_code.user_id, preload: [:account])
 
-    # Refreshing carries the claims over, so the tokens keep the SSO
-    # sign-in that approved the code for `ensure_refresh_satisfies_sso/1`.
-    claims =
-      %{"email" => user.email, "preferred_username" => user.username}
-      |> Map.merge(UserToken.sso_claims(device_code))
-      |> Map.merge(Authentication.origin_claims(RemoteIp.origin(conn)))
+    with_token_identity(conn, user, fn user ->
+      # Refreshing carries the claims over, so the tokens keep the SSO
+      # sign-in that approved the code for `ensure_refresh_satisfies_sso/1`.
+      claims =
+        %{"email" => user.email, "preferred_username" => user.username}
+        |> Map.merge(UserToken.sso_claims(device_code))
+        |> Map.merge(Authentication.origin_claims(RemoteIp.origin(conn)))
 
-    case Accounts.issue_user_credential(user, fn -> consume_and_sign(device_code, user, claims) end) do
-      {:ok, tokens} ->
-        # With the approval's log line, says where a device sign-in's tokens went.
-        Logger.info(
-          "Device code tokens issued: user_id=#{user.id} device_code_id=#{device_code.id} " <>
-            "requester_ip=#{device_code.requester_ip} poller_ip=#{RemoteIp.get(conn)}"
-        )
+      case Accounts.issue_user_credential(user, fn -> consume_and_sign(device_code, user, claims) end) do
+        {:ok, tokens} ->
+          # With the approval's log line, says where a device sign-in's tokens went.
+          Logger.info(
+            "Device code tokens issued: user_id=#{user.id} device_code_id=#{device_code.id} " <>
+              "requester_ip=#{device_code.requester_ip} poller_ip=#{RemoteIp.get(conn)}"
+          )
 
-        conn
-        |> put_status(:ok)
-        |> json(tokens)
+          conn
+          |> put_status(:ok)
+          |> json(tokens)
 
-      {:error, reason} when reason in [:already_used, :credentials_revoked] ->
-        device_code_already_used(conn)
-    end
+        {:error, reason} when reason in [:already_used, :credentials_revoked] ->
+          device_code_already_used(conn)
+      end
+    end)
   end
 
   defp consume_and_sign(device_code, user, claims) do
@@ -471,9 +473,14 @@ defmodule TuistWeb.API.AuthController do
   defp password_outcome({:error, :not_confirmed}), do: "unconfirmed"
   defp password_outcome({:error, _reason}), do: "invalid_credentials"
 
-  defp issue_user_tokens(conn, user) do
-    user = Accounts.login_identity(user)
+  defp with_token_identity(conn, user, issue) do
+    case Accounts.token_identity(user) do
+      {:ok, user} -> issue.(user)
+      {:error, :invalid_grant} -> conn |> put_status(:unauthorized) |> json(%{message: "User identity is incomplete."})
+    end
+  end
 
+  defp issue_user_tokens(conn, user) do
     # Direct credential endpoints cannot silently skip an enrolled factor.
     # CLI/device login completes the browser challenge before authorization.
     # Tokens also act for the user in every account, so members of an
@@ -499,34 +506,36 @@ defmodule TuistWeb.API.AuthController do
         |> json(%{message: "Your organization requires two-factor authentication. Use browser sign-in."})
 
       true ->
-        claims =
-          Map.merge(
-            %{"email" => user.email, "preferred_username" => user.username},
-            Authentication.origin_claims(RemoteIp.origin(conn))
-          )
+        with_token_identity(conn, user, fn user ->
+          claims =
+            Map.merge(
+              %{"email" => user.email, "preferred_username" => user.username},
+              Authentication.origin_claims(RemoteIp.origin(conn))
+            )
 
-        {:ok, access_token, _opts} =
-          Authentication.encode_and_sign(
-            user,
-            claims,
-            token_type: :access,
-            ttl: @access_token_ttl
-          )
+          {:ok, access_token, _opts} =
+            Authentication.encode_and_sign(
+              user,
+              claims,
+              token_type: :access,
+              ttl: @access_token_ttl
+            )
 
-        {:ok, refresh_token, _opts} =
-          Authentication.encode_and_sign(
-            user,
-            claims,
-            token_type: :refresh,
-            ttl: @refresh_token_ttl
-          )
+          {:ok, refresh_token, _opts} =
+            Authentication.encode_and_sign(
+              user,
+              claims,
+              token_type: :refresh,
+              ttl: @refresh_token_ttl
+            )
 
-        conn
-        |> put_status(:ok)
-        |> json(%{
-          access_token: access_token,
-          refresh_token: refresh_token
-        })
+          conn
+          |> put_status(:ok)
+          |> json(%{
+            access_token: access_token,
+            refresh_token: refresh_token
+          })
+        end)
     end
   end
 

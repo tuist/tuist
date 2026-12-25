@@ -83,6 +83,9 @@ defmodule TuistWeb.API.ProjectsController do
           message: "The project full handle #{full_handle} is not in the format of account-handle/project-handle."
         })
 
+      {:ok, %{account_handle: nil}} ->
+        conn |> put_status(:bad_request) |> json(%Error{message: "Specify an organization to create the project in."})
+
       {:ok, handles} ->
         create_project_with_project_and_account_handles(conn, handles, build_system)
     end
@@ -98,11 +101,12 @@ defmodule TuistWeb.API.ProjectsController do
   end
 
   defp default_user_handle(%Accounts.User{account: %Accounts.Account{name: name}}), do: name
+  defp default_user_handle(%Accounts.User{identity_id: nil}), do: nil
 
   defp default_user_handle(user) do
     case Accounts.get_account_by_id(user.identity_id) do
       {:ok, account} -> account.name
-      {:error, :not_found} -> user.username
+      {:error, :not_found} -> nil
     end
   end
 

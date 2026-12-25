@@ -136,8 +136,7 @@ defmodule Tuist.OAuth.TokenGenerator do
   defp generate_user_token(token_type, sub, client_id, scope, token) do
     with {user_id, ""} <- parse_user_id(sub),
          %User{} = user <- Repo.get(User, user_id),
-         %User{identity_id: id, username: name} = user when not is_nil(id) and name not in [nil, ""] <-
-           Accounts.login_identity(user),
+         {:ok, user} <- Accounts.token_identity(user),
          client when not is_nil(client) <- Clients.get_client(client_id) do
       scopes = parse_scopes(scope, client, client_id)
       account = Accounts.identity_account(user)

@@ -345,16 +345,7 @@ defmodule Tuist.Cache do
   end
 
   defp resolve_accessible_accounts(%User{} = user) do
-    personal_account = Accounts.get_account_from_user(user)
-
-    organization_accounts =
-      user
-      |> Accounts.get_user_organization_accounts()
-      |> Enum.map(& &1.account)
-
-    [personal_account | organization_accounts]
-    |> Enum.reject(&(is_nil(&1) or Accounts.organization_deleted?(&1)))
-    |> Enum.uniq_by(& &1.id)
+    user |> Accounts.list_user_accounts() |> Enum.reject(&Accounts.organization_deleted?/1)
   end
 
   defp resolve_accessible_accounts(%AuthenticatedAccount{issued_by: %User{} = user, all_projects: true}),

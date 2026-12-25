@@ -2035,6 +2035,13 @@ defmodule Tuist.Accounts do
     end
   end
 
+  def token_identity(%User{} = user) do
+    case login_identity(user) do
+      %User{identity_id: id, username: name} = identity when not is_nil(id) and name not in [nil, ""] -> {:ok, identity}
+      _ -> {:error, :invalid_grant}
+    end
+  end
+
   @doc "The account-shaped token subject. Only the user's actual memberships grant access."
   def identity_account(%User{} = user) do
     %{identity_id: id, username: name} = login_identity(user)
@@ -2047,7 +2054,7 @@ defmodule Tuist.Accounts do
 
   def list_user_accounts(%User{} = user) do
     organizations = user |> get_user_organization_accounts() |> Enum.map(& &1.account)
-    Enum.uniq_by(organizations ++ List.wrap(get_account_from_user(user)), & &1.id)
+    Enum.uniq_by(List.wrap(get_account_from_user(user)) ++ organizations, & &1.id)
   end
 
   def get_account_from_organization(%Organization{} = organization) do
