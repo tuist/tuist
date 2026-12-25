@@ -25,6 +25,17 @@ defmodule Tuist.Accounts.OrganizationRoleTest do
       assert OrganizationRole.update_changeset(role(:user), %{permissions: permissions}).valid?
     end
 
+    test "refuses permissions on the user role that hand out more than the role holds" do
+      user = role(:user)
+
+      for key <- ~w(account:authentication:write account:workload_identities:write account:agent_integrations:write) do
+        changeset = OrganizationRole.update_changeset(user, %{permissions: [key | user.permissions]})
+        assert {key, changeset.valid?} == {key, false}
+        assert {message, _} = changeset.errors[:permissions]
+        assert message =~ key
+      end
+    end
+
     test "lets the viewer role lose reads but not gain any permission it lacks by default" do
       viewer = role(:viewer)
 

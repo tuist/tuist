@@ -11,6 +11,7 @@ defmodule TuistWeb.UserPermissionsLive do
   than the role holds: managing sign-on, whose SCIM tokens can make anyone an
   admin; workload identities, whose trust policies grant account-wide CI access;
   and agent integrations, whose workspaces also get sandboxes and remote builds.
+  `Tuist.Accounts.OrganizationRole` refuses to store those three.
 
   Saving writes the role's `Tuist.Accounts.OrganizationRole` row, which
   `Tuist.Authorization.Access` reads on the next request.

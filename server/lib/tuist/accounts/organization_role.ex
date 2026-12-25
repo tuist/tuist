@@ -21,6 +21,12 @@ defmodule Tuist.Accounts.OrganizationRole do
   # Keys an agent never holds, whatever its role grants members.
   @never_agent ~w(account:roles:write account:organization:delete)
 
+  # Keys the User role never holds, because they hand out more than the role:
+  # sign-on's SCIM tokens can make anyone an admin, workload identities' trust
+  # policies grant account-wide CI access, and agent integrations' workspaces
+  # also get sandboxes and remote builds.
+  @never_user ~w(account:roles:write account:authentication:write account:workload_identities:write account:agent_integrations:write)
+
   @defaults [
     admin: {"Admin", "Full access to the organization."},
     user: {"User", "Works on the organization's projects."},
@@ -63,7 +69,7 @@ defmodule Tuist.Accounts.OrganizationRole do
 
   @doc """
   Changes what a preset role grants. Admin always holds every key, so nobody can
-  lock the organization out; User holds any key but `account:roles:write`;
+  lock the organization out; User holds any key but `#{inspect(@never_user)}`;
   Viewer only reads it holds by default. Agents only hold keys the role grants
   members, and never the keys in `#{inspect(@never_agent)}`.
   """
@@ -99,9 +105,10 @@ defmodule Tuist.Accounts.OrganizationRole do
           else: add_error(changeset, :permissions, "must include every permission for the admin role")
 
       :user ->
-        if "account:roles:write" in permissions,
-          do: add_error(changeset, :permissions, "can't include account:roles:write for the user role"),
-          else: changeset
+        case Enum.filter(permissions, &(&1 in @never_user)) do
+          [] -> changeset
+          keys -> add_error(changeset, :permissions, "can't include #{Enum.join(keys, ", ")} for the user role")
+        end
 
       :viewer ->
         validate_subset(changeset, :permissions, Enum.to_list(Permissions.for_preset(:viewer)),

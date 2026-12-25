@@ -50,7 +50,6 @@ defmodule TuistWeb.DashboardNavigationTest do
           {"account:cache_settings:write", ["/cache"]},
           {"account:billing:write", ["/billing"]},
           {"account:integrations:write", ["/settings/integrations"]},
-          {"account:authentication:write", ["/settings/authentication"]},
           {"account:ai:write", ["/settings/ai/routing"]}
         ] do
       {:ok, _} = Accounts.update_organization_role(role, %{permissions: List.wrap(permission) ++ role.permissions})

@@ -53,7 +53,9 @@ defmodule Tuist.Authorization.TokenGrantsTest do
   end
 
   test "account:members:write takes an admin, because its tokens can make someone an admin", ctx do
-    allow(ctx.organization, Permissions.keys())
+    # The User role can never hold these three.
+    never = ~w(account:agent_integrations:write account:authentication:write account:workload_identities:write)
+    allow(ctx.organization, Permissions.keys() -- never)
 
     assert granted(ctx, AccountToken.user_creatable_scopes()) ==
              AccountToken.user_creatable_scopes() -- ["account:members:write"]
