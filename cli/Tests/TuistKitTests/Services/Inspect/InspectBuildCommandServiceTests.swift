@@ -184,6 +184,43 @@ struct InspectBuildCommandServiceTests {
             .called(1)
     }
 
+    @Test(.withMockedEnvironment())
+    func when_should_not_wait_forwards_arguments() async throws {
+        // Given
+        let executablePath = try #require(Bundle.main.executablePath)
+        let mockedEnvironment = try #require(Environment.mocked)
+        mockedEnvironment.variables = [:]
+        mockedEnvironment.workspacePath = "/tmp/path"
+
+        given(backgroundProcessRunner)
+            .runInBackground(.any, environment: .any)
+            .willReturn()
+
+        // When
+        try await subject.run(
+            path: "/tmp/project",
+            derivedDataPath: "/tmp/derived-data"
+        )
+
+        // Then
+        verify(backgroundProcessRunner)
+            .runInBackground(
+                .value([
+                    executablePath,
+                    "inspect",
+                    "build",
+                    "--path",
+                    "/tmp/project",
+                    "--derived-data-path",
+                    "/tmp/derived-data",
+                ]),
+                environment: .matching {
+                    $0["TUIST_INSPECT_BUILD_WAIT"] == "YES"
+                }
+            )
+            .called(1)
+    }
+
     @Test(.inTemporaryDirectory, .withMockedEnvironment())
     func createsBuild_with_path_from_cli() async throws {
         // Given

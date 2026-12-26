@@ -71,8 +71,15 @@
             {
                 var environment = Environment.current.variables
                 environment["TUIST_INSPECT_BUILD_WAIT"] = "YES"
+                var arguments = [executablePath, "inspect", "build"]
+                if let path {
+                    arguments.append(contentsOf: ["--path", path])
+                }
+                if let derivedDataPath {
+                    arguments.append(contentsOf: ["--derived-data-path", derivedDataPath])
+                }
                 try backgroundProcessRunner.runInBackground(
-                    [executablePath, "inspect", "build"],
+                    arguments,
                     environment: environment
                 )
                 return
