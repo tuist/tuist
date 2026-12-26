@@ -2325,21 +2325,14 @@ defmodule Tuist.Kura do
   serving in the last `window_seconds` took, and how many there were. `nil`
   percentile with a zero count when there were none.
 
-  A new instance is one whose deployment is the first its server has had since
-  the account-region last returned from archive, which is a first provision or
-  a cold return. Every later deployment is a rollout of an instance that was
-  already serving, and a fleet rollout outnumbers new instances by an order of
-  magnitude, so counting those would measure the rollout gate instead.
+  Count only the first successful deployment for a server since creation or
+  its last return from archive. A failed or superseded attempt still allows
+  the deployment that brings the instance into service to count.
 
-  "First" is the first deployment that *succeeded*, not the first row. A
-  runtime image bump landing while an instance is still coming up supersedes
-  the open deployment and schedules a second one (`schedule_runtime_rollout/0`,
-  `@version_rollout_statuses` includes `:provisioning`), and that second
-  deployment is the one that brings the instance into service. Disqualifying it
-  on the existence of the superseded row would drop the instance from the
-  measurement entirely, and it would drop it one-directionally: only instances
-  that were coming up during a rollout, which is itself a reason a cold start
-  is slow. The percentile would be pulled down exactly where a regression shows.
+  A fleet rollout can be the first recorded success when provisioning failed
+  but the instance later started serving. Its duration measures the rollout
+  gate, so exclude it from the samples. It still counts as an earlier success
+  when deciding whether a later deployment is a cold start.
 
   A deployment from before the last return belongs to the instance that was
   archived, so it is never a new instance, even when it finished inside the
@@ -2373,6 +2366,7 @@ defmodule Tuist.Kura do
       on: l.account_id == s.account_id and l.service_region == s.region
     )
     |> where([d], d.status == :succeeded and not is_nil(d.finished_at) and d.finished_at >= ^since)
+    |> where([d], is_nil(d.kura_rollout_id))
     |> where(
       [d, _s, l],
       is_nil(l.last_returned_at) or d.inserted_at >= fragment("? - interval '1 minute'", l.last_returned_at)

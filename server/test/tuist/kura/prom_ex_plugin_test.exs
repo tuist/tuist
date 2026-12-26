@@ -13,6 +13,7 @@ defmodule Tuist.Kura.PromExPluginTest do
   alias Tuist.Kura.Deployment
   alias Tuist.Kura.PromExPlugin
   alias Tuist.Kura.Regions
+  alias Tuist.Kura.Rollout
   alias Tuist.Kura.Server
   alias Tuist.Kura.Telemetry
   alias Tuist.Kura.UsageEvent
@@ -269,15 +270,16 @@ defmodule Tuist.Kura.PromExPluginTest do
   end
 
   describe "execute_new_instance_readiness_telemetry_event/0" do
-    defp spin_up(server, seconds_ago: seconds_ago, took: took) do
-      finished_at = DateTime.add(DateTime.utc_now(), -seconds_ago, :second)
+    defp spin_up(server, opts) do
+      finished_at = DateTime.add(DateTime.utc_now(), -Keyword.fetch!(opts, :seconds_ago), :second)
 
       Repo.insert!(%Deployment{
         cluster_id: "test-cluster",
         image_tag: "0.5.2",
         kura_server_id: server.id,
-        status: :succeeded,
-        inserted_at: DateTime.add(finished_at, -took, :second),
+        kura_rollout_id: opts[:rollout_id],
+        status: Keyword.get(opts, :status, :succeeded),
+        inserted_at: DateTime.add(finished_at, -Keyword.fetch!(opts, :took), :second),
         finished_at: DateTime.truncate(finished_at, :second)
       })
     end
@@ -319,6 +321,16 @@ defmodule Tuist.Kura.PromExPluginTest do
                        %{}}
 
       assert_in_delta p90_seconds, 20, 1
+    end
+
+    test "excludes a fleet rollout that was the first recorded success after a failed provision" do
+      {_account, server} = tracked_instance()
+      rollout = Repo.insert!(%Rollout{image_tag: "0.5.2"})
+      spin_up(server, seconds_ago: 3600, took: 20, status: :failed)
+      spin_up(server, seconds_ago: 600, took: 180, rollout_id: rollout.id)
+      spin_up(server, seconds_ago: 60, took: 30)
+
+      assert %{count: 0, p90_seconds: nil} = Kura.new_instance_readiness(86_400)
     end
 
     test "counts the deployment that returned an instance from archive" do
