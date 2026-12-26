@@ -364,15 +364,20 @@ extension SandboxCommandService {
             Self.note("Recording. \(until)")
         }
         let (interrupted, continuation) = AsyncStream<Void>.makeStream()
-        let sources = [SIGINT, SIGTERM].map { signalNumber in
-            signal(signalNumber, SIG_IGN)
-            let source = DispatchSource.makeSignalSource(signal: signalNumber, queue: .global())
-            source.setEventHandler { continuation.yield() }
-            source.setCancelHandler { signal(signalNumber, SIG_DFL) }
-            source.resume()
-            return source
-        }
-        defer { sources.forEach { $0.cancel() } }
+        #if os(Windows)
+            let interrupt = Interrupt.push { continuation.yield() }
+            defer { interrupt.cancel() }
+        #else
+            let sources = [SIGINT, SIGTERM].map { signalNumber in
+                signal(signalNumber, SIG_IGN)
+                let source = DispatchSource.makeSignalSource(signal: signalNumber, queue: .global())
+                source.setEventHandler { continuation.yield() }
+                source.setCancelHandler { signal(signalNumber, SIG_DFL) }
+                source.resume()
+                return source
+            }
+            defer { sources.forEach { $0.cancel() } }
+        #endif
         await withTaskGroup(of: Void.self) { group in
             group.addTask { try? await Task.sleep(nanoseconds: UInt64(seconds) * 1_000_000_000) }
             group.addTask { _ = await interrupted.first { _ in true } }

@@ -3,7 +3,11 @@ import Foundation
 import Mockable
 import Path
 import TuistProcess
-import ZIPFoundation
+#if os(Windows)
+    import TuistWindowsArchive
+#else
+    import ZIPFoundation
+#endif
 
 enum AndroidBundleMetadataServiceError: LocalizedError {
     case aapt2NotFound
@@ -106,18 +110,18 @@ struct AndroidBundleMetadataService: AndroidBundleMetadataServicing {
             // ZIPFoundation's per-chunk `Data(count:)` allocations turn a 4 s macOS extract
             // into a nearly minute-long Linux one.
             let (manifestData, resourcesData) = try await Task.detached(priority: .userInitiated) {
-                let archive = try Archive(url: URL(fileURLWithPath: path.pathString), accessMode: .read)
+                let archive = try AndroidArchive(path: path.pathString)
                 guard let manifestEntry = archive["base/manifest/AndroidManifest.xml"] else {
                     throw AndroidBundleMetadataServiceError.manifestNotFound(path)
                 }
                 var manifest = Data()
-                _ = try archive.extract(manifestEntry, bufferSize: 256 * 1024, skipCRC32: true) { chunk in
+                try archive.stream(manifestEntry, bufferSize: 256 * 1024) { chunk in
                     manifest.append(chunk)
                 }
                 var resources: Data?
                 if let resourcesEntry = archive["base/resources.pb"] {
                     var buffer = Data()
-                    _ = try archive.extract(resourcesEntry, bufferSize: 1024 * 1024, skipCRC32: true) { chunk in
+                    try archive.stream(resourcesEntry, bufferSize: 1024 * 1024) { chunk in
                         buffer.append(chunk)
                     }
                     resources = buffer

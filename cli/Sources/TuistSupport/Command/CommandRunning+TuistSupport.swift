@@ -65,7 +65,11 @@ extension CommandRunning {
     }
 
     public func which(_ name: String) async throws -> String {
-        try await capture(arguments: ["/usr/bin/env", "which", name]).spm_chomp()
+        #if os(Windows)
+            try CommandRunner.executablePath(name, environment: Environment.current.variables)
+        #else
+            try await capture(arguments: ["/usr/bin/env", "which", name]).spm_chomp()
+        #endif
     }
 
     public func commandExists(_ name: String) async -> Bool {

@@ -6,6 +6,8 @@ import Foundation
     import Musl
 #elseif canImport(Darwin)
     import Darwin
+#elseif os(Windows)
+    import WinSDK
 #endif
 
 final class ResolutionProgressReporter: @unchecked Sendable {
@@ -249,7 +251,12 @@ private enum TerminalStyle {
         if env["CLICOLOR"] == "0" {
             return false
         }
-        return isatty(FileHandle.standardOutput.fileDescriptor) == 1
+        #if os(Windows)
+            var mode: DWORD = 0
+            return GetConsoleMode(GetStdHandle(STD_OUTPUT_HANDLE), &mode) && mode & DWORD(ENABLE_VIRTUAL_TERMINAL_PROCESSING) != 0
+        #else
+            return isatty(FileHandle.standardOutput.fileDescriptor) == 1
+        #endif
     }
 
     private static func truthy(_ value: String) -> Bool {

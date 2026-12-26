@@ -1,0 +1,5 @@
+module CWindowsZlib [system] {
+    header "shim.h"
+    link "libz"
+    export *
+}

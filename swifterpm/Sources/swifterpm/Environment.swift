@@ -87,7 +87,21 @@ enum Environment {
     /// Downloads retain this environment independently of filtered manifest evaluation.
     /// Native resolution can use a separate environment to retain fetch credentials.
     static var current: [String: String] {
-        values ?? ProcessInfo.processInfo.environment
+        normalized(values ?? ProcessInfo.processInfo.environment)
+    }
+
+    /// Environment names are case-insensitive on Windows, including the credentials removed before manifest evaluation.
+    static func normalized(_ environment: [String: String]) -> [String: String] {
+        #if os(Windows)
+            var result: [String: String] = [:]
+            for (key, value) in environment {
+                result[key.uppercased()] = value
+            }
+            if result["HOME"] == nil { result["HOME"] = result["USERPROFILE"] }
+            return result
+        #else
+            return environment
+        #endif
     }
 
     static var resolution: [String: String]? {
@@ -118,7 +132,12 @@ extension SwifterPMCachedDirectoryMaterialization {
     var shouldCopyCachedDirectories: Bool {
         switch self {
         case .automatic:
-            Environment.isCI
+            #if os(Windows)
+                // Creating symlinks normally requires Developer Mode or an elevated process.
+                true
+            #else
+                Environment.isCI
+            #endif
         case .copy:
             true
         case .symlink:

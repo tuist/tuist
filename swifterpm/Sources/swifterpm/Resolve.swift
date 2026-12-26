@@ -186,7 +186,7 @@ enum PackageResolver {
         forwardOutput: Bool
     ) async throws {
         // SwiftPM runs every manifest with this environment, so credentials reach it only through a private netrc file.
-        let base = environment ?? Environment.current
+        let base = environment.map(Environment.normalized) ?? Environment.current
         let hasCredential = ["SWIFTPM_SOURCE_CONTROL_TOKEN", "SWIFTPM_NETRC_DATA"].contains { !(base[$0] ?? "").isEmpty }
         // Without credentials, keep the caller's environment, including inheriting the process's when it is nil.
         var environment = hasCredential ? base : environment
@@ -905,7 +905,7 @@ enum PackageResolver {
         let url: URL
         if let fileURL = URL(string: location), fileURL.isFileURL {
             url = fileURL
-        } else if location.hasPrefix("/") {
+        } else if location.isAbsoluteFilePath {
             url = URL(fileURLWithPath: location)
         } else {
             return nil

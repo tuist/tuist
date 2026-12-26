@@ -2,14 +2,13 @@ import Crypto
 import FileSystem
 import Foundation
 import GRPCCore
-import GRPCNIOTransportHTTP2
 import Path
 import Synchronization
 import TuistEnvironment
 
 public final class REAPICacheClient: REAPICacheStoring, Sendable { // swiftlint:disable:this type_body_length
-    private let selector: LeastOutstandingSelector<GRPCClient<HTTP2ClientTransport.Posix>>
-    private var clients: [GRPCClient<HTTP2ClientTransport.Posix>] { selector.clients }
+    private let selector: LeastOutstandingSelector<GRPCClient<REAPITransport.Client>>
+    private var clients: [GRPCClient<REAPITransport.Client>] { selector.clients }
     private let connections: [Task<Void, Error>]
 
     /// Reserves a client with the lowest in-flight count for the duration of
@@ -19,7 +18,7 @@ public final class REAPICacheClient: REAPICacheStoring, Sendable { // swiftlint:
     /// so the next retry lands elsewhere. The lease is released in `defer` so throw and
     /// cancel paths release it too.
     private func withClient<T: Sendable>(
-        _ operation: (GRPCClient<HTTP2ClientTransport.Posix>) async throws -> T
+        _ operation: (GRPCClient<REAPITransport.Client>) async throws -> T
     ) async throws -> T {
         try await selector.withClient(shouldPenalize: Self.isConnectionFault, operation)
     }
@@ -83,7 +82,7 @@ public final class REAPICacheClient: REAPICacheStoring, Sendable { // swiftlint:
         guard connectionCount > 0 else {
             throw REAPICacheError.invalidTransferGuards(reason: "connectionCount must be positive, got \(connectionCount)")
         }
-        var clients: [GRPCClient<HTTP2ClientTransport.Posix>] = []
+        var clients: [GRPCClient<REAPITransport.Client>] = []
         var connections: [Task<Void, Error>] = []
         do {
             for _ in 0 ..< connectionCount {

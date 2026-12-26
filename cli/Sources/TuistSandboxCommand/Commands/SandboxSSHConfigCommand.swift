@@ -44,14 +44,24 @@ public struct SandboxSSHConfigCommand: ParsableCommand {
 
     /// The major version in `ssh -V` output such as `OpenSSH_9.9p2, LibreSSL 3.3.6`.
     static func openSSHMajorVersion(_ output: String?) -> Int? {
-        guard let output, let range = output.range(of: #"OpenSSH_\d+"#, options: .regularExpression) else { return nil }
-        return Int(output[range].dropFirst("OpenSSH_".count))
+        guard let output, let range = output.range(of: #"OpenSSH_(?:for_Windows_)?\d+"#, options: .regularExpression),
+              let version = output[range].split(separator: "_").last else { return nil }
+        return Int(version)
     }
 
     private static func localSSHVersion() -> String? {
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-        process.arguments = ["ssh", "-V"]
+        #if os(Windows)
+            let path = ProcessInfo.processInfo.environment.first { $0.key.uppercased() == "PATH" }?.value ?? ""
+            guard let executable = path.split(separator: ";").lazy.map({
+                URL(fileURLWithPath: String($0)).appendingPathComponent("ssh.exe")
+            }).first(where: { FileManager.default.fileExists(atPath: $0.path) }) else { return nil }
+            process.executableURL = executable
+            process.arguments = ["-V"]
+        #else
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+            process.arguments = ["ssh", "-V"]
+        #endif
         let pipe = Pipe()
         process.standardOutput = pipe
         process.standardError = pipe

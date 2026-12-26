@@ -12,12 +12,31 @@ import Foundation
     import Musl
 #endif
 
+#if os(Windows)
+    import WinSDK
+
+    typealias ViewerSocket = SOCKET
+    private let invalidSocket = INVALID_SOCKET
+    private let winsockStatus: Int32 = {
+        var data = WSADATA()
+        return WSAStartup(0x0202, &data)
+    }()
+
+    private var socketError: Int32 { WSAGetLastError() }
+    private func reasonForError(_ error: Int32) -> String { "Winsock error \(error)" }
+#else
+    typealias ViewerSocket = Int32
+    private let invalidSocket: ViewerSocket = -1
+    private var socketError: Int32 { errno }
+    private func reasonForError(_ error: Int32) -> String { String(cString: strerror(error)) }
+#endif
+
 /// A connection the local VNC viewer opened to 127.0.0.1.
 actor RunnerVNCSocketStream: RunnerVNCByteStream {
-    let fd: Int32
+    let fd: ViewerSocket
     private var buffer = Data()
 
-    init(fd: Int32) {
+    init(fd: ViewerSocket) {
         self.fd = fd
     }
 
@@ -44,7 +63,9 @@ actor RunnerVNCSocketStream: RunnerVNCByteStream {
             var bytes = [UInt8](repeating: 0, count: 65536)
             while true {
                 let count = bytes.withUnsafeMutableBytes { systemRead(fd, $0.baseAddress, $0.count) }
-                if count < 0, errno == EINTR { continue }
+                #if !os(Windows)
+                    if count < 0, errno == EINTR { continue }
+                #endif
                 return count > 0 ? Data(bytes[0 ..< count]) : nil
             }
         }
@@ -57,7 +78,9 @@ actor RunnerVNCSocketStream: RunnerVNCByteStream {
                 var offset = 0
                 while offset < bytes.count {
                     let written = systemWrite(fd, bytes.baseAddress! + offset, bytes.count - offset)
-                    if written < 0, errno == EINTR { continue }
+                    #if !os(Windows)
+                        if written < 0, errno == EINTR { continue }
+                    #endif
                     guard written > 0 else { return false }
                     offset += written
                 }
@@ -121,25 +144,34 @@ struct RunnerVNCForward {
     /// How long to wait for the host to open the relay; it usually takes a few seconds.
     var relayTimeout: TimeInterval = 60
 
-    static func listen(port: Int) throws -> (socket: Int32, port: Int) {
-        #if canImport(Darwin) || canImport(Musl)
+    static func listen(port: Int) throws -> (socket: ViewerSocket, port: Int) {
+        #if os(Windows)
+            guard winsockStatus == 0 else { throw RunnerVNCError.listenFailed(port, reasonForError(winsockStatus)) }
             let fd = socket(AF_INET, SOCK_STREAM, 0)
+            guard fd != invalidSocket else { throw RunnerVNCError.listenFailed(port, reasonForError(socketError)) }
+            var address = sockaddr_in()
+            address.sin_family = ADDRESS_FAMILY(AF_INET)
+            address.sin_addr.S_un.S_addr = UInt32(0x7F00_0001).bigEndian
         #else
-            let fd = socket(AF_INET, Int32(SOCK_STREAM.rawValue), 0)
+            #if canImport(Darwin) || canImport(Musl)
+                let fd = socket(AF_INET, SOCK_STREAM, 0)
+            #else
+                let fd = socket(AF_INET, Int32(SOCK_STREAM.rawValue), 0)
+            #endif
+            guard fd >= 0 else { throw RunnerVNCError.listenFailed(port, String(cString: strerror(errno))) }
+            var reuse: Int32 = 1
+            setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &reuse, socklen_t(MemoryLayout<Int32>.size))
+            var address = sockaddr_in()
+            address.sin_family = sa_family_t(AF_INET)
+            address.sin_addr.s_addr = in_addr_t(UInt32(0x7F00_0001).bigEndian)
         #endif
-        guard fd >= 0 else { throw RunnerVNCError.listenFailed(port, String(cString: strerror(errno))) }
-        var reuse: Int32 = 1
-        setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &reuse, socklen_t(MemoryLayout<Int32>.size))
-        var address = sockaddr_in()
-        address.sin_family = sa_family_t(AF_INET)
-        address.sin_port = in_port_t(UInt16(port).bigEndian)
-        address.sin_addr.s_addr = in_addr_t(UInt32(0x7F00_0001).bigEndian)
+        address.sin_port = UInt16(port).bigEndian
         let bound = withUnsafePointer(to: &address) {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
         }
         guard bound == 0, listenSocket(fd) == 0 else {
-            let reason = String(cString: strerror(errno))
-            close(fd)
+            let reason = reasonForError(socketError)
+            closeSocket(fd)
             throw RunnerVNCError.listenFailed(port, reason)
         }
         var length = socklen_t(MemoryLayout<sockaddr_in>.size)
@@ -150,20 +182,26 @@ struct RunnerVNCForward {
     }
 
     /// Accepts viewer connections until the process ends.
-    func serve(listener: Int32) async throws {
-        signal(SIGPIPE, SIG_IGN)
+    func serve(listener: ViewerSocket) async throws {
+        #if !os(Windows)
+            signal(SIGPIPE, SIG_IGN)
+        #endif
         while true {
-            let (connection, error) = await Self.blocking { (accept(listener, nil, nil), errno) }
-            if connection < 0 {
-                if error == EINTR || error == ECONNABORTED { continue }
-                throw RunnerVNCError.listenFailed(0, String(cString: strerror(error)))
+            let (connection, error) = await Self.blocking { (accept(listener, nil, nil), socketError) }
+            if connection == invalidSocket {
+                #if os(Windows)
+                    if error == WSAEINTR || error == WSAECONNABORTED { continue }
+                #else
+                    if error == EINTR || error == ECONNABORTED { continue }
+                #endif
+                throw RunnerVNCError.listenFailed(0, reasonForError(error))
             }
             Task { await forward(connection) }
         }
     }
 
-    private func forward(_ connection: Int32) async {
-        defer { close(connection) }
+    private func forward(_ connection: ViewerSocket) async {
+        defer { closeSocket(connection) }
         let task: URLSessionWebSocketTask
         let received: Data
         do {
@@ -191,7 +229,11 @@ struct RunnerVNCForward {
             do { try await viewer.write(data) } catch { break }
         }
         task.cancel(with: .normalClosure, reason: nil)
-        shutdown(connection, Int32(SHUT_RDWR))
+        #if os(Windows)
+            shutdown(connection, SD_BOTH)
+        #else
+            shutdown(connection, Int32(SHUT_RDWR))
+        #endif
         await upload.value
     }
 
@@ -226,15 +268,31 @@ struct RunnerVNCForward {
     }
 }
 
-private func listenSocket(_ fd: Int32) -> Int32 {
+private func listenSocket(_ fd: ViewerSocket) -> Int32 {
     listen(fd, 16)
 }
 
-/// `read(2)` and `write(2)`, named apart so the stream types' own `read`/`write` cannot shadow them.
-private func systemRead(_ fd: Int32, _ buffer: UnsafeMutableRawPointer?, _ count: Int) -> Int {
-    read(fd, buffer, count)
+private func closeSocket(_ fd: ViewerSocket) {
+    #if os(Windows)
+        closesocket(fd)
+    #else
+        close(fd)
+    #endif
 }
 
-private func systemWrite(_ fd: Int32, _ buffer: UnsafeRawPointer, _ count: Int) -> Int {
-    write(fd, buffer, count)
+/// `read(2)` and `write(2)`, named apart so the stream types' own `read`/`write` cannot shadow them.
+private func systemRead(_ fd: ViewerSocket, _ buffer: UnsafeMutableRawPointer?, _ count: Int) -> Int {
+    #if os(Windows)
+        Int(recv(fd, buffer?.assumingMemoryBound(to: CChar.self), Int32(count), 0))
+    #else
+        read(fd, buffer, count)
+    #endif
+}
+
+private func systemWrite(_ fd: ViewerSocket, _ buffer: UnsafeRawPointer, _ count: Int) -> Int {
+    #if os(Windows)
+        Int(send(fd, buffer.assumingMemoryBound(to: CChar.self), Int32(count), 0))
+    #else
+        write(fd, buffer, count)
+    #endif
 }

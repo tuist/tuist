@@ -1,0 +1,5 @@
+module CLibZip [system] {
+    header "shim.h"
+    link "zip"
+    export *
+}

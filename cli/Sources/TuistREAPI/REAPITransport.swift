@@ -1,15 +1,40 @@
 import FileSystem
 import Foundation
 import GRPCCore
-import GRPCNIOTransportHTTP2
-import NIOCore
-import NIOSSL
 import Path
 import TuistEnvironment
 import TuistHTTP
+#if !os(Windows)
+    import GRPCNIOTransportHTTP2
+    import NIOCore
+    import NIOSSL
+#endif
 
 /// Applies the CLI's network settings to both probing and cache traffic.
 enum REAPITransport {
+    #if os(Windows)
+        typealias Client = WindowsClientTransport
+
+        static func make(
+            endpoint: GRPCEndpoint,
+            fileSystem: FileSysteming = FileSystem(),
+            additionalBlockedSPKIHashes: Set<String> = []
+        ) async throws -> Client {
+            let variables = Environment.current.variables
+            let ca = variables["TUIST_CA_CERTIFICATE"].flatMap { $0.isEmpty ? nil : $0 } ?? HTTPSettings.current.caCertificatePath
+            let roots: Data?
+            if let ca {
+                roots = Data(try await fileSystem.readFile(at: AbsolutePath(validating: URL(fileURLWithPath: ca).path)))
+            } else {
+                roots = nil
+            }
+            let proxy = try proxyURL(endpoint: endpoint, variables: variables, enabled: HTTPSettings.current.useEnvironmentProxy)
+            return Client(endpoint: endpoint, proxy: proxy, roots: roots, blockedHashes: additionalBlockedSPKIHashes)
+        }
+    #else
+    // swiftformat:disable:next indent
+    typealias Client = HTTP2ClientTransport.Posix
+
     /// Pure, I/O-free part of the transport config. Extracted so tests can inspect the
     /// fields the client sets (authority, flow-control window, keepalive) without having
     /// to stand up TLS or a proxy. `make` fills in the TLS/proxy-dependent callback on top.
@@ -157,6 +182,7 @@ enum REAPITransport {
         else { return .failed }
         return .certificateVerified
     }
+    #endif
 
     static func proxyURL(endpoint: GRPCEndpoint, variables: [String: String], enabled: Bool) throws -> URL? {
         do {
@@ -173,6 +199,7 @@ enum REAPITransport {
     }
 }
 
+#if !os(Windows)
 /// Buffers TLS/HTTP2 writes until the proxy has established the CONNECT tunnel.
 private final class REAPIProxyTunnel: ChannelDuplexHandler, RemovableChannelHandler {
     typealias InboundIn = ByteBuffer
@@ -243,3 +270,4 @@ private final class REAPIProxyTunnel: ChannelDuplexHandler, RemovableChannelHand
         }
     }
 }
+#endif

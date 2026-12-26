@@ -318,6 +318,35 @@ public struct CommandRunner: CommandRunning {
         limitProvider: { systemMaximumConcurrentProcesses() }
     )
 
+    private static func command(_ arguments: [String], environment: [String: String]) throws -> (Executable, Arguments) {
+        var words = arguments[...]
+        #if os(Windows)
+            if words.first == "/usr/bin/env" { words = words.dropFirst() }
+        #endif
+        guard let name = words.first else { throw CommandError.executableNotFound("") }
+        let parameters = Arguments(Array(words.dropFirst()))
+        #if os(Windows)
+            let path = try executablePath(name == "/usr/bin/swift" ? "swift" : name, environment: environment)
+            return (.path(FilePath(path)), parameters)
+        #else
+            return (name.contains("/") ? .path(FilePath(name)) : .name(name), parameters)
+        #endif
+    }
+
+    #if os(Windows)
+        public static func executablePath(_ name: String, environment: [String: String]) throws -> String {
+            let filename = (name as NSString).pathExtension.isEmpty ? name + ".exe" : name
+            if name.contains("/") || name.contains("\\") { return filename }
+            let path = environment.first { $0.key.uppercased() == "PATH" }?.value ?? ""
+            for directory in path.split(separator: ";") {
+                let folder = directory.trimmingCharacters(in: CharacterSet(charactersIn: "\""))
+                let candidate = URL(fileURLWithPath: folder, isDirectory: true).appendingPathComponent(filename)
+                if FileManager.default.fileExists(atPath: candidate.path) { return candidate.path }
+            }
+            throw CommandError.executableNotFound(name)
+        }
+    #endif
+
     public func run(
         arguments: [String],
         environment: [String: String],
@@ -334,12 +363,12 @@ public struct CommandRunner: CommandRunning {
         onOutput: @escaping @Sendable (ProcessEvent) -> Void
     ) async throws {
         try await processLimiter.withPermit {
-            guard let name = arguments.first else { throw CommandError.executableNotFound("") }
+            let (executable, parameters) = try Self.command(arguments, environment: environment)
             var (options, subprocessEnvironment) = Self.spawnSettings(environment: environment)
             options.teardownSequence = [.gracefulShutDown(allowedDurationToNextStep: Self.gracefulShutdownDuration)]
             let configuration = Configuration(
-                executable: name.contains("/") ? .path(FilePath(name)) : .name(name),
-                arguments: Arguments(Array(arguments.dropFirst())),
+                executable: executable,
+                arguments: parameters,
                 environment: subprocessEnvironment,
                 workingDirectory: workingDirectory.map { FilePath($0.pathString) }, platformOptions: options
             )
@@ -378,7 +407,11 @@ public struct CommandRunner: CommandRunning {
                 }
                 if !result.terminationStatus.isSuccess {
                     switch result.terminationStatus {
-                    case let .exited(code): throw CommandError.terminated(code, stderr: "", command: arguments)
+                    case let .exited(code): throw CommandError.terminated(
+                            Int32(truncatingIfNeeded: code),
+                            stderr: "",
+                            command: arguments
+                        )
                     #if !os(Windows)
                         case let .signaled(signal): throw CommandError.signalled(signal, command: arguments)
                     #endif
@@ -398,13 +431,12 @@ public struct CommandRunner: CommandRunning {
         workingDirectory: Path.AbsolutePath?
     ) async throws {
         try await processLimiter.withPermit {
-            guard let name = arguments.first else { throw CommandError.executableNotFound("") }
-            let executable: Executable = name.contains("/") ? .path(FilePath(name)) : .name(name)
+            let (executable, parameters) = try Self.command(arguments, environment: environment)
             var (options, subprocessEnvironment) = Self.spawnSettings(environment: environment)
             options.teardownSequence = [.gracefulShutDown(allowedDurationToNextStep: Self.gracefulShutdownDuration)]
             let configuration = Configuration(
                 executable: executable,
-                arguments: Arguments(Array(arguments.dropFirst())),
+                arguments: parameters,
                 environment: subprocessEnvironment,
                 workingDirectory: workingDirectory.map { FilePath($0.pathString) },
                 platformOptions: options
@@ -417,7 +449,11 @@ public struct CommandRunner: CommandRunning {
             )
             guard result.terminationStatus.isSuccess else {
                 switch result.terminationStatus {
-                case let .exited(code): throw CommandError.terminated(code, stderr: "", command: arguments)
+                case let .exited(code): throw CommandError.terminated(
+                        Int32(truncatingIfNeeded: code),
+                        stderr: "",
+                        command: arguments
+                    )
                 #if !os(Windows)
                     case let .signaled(signal): throw CommandError.signalled(signal, command: arguments)
                 #endif
@@ -484,13 +520,7 @@ public struct CommandRunner: CommandRunning {
             let task = Task {
                 do {
                     try await processLimiter.withPermit {
-                        guard let executableName = arguments.first else {
-                            throw CommandError.executableNotFound("")
-                        }
-
-                        let executable: Executable = executableName.contains("/")
-                            ? .path(FilePath(executableName))
-                            : .name(executableName)
+                        let (executable, parameters) = try Self.command(arguments, environment: environment)
                         var (platformOptions, subprocessEnvironment) = Self.spawnSettings(environment: environment)
                         platformOptions.teardownSequence = [
                             .gracefulShutDown(allowedDurationToNextStep: Self.gracefulShutdownDuration),
@@ -502,7 +532,7 @@ public struct CommandRunner: CommandRunning {
                         #endif
                         let configuration = Configuration(
                             executable: executable,
-                            arguments: Arguments(Array(arguments.dropFirst())),
+                            arguments: parameters,
                             environment: subprocessEnvironment,
                             workingDirectory: workingDirectory.map { FilePath($0.pathString) },
                             platformOptions: platformOptions
@@ -567,7 +597,7 @@ public struct CommandRunner: CommandRunning {
                             switch result.terminationStatus {
                             case let .exited(exitCode):
                                 throw CommandError.terminated(
-                                    exitCode,
+                                    Int32(truncatingIfNeeded: exitCode),
                                     stderr: await standardErrorCollector.collectedValue(),
                                     command: arguments
                                 )
