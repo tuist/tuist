@@ -220,7 +220,7 @@ defmodule TuistWeb.AuthenticationSettingsLiveTest do
       })
 
     conn = recycle(conn)
-    {:ok, view, _html} = live(conn, ~p"/#{user.account.name}/settings/authentication")
+    {:ok, view, _html} = live(conn, ~p"/users/settings/security")
 
     assert has_element?(view, "#passkey-add[data-passkey-ceremony='register']", "Add passkey")
     refute has_element?(view, "#passkey-name")
@@ -233,7 +233,7 @@ defmodule TuistWeb.AuthenticationSettingsLiveTest do
     refute has_element?(view, "#two-factor-settings", "passkeys")
 
     stub(Environment, :email_auth_enabled?, fn -> false end)
-    {:ok, view, _html} = live(conn, ~p"/#{user.account.name}/settings/authentication")
+    {:ok, view, _html} = live(conn, ~p"/users/settings/security")
     refute has_element?(view, "#passkeys-settings")
     assert has_element?(view, "#two-factor-settings")
   end
@@ -246,7 +246,7 @@ defmodule TuistWeb.AuthenticationSettingsLiveTest do
     stub(Tuist.Time, :utc_now, fn -> DateTime.add(now, -301) end)
     stale = log_in_user(conn, user)
     stub(Tuist.Time, :utc_now, fn -> now end)
-    {:ok, view, _} = live(stale, ~p"/#{user.account.name}/settings/authentication")
+    {:ok, view, _} = live(stale, ~p"/users/settings/ssh-keys")
     assert view |> render() |> LazyHTML.from_document() |> LazyHTML.to_tree() |> Floki.find("#ssh-key-form") == []
     assert has_element?(view, "#ssh-keys-settings a[href^='/users/reauthenticate?return_to=']")
 
@@ -255,7 +255,7 @@ defmodule TuistWeb.AuthenticationSettingsLiveTest do
         "user" => %{"email" => user.email, "password" => AccountsFixtures.valid_user_password()}
       })
 
-    {:ok, view, _} = fresh |> recycle() |> live(~p"/#{user.account.name}/settings/authentication")
+    {:ok, view, _} = fresh |> recycle() |> live(~p"/users/settings/ssh-keys")
 
     # The form renders through Noora's modal portal, which LiveViewTest's element queries can't reach.
     portal_form = fn ->
@@ -283,14 +283,13 @@ defmodule TuistWeb.AuthenticationSettingsLiveTest do
     refute has_element?(view, "#ssh-keys-settings")
   end
 
-  test "SSH keys stay hidden where the gateway does not run, and name its host where it does", %{conn: conn, user: user} do
-    user = Repo.preload(user, :account)
+  test "SSH keys stay hidden where the gateway does not run, and name its host where it does", %{conn: conn} do
     stub(Environment, :sandbox_ssh_host, fn -> nil end)
-    {:ok, view, _} = live(conn, ~p"/#{user.account.name}/settings/authentication")
+    {:ok, view, _} = live(conn, ~p"/users/settings")
     refute has_element?(view, "#ssh-keys-settings")
 
     stub(Environment, :sandbox_ssh_host, fn -> "staging.tuist.run" end)
-    {:ok, view, _} = live(conn, ~p"/#{user.account.name}/settings/authentication")
+    {:ok, view, _} = live(conn, ~p"/users/settings/ssh-keys")
     assert has_element?(view, "#ssh-keys-settings", "ssh staging.tuist.run")
   end
 
@@ -313,7 +312,7 @@ defmodule TuistWeb.AuthenticationSettingsLiveTest do
       })
 
     # A password alone can't change a passkey user's settings.
-    {:ok, view, _html} = conn |> recycle() |> live(~p"/#{user.account.name}/settings/authentication")
+    {:ok, view, _html} = conn |> recycle() |> live(~p"/users/settings/security")
     refute has_element?(view, "#passkey-actions-#{passkey.id}")
     assert has_element?(view, "#passkeys-settings a[href^='/users/reauthenticate?return_to=']")
 
@@ -324,7 +323,7 @@ defmodule TuistWeb.AuthenticationSettingsLiveTest do
       })
 
     {:ok, view, _html} =
-      build_conn() |> init_test_session(%{user_token: token}) |> live(~p"/#{user.account.name}/settings/authentication")
+      build_conn() |> init_test_session(%{user_token: token}) |> live(~p"/users/settings/security")
 
     assert has_element?(view, "#passkey-actions-#{passkey.id}[aria-label='Actions']")
 
@@ -343,7 +342,7 @@ defmodule TuistWeb.AuthenticationSettingsLiveTest do
     stub(Tuist.Time, :utc_now, fn -> DateTime.add(now, -301) end)
     stale = log_in_user(conn, user)
     stub(Tuist.Time, :utc_now, fn -> now end)
-    {:ok, view, _} = live(stale, ~p"/#{user.account.name}/settings/authentication")
+    {:ok, view, _} = live(stale, ~p"/users/settings/security")
     refute has_element?(view, "#passkey-add")
     assert has_element?(view, "#passkeys-settings", "Add passkey")
     assert has_element?(view, "#two-factor-settings", "Enable 2FA")
@@ -359,7 +358,7 @@ defmodule TuistWeb.AuthenticationSettingsLiveTest do
         }
       })
 
-    {:ok, view, _} = fresh |> recycle() |> live(~p"/#{user.account.name}/settings/authentication")
+    {:ok, view, _} = fresh |> recycle() |> live(~p"/users/settings/security")
     view |> element("#setup-authenticator-modal > button") |> render_click()
     document = view |> render() |> Floki.parse_document!()
     assert Floki.find(document, "#mfa-setup-qr[src^='data:image/png;base64,']") != []
@@ -402,7 +401,7 @@ defmodule TuistWeb.AuthenticationSettingsLiveTest do
 
     stale = put_session(conn, :user_token, token)
 
-    {:ok, view, _html} = live(stale, ~p"/#{user.account.name}/settings/authentication")
+    {:ok, view, _html} = live(stale, ~p"/users/settings/security")
 
     assert has_element?(view, "#two-factor-settings a[href^='/users/reauthenticate?return_to=']", "Manage 2FA")
     refute has_element?(view, "#two-factor-settings button", "Sign in again")
@@ -412,7 +411,7 @@ defmodule TuistWeb.AuthenticationSettingsLiveTest do
   test "shows workload identities directly for personal accounts without SSO or SCIM", %{conn: conn} do
     user = AccountsFixtures.personal_user_fixture()
     {:ok, lv, _html} = conn |> log_in_user(user) |> live(~p"/#{user.account.name}/settings/authentication")
-    assert has_element?(lv, "#setup-authenticator-modal button", "Enable 2FA")
+    refute has_element?(lv, "#setup-authenticator-modal button", "Enable 2FA")
     assert has_element?(lv, "#oidc-trust-policy-modal[phx-hook=NooraModal]")
     assert has_element?(lv, "#oidc-add-trust-policy", "Add trust policy")
     refute has_element?(lv, "#oidc-configuration-toggle")
@@ -442,17 +441,17 @@ defmodule TuistWeb.AuthenticationSettingsLiveTest do
              "Only #{owner.account.name} can change single sign-on for their own organization."
   end
 
-  test "shows a person's sign-in methods next to their organization's SSO and SCIM only to them", %{
+  test "keeps personal sign-in methods off organization settings for both owner and admin", %{
     conn: conn,
     user: user
   } do
     path = ~p"/#{user.account.name}/settings/authentication"
     {:ok, lv, _html} = live(conn, path)
-    assert has_element?(lv, "#two-factor-settings")
+    refute has_element?(lv, "#two-factor-settings")
     assert has_element?(lv, "#sso-form")
     assert has_element?(lv, "[data-part=scim-card]")
     render_hook(lv, "toggle_sso", %{})
-    assert has_element?(lv, "#two-factor-settings")
+    refute has_element?(lv, "#two-factor-settings")
 
     {:ok, organization} = Accounts.get_organization_by_id(user.account.organization_id)
     admin = AccountsFixtures.user_fixture()
@@ -461,10 +460,6 @@ defmodule TuistWeb.AuthenticationSettingsLiveTest do
     {:ok, lv, _html} = conn |> log_in_user(admin) |> live(path)
     refute has_element?(lv, "#two-factor-settings")
     assert has_element?(lv, "#sso-form")
-
-    assert_raise UnauthorizedError, fn ->
-      lv.module.handle_event("remove_ssh_key", %{"id" => "1"}, :sys.get_state(lv.pid).socket)
-    end
   end
 
   test "raises UnauthorizedError when user is not an admin", %{conn: conn} do
