@@ -1796,11 +1796,11 @@ rackFleet:
   env: production
   # Pins each VM's port on the shared network bridge to its own MAC and address,
   # so one VM cannot take a sibling's address towards the Actions cache (X5-06).
-  # One ber1 Mac only, reporting under customer jobs before anything enforces.
+  # One ber1 Mac only, enforcing under customer jobs before any other does.
   # See "VM network guard" in infra/tart-kubelet/AGENTS.md. Roll back with
   # `off`, not an older binary.
   vmNetworkGuard:
-    ber1-runner-b03: observe
+    ber1-runner-b03: enforce
   # The envs whose rack pools production lends hosts to (`lendTo` below), each
   # with the borrowing env's rack-lender kubeconfig, stored once in this vault
   # (see "Lending a host to another env" in infra/rack-nodes/AGENTS.md). Until
