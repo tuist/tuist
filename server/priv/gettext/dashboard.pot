@@ -95,8 +95,7 @@ msgstr ""
 msgid "Cache Runs"
 msgstr ""
 
-#: lib/tuist_web/live/layout_live.ex:132
-#: lib/tuist_web/live/layout_live.ex:229
+#: lib/tuist_web/live/layout_live.ex:235
 #, elixir-autogen, elixir-format
 msgid "Create organization"
 msgstr ""
@@ -367,8 +366,8 @@ msgstr ""
 msgid "The account %{account_handle} was not found."
 msgstr ""
 
-#: lib/tuist_web/authentication.ex:1070
-#: lib/tuist_web/live/layout_live.ex:204
+#: lib/tuist_web/authentication.ex:1075
+#: lib/tuist_web/live/layout_live.ex:157
 #, elixir-autogen, elixir-format
 msgid "The account you are looking for doesn't exist or has been moved."
 msgstr ""
@@ -407,7 +406,7 @@ msgstr ""
 msgid "The run with ID %{run_id} was not found."
 msgstr ""
 
-#: lib/tuist_web/live/layout_live.ex:326
+#: lib/tuist_web/live/layout_live.ex:340
 #, elixir-autogen, elixir-format
 msgid "The run you are looking for doesn't exist or has been moved."
 msgstr ""
@@ -535,7 +534,7 @@ msgstr ""
 msgid "Gradle Cache"
 msgstr ""
 
-#: lib/tuist_web/live/layout_live.ex:155
+#: lib/tuist_web/live/layout_live.ex:261
 #, elixir-autogen, elixir-format
 msgid "Create project"
 msgstr ""
@@ -2723,7 +2722,7 @@ msgstr ""
 msgid "Reset this account's free tier? It gets the full allowance again for the rest of the month, and the runs it has already made stop counting."
 msgstr ""
 
-#: lib/tuist_web/authentication.ex:1056
+#: lib/tuist_web/authentication.ex:1061
 #, elixir-autogen, elixir-format
 msgid "The project you are looking for doesn't exist or has been moved."
 msgstr ""

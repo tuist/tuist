@@ -271,17 +271,19 @@ defmodule TuistWeb.AccountSettingsLive do
               />
             </:trigger>
             <.content_divider />
-            <.alert
-              status="error"
-              type="secondary"
-              size="small"
-              title={dgettext("dashboard_account", "Renaming can have unexpected consequences")}
-            />
-            <.text_input
-              field={@rename_account_form[:name]}
-              type="basic"
-              placeholder={dgettext("dashboard_account", "Username")}
-            />
+            <div data-part="content">
+              <.alert
+                status="error"
+                type="secondary"
+                size="small"
+                title={dgettext("dashboard_account", "Renaming can have unexpected consequences")}
+              />
+              <.text_input
+                field={@rename_account_form[:name]}
+                type="basic"
+                placeholder={dgettext("dashboard_account", "Username")}
+              />
+            </div>
             <.content_divider />
             <:footer>
               <.modal_footer>

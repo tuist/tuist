@@ -3219,7 +3219,7 @@ msgstr ""
 msgid "No data yet"
 msgstr ""
 
-#: lib/tuist_web/live/layout_live.ex:174
+#: lib/tuist_web/live/layout_live.ex:127
 #: lib/tuist_web/live/overview_live.ex:32
 #, elixir-autogen, elixir-format
 msgid "Project dashboard"

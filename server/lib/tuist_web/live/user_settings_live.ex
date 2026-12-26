@@ -34,6 +34,7 @@ defmodule TuistWeb.UserSettingsLive do
         {:ok,
          socket
          |> TuistWeb.LayoutLive.assign_latest_app_release()
+         |> TuistWeb.LayoutLive.assign_personal_breadcrumbs()
          |> assign(:head_title, "#{title} · #{dgettext("dashboard_account", "Personal settings")} · Tuist")
          |> assign(pages: pages, page_title: title, ssh_host: host)
          |> assign(:flash_message, nil)

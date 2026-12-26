@@ -110,7 +110,6 @@ defmodule TuistWeb.LayoutLiveTest do
       assert socket.assigns.breadcrumbs == [
                %{
                  label: organization.account.name,
-                 icon: "smart_home",
                  avatar_color: "gray",
                  show_avatar: true,
                  items: [

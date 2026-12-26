@@ -4808,8 +4808,8 @@ defmodule Tuist.Accounts do
   The account a user lands on: their own, or the first organization they belong
   to once they deleted theirs. Nil when they belong to none.
   """
-  def home_account(%User{account: %Account{} = account} = user) do
-    if organization_deleted?(account) do
+  def home_account(%User{account: account} = user) do
+    if is_nil(account) or organization_deleted?(account) do
       user |> get_user_organization_accounts() |> Enum.map(& &1.account) |> List.first()
     else
       account
