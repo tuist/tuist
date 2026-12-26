@@ -10,17 +10,25 @@ on:
         required: false
         type: string
 
-concurrency:
-  group: translations
-  cancel-in-progress: true
-
 permissions:
   contents: read
 
 jobs:
   translate:
-    if: github.repository == 'tuist/tuist' && github.ref == 'refs/heads/main'
+    # The App's own translation commits never translate again: they change only
+    # outputs and locks, and skipping them makes a push loop impossible.
+    if: >-
+      github.repository == 'tuist/tuist' && github.ref == 'refs/heads/main' &&
+      github.actor != 'tuist-translations[bot]'
+    # On the job, so a skipped run for a translation commit cannot cancel the
+    # run that pushed it.
+    concurrency:
+      group: translations
+      cancel-in-progress: true
     runs-on: ubuntu-24.04
+    # Main-only environment: the only place the Tuist Translations App's key
+    # exists. Every branch's workflows can read repository secrets.
+    environment: l10n-publish
     timeout-minutes: 360
     permissions:
       contents: write
@@ -79,12 +87,21 @@ jobs:
           path.write_text("---\nmodel: " + json.dumps(model) + "\n" + text[4:])
           PY
 
-      - name: Translate and open PR
+      - name: Translate and publish
         id: translate
-        uses: tuist/l10n@0.1.52
+        uses: tuist/l10n@0.3.0
         with:
-          version: 0.1.52
+          version: 0.3.0
           jobs: '6'
+          # The Tuist Translations App may push to main past its rules. l10n mints
+          # a fresh token before each push, since runs outlast the App's one-hour
+          # tokens. Each translation commit starts a server deploy, so pushing is
+          # off unless the L10N_PUSH_TO_MAIN repository variable is 'true'; the
+          # release coordinator flips it, for example around release freezes.
+          # When it is off, l10n opens a translation PR instead.
+          push: ${{ vars.L10N_PUSH_TO_MAIN == 'true' && vars.L10N_APP_CLIENT_ID != '' }}
+          github-app-client-id: ${{ vars.L10N_APP_CLIENT_ID }}
+          github-app-private-key: ${{ secrets.L10N_APP_PRIVATE_KEY }}
           api-url: ${{ env.L10N_API_URL }}
           api-key: ${{ !inputs.verified_model && secrets.L10N_ATLAS_API_KEY || '' }}
           # Translation memory/build caching is separate from Atlas inference.
@@ -118,8 +135,9 @@ jobs:
           if [[ -n "$L10N_VERIFIED_MODEL" ]]; then
             jq -e '.changed == [] and .translated_units == 0 and .cached_units == 0' .l10n/report.json
           fi
-          # create-pull-request restores main's working tree. Verify the generated
-          # branch in a fresh worktree, with neither credentials nor local memory.
+          # create-pull-request restores main's working tree, so verify its branch;
+          # in push mode HEAD is the pushed commit. Verify in a fresh worktree,
+          # with neither credentials nor local memory.
           ref=HEAD
           if [[ -n "$TRANSLATION_PR" ]]; then ref=l10n/translations; fi
           rerun="$RUNNER_TEMP/l10n-rerun"

@@ -68,6 +68,8 @@ MAIN_ONLY_SECRETS = {
     "AMP_CI_WEBHOOK_SECRET": {"amp-listeners"},
     "AMP_SUPPORT_WEBHOOK_URL": {"amp-listeners"},
     "AMP_SUPPORT_WEBHOOK_SECRET": {"amp-listeners"},
+    # The Tuist Translations App's key; the App may push to main.
+    "L10N_APP_PRIVATE_KEY": {"l10n-publish"},
 }
 SIGNING_ENVIRONMENTS = re.compile(r"(?<![\w-])(?:apple-signing(?:-renewal)?|app-release|desktop-release|google-play|gradle-plugin-portal)(?![\w-])")
 SIGNING_SECRETS = re.compile(r"secrets\.RELEASE_OP_SERVICE_ACCOUNT_TOKEN\b")
