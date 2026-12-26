@@ -2005,6 +2005,9 @@ defmodule TuistWeb.Router do
         {TuistWeb.Locale, :assign_locale}
       ] do
       get "/dashboard", DashboardController, :dashboard
+      live "/users/settings", UserSettingsLive, :general
+      live "/users/settings/security", UserSettingsLive, :security
+      live "/users/settings/ssh-keys", UserSettingsLive, :ssh_keys
       live "/organizations/new", CreateOrganizationLive, :new
       live "/projects/new", CreateProjectLive, :new
     end
