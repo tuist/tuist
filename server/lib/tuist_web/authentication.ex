@@ -841,6 +841,11 @@ defmodule TuistWeb.Authentication do
     end
   end
 
+  @doc "Whether the session meets the account's SSO and two-factor requirements."
+  def account_requirement_met?(%{assigns: assigns} = socket, account) do
+    is_nil(account_requirement(socket, account.name, assigns[:current_user_session]))
+  end
+
   # What the session still needs before it can use the account in the path:
   # `{:sso, organization}` to sign in through the organization's provider, or
   # `{:mfa, organization}` to pass a second factor. `nil` when nothing.

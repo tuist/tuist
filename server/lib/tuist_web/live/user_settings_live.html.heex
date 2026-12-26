@@ -1,8 +1,7 @@
 <main class="layout">
   <.headerbar
     current_user={@current_user}
-    title={dgettext("dashboard_account", "Personal settings")}
-    breadcrumbs={[]}
+    breadcrumbs={Map.get(assigns, :breadcrumbs, [])}
     latest_app_release={@latest_app_release}
     webmcp={false}
   />
@@ -361,22 +360,24 @@
                   />
                 </:trigger>
                 <.content_divider />
-                <.alert
-                  status="warning"
-                  type="secondary"
-                  size="small"
-                  title={deletion_warning(@current_user.account)}
-                />
-                <.text_input
-                  label={
-                    dgettext("dashboard_account", "Enter %{name} to confirm",
-                      name: @current_user.account.name
-                    )
-                  }
-                  field={@delete_user_form[:name]}
-                  type="basic"
-                  placeholder={dgettext("dashboard_account", "Username")}
-                />
+                <div data-part="content">
+                  <.alert
+                    status="warning"
+                    type="secondary"
+                    size="small"
+                    title={deletion_warning(@current_user.account)}
+                  />
+                  <.text_input
+                    label={
+                      dgettext("dashboard_account", "Enter %{name} to confirm",
+                        name: @current_user.account.name
+                      )
+                    }
+                    field={@delete_user_form[:name]}
+                    type="basic"
+                    placeholder={dgettext("dashboard_account", "Username")}
+                  />
+                </div>
                 <.content_divider />
                 <:footer>
                   <.modal_footer>
