@@ -11,6 +11,9 @@ clusterIssuer:
 disableMultipathTCP:
   enabled: true
 
+etcdDefrag:
+  enabled: true
+
 onepasswordTokenSync:
   enabled: true
 
