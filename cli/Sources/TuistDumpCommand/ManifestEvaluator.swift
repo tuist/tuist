@@ -156,12 +156,17 @@ struct ManifestEvaluator {
     }
 
     /// The manifest environment, plus what the toolchain needs to find itself and its tools: `PATH`
-    /// for the linker, and `HOME` and `SWIFTLY_*` for swiftly's proxies.
+    /// for the linker, `HOME` and `SWIFTLY_*` for swiftly's proxies, and Windows installation
+    /// directories for Visual Studio discovery and the Universal C Runtime headers.
     private func toolchainEnvironment() -> [String: String] {
         let toolchainVariables = Environment.current.variables.filter { key, _ in
             #if os(Windows)
-                if ["SYSTEMROOT", "TEMP", "TMP", "USERPROFILE", "LOCALAPPDATA", "SDKROOT", "LIB", "INCLUDE"]
-                    .contains(key) { return true }
+                if [
+                    "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "TEMP", "TMP", "USERPROFILE", "LOCALAPPDATA",
+                    "PROGRAMDATA", "PROGRAMFILES", "PROGRAMFILES(X86)", "PROGRAMW6432",
+                    "SDKROOT", "LIB", "INCLUDE", "VCTOOLSINSTALLDIR", "VCINSTALLDIR", "VSINSTALLDIR",
+                    "WINDOWSSDKDIR", "WINDOWSSDKVERSION", "UNIVERSALCRTSDKDIR", "UCRTVERSION",
+                ].contains(key) { return true }
             #endif
             return key == "PATH" || key == "HOME" || key.hasPrefix("SWIFTLY_")
         }
