@@ -111,55 +111,8 @@ defmodule TuistWeb.LayoutLive do
     {:cont,
      socket
      |> assign_current_path()
-     |> append_breadcrumb(%{
-       label: selected_account.name,
-       icon: "smart_home",
-       show_avatar: true,
-       avatar_color: Accounts.avatar_color(selected_account),
-       items:
-         Enum.map(current_user_accounts, fn account ->
-           %{
-             label: account.name,
-             value: account.id,
-             selected: account.id == selected_account.id,
-             href: ~p"/#{account.name}/projects",
-             show_avatar: true,
-             avatar_color: Accounts.avatar_color(account)
-           }
-         end),
-       footer_items: [
-         %{
-           label: dgettext("dashboard", "Create organization"),
-           value: "create-organization",
-           href: ~p"/organizations/new",
-           icon: "building_plus",
-           selected: false
-         }
-       ]
-     })
-     |> append_breadcrumb(%{
-       label: selected_project.name,
-       image: build_system_image(selected_project.build_system),
-       items:
-         Enum.map(selected_projects, fn project ->
-           %{
-             label: project.name,
-             value: project.id,
-             selected: selected_project.id == project.id,
-             href: ~p"/#{account_handle}/#{project.name}",
-             image: build_system_image(project.build_system)
-           }
-         end),
-       footer_items: [
-         %{
-           label: dgettext("dashboard", "Create project"),
-           value: "create-project",
-           href: ~p"/projects/new?account_id=#{selected_account.id}",
-           icon: "circle_plus",
-           selected: false
-         }
-       ]
-     })
+     |> append_breadcrumb(account_breadcrumb(selected_account, current_user_accounts))
+     |> append_breadcrumb(project_breadcrumb(selected_project, selected_projects))
      |> assign_latest_app_release()
      |> assign(:selected_account, selected_account)
      |> assign(:selected_project, selected_project)
@@ -209,31 +162,7 @@ defmodule TuistWeb.LayoutLive do
     {:cont,
      socket
      |> assign_current_path()
-     |> append_breadcrumb(%{
-       label: selected_account.name,
-       show_avatar: true,
-       avatar_color: Accounts.avatar_color(selected_account),
-       items:
-         Enum.map(current_user_accounts, fn account ->
-           %{
-             label: account.name,
-             value: account.id,
-             href: ~p"/#{account.name}/projects",
-             selected: account.id == selected_account.id,
-             show_avatar: true,
-             avatar_color: Accounts.avatar_color(account)
-           }
-         end),
-       footer_items: [
-         %{
-           label: dgettext("dashboard", "Create organization"),
-           value: "create-organization",
-           href: ~p"/organizations/new",
-           icon: "building_plus",
-           selected: false
-         }
-       ]
-     })
+     |> append_breadcrumb(account_breadcrumb(selected_account, current_user_accounts))
      |> assign(
        :can_read_billing,
        Authorization.authorize(:billing_read, current_user, selected_account) == :ok
@@ -254,6 +183,91 @@ defmodule TuistWeb.LayoutLive do
      |> assign(:current_user, current_user)}
   end
 
+  @doc """
+  The account and project selectors for pages that belong to no account, such
+  as personal settings. They stay on the project the user visited last while
+  they can still open it, and otherwise on the account they land on.
+  """
+  def assign_personal_breadcrumbs(%{assigns: %{current_user: user}} = socket) do
+    project = last_visited_project(socket, user)
+    account = if project, do: project.account, else: Accounts.home_account(user)
+
+    # Deferred until connected, as in the :project mount.
+    {accounts, projects} =
+      if connected?(socket),
+        do: {user_accounts(user), if(project, do: get_projects(account, user), else: [])},
+        else: {[], []}
+
+    socket = if account, do: append_breadcrumb(socket, account_breadcrumb(account, accounts)), else: socket
+    if project, do: append_breadcrumb(socket, project_breadcrumb(project, projects)), else: socket
+  end
+
+  defp last_visited_project(_socket, %{last_visited_project_id: nil}), do: nil
+
+  defp last_visited_project(socket, user) do
+    with %Project{} = project <- Projects.get_project_by_id(user.last_visited_project_id),
+         :ok <- Authorization.authorize(:dashboard_read, user, project),
+         true <- TuistWeb.Authentication.account_requirement_met?(socket, project.account) do
+      project
+    else
+      _ -> nil
+    end
+  end
+
+  defp account_breadcrumb(selected_account, accounts) do
+    %{
+      label: selected_account.name,
+      show_avatar: true,
+      avatar_color: Accounts.avatar_color(selected_account),
+      items:
+        Enum.map(accounts, fn account ->
+          %{
+            label: account.name,
+            value: account.id,
+            selected: account.id == selected_account.id,
+            href: ~p"/#{account.name}/projects",
+            show_avatar: true,
+            avatar_color: Accounts.avatar_color(account)
+          }
+        end),
+      footer_items: [
+        %{
+          label: dgettext("dashboard", "Create organization"),
+          value: "create-organization",
+          href: ~p"/organizations/new",
+          icon: "building_plus",
+          selected: false
+        }
+      ]
+    }
+  end
+
+  defp project_breadcrumb(%{account: account} = selected_project, projects) do
+    %{
+      label: selected_project.name,
+      image: build_system_image(selected_project.build_system),
+      items:
+        Enum.map(projects, fn project ->
+          %{
+            label: project.name,
+            value: project.id,
+            selected: selected_project.id == project.id,
+            href: ~p"/#{account.name}/#{project.name}",
+            image: build_system_image(project.build_system)
+          }
+        end),
+      footer_items: [
+        %{
+          label: dgettext("dashboard", "Create project"),
+          value: "create-project",
+          href: ~p"/projects/new?account_id=#{account.id}",
+          icon: "circle_plus",
+          selected: false
+        }
+      ]
+    }
+  end
+
   def observability_callback(_arg, _arg2, socket), do: {:cont, put_observability_context(socket)}
   def observability_callback(_arg, socket), do: {:cont, put_observability_context(socket)}
 
@@ -266,7 +280,7 @@ defmodule TuistWeb.LayoutLive do
   defp user_accounts(user) do
     organization_accounts = user |> Accounts.get_user_organization_accounts() |> Enum.map(& &1.account)
 
-    (organization_accounts ++ [user.account])
+    (organization_accounts ++ List.wrap(user.account))
     |> Enum.uniq_by(& &1.id)
     |> Enum.reject(&Accounts.organization_deleted?/1)
   end

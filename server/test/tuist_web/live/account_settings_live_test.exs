@@ -10,6 +10,7 @@ defmodule TuistWeb.AccountSettingsLiveTest do
   alias Tuist.Accounts.Workers.DeleteAccountRunArtifactsWorker
   alias Tuist.Environment
   alias TuistTestSupport.Fixtures.AccountsFixtures
+  alias TuistTestSupport.Fixtures.ProjectsFixtures
   alias TuistWeb.Errors.UnauthorizedError
 
   setup %{conn: conn} do
@@ -146,6 +147,35 @@ defmodule TuistWeb.AccountSettingsLiveTest do
     end
 
     assert {:ok, _} = Accounts.get_account_by_id(other.id)
+  end
+
+  test "personal settings keep the selectors on the last visited project while it can be opened", %{account: account} do
+    member = AccountsFixtures.user_fixture(preload: [:account])
+    {:ok, organization} = Accounts.get_organization_by_id(account.organization_id)
+    :ok = Accounts.add_user_to_organization(member, organization)
+    project = ProjectsFixtures.project_fixture(name: "visited", account_id: account.id)
+    ProjectsFixtures.project_fixture(name: "sibling", account_id: account.id)
+
+    selectors = fn user ->
+      {:ok, view, _html} = build_conn() |> log_in_user(user) |> live(~p"/users/settings")
+
+      for path <- ["test-org/projects", "test-org/visited", "test-org/sibling", "#{member.account.name}/projects"],
+          has_element?(view, "[id^='headerbar-breadcrumbs'] a[href='/#{path}']"),
+          do: path
+    end
+
+    accounts = ["test-org/projects", "#{member.account.name}/projects"]
+    assert selectors.(member) == accounts
+
+    Accounts.update_last_visited_project(member, project.id)
+    assert selectors.(member) == ["test-org/projects", "test-org/visited", "test-org/sibling", List.last(accounts)]
+
+    {:ok, organization} = Accounts.update_organization_mfa_requirement(organization, DateTime.utc_now(:second))
+    assert selectors.(member) == accounts
+
+    {:ok, organization} = Accounts.update_organization_mfa_requirement(organization, nil)
+    :ok = Accounts.remove_user_from_organization(member, organization)
+    assert selectors.(member) == [List.last(accounts)]
   end
 
   test "personal deletion rechecks the workspace MFA requirement", %{conn: conn, user: user} do
