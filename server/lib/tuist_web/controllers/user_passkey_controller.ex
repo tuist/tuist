@@ -28,8 +28,11 @@ defmodule TuistWeb.UserPasskeyController do
   plug :require_passkeys_enabled
 
   def show(conn, _params) do
-    redirect(conn, to: ~p"/#{conn.assigns.current_user.account.name}/settings/authentication")
+    redirect(conn, to: settings_path(conn.assigns.current_user.account))
   end
+
+  defp settings_path(nil), do: ~p"/users/settings/security"
+  defp settings_path(account), do: ~p"/#{account.name}/settings/authentication"
 
   def new(conn, _params) do
     conn
@@ -67,7 +70,7 @@ defmodule TuistWeb.UserPasskeyController do
       {:ok, _passkey} ->
         conn
         |> put_flash(:info, dgettext("dashboard_auth", "Passkey added."))
-        |> redirect(to: ~p"/#{user.account.name}/settings/authentication")
+        |> redirect(to: settings_path(user.account))
 
       {:error, reason} ->
         conn |> put_flash(:error, error_message(reason)) |> redirect(to: ~p"/users/settings/passkeys")

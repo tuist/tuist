@@ -63,13 +63,13 @@ msgstr ""
 msgid "All members"
 msgstr ""
 
-#: lib/tuist_web/live/account_settings_live.ex:364
+#: lib/tuist_web/live/account_settings_live.ex:440
 #, elixir-autogen, elixir-format
 msgid "All regions"
 msgstr ""
 
-#: lib/tuist_web/live/account_settings_live.html.heex:208
-#: lib/tuist_web/live/account_settings_live.html.heex:285
+#: lib/tuist_web/live/account_settings_live.html.heex:140
+#: lib/tuist_web/live/account_settings_live.html.heex:217
 #, elixir-autogen, elixir-format
 msgid "Are you sure you want to delete this?"
 msgstr ""
@@ -91,12 +91,12 @@ msgstr ""
 msgid "Billing email"
 msgstr ""
 
-#: lib/tuist_web/live/account_settings_live.ex:436
-#: lib/tuist_web/live/account_settings_live.ex:523
+#: lib/tuist_web/live/account_settings_live.ex:352
+#: lib/tuist_web/live/account_settings_live.ex:512
+#: lib/tuist_web/live/account_settings_live.ex:599
 #: lib/tuist_web/live/account_settings_live.html.heex:91
-#: lib/tuist_web/live/account_settings_live.html.heex:163
-#: lib/tuist_web/live/account_settings_live.html.heex:246
-#: lib/tuist_web/live/account_settings_live.html.heex:321
+#: lib/tuist_web/live/account_settings_live.html.heex:178
+#: lib/tuist_web/live/account_settings_live.html.heex:253
 #: lib/tuist_web/live/account_token_live.html.heex:49
 #: lib/tuist_web/live/account_tokens_live.html.heex:250
 #: lib/tuist_web/live/authentication_settings_live.html.heex:1313
@@ -114,6 +114,7 @@ msgstr ""
 #: lib/tuist_web/live/organization_ai_settings_live.html.heex:563
 #: lib/tuist_web/live/organization_ai_settings_live.html.heex:677
 #: lib/tuist_web/live/organization_ai_settings_live.html.heex:782
+#: lib/tuist_web/live/user_settings_live.html.heex:391
 #: lib/tuist_web/live/webhook_live.html.heex:339
 #: lib/tuist_web/live/webhooks_live.html.heex:111
 #, elixir-autogen, elixir-format
@@ -130,7 +131,7 @@ msgstr ""
 msgid "Change your subscription to fit your needs."
 msgstr ""
 
-#: lib/tuist_web/live/account_settings_live.ex:348
+#: lib/tuist_web/live/account_settings_live.ex:424
 #, elixir-autogen, elixir-format
 msgid "Choose where your artifacts, like module cache binaries, are stored for legal compliance."
 msgstr ""
@@ -220,17 +221,20 @@ msgstr ""
 msgid "Decline"
 msgstr ""
 
-#: lib/tuist_web/live/account_settings_live.ex:497
-#: lib/tuist_web/live/account_settings_live.ex:531
-#: lib/tuist_web/live/account_settings_live.ex:543
-#: lib/tuist_web/live/account_settings_live.html.heex:254
-#: lib/tuist_web/live/account_settings_live.html.heex:329
+#: lib/tuist_web/live/account_settings_live.ex:573
+#: lib/tuist_web/live/account_settings_live.ex:607
+#: lib/tuist_web/live/account_settings_live.ex:619
+#: lib/tuist_web/live/account_settings_live.html.heex:186
+#: lib/tuist_web/live/account_settings_live.html.heex:261
+#: lib/tuist_web/live/user_settings_live.html.heex:399
 #, elixir-autogen, elixir-format
 msgid "Delete"
 msgstr ""
 
-#: lib/tuist_web/live/account_settings_live.html.heex:270
-#: lib/tuist_web/live/account_settings_live.html.heex:291
+#: lib/tuist_web/live/account_settings_live.html.heex:202
+#: lib/tuist_web/live/account_settings_live.html.heex:223
+#: lib/tuist_web/live/user_settings_live.html.heex:341
+#: lib/tuist_web/live/user_settings_live.html.heex:362
 #, elixir-autogen, elixir-format
 msgid "Delete account"
 msgstr ""
@@ -305,19 +309,19 @@ msgstr ""
 msgid "The client secret from your OAuth2 application."
 msgstr ""
 
-#: lib/tuist_web/live/account_settings_live.html.heex:187
-#: lib/tuist_web/live/account_settings_live.html.heex:214
+#: lib/tuist_web/live/account_settings_live.html.heex:119
+#: lib/tuist_web/live/account_settings_live.html.heex:146
 #: lib/tuist_web/live/user_permissions_live.ex:176
 #, elixir-autogen, elixir-format
 msgid "Delete organization"
 msgstr ""
 
-#: lib/tuist_web/live/account_settings_live.html.heex:227
+#: lib/tuist_web/live/account_settings_live.html.heex:159
 #, elixir-autogen, elixir-format
 msgid "Deleting the organization will delete all of its projects"
 msgstr ""
 
-#: lib/tuist_web/live/account_settings_live.html.heex:303
+#: lib/tuist_web/live/account_settings_live.html.heex:235
 #, elixir-autogen, elixir-format
 msgid "Deleting your account will also delete all the projects that belong to it"
 msgstr ""
@@ -347,12 +351,12 @@ msgstr ""
 msgid "Email address"
 msgstr ""
 
-#: lib/tuist_web/live/account_settings_live.html.heex:234
+#: lib/tuist_web/live/account_settings_live.html.heex:166
 #, elixir-autogen, elixir-format
 msgid "Enter this organization's name to confirm"
 msgstr ""
 
-#: lib/tuist_web/live/account_settings_live.html.heex:310
+#: lib/tuist_web/live/account_settings_live.html.heex:242
 #, elixir-autogen, elixir-format
 msgid "Enter your username to confirm"
 msgstr ""
@@ -364,7 +368,7 @@ msgstr ""
 msgid "Enterprise"
 msgstr ""
 
-#: lib/tuist_web/live/account_settings_live.ex:365
+#: lib/tuist_web/live/account_settings_live.ex:441
 #, elixir-autogen, elixir-format
 msgid "Europe"
 msgstr ""
@@ -558,7 +562,7 @@ msgid "Open source"
 msgstr ""
 
 #: lib/tuist_web/live/account_settings_live.html.heex:82
-#: lib/tuist_web/live/account_settings_live.html.heex:237
+#: lib/tuist_web/live/account_settings_live.html.heex:169
 #, elixir-autogen, elixir-format
 msgid "Organization name"
 msgstr ""
@@ -627,7 +631,7 @@ msgstr ""
 msgid "Pro"
 msgstr ""
 
-#: lib/tuist_web/live/account_settings_live.ex:361
+#: lib/tuist_web/live/account_settings_live.ex:437
 #: lib/tuist_web/live/cache_live.ex:497
 #, elixir-autogen, elixir-format
 msgid "Region"
@@ -646,8 +650,8 @@ msgstr ""
 msgid "Remove member"
 msgstr ""
 
+#: lib/tuist_web/live/account_settings_live.ex:360
 #: lib/tuist_web/live/account_settings_live.html.heex:99
-#: lib/tuist_web/live/account_settings_live.html.heex:171
 #, elixir-autogen, elixir-format
 msgid "Rename"
 msgstr ""
@@ -663,8 +667,8 @@ msgstr ""
 msgid "Rename your organization?"
 msgstr ""
 
+#: lib/tuist_web/live/account_settings_live.ex:339
 #: lib/tuist_web/live/account_settings_live.html.heex:77
-#: lib/tuist_web/live/account_settings_live.html.heex:150
 #, elixir-autogen, elixir-format
 msgid "Renaming can have unexpected consequences"
 msgstr ""
@@ -713,7 +717,7 @@ msgstr ""
 msgid "Search members..."
 msgstr ""
 
-#: lib/tuist_web/live/account_settings_live.ex:356
+#: lib/tuist_web/live/account_settings_live.ex:432
 #, elixir-autogen, elixir-format
 msgid "Select region"
 msgstr ""
@@ -764,7 +768,7 @@ msgstr ""
 msgid "Status"
 msgstr ""
 
-#: lib/tuist_web/live/account_settings_live.ex:345
+#: lib/tuist_web/live/account_settings_live.ex:421
 #, elixir-autogen, elixir-format
 msgid "Storage region"
 msgstr ""
@@ -779,8 +783,8 @@ msgstr ""
 msgid "Tailored agreements to meet your specific needs"
 msgstr ""
 
-#: lib/tuist_web/live/account_settings_live.html.heex:196
-#: lib/tuist_web/live/account_settings_live.html.heex:273
+#: lib/tuist_web/live/account_settings_live.html.heex:128
+#: lib/tuist_web/live/account_settings_live.html.heex:205
 #, elixir-autogen, elixir-format
 msgid "This action cannot be undone."
 msgstr ""
@@ -809,7 +813,7 @@ msgstr ""
 msgid "Tuist Logo"
 msgstr ""
 
-#: lib/tuist_web/live/account_settings_live.ex:366
+#: lib/tuist_web/live/account_settings_live.ex:442
 #, elixir-autogen, elixir-format
 msgid "United States"
 msgstr ""
@@ -830,18 +834,18 @@ msgstr ""
 msgid "Update payment method"
 msgstr ""
 
-#: lib/tuist_web/live/account_settings_live.html.heex:115
-#: lib/tuist_web/live/account_settings_live.html.heex:139
+#: lib/tuist_web/live/account_settings_live.ex:304
+#: lib/tuist_web/live/account_settings_live.ex:328
 #, elixir-autogen, elixir-format
 msgid "Update username"
 msgstr ""
 
-#: lib/tuist_web/live/account_settings_live.html.heex:133
+#: lib/tuist_web/live/account_settings_live.ex:322
 #, elixir-autogen, elixir-format
 msgid "Update your username?"
 msgstr ""
 
-#: lib/tuist_web/live/account_settings_live.html.heex:118
+#: lib/tuist_web/live/account_settings_live.ex:307
 #, elixir-autogen, elixir-format
 msgid "Updating your username can have unintended consequences."
 msgstr ""
@@ -910,8 +914,9 @@ msgstr ""
 msgid "User"
 msgstr ""
 
-#: lib/tuist_web/live/account_settings_live.html.heex:155
-#: lib/tuist_web/live/account_settings_live.html.heex:313
+#: lib/tuist_web/live/account_settings_live.ex:344
+#: lib/tuist_web/live/account_settings_live.html.heex:245
+#: lib/tuist_web/live/user_settings_live.html.heex:383
 #, elixir-autogen, elixir-format
 msgid "Username"
 msgstr ""
@@ -997,61 +1002,61 @@ msgstr ""
 msgid "xxxx xxxx xxxx %{card_number}"
 msgstr ""
 
-#: lib/tuist_web/live/account_settings_live.ex:444
+#: lib/tuist_web/live/account_settings_live.ex:520
 #, elixir-autogen, elixir-format
 msgid "Add"
 msgstr ""
 
-#: lib/tuist_web/live/account_settings_live.ex:406
+#: lib/tuist_web/live/account_settings_live.ex:482
 #, elixir-autogen, elixir-format
 msgid "Add cache endpoint"
 msgstr ""
 
-#: lib/tuist_web/live/account_settings_live.ex:413
+#: lib/tuist_web/live/account_settings_live.ex:489
 #: lib/tuist_web/live/webhooks_live.html.heex:35
 #, elixir-autogen, elixir-format
 msgid "Add endpoint"
 msgstr ""
 
-#: lib/tuist_web/live/account_settings_live.ex:426
+#: lib/tuist_web/live/account_settings_live.ex:502
 #: lib/tuist_web/live/webhook_endpoint_form.ex:78
 #: lib/tuist_web/live/webhook_live.html.heex:71
 #, elixir-autogen, elixir-format
 msgid "Endpoint URL"
 msgstr ""
 
-#: lib/tuist_web/live/account_settings_live.ex:483
+#: lib/tuist_web/live/account_settings_live.ex:559
 #: lib/tuist_web/live/webhooks_live.html.heex:137
 #, elixir-autogen, elixir-format
 msgid "URL"
 msgstr ""
 
-#: lib/tuist_web/live/account_settings_live.ex:490
+#: lib/tuist_web/live/account_settings_live.ex:566
 #, elixir-autogen, elixir-format
 msgid "Delete last cache endpoint?"
 msgstr ""
 
-#: lib/tuist_web/live/account_settings_live.ex:510
+#: lib/tuist_web/live/account_settings_live.ex:586
 #, elixir-autogen, elixir-format
 msgid "Removing the last custom cache endpoint will switch your organization back to Tuist-hosted caching. This affects all builds across your organization."
 msgstr ""
 
-#: lib/tuist_web/live/account_settings_live.ex:388
+#: lib/tuist_web/live/account_settings_live.ex:464
 #, elixir-autogen, elixir-format
 msgid "Cache endpoints"
 msgstr ""
 
-#: lib/tuist_web/live/account_settings_live.ex:392
+#: lib/tuist_web/live/account_settings_live.ex:468
 #, elixir-autogen, elixir-format
 msgid "Configure custom cache endpoints for self-hosted cache setups. When enabled, Tuist will read from and write to these endpoints instead of the default Tuist-hosted cache."
 msgstr ""
 
-#: lib/tuist_web/live/account_settings_live.ex:460
+#: lib/tuist_web/live/account_settings_live.ex:536
 #, elixir-autogen, elixir-format
 msgid "Custom cache endpoints are disabled. Tuist will use the default Tuist-hosted cache."
 msgstr ""
 
-#: lib/tuist_web/live/account_settings_live.ex:472
+#: lib/tuist_web/live/account_settings_live.ex:548
 #, elixir-autogen, elixir-format
 msgid "No custom cache endpoints configured. Tuist will use the default Tuist-hosted cache until endpoints are added."
 msgstr ""
@@ -1196,23 +1201,23 @@ msgstr ""
 msgid "What's the name of your company or team? You can change this later in the settings"
 msgstr ""
 
-#: lib/tuist_web/live/account_settings_live.ex:300
+#: lib/tuist_web/live/account_settings_live.ex:376
 #, elixir-autogen, elixir-format
 msgid "Browser default"
 msgstr ""
 
-#: lib/tuist_web/live/account_settings_live.ex:310
+#: lib/tuist_web/live/account_settings_live.ex:386
 #, elixir-autogen, elixir-format
 msgid "Choose your preferred dashboard language."
 msgstr ""
 
-#: lib/tuist_web/live/account_settings_live.ex:307
+#: lib/tuist_web/live/account_settings_live.ex:383
 #, elixir-autogen, elixir-format
 msgid "Dashboard language"
 msgstr ""
 
-#: lib/tuist_web/live/account_settings_live.ex:315
-#: lib/tuist_web/live/account_settings_live.ex:320
+#: lib/tuist_web/live/account_settings_live.ex:391
+#: lib/tuist_web/live/account_settings_live.ex:396
 #, elixir-autogen, elixir-format
 msgid "Language"
 msgstr ""
@@ -3195,6 +3200,7 @@ msgid "The page you are looking for doesn't exist or has been moved."
 msgstr ""
 
 #: lib/tuist_web/live/authentication_settings_live.html.heex:112
+#: lib/tuist_web/live/user_settings_live.html.heex:104
 #, elixir-autogen, elixir-format
 msgid "Two-factor authentication"
 msgstr ""
@@ -3205,6 +3211,7 @@ msgid "A recovery code was used to access or change security settings on your Tu
 msgstr ""
 
 #: lib/tuist_web/live/authentication_settings_live.html.heex:113
+#: lib/tuist_web/live/user_settings_live.html.heex:105
 #, elixir-autogen, elixir-format
 msgid "Add an authenticator code to your password or SSO sign-in. Keep recovery codes as a backup."
 msgstr ""
@@ -3225,6 +3232,7 @@ msgid "Not enabled"
 msgstr ""
 
 #: lib/tuist_web/live/authentication_settings_live.html.heex:64
+#: lib/tuist_web/live/user_settings_live.html.heex:49
 #, elixir-autogen, elixir-format
 msgid "Passkeys"
 msgstr ""
@@ -3240,6 +3248,7 @@ msgid "Recovery codes regenerated"
 msgstr ""
 
 #: lib/tuist_web/live/authentication_settings_live.html.heex:65
+#: lib/tuist_web/live/user_settings_live.html.heex:50
 #, elixir-autogen, elixir-format
 msgid "Sign in without a password using a passkey saved in your password manager or on a security key."
 msgstr ""
@@ -3809,6 +3818,8 @@ msgid "SSH key removed"
 msgstr ""
 
 #: lib/tuist_web/live/authentication_settings_live.html.heex:239
+#: lib/tuist_web/live/user_settings_live.ex:22
+#: lib/tuist_web/live/user_settings_live.html.heex:240
 #, elixir-autogen, elixir-format
 msgid "SSH keys"
 msgstr ""
@@ -3819,6 +3830,7 @@ msgid "The SSH keys that can connect to your accounts' sandboxes were changed."
 msgstr ""
 
 #: lib/tuist_web/live/authentication_settings_live.html.heex:240
+#: lib/tuist_web/live/user_settings_live.html.heex:241
 #, elixir-autogen, elixir-format
 msgid "Connect to your sandboxes with ssh %{host}, without the Tuist CLI."
 msgstr ""
@@ -4657,11 +4669,12 @@ msgid "Only %{name} can change single sign-on for their own organization."
 msgstr ""
 
 #: lib/tuist_web/live/account_settings_live.ex:138
+#: lib/tuist_web/live/user_settings_live.ex:83
 #, elixir-autogen, elixir-format
 msgid "Remove the other members before deleting your account."
 msgstr ""
 
-#: lib/tuist_web/live/account_settings_live.html.heex:192
+#: lib/tuist_web/live/account_settings_live.html.heex:124
 #, elixir-autogen, elixir-format
 msgid "This action cannot be undone. You keep your sign-in and username."
 msgstr ""
@@ -4690,4 +4703,50 @@ msgstr ""
 #: lib/tuist_web/live/members_live.ex:813
 #, elixir-autogen, elixir-format
 msgid "Only an admin can change another admin's role or remove them."
+msgstr ""
+
+#: lib/tuist_web/live/user_settings_live.html.heex:356
+#, elixir-autogen, elixir-format
+msgid "Delete your account?"
+msgstr ""
+
+#: lib/tuist_web/live/user_settings_live.ex:230
+#, elixir-autogen, elixir-format
+msgid "Deleting your account permanently deletes any previews you published in other workspaces."
+msgstr ""
+
+#: lib/tuist_web/live/user_settings_live.ex:223
+#, elixir-autogen, elixir-format
+msgid "Deleting your account permanently deletes your organization %{name}, all its projects and any previews you published in other workspaces."
+msgstr ""
+
+#: lib/tuist_web/live/user_settings_live.ex:236
+#, elixir-autogen, elixir-format
+msgid "Deleting your account permanently deletes your personal projects and any previews you published in other workspaces."
+msgstr ""
+
+#: lib/tuist_web/live/user_settings_live.html.heex:377
+#, elixir-autogen, elixir-format
+msgid "Enter %{name} to confirm"
+msgstr ""
+
+#: lib/tuist_web/live/user_settings_live.ex:92
+#, elixir-autogen, elixir-format
+msgid "Enter your current username."
+msgstr ""
+
+#: lib/tuist_web/live/user_settings_live.ex:20
+#, elixir-autogen, elixir-format
+msgid "General"
+msgstr ""
+
+#: lib/tuist_web/live/user_settings_live.ex:36
+#: lib/tuist_web/live/user_settings_live.html.heex:4
+#, elixir-autogen, elixir-format
+msgid "Personal settings"
+msgstr ""
+
+#: lib/tuist_web/live/user_settings_live.ex:21
+#, elixir-autogen, elixir-format
+msgid "Security"
 msgstr ""
