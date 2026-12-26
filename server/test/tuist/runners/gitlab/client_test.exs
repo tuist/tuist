@@ -99,6 +99,26 @@ defmodule Tuist.Runners.GitLab.ClientTest do
     end
   end
 
+  test "reads what a merge train commit adds to its target branch and the pipelines of each commit" do
+    expect(SSRFGuard, :pin, 2, fn url -> {:ok, url, "gitlab.com"} end)
+
+    expect(Req, :request, 2, fn opts ->
+      assert {"private-token", "glpat-secret"} in opts[:headers]
+      %URI{path: "/api/v4/projects/123/" <> path, query: query} = URI.parse(opts[:url])
+      {:ok, %{status: 200, body: JSON.encode!([%{path: path, query: URI.decode_query(query)}])}}
+    end)
+
+    assert {:ok, [%{"path" => "repository/commits", "query" => query}]} =
+             Client.list_commits_ahead("https://gitlab.com", "glpat-secret", 123, "release/v1#2", "abc", 11)
+
+    assert query == %{"ref_name" => "release/v1#2..abc", "first_parent" => "true", "per_page" => "11"}
+
+    assert {:ok, [%{"path" => "pipelines", "query" => query}]} =
+             Client.list_merge_request_pipelines("https://gitlab.com", "glpat-secret", 123, "abc")
+
+    assert query == %{"sha" => "abc", "source" => "merge_request_event", "per_page" => "100"}
+  end
+
   test "writes a routing error to the job trace before failing the job" do
     payload = %{"id" => 42, "token" => "job-secret"}
     expect(SSRFGuard, :pin, 2, fn url -> {:ok, url, "gitlab.com"} end)

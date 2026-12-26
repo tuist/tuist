@@ -790,16 +790,63 @@ defmodule Tuist.Runners.CacheVolumes.Identity do
   # A merge request pipeline saves under its source branch when the connection's
   # API token shows the merge request comes from the project itself. GitLab sets
   # the ref, so the merge request number can't be supplied by the pipeline. A
-  # missing token or a failed lookup leaves the job read-only.
+  # merge train pipeline also builds the merge requests ahead of its own, so they
+  # must come from the project too. A missing token or a failed lookup leaves the
+  # job read-only.
   defp gitlab_merge_request_writer_branch(assigned, identity, remote) do
     with %GitLab.Connection{account_id: account_id, url: url, api_token: api_token} <-
            assigned.connection_id && GitLab.get_connection(assigned.connection_id),
          true <- account_id == assigned.account_id and url == assigned.url and is_binary(api_token) and api_token != "",
          {:ok, iid} <- gitlab_merge_request_iid(remote),
-         {:ok, merge_request} <- GitLabClient.get_merge_request(url, api_token, identity.repository_id, iid) do
-      gitlab_merge_request_source_branch(merge_request, identity.repository_id, iid)
+         {:ok, merge_request} <- GitLabClient.get_merge_request(url, api_token, identity.repository_id, iid),
+         branch when is_binary(branch) <- gitlab_merge_request_source_branch(merge_request, identity.repository_id, iid),
+         true <-
+           not String.ends_with?(remote["ref"], "/train") or
+             same_project_train?({url, api_token, identity.repository_id}, merge_request["target_branch"], remote) do
+      branch
     else
       _ -> nil
+    end
+  end
+
+  # Each entry of a train is a commit on top of the entry before it, with a train
+  # pipeline of its own that names its merge request. The commits are read rather
+  # than GitLab's list of the train, which drops a removed merge request while
+  # pipelines that build it still run. A commit without a train pipeline, such as
+  # one of several a fast-forward train rebased, can't be told apart from a fork's.
+  defp same_project_train?({url, api_token, project_id} = project, target_branch, %{"commit" => %{"id" => sha}})
+       when is_binary(target_branch) do
+    case GitLabClient.list_commits_ahead(url, api_token, project_id, target_branch, sha, @max_queue_entries + 1) do
+      {:ok, commits} when is_list(commits) and length(commits) <= @max_queue_entries ->
+        Enum.all?(commits, fn %{"id" => id} -> id == sha or same_project_train_entry?(project, id) end)
+
+      _ ->
+        false
+    end
+  end
+
+  defp same_project_train?(_project, _target_branch, _remote), do: false
+
+  defp same_project_train_entry?({url, api_token, project_id}, sha) do
+    with {:ok, pipelines} when is_list(pipelines) <-
+           GitLabClient.list_merge_request_pipelines(url, api_token, project_id, sha),
+         [_ | _] = iids <-
+           for(
+             %{"ref" => ref} <- pipelines,
+             [_, iid] <- [Regex.run(~r/\Arefs\/merge-requests\/([1-9][0-9]{0,9})\/train\z/, ref)],
+             uniq: true,
+             do: iid
+           ) do
+      Enum.all?(iids, fn iid ->
+        iid = String.to_integer(iid)
+
+        case GitLabClient.get_merge_request(url, api_token, project_id, iid) do
+          {:ok, merge_request} -> is_binary(gitlab_merge_request_source_branch(merge_request, project_id, iid))
+          _ -> false
+        end
+      end)
+    else
+      _ -> false
     end
   end
 
