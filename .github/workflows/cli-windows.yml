@@ -147,6 +147,8 @@ jobs:
           $runtime = Split-Path (where.exe swiftCore.dll | Select-Object -First 1)
           New-Item -ItemType Directory bundle, bundle/licenses
           Copy-Item "$bin/tuist.exe", "$runtime/*.dll", "$env:VCPKG_PREFIX/bin/*.dll", LICENSE.md bundle
+          Invoke-WebRequest https://raw.githubusercontent.com/swiftlang/swift/swift-6.4.1-RELEASE/LICENSE.txt -OutFile bundle/licenses/swift.txt
+          if ((Get-FileHash bundle/licenses/swift.txt).Hash -ne '770af8291f708538d8ff885a0bbc4e045cd700531741c4f99528d435c14d7f55') { throw 'Invalid Swift license checksum' }
           Get-ChildItem "$env:VCPKG_PREFIX/share/*/copyright" | ForEach-Object {
             Copy-Item $_.FullName "bundle/licenses/$($_.Directory.Name).txt"
           }
