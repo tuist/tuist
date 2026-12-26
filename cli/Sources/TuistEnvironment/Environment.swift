@@ -254,7 +254,7 @@ public struct Environment: Environmenting {
             }) else { throw CocoaError(.fileWriteNoPermission) }
             defer { LocalFree(descriptor) }
             guard path.withCString(encodedAs: UTF16.self, {
-                SetFileSecurityW($0, DWORD(DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION), descriptor)
+                SetFileSecurityW($0, DWORD(DACL_SECURITY_INFORMATION) | PROTECTED_DACL_SECURITY_INFORMATION, descriptor)
             }) else { throw CocoaError(.fileWriteNoPermission) }
         }
     #endif
