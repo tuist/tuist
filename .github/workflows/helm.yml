@@ -182,9 +182,10 @@ jobs:
         run: |
           mise use -g aqua:prometheus/prometheus@3.5.0
           bash infra/helm/k8s-monitoring/test-kura-latency-query.sh
-      # Uses the promtool installed by the step above.
       - name: Test etcd quota and maintenance alerts
-        run: bash infra/helm/k8s-monitoring/test-etcd-maintenance.sh
+        run: |
+          mise use -g aqua:prometheus/alertmanager@0.28.1
+          bash infra/helm/k8s-monitoring/test-etcd-maintenance.sh
       - name: Test Symptoms watcher and backstop alerts
         run: bash infra/helm/k8s-monitoring/test-symptoms-alerts.sh
       - name: Test Symptoms runtime telemetry dependencies
@@ -230,9 +231,7 @@ jobs:
       - name: Test alert copies split across Pulse environments
         run: bash infra/helm/k8s-monitoring/test-pulse-environment-copies.sh
       - name: Test Kura thin pool alerts
-        run: |
-          mise use -g aqua:prometheus/alertmanager@0.28.1
-          bash infra/helm/k8s-monitoring/test-kura-thin-pool-alerts.sh
+        run: bash infra/helm/k8s-monitoring/test-kura-thin-pool-alerts.sh
       - name: Test Kura probe-loop alert
         run: python3 infra/helm/k8s-monitoring/test-kura-probe-loop-alert.py
       - name: Test Kura remote-execution read shed burst alert

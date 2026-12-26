@@ -340,7 +340,7 @@ hand from the management cluster.
 ### etcd backend quota and maintenance
 
 Provision [these Grafana rules](etcd-maintenance-alert-rules.json) separately
-from Helm, one environment at a time, in `Infrastructure` / `etcd maintenance`
+from Helm, one environment at a time, in `Alerts` / `etcd maintenance`
 at a one-minute interval. After the [first scheduled check](../platform/README.md#workload-etcd-maintenance),
 run the queries against that environment's Pulse. Expect one quota result per
 member and one last-success result per cluster. Missing data on these rules
@@ -348,8 +348,13 @@ alerts. The failed Job query can be empty when Kubernetes has cleaned up Jobs.
 
 Evaluate `etcd alarms` every 30 seconds with no pending period. etcd emits
 `etcd_debugging_server_alarms{alarm_type="NOSPACE"}` only after the first
-alarm. Absence is normal. Take the maximum across reporting members to send
-one alert per cluster. The quota checks provide independent early warning.
+alarm. Absence is normal. In etcd 3.6.8 repeated activations increment the
+gauge but disarming decrements it only once. Alert on a rise over the value
+two minutes ago, looking back an hour for that baseline across scrape gaps.
+Without a baseline, treat a positive first sample as an activation. After a
+longer outage, confirm the alarm with `etcdctl alarm list` before intervening.
+The maximum across members sends one alert per cluster. This detects onset,
+not continued failure: the signal can clear after two minutes without recovery.
 
 Before enabling production, add the [IRM route](etcd-nospace-incident-route.json)
 ahead of the default in the Alerts integration, then merge the [Grafana route](etcd-nospace-notification-route.json)

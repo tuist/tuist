@@ -33,6 +33,8 @@ tests:
         values: '_ 1 0'
       - series: 'etcd_debugging_server_alarms{cluster="tuist-production",job="tuist-etcd",alarm_type="NOSPACE",instance="b"}'
         values: '_ 1 0'
+      - series: 'etcd_debugging_server_alarms{cluster="tuist-production",job="tuist-etcd",alarm_type="NOSPACE",instance="c"}'
+        values: '_ 1 0 4 3 3 3 4'
       - series: 'etcd_debugging_server_alarms{cluster="tuist-production",job="tuist-etcd",alarm_type="CORRUPT"}'
         values: '1 1 1'
     promql_expr_test:
@@ -47,6 +49,15 @@ tests:
         eval_time: 2m
         exp_samples:
           - {labels: '{cluster="tuist-production"}', value: 0}
+      # Repeated activations followed by a single disarm leave a positive gauge.
+      - expr: '$(query nospace)'
+        eval_time: 6m
+        exp_samples:
+          - {labels: '{cluster="tuist-production"}', value: 0}
+      - expr: '$(query nospace)'
+        eval_time: 7m
+        exp_samples:
+          - {labels: '{cluster="tuist-production"}', value: 1}
       - expr: '$(query quota-warning)'
         eval_time: 0m
         exp_samples:
@@ -81,3 +92,17 @@ tests:
           - {labels: '{cluster="test"}', value: 1}
 EOF
 promtool test rules "$testfile"
+
+# The rule group is not the folder. Match the live Alerts folder and keep
+# all other environments out of the incident receiver.
+jq '{route: {receiver: "default", routes: [del(.object_matchers) +
+    {matchers: (.object_matchers | map("\(.[0])\(.[1])\(.[2] | tojson)"))}]},
+    receivers: [{name: "default"}, {name: "Incidents"}]}' \
+  "$(dirname "$rules")/etcd-nospace-notification-route.json" >"$testfile"
+title=$(jq -er '.[] | select(.uid == "etcd-nospace-prod") | .title' "$rules")
+for env in production canary staging; do
+  receiver=default
+  if [[ $env == production ]]; then receiver=Incidents; fi
+  amtool config routes test --config.file="$testfile" --verify.receivers="$receiver" \
+    "alertname=\"$title\"" 'grafana_folder="Alerts"' 'severity="critical"' "cluster=\"tuist-$env\""
+done

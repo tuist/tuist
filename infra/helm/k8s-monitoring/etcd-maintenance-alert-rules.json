@@ -1069,7 +1069,7 @@
             "uid": "cg3i1jh2k1v5sb"
           },
           "editorMode": "code",
-          "expr": "max by (cluster) (etcd_debugging_server_alarms{job=\"tuist-etcd\",alarm_type=\"NOSPACE\"})",
+          "expr": "max by (cluster) ((etcd_debugging_server_alarms{job=\"tuist-etcd\",alarm_type=\"NOSPACE\"} - last_over_time(etcd_debugging_server_alarms{job=\"tuist-etcd\",alarm_type=\"NOSPACE\"}[1h] offset 2m)) or etcd_debugging_server_alarms{job=\"tuist-etcd\",alarm_type=\"NOSPACE\"})",
           "instant": true,
           "intervalMs": 1000,
           "legendFormat": "__auto",
@@ -1157,7 +1157,7 @@
             "uid": "pulse-metrics-staging"
           },
           "editorMode": "code",
-          "expr": "max by (cluster) (etcd_debugging_server_alarms{job=\"tuist-etcd\",alarm_type=\"NOSPACE\"})",
+          "expr": "max by (cluster) ((etcd_debugging_server_alarms{job=\"tuist-etcd\",alarm_type=\"NOSPACE\"} - last_over_time(etcd_debugging_server_alarms{job=\"tuist-etcd\",alarm_type=\"NOSPACE\"}[1h] offset 2m)) or etcd_debugging_server_alarms{job=\"tuist-etcd\",alarm_type=\"NOSPACE\"})",
           "instant": true,
           "intervalMs": 1000,
           "legendFormat": "__auto",
@@ -1246,7 +1246,7 @@
             "uid": "pulse-metrics-canary"
           },
           "editorMode": "code",
-          "expr": "max by (cluster) (etcd_debugging_server_alarms{job=\"tuist-etcd\",alarm_type=\"NOSPACE\"})",
+          "expr": "max by (cluster) ((etcd_debugging_server_alarms{job=\"tuist-etcd\",alarm_type=\"NOSPACE\"} - last_over_time(etcd_debugging_server_alarms{job=\"tuist-etcd\",alarm_type=\"NOSPACE\"}[1h] offset 2m)) or etcd_debugging_server_alarms{job=\"tuist-etcd\",alarm_type=\"NOSPACE\"})",
           "instant": true,
           "intervalMs": 1000,
           "legendFormat": "__auto",

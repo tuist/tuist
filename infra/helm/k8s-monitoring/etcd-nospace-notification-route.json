@@ -27,7 +27,7 @@
     [
       "grafana_folder",
       "=",
-      "Infrastructure"
+      "Alerts"
     ]
   ]
 }
