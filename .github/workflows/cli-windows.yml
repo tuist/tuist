@@ -81,6 +81,13 @@ jobs:
           & $tuist sandbox list --help
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $fixture = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP\Tuist Windows fixture"
+          $diagnostic = Join-Path $fixture.FullName 'missing.txt'
+          $unexpected = & $tuist dump --path $fixture.FullName 2> $diagnostic
+          $missingExit = $LASTEXITCODE
+          $message = Get-Content -Raw $diagnostic
+          if (!$missingExit -or $unexpected -or $message -notlike '*Project.swift*') {
+            throw "Expected a missing manifest error on stderr, got: $message $unexpected"
+          }
           'import ProjectDescription', 'let project = Project(name: "NativeWindows")' | Set-Content "$fixture\Project.swift"
           $manifest = & $tuist dump --path $fixture.FullName
           $exitCode = $LASTEXITCODE

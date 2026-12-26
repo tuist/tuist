@@ -78,21 +78,25 @@ struct IgnoreOutputPipeline: StandardPipelining {
     func write(content _: String) {}
 }
 
-func initNoora(jsonThroughNoora: Bool = false) -> Noora {
-    if MachineReadableOutput.isEnabled(arguments: Environment.current.arguments)
-        || MachineReadableOutput.isQuiet(arguments: Environment.current.arguments)
-    {
-        Noora(
-            standardPipelines: jsonThroughNoora ? StandardPipelines() : StandardPipelines(
-                output: IgnoreOutputPipeline()
-            ),
-            logger: Logger.current
-        )
-    } else {
-        Noora(
-            logger: Logger.current
-        )
+#if os(Windows)
+    /// Noora's StandardErrorPipeline only writes on Linux and macOS.
+    private struct WindowsErrorPipeline: StandardPipelining {
+        func write(content: String) {
+            try? FileHandle.standardError.write(contentsOf: Data(content.utf8))
+        }
     }
+#endif
+
+func initNoora(jsonThroughNoora: Bool = false) -> Noora {
+    let suppressOutput = MachineReadableOutput.isEnabled(arguments: Environment.current.arguments)
+        || MachineReadableOutput.isQuiet(arguments: Environment.current.arguments)
+    let output: any StandardPipelining = suppressOutput && !jsonThroughNoora ? IgnoreOutputPipeline() : StandardOutputPipeline()
+    #if os(Windows)
+        let error = WindowsErrorPipeline()
+    #else
+        let error = StandardErrorPipeline()
+    #endif
+    return Noora(standardPipelines: StandardPipelines(output: output, error: error), logger: Logger.current)
 }
 
 #if os(macOS)
