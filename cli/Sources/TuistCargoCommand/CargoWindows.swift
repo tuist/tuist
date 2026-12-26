@@ -1,5 +1,6 @@
 #if os(Windows)
     import Foundation
+    import TuistServer
     import WinSDK
 
     enum CargoWindows {
