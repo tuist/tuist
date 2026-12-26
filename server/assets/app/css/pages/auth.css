@@ -737,7 +737,6 @@
 
 #login,
 #sso-link,
-#authentication-settings,
 #user-settings,
 #user-security-settings {
   & [data-part="passkey-status"] {
