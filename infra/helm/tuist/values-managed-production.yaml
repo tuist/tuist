@@ -1801,20 +1801,20 @@ rackFleet:
   # `off`, not an older binary.
   vmNetworkGuard:
     ber1-runner-b03: enforce
-    ber1-runner-b04: observe
-    ber1-runner-b05: observe
+    ber1-runner-b04: enforce
+    ber1-runner-b05: enforce
     ber1-runner-b06: enforce
     ber1-runner-b07: observe
     ber1-runner-b08: enforce
     ber1-runner-b09: observe
-    ber1-runner-b10: observe
+    ber1-runner-b10: enforce
     ber1-runner-b11: observe
     ber1-runner-b12: observe
     ber1-runner-b13: observe
     ber1-runner-b14: enforce
     ber1-runner-b15: observe
     ber1-runner-b16: observe
-    alder-runner-b17: observe
+    alder-runner-b17: enforce
     alder-runner-b18: observe
     alder-runner-b19: observe
     alder-runner-b20: observe
