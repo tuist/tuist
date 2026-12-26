@@ -10,6 +10,10 @@ import TuistNooraExtension
 import TuistServer
 import TuistSupport
 
+#if os(Windows)
+    import ucrt
+#endif
+
 #if os(macOS)
     import TuistExtension
     import TuistKit
@@ -46,12 +50,20 @@ private func initEnv() throws {
         throw DependenciesError.exclusiveOptionError("quiet", "json")
     }
 
+    func enable(_ key: String) {
+        #if os(Windows)
+            _putenv_s(key, "true")
+        #else
+            setenv(key, "true", 1)
+        #endif
+    }
+
     if arguments.contains("--verbose") {
-        setenv("TUIST_CONFIG_VERBOSE", "true", 1)
+        enable("TUIST_CONFIG_VERBOSE")
     }
 
     if arguments.contains("--quiet") {
-        setenv(Constants.EnvironmentVariables.quiet, "true", 1)
+        enable(Constants.EnvironmentVariables.quiet)
     }
 }
 

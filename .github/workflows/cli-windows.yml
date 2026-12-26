@@ -1,0 +1,49 @@
+name: Windows CLI
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [windows-cli]
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    steps:
+      - run: git config --global core.longpaths true
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: compnerd/gha-setup-swift@9ff1ee4c44888c5817fc14d1b257ac8cabb4935f # v0.5.1
+        with:
+          swift-version: swift-6.4.1-release
+          swift-build: 6.4.1-RELEASE
+      - name: Install zlib for ZIPFoundation
+        run: |
+          vcpkg install zlib:x64-windows
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $zlib = Join-Path $env:VCPKG_INSTALLATION_ROOT 'installed\x64-windows'
+          # ZIPFoundation's module map links against z, while vcpkg ships zlib.lib.
+          Copy-Item "$zlib\lib\zlib.lib" "$zlib\lib\z.lib"
+          "$zlib\bin" >> $env:GITHUB_PATH
+          "ZLIB_ROOT=$zlib" >> $env:GITHUB_ENV
+      - name: Build native CLI
+        run: |
+          swift --version
+          swift build --product tuist --replace-scm-with-registry --force-resolved-versions --scratch-path D:\b --jobs 3 `
+            -Xcc "-I$env:ZLIB_ROOT\include" -Xlinker "/LIBPATH:$env:ZLIB_ROOT\lib"
+      - name: Smoke test the shared CLI
+        run: |
+          $bin = swift build --show-bin-path --replace-scm-with-registry --scratch-path D:\b
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $tuist = Join-Path $bin 'tuist.exe'
+          $version = & $tuist version
+          if ($LASTEXITCODE -or !$version) { throw 'tuist version failed' }
+          & $tuist --help
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & $tuist auth login --help
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & $tuist sandbox list --help

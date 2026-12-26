@@ -29,7 +29,7 @@ let systemPackageDependency: Target.Dependency = .product(name: "SystemPackage",
 let swifterPMCoreDependency: Target.Dependency = "SwifterPMCore"
 let rosalindDependency: Target.Dependency = .target(
     name: "Rosalind",
-    condition: .when(platforms: [.macOS, .linux])
+    condition: .when(platforms: [.macOS, .linux, .windows])
 )
 
 // MARK: - Targets
@@ -71,7 +71,7 @@ var tuistDependencies: [Target.Dependency] = [
     fileSystemDependency,
     swiftToolsSupportDependency,
 ]
-#if os(Linux)
+#if os(Linux) || os(Windows)
 let tuistCargoCacheDependency: Target.Dependency = "TuistCoreCache"
 #else
 let tuistCargoCacheDependency: Target.Dependency = "TuistCore"
@@ -449,12 +449,12 @@ var tuistSandboxCommandDependencies: [Target.Dependency] = [
     "TuistHTTP",
     "TuistNooraExtension",
     .product(name: "Noora", package: "tuist.Noora"),
-    // SandboxWebSocket's Linux client.
-    .product(name: "NIOCore", package: "apple.swift-nio", condition: .when(platforms: [.linux])),
-    .product(name: "NIOPosix", package: "apple.swift-nio", condition: .when(platforms: [.linux])),
-    .product(name: "NIOWebSocket", package: "apple.swift-nio", condition: .when(platforms: [.linux])),
-    .product(name: "NIOSSL", package: "apple.swift-nio-ssl", condition: .when(platforms: [.linux])),
-    .product(name: "Crypto", package: "apple.swift-crypto", condition: .when(platforms: [.linux])),
+    // SandboxWebSocket's FoundationNetworking client.
+    .product(name: "NIOCore", package: "apple.swift-nio", condition: .when(platforms: [.linux, .windows])),
+    .product(name: "NIOPosix", package: "apple.swift-nio", condition: .when(platforms: [.linux, .windows])),
+    .product(name: "NIOWebSocket", package: "apple.swift-nio", condition: .when(platforms: [.linux, .windows])),
+    .product(name: "NIOSSL", package: "apple.swift-nio-ssl", condition: .when(platforms: [.linux, .windows])),
+    .product(name: "Crypto", package: "apple.swift-crypto", condition: .when(platforms: [.linux, .windows])),
 ]
 var tuistSnapshotsCommandDependencies: [Target.Dependency] = [
     pathDependency,
@@ -564,7 +564,7 @@ tuistInspectCommandDependencies.append(contentsOf: [
     xcodeGraphDependency,
 ])
 #endif
-#if os(Linux)
+#if os(Linux) || os(Windows)
 tuistDependencies.append("TuistDumpCommand")
 #endif
 
@@ -590,7 +590,7 @@ var targets: [Target] = [
         name: "SwifterPMCore",
         dependencies: [
             argumentParserDependency,
-            .product(name: "Crypto", package: "apple.swift-crypto", condition: .when(platforms: [.linux])),
+            .product(name: "Crypto", package: "apple.swift-crypto", condition: .when(platforms: [.linux, .windows])),
             subprocessDependency,
             fileSystemDependency,
             pathDependency,
@@ -796,8 +796,8 @@ var targets: [Target] = [
     .target(
         name: "TuistCoverageMapping",
         dependencies: [
-            .product(name: "Crypto", package: "apple.swift-crypto", condition: .when(platforms: [.linux])),
-            .product(name: "ZIPFoundation", package: "tuist.ZIPFoundation", condition: .when(platforms: [.linux])),
+            .product(name: "Crypto", package: "apple.swift-crypto", condition: .when(platforms: [.linux, .windows])),
+            .product(name: "ZIPFoundation", package: "tuist.ZIPFoundation", condition: .when(platforms: [.linux, .windows])),
         ],
         path: "cli/Sources/TuistCoverageMapping"
     ),
@@ -1419,7 +1419,7 @@ var targets: [Target] = [
             "TuistServer",
             argumentParserDependency,
             mockableDependency,
-            .product(name: "Crypto", package: "apple.swift-crypto", condition: .when(platforms: [.linux])),
+            .product(name: "Crypto", package: "apple.swift-crypto", condition: .when(platforms: [.linux, .windows])),
             .product(name: "TestCoverageAttribution", package: "tuist.TestCoverageAttribution"),
         ],
         path: "cli/Tests/TuistSandboxCommandTests"
@@ -1550,7 +1550,7 @@ targets.append(contentsOf: [
 ])
 
 // A separate module keeps canImport(TuistCore) reserved for Xcode-specific functionality.
-#if os(Linux)
+#if os(Linux) || os(Windows)
 targets.append(
     .target(
         name: "TuistCoreCache",

@@ -3,7 +3,7 @@ import FileSystem
 import Foundation
 import TuistCAS
 import TuistServer
-#if os(Linux)
+#if os(Linux) || os(Windows)
     import TuistCoreCache
 #else
     import TuistCore

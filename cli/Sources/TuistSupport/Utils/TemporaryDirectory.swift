@@ -9,7 +9,7 @@ import Foundation
 import Path
 import TSCBasic
 
-/// A class to create disposable directories using POSIX's mkdtemp() method.
+/// A class to create disposable directories.
 public final class TemporaryDirectory {
     /// If specified during init, the temporary directory name begins with this prefix.
     let prefix: String
@@ -37,20 +37,26 @@ public final class TemporaryDirectory {
     ) throws {
         shouldRemoveTreeOnDeinit = removeTreeOnDeinit
         self.prefix = prefix
-        // Construct path to the temporary directory.
-        let path = try determineTempDirectory(dir.map { try .init(validating: $0.pathString) })
-            .appending(try RelativePath(validating: prefix + ".XXXXXX"))
+        #if os(Windows)
+            let root = try dir ?? Path.AbsolutePath(validating: NSTemporaryDirectory())
+            path = root.appending(component: prefix + "." + UUID().uuidString)
+            try FileManager.default.createDirectory(atPath: path.pathString, withIntermediateDirectories: false)
+        #else
+            /// Construct path to the temporary directory.
+            let path = try determineTempDirectory(dir.map { try .init(validating: $0.pathString) })
+                .appending(try RelativePath(validating: prefix + ".XXXXXX"))
 
-        // Convert path to a C style string terminating with null char to be an valid input
-        // to mkdtemp method. The XXXXXX in this string will be replaced by a random string
-        // which will be the actual path to the temporary directory.
-        var template = [UInt8](path.pathString.utf8).map { Int8($0) } + [Int8(0)]
+            /// Convert path to a C style string terminating with null char to be an valid input
+            /// to mkdtemp method. The XXXXXX in this string will be replaced by a random string
+            /// which will be the actual path to the temporary directory.
+            var template = [UInt8](path.pathString.utf8).map { Int8($0) } + [Int8(0)]
 
-        if mkdtemp(&template) == nil {
-            throw MakeDirectoryError.other(errno)
-        }
+            if mkdtemp(&template) == nil {
+                throw MakeDirectoryError.other(errno)
+            }
 
-        self.path = try Path.AbsolutePath(validating: String(cString: template))
+            self.path = try Path.AbsolutePath(validating: String(cString: template))
+        #endif
     }
 
     /// Remove the temporary file before deallocating.
