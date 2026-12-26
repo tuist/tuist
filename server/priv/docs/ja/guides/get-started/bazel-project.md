@@ -1,8 +1,8 @@
 ---
 {
-  "title": "Bazel プロジェクト",
+  "title": "Bazelプロジェクト",
   "titleTemplate": ":title · はじめに · ガイド · Tuist",
-  "description": "Bazel ワークスペースを Tuist に接続し、BUILD ファイルを変更することなく、CI 全体で共有のリモートキャッシュとビルド・テストのインサイトを活用します。"
+  "description": "BUILDファイルを変更することなく、BazelワークスペースをTuistに接続して、CI全体で共有リモートキャッシュとビルドおよびテストのインサイトを活用できます。"
 }
 ---
 # Bazelプロジェクト {#bazel-project}
@@ -16,60 +16,64 @@ https://tuist.dev/en/docs/guides/get-started/bazel-project
 
 :::
 
-既存のBazelワークスペースをTuistに接続するには、この手順に従ってください。Tuistは、Bazelがリモートキャッシュとして接続する[Remote Execution API](https://github.com/bazelbuild/remote-apis)キャッシュと、すべてのビルドとテストをダッシュボード上の可視化されたデータに変換するBuild Event Serviceストリームを提供します。TuistがBazelに追加する機能の概要については、[Bazel with Tuist](https://tuist.dev/build-systems/bazel)をご覧ください。他のBazelプロバイダーから移行する場合、[BuildBuddy](https://tuist.dev/compare/buildbuddy)および[EngFlow](https://tuist.dev/compare/engflow)の比較ページで変更点を確認できます。
+既存のBazelワークスペースをTuistに接続するには、以下の手順に従ってください。Tuistは [Remote Execution API](https://github.com/bazelbuild/remote-apis) をリモートキャッシュとしてBazelが接続できるキャッシュと、すべてのビルドとテストをダッシュボード上で可視化されたデータに変換するBuild Event Serviceストリームを公開しています。TuistがBazelに追加する機能の概要については、 [TuistでBazelを使う](https://tuist.dev/build-systems/bazel)を参照してください。別のBazelプロバイダーから移行する場合、 [BuildBuddy](https://tuist.dev/compare/buildbuddy) と [EngFlow](https://tuist.dev/compare/engflow) の比較記事に変更点の概要が記載されています。
 
-以下の各セクションでは、まず現状で不足している点を示し、そのギャップを埋める機能について説明します。
+以下の各セクションでは、まず現在の不足点を説明し、そのギャップを埋める機能について順を追って解説します。
 
 ## 前提条件
 
-- Bazelワークスペース（ルートに`WORKSPACE`または`MODULE.bazel`があること）と、`PATH`上に配置されたBazel。
-- <.localized_link href="/guides/install-tuist">Tuistコマンドラインインターフェース</.localized_link>。
+- Bazelワークスペース（ルートに `WORKSPACE` または `MODULE.bazel` があること）および `PATH` に含まれるBazel.
+- <.localized_link href="/guides/install-tuist">Tuistコマンドラインインターフェース</.localized_link>.
 
-## ワークスペースを接続する
+## ワークスペースの接続
 
-Bazelワークスペースのルートから`tuist init`を実行します。Tuistは`WORKSPACE` / `MODULE.bazel`を検出し、**Bazelワークスペースを統合**オプションを提供します。ブラウザで認証を行い、プロジェクトを所有すべきアカウントを選択してください。
+エージェント駆動のセットアップの場合は、`build_system: "bazel"` を指定して <.localized_link href="/guides/get-started#account-and-project">MCPアカウントとプロジェクトの作成</.localized_link> に従い、次に `get_bazel_integration_guide` を呼び出します。これにより、既存のプロジェクトが `tuist.toml` にバインドされ、`tuist bazel setup` を通じてBazelが構成され、MCP経由でキャッシュとビルドの証拠が検証されます。認可された `TUIST_TOKEN` またはサポートされているワークロードIDを使用すると、ブラウザでのログインを回避できます。セットアップとそのクレデンシャルヘルパーには引き続きTuist CLIが必要です。
+
+代わりにインタラクティブなセットアップを行う場合は次のようにします:
+
+Bazelワークスペースのルートから `tuist init` を実行します。Tuistは `WORKSPACE` / または `MODULE.bazel` を検出し、 **Bazelワークスペースを統合**. ブラウザで認証し、プロジェクトを所有するアカウントを選択します。
 
 ```bash
 tuist init
 ```
 
-コーディングエージェントやスクリプトから実行する場合は、まず`tuist auth login`を実行し（ブラウザフローではEnterキーを押すまで待機します）、その後、非インタラクティブな形式を使用します。
+MCPではなくCLIセットアップを選択する場合は、まずCLIを認証してから、非インタラクティブ形式を使用します:
 
 ```bash
 tuist init --build-system bazel --name <project-handle> --account <account>
 ```
 
-initが完了すると、Tuistは以下を行います。
+initが完了すると、Tuistは次のことを行います:
 
-1. プロジェクトハンドルを含む`tuist.toml`をワークスペースのルートに書き出します。
-2. `.bazelrc`の隣に`.bazelrc.tuist`を書き出し、最も近いTuistキャッシュリージョンに接続し、ワークスペースごとのクレデンシャルヘルパーを通じて認証します。
-3. `.bazelrc`に`try-import %workspace%/.bazelrc.tuist`行を追加します。
+1. プロジェクトハンドルを含む `tuist.toml` をワークスペースのルートに書き込みます。
+2. 最も近いTuistキャッシュリージョンに接続され、ワークスペースごとのクレデンシャルヘルパーを通じて認証される `.bazelrc.tuist` を `.bazelrc` と同じディレクトリに書き込みます。
+3. `.bazelrc` に `try-import %workspace%/.bazelrc.tuist` 行を追加します.
 
-`try-import`行をコミットしてください。これはすべてのマシンで同一です。`.bazelrc.tuist`を`.gitignore`に追加してください。クレデンシャルヘルパーのパスはユーザーごと、キャッシュリージョンは場所ごとに異なるため、共有しないでください。
+`try-import` 行をコミットします。これはすべてのマシンで同一です。`.bazelrc.tuist` を `.gitignore` に追加します。クレデンシャルヘルパーのパスはユーザーごと、キャッシュリージョンは場所ごとに異なるため、共有しないでください。
 
-ワークスペースが接続されると、以下のすべてが自動的に有効になります。
+以下の機能はすべて、ワークスペースが接続されると自動的に有効になります。
 
 ## リモートキャッシュ
 
-Bazel独自のローカルディスクキャッシュは`~/.cache/bazel`（または`--disk_cache`が指す場所）にあります。ある開発者のマシンでのキャッシュヒットは他の人には届かず、CIジョブのコンテナは毎回空のキャッシュから開始されます。
+Bazel独自のローカルディスクキャッシュは `~/.cache/bazel` （または `--disk_cache` が指す場所）に保存されます。ある開発者のマシンでのキャッシュヒットは他の誰にも届かず、CIジョブコンテナは実行のたびに空のキャッシュから開始されます。
 
-Bazelの[Remote Execution API](https://github.com/bazelbuild/remote-apis)は、同じキャッシュを共有エンドポイントに拡張するためのプロトコルです。Tuistはこのプロトコルに対応しています。`.bazelrc.tuist`が配置されると、Bazelは出力がすでに共有キャッシュにあるアクションをスキップし、代わりにダウンロードします。あるマシンでの作業成果は、同じリビジョンをビルドする他のすべてのマシンに恩恵をもたらします。
+Bazelの [Remote Execution API](https://github.com/bazelbuild/remote-apis) は、同じキャッシュを共有エンドポイントに拡張するためのプロトコルです。Tuistはこのプロトコルをサポートしています。`.bazelrc.tuist` が配置されると、Bazelは出力がすでに共有キャッシュにあるアクションをスキップし、代わりにそれらをダウンロードします。あるマシンでの作業は、同じリビジョンをビルドする他のすべてのマシンに利益をもたらします。
 
-同じリビジョンに対して2回のクリーンビルドを行い、検証します（ローカルで2回、またはローカル1回＋CI 1回）。
+同じリビジョンに対して2回のクリーンビルド（ローカル、またはローカル1回とCI1回）を実行して確認します:
 
 ```bash
 bazel clean
 bazel build //...
 ```
 
-2回目の実行のサマリーにはキャッシュヒットが表示されるはずです。ダッシュボードの**Cache**を開き、時間経過に伴うヒット率を確認してください。
+2回目の実行のサマリーにキャッシュヒットが報告されるはずです。 **キャッシュ** ダッシュボードで を開き、経時的なヒット率を確認します。
 
 ## ビルドとテストのインサイト
 
-BazelのビルドイベントストリームとテストごとのXMLレポートは、呼び出しごとに出力されます。1週間を通じたターゲットレベルの所要時間を比較したり、複数のCI実行を経てフラッキーになったテストを発見したりするには、これらのイベントをどこかで収集・集計する必要があります。
+BazelのビルドイベントストリームとテストごとのXMLレポートは、実行ごとに出力されます。1週間にわたるターゲットレベルのビルド時間の比較や、複数のCI実行で不安定になったテストの特定には、これらのイベントをどこかに収集・集約する必要があります。
 
-Bazelがすでに出力しているBuild Event Serviceプロトコルは、まさにそのために設計されています。`tuist init`が書き出した`.bazelrc.tuist`により、BESストリームがTuist向けに構成されるため、次の`bazel build`および`bazel test`以降、ビルドとテストのインサイトの流れが始まります。追加の設定は不要です。ダッシュボードの**Builds**と**Tests**を開いてデータを確認してください。
+Bazelが標準で出力するBuild Event Serviceプロトコルは、まさにこの用途のために設計されています。`tuist init`が生成する`.bazelrc.tuist`によってBESストリームがTuistに接続されるため、次回以降の`bazel build`および`bazel test`からビルドとテストのインサイトが即座に利用可能になります。追加の設定は不要です。開く **ビルド** と **テスト** をダッシュボードで開くと、データを確認できます。
 
 ## チームを巻き込む
 
-キャッシュヒットとインサイトの効果は、プロジェクトに接続する人数が増えるほど増幅されます。ダッシュボードのアカウント設定からチームメンバーを組織に招待し、<.localized_link href="/guides/integrations/authentication/sso">Single Sign-On</.localized_link>（Google、Okta、Microsoft）を設定して、オンボーディングを個人ごとの`tuist auth login`ではなくワンクリックで完了できるようにしましょう。
+プロジェクトに参加するメンバーが増えるほど、キャッシュヒットとインサイトは複利的に効果を発揮します。ダッシュボードのアカウント設定からチームメイトを組織に招待し、<.localized_link href="/guides/integrations/authentication/sso">シングルサインオン</.localized_link>（Google、Okta、Microsoft）を設定すれば、オンボーディングは一人一人に対する `tuist auth login` ではなく、クリック一つで完了します。.

@@ -1,8 +1,8 @@
-## Consultar el estado de tests inestables y en cuarentena {#querying}
+## Consultar el estado inestable y en cuarentena {#querying}
 
 ### CLI {#querying-cli}
 
-El árbol de comandos `tuist test case` expone toda la información que Tuist rastrea sobre un caso de test:
+El árbol de comandos `tuist test case` expone todo lo que Tuist registra sobre un caso de test:
 
 ```sh
 tuist test case list --flaky                       # only flaky test cases
@@ -13,7 +13,7 @@ tuist test case run list <test_case_id>            # run history with status and
 tuist test case run show <test_case_run_id>        # single run, including failure breakdown
 ```
 
-Todos estos aceptan `--json` para scripts.
+Todos aceptan `--json` para scripting.
 
 ### API REST {#querying-rest-api}
 

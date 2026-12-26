@@ -1,11 +1,11 @@
 ---
 {
-  "title": "Oluşturulmuş bir proje oluşturun",
+  "title": "Oluşturulan bir proje oluşturma",
   "titleTemplate": ":title · Xcode · Eğitimler · Tuist",
-  "description": "İlk Tuist tarafından oluşturulan Xcode projenizi nasıl oluşturacağınızı ve ona bağımlılıklar ekleyeceğinizi öğrenin"
+  "description": "İlk Tuist tarafından oluşturulan Xcode projenizi nasıl oluşturacağınızı ve buna bağımlılıklar ekleyeceğinizi öğrenin"
 }
 ---
-# Oluşturulmuş bir proje oluşturun {#create-a-generated-project}
+# Oluşturulan bir proje oluşturma {#create-a-generated-project}
 
 Boş bir dizinde veya mevcut bir projenin dizininde `tuist init` komutunu çalıştırın:
 
@@ -21,23 +21,23 @@ tuist init
 <!-- -->
 :::
 
-Komut, <.localized_link href="/guides/features/projects">oluşturulmuş bir proje oluşturmak</.localized_link> veya mevcut bir Xcode projesini ya da çalışma alanını entegre etmek için gerekli adımlarda size rehberlik eder. Kurulumunuzu uzak sunucuya bağlamanıza yardımcı olur; böylece <.localized_link href="/guides/features/selective-testing">seçici test</.localized_link>, <.localized_link href="/guides/features/previews">previews</.localized_link> ve <.localized_link href="/guides/features/package-registries/swift">registry</.localized_link> gibi özelliklere erişim kazanırsınız.
+Bu komut, <.localized_link href="/guides/features/projects">oluşturulan bir proje oluşturmanız</.localized_link> veya mevcut bir Xcode projesini ya da çalışma alanını entegre etmeniz için gereken adımlarda size rehberlik edecektir. Kurulumunuzu uzak sunucuya bağlamanıza yardımcı olarak <.localized_link href="/guides/features/selective-testing">seçici test</.localized_link> gibi özelliklere erişmenizi sağlar., <.localized_link href="/guides/features/previews">önizlemeler</.localized_link> ve <.localized_link href="/guides/features/package-registries/swift">kayıt defteri</.localized_link>.
 
 > [!NOTE]
-> **Mevcut bir projeyi taşıyın**
+> **Mevcut bir projeyi taşıma**
 >
-> Mevcut bir projeyi geliştirici deneyimini iyileştirmek ve <.localized_link href="/guides/features/cache">önbelleğimizden</.localized_link> yararlanmak amacıyla oluşturulmuş projelere taşımak istiyorsanız <.localized_link href="/guides/features/projects/adoption/migrate/xcode-project">taşıma kılavuzumuza</.localized_link> göz atın.
+> Geliştirici deneyimini iyileştirmek ve <.localized_link href="/guides/features/cache">önbellek</.localized_link> avantajlarından yararlanmak için mevcut bir projeyi oluşturulan projelere taşımak istiyorsanız, <.localized_link href="/guides/features/projects/adoption/migrate/xcode-project">taşıma kılavuzumuza</.localized_link> göz atın..
 
 
-## Bağımlılıkları ekleyin {#add-dependencies}
+## Bağımlılıkları ekleme {#add-dependencies}
 
-Projelerin ek işlevsellik sağlamak için üçüncü taraf kütüphanelere bağımlı olması yaygındır. Bunu yapmak için projenizi düzenlerken en iyi deneyimi elde etmek üzere aşağıdaki komutu çalıştırın:
+Projelerin ek işlevsellik sağlamak için üçüncü taraf kütüphanelere bağımlı olması yaygındır. Bunu yapmak ve projenizi düzenlerken en iyi deneyimi yaşamak için aşağıdaki komutu çalıştırın:
 
 ```bash
 tuist edit
 ```
 
-Proje dosyalarınızı içeren bir Xcode projesi açılır. `Tuist/Package.swift` dosyasını düzenleyin ve Kingfisher’ı ekleyin:
+Proje dosyalarınızı içeren bir Xcode projesi açılacaktır. `Tuist/Package.swift` dosyasını düzenleyin ve Kingfisher'ı ekleyin:
 
 ```swift
 // swift-tools-version: 5.9
@@ -65,7 +65,7 @@ let package = Package(
 )
 ```
 
-Ardından, projenizdeki uygulama hedefini düzenleyerek `Kingfisher` öğesini bağımlılık olarak bildirin:
+Ardından, `Kingfisher`'ı bir bağımlılık olarak bildirmek için projenizdeki uygulama hedefini düzenleyin:
 
 ```swift
 import ProjectDescription
@@ -105,29 +105,29 @@ let project = Project(
 )
 ```
 
-Ardından, bağımlılıkları çözmek ve indirmek için `tuist install` komutunu çalıştırın; bu işlem [Swift Package Manager](https://www.swift.org/documentation/package-manager/) kullanılarak gerçekleştirilir.
+Ardından, bağımlılıkları çözmek ve çekmek için `tuist install` komutunu kullanarak [Swift Package Manager](https://www.swift.org/documentation/package-manager/).
 
 > [!NOTE]
 > **Bağımlılık çözücü olarak SwiftPM**
 >
-> Tuist’in bağımlılıklar için önerdiği yaklaşım, Swift Package Manager’ı (SPM) yalnızca bağımlılıkları çözmek için kullanır. Tuist daha sonra bunları maksimum yapılandırılabilirlik ve kontrol sağlamak amacıyla Xcode projelerine ve hedeflerine dönüştürür.
+> Tuist'in bağımlılıklar için önerdiği yaklaşım, Swift Package Manager (SPM) yalnızca bağımlılıkları çözmek için kullanır. Tuist daha sonra maksimum yapılandırılabilirlik ve kontrol için bunları Xcode projelerine ve hedeflerine dönüştürür.
 
 
-## Projeyi görselleştirin {#visualize-the-project}
+## Projeyi görselleştirme {#visualize-the-project}
 
-Şu komutu çalıştırarak proje yapısını görselleştirebilirsiniz:
+Aşağıdaki komutu çalıştırarak proje yapısını görselleştirebilirsiniz:
 
 ```bash
 tuist graph
 ```
 
-Komut, projenin dizininde bir `graph.png` dosyası oluşturup açar:
+Komut, proje dizininde bir `graph.png` dosyası oluşturacak ve açacaktır:
 
 ![Proje grafiği](/images/guides/quick-start/graph.png)
 
-## Bağımlılığı kullanın {#use-the-dependency}
+## Bağımlılığı kullanma {#use-the-dependency}
 
-Projeyi Xcode’da açmak için `tuist generate` komutunu çalıştırın ve `ContentView.swift` dosyasında aşağıdaki değişiklikleri yapın:
+Projeyi Xcode'da açmak için `tuist generate` komutunu çalıştırın ve `ContentView.swift` dosyasında aşağıdaki değişiklikleri yapın:
 
 ```swift
 import SwiftUI
@@ -149,4 +149,4 @@ struct ContentView_Previews: PreviewProvider {
 }
 ```
 
-Uygulamayı Xcode’dan çalıştırın; URL’den yüklenen resmi görmeniz gerekir.
+Uygulamayı Xcode'dan çalıştırın ve URL'den yüklenen görseli görmelisiniz.

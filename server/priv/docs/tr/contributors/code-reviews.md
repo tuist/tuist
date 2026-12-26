@@ -2,35 +2,35 @@
 {
   "title": "Kod incelemeleri",
   "titleTemplate": ":title · Katkıda Bulunanlar · Tuist",
-  "description": "Kod inceleyerek Tuist'e nasıl katkıda bulunacağınızı öğrenin"
+  "description": "Kod inceleyerek Tuist'e nasıl katkıda bulunabileceğinizi öğrenin"
 }
 ---
 # Kod incelemeleri {#code-reviews}
 
-Pull request’leri incelemek yaygın bir katkı türüdür. Sürekli entegrasyon (CI), kodun yapması gerekeni yaptığını sağlasa da bu yeterli değildir. Otomatize edilemeyen katkı nitelikleri vardır: tasarım, kod yapısı ve mimari, testlerin kalitesi veya yazım hataları. Aşağıdaki bölümler, kod inceleme sürecinin farklı yönlerini temsil eder.
+Pull request'leri incelemek yaygın bir katkı türüdür. Sürekli entegrasyon (CI) kodun yapması gerekeni yaptığını sağlasa da bu yeterli değildir. Otomatikleştirilemeyen katkı özellikleri vardır: tasarım, kod yapısı ve mimarisi, test kalitesi veya yazım hataları. Aşağıdaki bölümler, kod inceleme sürecinin farklı yönlerini temsil etmektedir.
 
 ## Okunabilirlik {#readability}
 
-Kod amacını açıkça ifade ediyor mu? **Kodun ne yaptığını anlamak için çok zaman harcamanız gerekiyorsa, kod uygulamasının iyileştirilmesi gerekir.** Kodu daha küçük ve anlaşılması daha kolay soyutlamalara ayırmayı önerin. Alternatif olarak ve son çare olarak, arkasındaki gerekçeyi açıklayan bir yorum ekleyebilirler. Pull request açıklaması gibi bağlamsal bilgiler olmadan, yakın gelecekte kodu anlayıp anlayamayacağınızı kendinize sorun.
+Kod, niyetini net bir şekilde ifade ediyor mu? **Kodun ne yaptığını anlamak için çok fazla zaman harcamanız gerekiyorsa, kod uygulamasının iyileştirilmesi gerekir.** Kodu, anlaşılması daha kolay küçük soyutlamalara bölmeyi önerin. Alternatif olarak, son çare olarak, yazarın arkasındaki mantığı açıklayan bir yorum eklemesini önerebilirsiniz. Yakın gelecekte, pull request açıklaması gibi herhangi bir bağlam olmadan kodu anlayıp anlayamayacağınızı kendinize sorun.
 
-## Küçük pull request’ler {#small-pull-requests}
+## Küçük pull request'ler {#small-pull-requests}
 
-Büyük pull request’leri incelemek zordur ve detayları gözden kaçırmak daha kolaydır. Bir pull request çok büyük ve yönetilemez hale gelirse, yazardan bunu parçalara ayırmasını isteyin.
+Büyük pull request'leri incelemek zordur ve ayrıntıları gözden kaçırmak daha kolaydır. Bir pull request çok büyük ve yönetilemez hale gelirse, yazardan onu parçalara bölmesini isteyin.
 
 > [!NOTE]
 > **İstisnalar**
 >
-> Değişiklikler sıkıca bağlı olduğunda ve ayrılamadığında olduğu gibi, pull request’i bölmenin mümkün olmadığı birkaç senaryo vardır. Bu durumlarda, yazar değişiklikleri ve bunların arkasındaki gerekçeyi açık bir şekilde açıklamalıdır.
+> Pull request'i bölmenin mümkün olmadığı birkaç senaryo vardır; örneğin değişiklikler birbirine sıkı sıkıya bağlıysa ve bölünemiyorsa. Bu durumlarda, yazar değişikliklerin ve bunların arkasındaki mantığın net bir açıklamasını sağlamalıdır.
 
 
 ## Tutarlılık {#consistency}
 
-Değişikliklerin projenin geri kalanıyla tutarlı olması önemlidir. Tutarsızlıklar bakımı zorlaştırır; bu nedenle bunlardan kaçınmalıyız. Kullanıcıya mesaj iletmek veya hata bildirmek için benimsenen bir yaklaşım varsa, buna bağlı kalmalıyız. Yazar projenin standartlarına katılmıyorsa, konuyu daha fazla tartışabileceğimiz bir issue açmasını önerin.
+Değişikliklerin projenin geri kalanıyla tutarlı olması önemlidir. Tutarsızlıklar bakımı karmaşıklaştırır, bu nedenle bunlardan kaçınmalıyız. Kullanıcıya mesaj göstermek veya hataları raporlamak için bir yaklaşım varsa, buna bağlı kalmalıyız. Yazar projenin standartlarına katılmıyorsa, onları daha fazla tartışabileceğimiz bir issue açmaya yönlendirin.
 
 ## Testler {#tests}
 
-Testler, kodu güvenle değiştirmenizi sağlar. Pull request’lerdeki kod test edilmeli ve tüm testler geçmelidir. İyi bir test, tutarlı bir şekilde aynı sonucu üreten ve anlaşılması ile bakımı kolay olan testtir. İnceleyenler inceleme zamanının çoğunu uygulama koduna harcar, ancak testler de kod olduğu için eşit derecede önemlidir.
+Testler, kodu güvenle değiştirmenizi sağlar. Pull request'lerdeki kod test edilmeli ve tüm testler geçmelidir. İyi bir test, tutarlı bir şekilde aynı sonucu üreten, anlaşılması ve bakımı kolay olan testtir. İnceleyiciler, inceleme süresinin çoğunu uygulama kodunda geçirir, ancak testler de kod oldukları için en az o kadar önemlidir.
 
 ## Yıkıcı değişiklikler {#breaking-changes}
 
-Yıkıcı değişiklikler, Tuist kullanıcıları için kötü bir kullanıcı deneyimidir. Katkılar, kesinlikle gerekli olmadıkça yıkıcı değişiklikler getirmekten kaçınmalıdır. Tuist’in arayüzünü yıkıcı bir değişikliğe başvurmadan geliştirmek için yararlanabileceğimiz birçok dil özelliği vardır. Bir değişikliğin yıkıcı olup olmadığı her zaman açık olmayabilir. Değişikliğin yıkıcı olup olmadığını doğrulamanın bir yolu, Tuist’i fixtures dizinindeki örnek projelere karşı çalıştırmaktır. Kendimizi kullanıcının yerine koyup değişikliklerin onları nasıl etkileyeceğini hayal etmemiz gerekir.
+Yıkıcı değişiklikler, Tuist kullanıcıları için kötü bir deneyimdir. Katkılar, kesinlikle gerekli olmadıkça yıkıcı değişiklikler getirmekten kaçınmalıdır. Tuist arayüzünü yıkıcı bir değişikliğe başvurmadan geliştirmek için kullanabileceğimiz birçok dil özelliği vardır. Bir değişikliğin yıkıcı olup olmadığı her zaman açık olmayabilir. Değişikliğin yıkıcı olup olmadığını doğrulamanın bir yolu, Tuist'i fixtures dizinindeki fixture projelere karşı çalıştırmaktır. Bu, kendimizi kullanıcının yerine koymayı ve değişikliklerin onları nasıl etkileyeceğini hayal etmeyi gerektirir.

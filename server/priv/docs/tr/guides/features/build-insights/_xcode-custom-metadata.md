@@ -1,4 +1,4 @@
-## Özel meta veriler {#custom-metadata}
+## Özel meta veri {#custom-metadata}
 
 Filtrelemeyi iyileştirmek için derlemelere ortam değişkenleriyle meta veri ekleyebilirsiniz.
 
@@ -6,12 +6,12 @@ Filtrelemeyi iyileştirmek için derlemelere ortam değişkenleriyle meta veri e
 
 | Değişken | Biçim | Açıklama |
 |----------|--------|-------------|
-| `TUIST_BUILD_TAGS` | Virgülle ayrılmış | Tek bir değişkende birden çok etiket. |
-| `TUIST_BUILD_VALUE_*` | Tek değer | Son ekin anahtar olduğu anahtar-değer çifti. |
+| `TUIST_BUILD_TAGS` | Virgülle ayrılmış | Tek bir değişkende birden fazla etiket. |
+| `TUIST_BUILD_VALUE_*` | Tek değer | Sonekin anahtar olduğu anahtar-değer çifti. |
 
 ### Örnekler
 
-Derlemenizi çağırmadan önce bu değerleri CI'da veya kabuğunuzda ayarlayın:
+Derlemenizi başlatmadan önce bu değerleri CI veya kabuğunuzda ayarlayın:
 
 ```sh
 export TUIST_BUILD_TAGS="nightly,ios-team,release-candidate"

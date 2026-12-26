@@ -1,45 +1,46 @@
 ---
 {
-  "title": "Struo リモート実行",
-  "titleTemplate": ":title · Runners · Features · Guides · Tuist",
-  "description": "対象となる Struo グラフコマンドのアクションを、Tuist の Linux リモート実行ワーカーで実行します。"
+  "title": "Struoリモート実行",
+  "titleTemplate": ":title · ランナー · 機能 · ガイド · Tuist",
+  "description": "TuistのLinuxリモート実行ワーカーで、対象となるStruoグラフコマンドアクションを実行します。"
 }
 ---
-# Struo リモート実行 {#struo-remote-execution}
+# Struoリモート実行 {#struo-remote-execution}
 
 <a id="once-remote-execution"></a>
 
-共有キャッシュにより、他のマシンで完了済みの作業を繰り返す必要がなくなります。リモート実行では、対象となるキャッシュミスをローカル環境からオフロードします。Struo はグラフのコマンドアクションを Tuist の使い捨て Linux ワーカー上でスケジュールし、同じプロジェクトキャッシュを通じてその出力を取得します。
+共有キャッシュにより、他のマシンですでに完了した作業の繰り返しを回避できます。リモート実行は、対象となるキャッシュミスもお使いのコンピュータから移行します。StruoはTuistの使い捨てLinuxワーカーにグラフコマンドアクションをスケジュールし、同じプロジェクトキャッシュを通じてその出力を取得します。
 
 > [!NOTE]
-> リモート実行は現在招待制です。アカウントへのアクセスをリクエストするには [お問い合わせ](mailto:contact@tuist.dev) ください。
+> リモート実行は現在、招待制となっています。 [お問い合わせ](mailto:contact@tuist.dev) アカウントへのアクセスをリクエストするにはお問い合わせください。
 
 > [!IMPORTANT]
-> **要件**
+> **必要条件**
 >
-> - リモート実行が有効で、利用可能な実行キャパシティを持つ Tuist アカウント。
-> - Tuist のリモート実行をサポートする Struo バージョン。
-> - ワーカーイメージ、キャッシュエンドポイント、同時実行数、絶対パスの実行ディレクトリを広告する互換性のあるサーバー。ディレクトリを省略するサーバーは現在の Struo クライアントと互換性がなく、Struo は作業のアップロード前に処理を停止します。
-> - 広告されたワーカーイメージ内で `linux/amd64` 上で実行できるコマンドとツールチェーン。
+> - リモート実行が有効で、利用可能な実行容量を持つTuistアカウント。
+> - Struo 4.4.0 以降。
+> - ワーカーイメージ、キャッシュエンドポイント、同時実行数、および絶対実行ディレクトリを公開する互換性のあるサーバー。ディレクトリを省略するサーバーは、現在のStruoクライアントと互換性がありません。Struoは作業のアップロード前に停止します。
+> - 公開されたワーカーイメージ内の `linux/amd64` で実行できるコマンドとツールチェーン。
 
-これはグラフアクションを実行するものであり、CI ジョブ全体を実行するものではありません。Struo を構成しても、GitHub や GitLab のワークフローオーケストレーションはインストールされません。
+これはグラフアクションを実行するものであり、CIジョブ全体を実行するものではありません。Struoを設定しても、GitHubやGitLabのワークフローオーケストレーションはインストールされません。
 
 ## セットアップ {#setup}
 
-<.localized_link href="/guides/get-started/struo-project">Struo を使い始める</.localized_link> を完了してください。キャッシングと実行に同じ Tuist プロバイダーを選択し、サービスが広告するワーカーイメージを固定します。
+<.localized_link href="/guides/get-started/struo-project">Struo を始める</.localized_link>を完了します。キャッシュと実行には同じ Tuist プロバイダーを選択し、`struo.star` でサービスが公開するワーカーイメージをピン留めしてください。:
 
-```toml
-[infrastructures.tuist]
-kind = "tuist"
-account = "acme"
-project = "app"
-execution_image = "sha-REPLACE_WITH_THE_IMAGE_TAG"
+```python
+infrastructure(
+    name = "tuist",
+    kind = "tuist",
+    account = "acme",
+    project = "app",
+    execution_image = "sha-REPLACE_WITH_THE_IMAGE_TAG",
+)
 
-[infrastructure.cache]
-provider = "tuist"
-
-[infrastructure.execution]
-provider = "tuist"
+use_infrastructure(
+    cache = {"provider": "tuist"},
+    execution = {"provider": "tuist"},
+)
 ```
 
 プロジェクトのキャッシュを読み書きできる認証情報で認証し、リモート実行をリクエストします。
@@ -48,19 +49,19 @@ provider = "tuist"
 struo build --remote MyTarget
 ```
 
-ターゲットとイメージタグを各自のものに置き換えてください。Struo は作業をアップロードする前に、広告されたイメージ、実行ディレクトリ、キャッシュ宛先、アカウントのキャパシティを確認します。キャッシュと実行は同じプロジェクトを指している必要があります。
+ターゲットとイメージタグを独自のものと置き換えます。Struoは作業をアップロードする前に、公開されたイメージ、実行ディレクトリ、キャッシュの宛先、およびアカウント容量をチェックします。キャッシュと実行は同じプロジェクトを指している必要があります。
 
-## ワーカー向けアクションの準備 {#prepare-actions-for-workers}
+## ワーカー向けのアクションを準備する {#prepare-actions-for-workers}
 
-- 入力と出力を宣言してください。出力はアクションの作業ディレクトリ配下に留める必要があります。
-- ツールは起動元コンピュータの絶対パスではなく、ワーカーイメージ内で解決してください。
-- 再実行しても安全なアクションを使用してください。ワーカーの障害やサービスの再起動により、別の実行が発生する可能性があります。
-- タイムアウトはサービスの 10 分間のアクション制限内に収めてください。ネットワーク拒否など、サポートされていない要件は、サイレントにローカルで実行されるのではなく失敗します。
+- 入力と出力を宣言します。出力はアクションの作業ディレクトリ配下に保持する必要があります。
+- ツールは、開始するコンピュータ上の絶対パスではなく、ワーカーイメージ内で解決します。
+- 繰り返し実行しても安全なアクションを使用します。ワーカーの障害やサービスの再起動により、別の実行が発生する可能性があります。
+- タイムアウトはサービスの10分間のアクション制限内に収めます。ネットワーク拒否を含むサポートされていない要件は、ローカルでサイレントに実行されるのではなく、失敗します。
 
-Struo はアカウントが広告するアクションの同時実行数を尊重し、サービスのキューがいっぱいになるとバックオフします。イメージを変更するとビルド設定とキャッシュ結果が分離され、互換性のないワーカーイメージ間での再利用を防ぎます。
+Struoはアカウントの公開されたアクション同時実行数を尊重し、サービスキューが満杯のときはバックオフします。イメージを変更すると、ビルド構成とキャッシュされた結果が分離され、互換性のないワーカーイメージ間での再利用が防止されます。
 
-## リモート実行の確認 {#inspect-remote-execution}
+## リモート実行の検査 {#inspect-remote-execution}
 
-プロジェクトのサイドバーには **リモート実行** ページがあります。**アナリティクス** カードには、選択した期間の実行回数と合計実行時間が表示されます。詳細は <.localized_link href="/guides/features/cache/bazel-cache#running-actions-and-usage">アクションの実行と使用量</.localized_link> で説明されています。Struo 2.19.0 より後のリリースでは、各リモートアクションが所属する Struo ランに名前付けされるため、このページではキュー時間と実行時間のチャート表示や、リモートアクション・結果・タイミングを含むランの一覧（実行中のランを優先）も提供されます。ランをクリックすると **ビルドラン** でそのページが開きます。古いクライアントからのランや、リモートキャッシュから応答されたアクションはここには計上されません。現在実行中およびキューに入っているリモートアクションは、`get_remote_execution_activity` MCP ツールとその REST エンドポイントから確認できます。これらはどちらもワーカーレーンではなく、実行サービスから提供されます。
+プロジェクトサイドバーには **リモート実行** ページがあります。その **アナリティクス** カードには、<.localized_link href="/guides/features/cache/bazel-cache#running-actions-and-usage">アクションの実行と使用量</.localized_link>で説明されているように、選択した期間の実行と総実行時間が表示されます。Struo 2.19.0以降のリリースでは、各リモートアクションが属するStruo実行に名前が付けられるため、ページにはキューと実行時間のグラフも表示され、リモートアクション、結果、およびタイミングを持つ実行が一覧表示されます（実行中の実行が最初に表示されます）。実行は **ビルド実行**. でそのページを開きます。古いクライアントからの実行と、リモートキャッシュから応答されたアクションは、ここにはカウントされません。現在実行中およびキューイングされているリモートアクションは、`get_remote_execution_activity` MCPツールとそのRESTエンドポイントから利用できます。どちらもワーカーレーンではなく、実行サービスから提供されます。
 
-キューイング、認証の更新、キャッシュエンドポイントのオーバーライドについては [Struo のリモート実行ガイド](https://struo.run/docs/guide/infrastructure/tuist#run-actions-on-tuist-workers) を参照してください。結果として生成されたランを確認するには <.localized_link href="/guides/features/build-insights/struo">Struo ビルドインサイト</.localized_link> に従ってください。
+詳細については、 [Struoのリモート実行ガイド](https://struo.run/docs/guide/infrastructure/tuist?utm_source=tuist.dev&utm_medium=referral&utm_campaign=cross-site&utm_content=docs-runners#run-actions-on-tuist-workers) のキューイング、認証の更新、およびキャッシュエンドポイントのオーバーライドを参照してください。結果の実行を検査するには、<.localized_link href="/guides/features/build-insights/struo">Struoビルドインサイト</.localized_link>に従ってください。

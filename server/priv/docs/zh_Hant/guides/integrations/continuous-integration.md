@@ -7,19 +7,19 @@
 ---
 # 持續整合 (CI) {#continuous-integration-ci}
 
-若要在 [持續整合](https://en.wikipedia.org/wiki/Continuous_integration) 工作流程中執行 Tuist 指令，你需要在 CI 環境中安裝它。 
+要在你的 [持續整合](https://en.wikipedia.org/wiki/Continuous_integration) 工作流程中執行 Tuist 指令，你需要在 CI 環境中安裝它。 
 
-驗證為可選項目，但若你要使用如 <.localized_link href="/guides/features/cache">快取</.localized_link> 等伺服器端功能則為必要。為了縮短 CI 執行時間並降低安裝 Tuist 後的成本，請參閱 [緩慢的建置](https://tuist.dev/solutions/slow-builds) 和 [CI 成本](https://tuist.dev/solutions/ci-costs)。
+驗證是選用的，但如果你想使用<.localized_link href="/guides/features/cache">快取</.localized_link>等伺服器端功能，則必須進行驗證。安裝 Tuist 後，若要縮短 CI 執行時間並降低成本，請參閱 [建置緩慢](https://tuist.dev/solutions/slow-builds) 和 [CI 成本](https://tuist.dev/solutions/ci-costs).
 
-以下章節提供在不同 CI 平台上進行此操作的範例。Struo 透過其原生的 Tuist 提供者進行連接；它不需要 Tuist CLI。請參閱 [Struo](#struo) 以了解該工作流程。
+以下章節提供在不同 CI 平台上執行此操作的範例。Struo 透過其原生的 Tuist 提供者進行連線；它不需要 Tuist CLI。請參閱 [Struo](#struo) 以了解該工作流程。
 
 ## Struo {#struo}
 
 <a id="once"></a>
 
-提交來自 <.localized_link href="/guides/get-started/struo-project">開始使用 Struo</.localized_link> 的提供者與快取綁定。使用 [Struo 的安裝說明](https://struo.run/docs/guide/getting-started) 在作業中安裝 Struo，然後在執行可快取的工作之前進行驗證。
+提交來自<.localized_link href="/guides/get-started/struo-project">開始使用 Struo</.localized_link>的提供者和快取綁定。使用以下方式在作業中安裝 Struo： [Struo 的安裝說明](https://struo.run/docs/guide/getting-started?utm_source=tuist.dev&utm_medium=referral&utm_campaign=cross-site&utm_content=docs-ci)，然後在執行可快取的工作前進行驗證。
 
-GitHub Actions、CircleCI 和 Bitrise 支援 Struo 的無頭式 OpenID Connect 登入。依照 <.localized_link href="/guides/server/authentication#oidc-tokens">OIDC 驗證</.localized_link> 中的說明，將儲存庫連接至你的 Tuist 專案。在 GitHub Actions 上，授予 identity-token 權限：
+GitHub Actions 和 CircleCI 支援 Tuist 的無頭 OpenID Connect 登入。請按照 <.localized_link href="/guides/server/authentication#oidc-tokens">OIDC 驗證</.localized_link> 中的說明，將儲存庫連線至你的 Tuist 專案。在 GitHub Actions 上，請授予 identity-token 權限：
 
 ```yaml
 permissions:
@@ -38,17 +38,22 @@ jobs:
       - run: struo test
 ```
 
-選擇具備目標所需工具鏈的作業系統。將 `MyTarget` 替換為你的目標，並透過現有的工具安裝工作流程固定 Struo 版本。產生的工作階段將在作業期間重複用於快取存取、報告和成品發布。
+選擇包含你的目標所需工具鏈的作業系統。將 `MyTarget` 替換為你的目標，並透過現有的工具安裝工作流程固定 Struo 版本。產生的工作階段會在作業期間重複用於快取存取、報告和產物發布。
 
-在其他提供者上，將 `TUIST_TOKEN` 設定為已授權執行所需操作的 <.localized_link href="/guides/server/authentication#account-tokens">帳戶權杖</.localized_link>。將其儲存在 CI 秘密儲存區中，切勿存放在 `struo.toml` 或工作流程原始碼中。使用該權杖時不需要互動式登入步驟。
+若使用其他提供者，請將 `TUIST_TOKEN` 設定為已獲授權執行所需操作的<.localized_link href="/guides/server/authentication#account-tokens">帳號權杖</.localized_link>。請將其儲存於 CI 機密存放區，絕對不要放在 `struo.star` 或工作流程來源中。使用此權杖時無需互動式登入步驟。
 
-對於多工作節點套件，請遵循 <.localized_link href="/guides/features/test-sharding/struo">Struo 測試分片</.localized_link>。若要發布應用程式，請新增明確的 <.localized_link href="/guides/features/previews/struo">Struo 預覽發布</.localized_link> 步驟。一般建置不會隱含發布預覽。
+對於多工作程式執行套件，請遵循<.localized_link href="/guides/features/test-sharding/struo">Struo 測試分片</.localized_link>。要發布應用程式，請新增明確的<.localized_link href="/guides/features/previews/struo">Struo 預覽發布</.localized_link>步驟。一般建置不會隱含發布預覽。
 
 ## 範例 {#examples}
 
+> [!WARNING]
+> **在單一 macOS 使用者下執行多個任務的自架 Mac**
+>
+> 當任務設定 `TUIST_TOKEN` 時，`tuist setup cache` 啟動的服務會持有該 token，而同一 macOS 使用者的其他任務可以讀取它。在自架的 GitHub Actions runner 上，從 Tuist 4.222.0 開始，該服務會在任務結束時停止，因此請在每個任務中執行 `tuist setup cache`。在其他提供者上，以及使用較早版本的 Tuist 時，請在每個任務結束時執行 `tuist teardown cache`，即使任務失敗也必須執行。請參閱<.localized_link href="/guides/features/cache/xcode-cache#persistent-runners">在任務之間保留狀態的 Runner</.localized_link>.
+
 ### GitHub Actions {#github-actions}
 
-在 [GitHub Actions](https://docs.github.com/en/actions) 上，你可以使用 <.localized_link href="/guides/server/authentication#oidc-tokens">OIDC 驗證</.localized_link> 進行安全且無需秘密金鑰的驗證：
+在 [GitHub Actions](https://docs.github.com/en/actions) ，你可以使用<.localized_link href="/guides/server/authentication#oidc-tokens">OIDC 驗證</.localized_link>來進行安全、無機密的驗證：
 
 ::: code-group
 ```yaml [OIDC (Mise)]
@@ -143,16 +148,16 @@ jobs:
 > [!NOTE]
 > **OIDC 設定**
 >
-> 在使用 OIDC 驗證之前，你需要將 <.localized_link href="/guides/integrations/gitforge/github">你的 GitHub 儲存庫</.localized_link> 連接至你的 Tuist 專案。`permissions: id-token: write` 是 OIDC 運作所必需的。從 Tuist 4.218.0 開始，CLI 會在第一個請求時交換身分權杖，因此工作流程不需要 `tuist auth login` 步驟；在較早的版本中，請在其他 Tuist 指令之前執行 `tuist auth login`。或者，你可以使用帶有 `TUIST_TOKEN` 秘密金鑰的 <.localized_link href="/guides/server/authentication#account-tokens">帳戶權杖</.localized_link>。
+> 在使用 OIDC 驗證前，你需要將<.localized_link href="/guides/integrations/gitforge/github">GitHub 儲存庫連線</.localized_link>到你的 Tuist 專案。OIDC 運作需要 `permissions: id-token: write`。從 Tuist 4.218.0 開始，CLI 會在第一次請求時交換身分權杖，因此工作流程不需要 `tuist auth login` 步驟；在較早的版本中，請在其他 Tuist 指令前執行 `tuist auth login`。或者，你可以將<.localized_link href="/guides/server/authentication#account-tokens">帳戶權杖</.localized_link>與 `TUIST_TOKEN` 秘密搭配使用。
 
 
 > [!TIP]
-> 我們建議在你的 Tuist 專案中使用 `mise use --pin` 以在各個環境中固定 Tuist 版本。該指令會將 Tuist 版本固定在你的 `mise.toml` 檔案中。
+> 我們建議在你的 Tuist 專案中使用 `mise use --pin` 來固定跨環境的 Tuist 版本。該指令會將 Tuist 版本固定在 `mise.toml` 檔案中。
 
 
 ### Xcode Cloud {#xcode-cloud}
 
-在 [Xcode Cloud](https://developer.apple.com/xcode-cloud/)（使用 Xcode 專案作為單一事實來源）中，你需要新增一個 [clone 後](https://developer.apple.com/documentation/xcode/writing-custom-build-scripts#Create-a-custom-build-script) 腳本來安裝 Tuist 並執行所需的指令，例如 `tuist generate`：
+在 [Xcode Cloud](https://developer.apple.com/xcode-cloud/)中（以 Xcode 專案為單一真實來源），你需要新增 [post-clone](https://developer.apple.com/documentation/xcode/writing-custom-build-scripts#Create-a-custom-build-script) 指令碼以安裝 Tuist 並執行你需要的指令，例如 `tuist generate`:
 
 ::: code-group
 
@@ -181,12 +186,12 @@ tuist generate
 > [!NOTE]
 > **驗證**
 >
-> 透過在 Xcode Cloud 工作流程設定中設定 `TUIST_TOKEN` 環境變數來使用 <.localized_link href="/guides/server/authentication#account-tokens">帳戶權杖</.localized_link>。
+> 在 Xcode Cloud 工作流程設定中，透過設定 `TUIST_TOKEN` 環境變數來使用<.localized_link href="/guides/server/authentication#account-tokens">帳戶權杖</.localized_link>。
 
 
 ### CircleCI {#circleci}
 
-在 [CircleCI](https://circleci.com) 上，你可以使用 <.localized_link href="/guides/server/authentication#oidc-tokens">OIDC 驗證</.localized_link> 進行安全且無需秘密金鑰的驗證：
+在 [CircleCI](https://circleci.com) ，你可以使用<.localized_link href="/guides/server/authentication#oidc-tokens">OIDC 驗證</.localized_link>來進行安全、無機密的驗證：
 
 ::: code-group
 ```yaml [OIDC (Mise)]
@@ -237,15 +242,18 @@ jobs:
 > [!NOTE]
 > **驗證**
 >
-> 在使用 OIDC 驗證之前，你需要將 <.localized_link href="/guides/integrations/gitforge/github">你的 GitHub 儲存庫</.localized_link> 連接至你的 Tuist 專案。CircleCI OIDC 權杖包含你已連接的 GitHub 儲存庫，Tuist 會使用它來授權對你專案的存取。從 Tuist 4.218.0 開始，CLI 會在第一個請求時交換身分權杖，因此不需要 `tuist auth login` 步驟；在較早的版本中，請在其他 Tuist 指令之前執行 `mise exec -- tuist auth login`。或者，你可以使用帶有 `TUIST_TOKEN` 環境變數的 <.localized_link href="/guides/server/authentication#account-tokens">帳戶權杖</.localized_link>。
+> 在使用 OIDC 驗證前，你需要先將<.localized_link href="/guides/integrations/gitforge/github">GitHub 儲存庫</.localized_link>連線至你的 Tuist 專案。CircleCI OIDC 權杖包含你已連線的 GitHub 儲存庫，Tuist 會用它來授權存取你的專案。從 Tuist 4.218.0 開始，CLI 會在第一次請求時交換身分權杖，因此不需要 `tuist auth login` 步驟；在較舊的版本中，請在其他 Tuist 指令前執行 `mise exec -- tuist auth login`。或者，你也可以搭配 `TUIST_TOKEN` 環境變數使用<.localized_link href="/guides/server/authentication#account-tokens">帳戶權杖</.localized_link>。
 
 
 ### Bitrise {#bitrise}
 
-在 [Bitrise](https://bitrise.io) 上，你可以使用 <.localized_link href="/guides/server/authentication#oidc-tokens">OIDC 驗證</.localized_link> 進行安全且無需秘密金鑰的驗證：
+在 [Bitrise](https://bitrise.io) 你可以使用 <.localized_link href="/guides/server/authentication#bitrise">Bitrise 信任政策</.localized_link> 來進行安全且無需機密的驗證：
 
 ::: code-group
 ```yaml [OIDC (Mise)]
+app:
+  envs:
+    - TUIST_OIDC_ACCOUNT: <account-handle>
 workflows:
   build:
     steps:
@@ -294,12 +302,12 @@ workflows:
 > [!NOTE]
 > **驗證**
 >
-> 在使用 OIDC 驗證之前，你需要將 <.localized_link href="/guides/integrations/gitforge/github">你的 GitHub 儲存庫</.localized_link> 連接至你的 Tuist 專案。Bitrise OIDC 權杖包含你已連接的 GitHub 儲存庫，Tuist 會使用它來授權對你專案的存取。從 Tuist 4.218.0 開始，CLI 會在第一個請求時交換身分權杖，因此不需要 `tuist auth login` 步驟；在較早的版本中，請在其他 Tuist 指令之前執行 `mise exec -- tuist auth login`。或者，你可以使用帶有 `TUIST_TOKEN` 環境變數的 <.localized_link href="/guides/server/authentication#account-tokens">帳戶權杖</.localized_link>。
+> 在使用 OIDC 驗證前，請建立一個 <.localized_link href="/guides/server/authentication#bitrise">信任政策</.localized_link>，指定你的 Bitrise 工作區或應用程式，並將 `TUIST_OIDC_ACCOUNT` 設定為你的 Tuist 帳戶代號。Tuist 不會根據其權杖所命名的儲存庫來授權 Bitrise 建置，因為這是由 Bitrise 應用程式的設定所決定。從 Tuist 4.218.0 開始，CLI 會在第一次請求時交換身分權杖，因此不需要 `tuist auth login` 步驟；在較舊的版本中，請在其他 Tuist 指令前執行 `mise exec -- tuist auth login`。或者，你可以搭配 `TUIST_TOKEN` 環境變數使用 <.localized_link href="/guides/server/authentication#account-tokens">帳戶權杖</.localized_link>。
 
 
 ### Codemagic {#codemagic}
 
-在 [Codemagic](https://codemagic.io) 中，你可以在工作流程中新增額外步驟來安裝 Tuist：
+在 [Codemagic](https://codemagic.io)中，你可以在工作流程中新增一個額外步驟來安裝 Tuist：
 
 ::: code-group
 ```yaml [Mise]
@@ -341,11 +349,11 @@ workflows:
 > [!NOTE]
 > **驗證**
 >
-> 建立一個 <.localized_link href="/guides/server/authentication#account-tokens">帳戶權杖</.localized_link>，並將其新增為名為 `TUIST_TOKEN` 的秘密環境變數。
+> 建立一個<.localized_link href="/guides/server/authentication#account-tokens">帳戶權杖</.localized_link>，並將其新增為名為 `TUIST_TOKEN` 的機密環境變數.
 
 ### Appcircle {#appcircle}
 
-在 [Appcircle](https://appcircle.io) 中，你可以使用內建的 [Tuist Install](https://docs.appcircle.io/workflows/ios-specific-workflow-steps/tuist-install) 和 [Tuist Commands](https://docs.appcircle.io/workflows/ios-specific-workflow-steps/tuist-commands) 工作流程步驟，或在 **Git Clone** 步驟之後新增 **Custom Script** 步驟以自行安裝 Tuist：
+在 [Appcircle](https://appcircle.io)，你可以使用內建的 [Tuist Install](https://docs.appcircle.io/workflows/ios-specific-workflow-steps/tuist-install) 和 [Tuist Commands](https://docs.appcircle.io/workflows/ios-specific-workflow-steps/tuist-commands) 工作流程步驟，或新增一個 **自訂指令稿** 步驟，放在 **Git Clone** 步驟之後，自行安裝 Tuist：
 
 ::: code-group
 ```bash [Mise]
@@ -366,20 +374,20 @@ tuist setup cache
 > [!NOTE]
 > **工作流程步驟**
 >
-> Tuist Install 步驟會使用 Homebrew 安裝 Tuist 並執行 `tuist generate`。設定 **Tuist Version** 輸入以固定版本，然後新增 Tuist Commands 步驟來執行如 `tuist test` 或 `tuist build` 等指令。
+> Tuist Install 步驟會透過 Homebrew 安裝 Tuist 並執行 `tuist generate`。請設定 **Tuist Version** 輸入以固定版本，接著新增 Tuist Commands 步驟來執行如 `tuist test` 或 `tuist build` 等命令.
 
 > [!NOTE]
 > **驗證**
 >
-> 建立一個 <.localized_link href="/guides/server/authentication#account-tokens">帳戶權杖</.localized_link>，將其作為名為 `TUIST_TOKEN` 的變數新增至 [環境變數群組](https://docs.appcircle.io/build/build-environment-variables)，並在您的建置組態中選取該群組。使用鎖定圖示將該變數標記為秘密。
+> 建立<.localized_link href="/guides/server/authentication#account-tokens">帳戶權杖</.localized_link>，將其作為名為 `TUIST_TOKEN` 的變數新增至 [環境變數群組](https://docs.appcircle.io/build/build-environment-variables)，並在您的建置設定中選取該群組。使用鎖頭圖示將該變數標記為機密。
 
 ## xcodebuild 輸出格式化 {#xcodebuild-output-formatting}
 
-`tuist build`、`tuist test`、`tuist xcodebuild build` 和 `tuist xcodebuild test` 會使用來自 [xcbeautify](https://github.com/cpisciotta/xcbeautify) 的格式化工具來格式化 `xcodebuild` 的輸出，因此你無需自行將這些指令透過 xcbeautify 進行管線處理。在 GitHub Actions 中（透過 `GITHUB_ACTIONS` 環境變數偵測），Tuist 會使用 xcbeautify 的 GitHub Actions 渲染器，將編譯器警告、錯誤和測試失敗顯示為執行摘要和拉取請求中的註解。在其他情況下，它會使用終端機渲染器，除非輸出被管線化或設定了 `NO_COLOR`，否則會顯示顏色。
+`tuist build`, `tuist test`, `tuist xcodebuild build` 與 `tuist xcodebuild test` 會使用 `xcodebuild` 的格式化工具來格式化其輸出 [xcbeautify](https://github.com/cpisciotta/xcbeautify)，因此你不需要自己將這些指令透過 xcbeautify 進行管道傳輸。在 GitHub Actions 中，透過 `GITHUB_ACTIONS` 環境變數偵測到時，Tuist 會使用 xcbeautify 的 GitHub Actions 轉譯器，將編譯器警告、錯誤和測試失敗以註解形式顯示在執行摘要和拉取請求中。在其他地方，它會使用終端機轉譯器，除非輸出被管道傳輸或設定了 `NO_COLOR`，否則會帶有顏色。
 
-傳遞 `--verbose` 以列印 `xcodebuild` 的未格式化輸出，例如在建置失敗且沒有明確錯誤時。
+傳遞 `--verbose` 以列印 `xcodebuild` 未格式化的輸出，例如在建置失敗且沒有明確錯誤時。
 
-如果工作直接呼叫 `xcodebuild` 而非透過 Tuist，請自行將其透過 xcbeautify 進行管線處理，並設定 `pipefail`，以便在建置失敗時仍使該步驟失敗：
+如果 job 直接呼叫 `xcodebuild` 而不是透過 Tuist，請自行將其透過管道傳遞給 xcbeautify，並設定 `pipefail`，以便失敗的建置仍然會使該步驟失敗：
 
 ```bash
 set -o pipefail
@@ -388,7 +396,7 @@ xcodebuild test -scheme App | xcbeautify --renderer github-actions
 
 ## 執行報告 {#run-report}
 
-當 Tuist 上傳執行紀錄時，其儀表板網址會列印至日誌中。若要在不解析日誌的情況下取得這些網址（例如在工作失敗時將測試報告連結發布至 Slack，或將執行紀錄饋送至你自己的工具鏈），請將 `--run-report-path`（或設定 `TUIST_RUN_REPORT_PATH`）傳遞給 `tuist test`、`tuist xcodebuild test` 或 `tuist xcodebuild build`。一旦執行紀錄上傳完成，Tuist 會將 JSON 報告寫入該路徑：
+當 Tuist 上傳執行時，其儀表板 URL 會列印至日誌中。若要在不擷取日誌的情況下取得它們 — 例如在 job 失敗時將測試報告連結發佈至 Slack，或將執行傳遞至您自己的工具中 — 請將 `--run-report-path`（或設定 `TUIST_RUN_REPORT_PATH`）傳遞給 `tuist test`, `tuist xcodebuild test` 或 `tuist xcodebuild build`。一旦執行上傳完成，Tuist 就會將 JSON 報告寫入該路徑：
 
 ```json
 {
@@ -417,22 +425,22 @@ xcodebuild test -scheme App | xcbeautify --renderer github-actions
 
 | 欄位 | 類型 | 說明 |
 | - | - | - |
-| `runId` | 字串 | 執行的唯一識別碼。 |
-| `status` | 字串 | `"success"` 或 `"failure"`。 |
-| `runURL` | 字串 | 該執行的儀表板網址。始終存在。 |
-| `testRunURL` | 字串? | 測試執行的儀表板網址，當指令執行測試時存在。 |
-| `buildRunURL` | 字串? | 建置執行的儀表板網址，當指令執行建置時存在。 |
-| `testRuns` | 陣列 | 每個 Scheme 的測試結果：`scheme`、`succeeded`、`totalTests`、`skippedTests`、`ranTests`、`failedTestNames`、`ranTestModules` 和 `skippedTestModules`。測試計數為測試案例數量，而 `skippedTests` 計數結果套件報告為跳過的案例。`skippedTestModules` 計數被 <.localized_link href="/guides/features/selective-testing">選擇性測試</.localized_link> 跳過的測試模組，當選擇性測試不適用或該執行為測試分片時則省略。 |
-| `buildRuns` | 陣列 | 每個 Scheme 的建置結果：`scheme`、`succeeded`、`durationInSeconds`。 |
+| `runId` | string | 執行的唯一識別碼。 |
+| `status` | string | `"success"` 或 `"failure"`. |
+| `runURL` | string | 執行的儀表板 URL。一律存在。 |
+| `testRunURL` | string? | 測試執行的儀表板 URL，在命令執行測試時存在。 |
+| `buildRunURL` | string? | 建置執行的儀表板 URL，在命令執行建置時存在。 |
+| `testRuns` | array | 每個 scheme 的測試結果：`scheme`, `succeeded`, `totalTests`, `skippedTests`, `ranTests`, `failedTestNames`, `ranTestModules` 和 `skippedTestModules`。測試計數為測試案例，而 `skippedTests` 計算結果 bundle 中報告為已跳過的案例。`skippedTestModules` 計算<.localized_link href="/guides/features/selective-testing">選擇性測試</.localized_link>跳過的測試模組，且在未套用選擇性測試或執行為測試分片時會省略。 |
+| `buildRuns` | array | 每個 scheme 的建置結果：`scheme`, `succeeded`, `durationInSeconds`. |
 
-`testRunURL` 和 `buildRunURL` 是獨立的：同時執行建置和測試的指令會寫入兩者，而日誌無法做到這一點——日誌每次執行僅列印一個網址。
+`testRunURL` 和 `buildRunURL` 是獨立的：同時執行建置和測試的命令會寫入兩者，而日誌無法做到這點 — 它們每次執行只會列印一個 URL。
 
 > [!NOTE]
 > **報告寫入時機**
 >
-> 報告僅針對上傳至伺服器的執行紀錄寫入，這需要驗證且在 CI 上會自動發生。路徑會在每次執行開始時清除，因此未產生報告的執行不會留下任何內容，而非保留先前執行的過時報告。
+> 報告僅針對上傳至伺服器的執行寫入，這需要驗證且在 CI 上會自動發生。路徑會在每次執行開始時清除，因此未產生報告的執行不會留下任何內容，避免留下前次執行的過時報告。
 
-在 GitLab CI 上，常見用法是透過 [`dotenv` 報告](https://docs.gitlab.com/ci/yaml/artifacts_reports/#artifactsreportsdotenv) 向後續工作揭露網址：
+在 GitLab CI 上，常見的用法是透過 [`dotenv` 報告](https://docs.gitlab.com/ci/yaml/artifacts_reports/#artifactsreportsdotenv):
 
 ```yaml
 test:

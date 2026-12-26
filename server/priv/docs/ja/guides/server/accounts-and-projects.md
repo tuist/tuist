@@ -1,64 +1,61 @@
 ---
 {
   "title": "アカウントとプロジェクト",
-  "titleTemplate": ":title | Server | Guides | Tuist",
-  "description": "Tuist でアカウントとプロジェクトを作成・管理する方法を学びます。"
+  "titleTemplate": ":title | サーバー | ガイド | Tuist",
+  "description": "Tuistでアカウントとプロジェクトを作成・管理する方法を学びましょう。"
 }
 ---
 # アカウントとプロジェクト {#accounts-and-projects}
 
-Tuist の一部の機能では、データの永続化を提供し他のサービスと連携できるサーバーが必要です。サーバーと連携するには、アカウントと、ローカルプロジェクトに接続するプロジェクトが必要です。
+Tuistの一部の機能では、データの永続化や他のサービスとの連携を行うサーバーが必要です。サーバーと連携するには、ローカルプロジェクトに接続するアカウントとプロジェクトが必要です。
 
 ## アカウント {#accounts}
 
-サーバーを利用するにはアカウントが必要です。アカウントには次の 2 種類があります。
+サーバーの利用にはアカウントが必要です。サインアップ時に最初の組織とともにアカウントが作成されるため、すぐにプロジェクトを配置できます。ハンドルはIDプロバイダー（例：GitHub）またはメールアドレスの最初の部分から取得され、これがユーザー名にもなります。
 
-- **個人アカウント:** サインアップ時に自動で作成され、ID プロバイダー（GitHub など）から取得したハンドルまたはメールアドレスの先頭部分で識別されます。
-- **組織アカウント:** 手動で作成され、開発者が定義したハンドルで識別されます。組織では、他のメンバーを招待してプロジェクトで共同作業できます。
+組織はプロジェクトを所有し、他のメンバーを招待して共同作業を行えます。組織は *ハンドル* で識別され、URLの構築時に使用されます。会社用など追加で作成でき、不要になった最初の組織は **設定** から削除できます。組織を削除すると、そのプロジェクトも削除されますが、サインインとユーザー名は保持されるため、そのハンドルを別の組織に使用することはできません。
 
-[GitHub](https://github.com) に慣れている方なら、その概念は似ています。個人アカウントと組織アカウントを持ち、URL を構築する際に使われる*ハンドル*で識別されます。
-
-組織は <.localized_link href="/cli/organization">`tuist organization`</.localized_link> のサブコマンドで管理できます。新しい組織アカウントを作成するには、次を実行してください。
+組織の管理は<.localized_link href="/cli/organization">`tuist organization`</.localized_link>のサブコマンドから行えます。新しい組織を作成するには、次のコマンドを実行します。
 ```bash
 tuist organization create {account-handle}
 ```
 
-### 組織メンバーシップ {#organization-membership}
+### 組織のメンバーシップ {#organization-membership}
 
-ユーザーは、招待、自動的なシングルサインオン登録、または<.localized_link href="/guides/integrations/authentication/scim">System for Cross-domain Identity Management provisioning</.localized_link>を通じて組織メンバーになれます。
+ユーザーは、招待、自動シングルサインオン登録、または<.localized_link href="/guides/integrations/authentication/scim">System for Cross-domain Identity Managementプロビジョニング</.localized_link>を通じて組織のメンバーになることができます。.
 
-組織の ID プロバイダーで認証しても、それだけではメンバーシップは付与されません。組織の<.localized_link href="/guides/integrations/authentication/sso#choose-an-enrollment-policy">シングルサインオン登録ポリシー</.localized_link>により、信頼済みドメインのユーザーが招待を必要とするか、自動で参加できるかが決まります。
+組織のIDプロバイダーで認証するだけでは、メンバーシップは付与されません。組織の<.localized_link href="/guides/integrations/authentication/sso#choose-an-enrollment-policy">シングルサインオン登録ポリシー</.localized_link>によって、信頼されたドメインのユーザーに招待が必要か、自動的に参加できるかが決定されます。
 
-管理者はダッシュボードまたは<.localized_link href="/cli/organization/invite">`tuist organization invite`</.localized_link>でメンバーを招待できます。招待を受けたユーザーが承認した際に`user`以外のロールを付与するには、`--role admin`または`--role viewer`を指定してください。
+管理者は、ダッシュボードまたは<.localized_link href="/cli/organization/invite">`tuist organization invite`</.localized_link>からメンバーを招待できます。招待されたユーザーが受け入れた際に、`user`以外の役割を付与するには、`--role admin`または`--role viewer`を渡します。
 
-### ロール {#roles}
+### 役割 {#roles}
 
-すべての組織メンバーは、次の 3 つのロールのいずれかを保持します。
+組織の各メンバーは、以下の3つの役割のいずれかを保持しています。
 
-| ロール | 権限 |
+| 役割 | 付与される権限 |
 | --- | --- |
-| **Admin** | ユーザーができるすべてに加え、組織の管理（メンバーと招待、プロジェクト、請求、トークン、Webhook、設定）が可能です。 |
-| **User** | 組織の作業を読み取り、操作できます。ビルドとテストの実行、キャッシュへの書き込み、プレビューの作成と削除、テストケースの状態変更などです。 |
-| **Viewer** | 組織の作業を読み取れますが、変更はできません。ダッシュボード、ビルド、テスト実行、flaky および隔離されたテスト、プレビュー、バンドル、ランナーのアクティビティはすべて参照可能です。対話型シェルや VNC セッションをランナーにアタッチすることはできません。マシン上でコマンドを実行するためです。 |
+| **管理者** | ユーザーができるすべてのことに加えて、組織の管理（メンバーと招待、プロジェクト、請求、トークン、Webhook、設定）を行います。 |
+| **ユーザー** | 組織の作業の読み取りと実行（ビルドとテストの実行、キャッシュへの書き込み、プレビューの作成と削除、テストケースのステータスの変更）。 |
+| **ビューアー** | 組織の作業を閲覧できますが、一切の変更は行えません。ダッシュボード、ビルド、テスト実行、不安定なテストおよび隔離されたテスト、プレビュー、バンドル、ランナーのアクティビティはすべて閲覧可能です。インタラクティブシェルやVNCセッションをランナーにアタッチすることはできません。マシン上でコマンドを実行することになるためです。実行のセッションアーカイブのダウンロードもできません。ログに認証情報が含まれている可能性があるためです。 |
 
-誰かを招待する際にロールを選択し、後でダッシュボードの**Members**から変更できます。このように設定されたロールは、後のサインインで上書きされることはありません。
+誰かを招待する際に役割を選択し、後から **メンバー** ダッシュボードで変更できます。このように設定された役割は、後続のサインインで上書きされることはありません。
 
 ## プロジェクト {#projects}
 
-プロジェクトはリモートプロジェクトを通じてアカウントと統合する必要があります。GitHub との比較を続けると、変更をプッシュするローカルリポジトリとリモートリポジトリを持つようなものです。<.localized_link href="/cli/project">`tuist project`</.localized_link>を使ってプロジェクトを作成・管理できます。
+プロジェクトは、リモートプロジェクトを通じてアカウントと統合する必要があります。GitHubとの比較を続けると、変更をプッシュするローカルリポジトリとリモートリポジトリを持つようなものです。<.localized_link href="/cli/project">`tuist project`</.localized_link>を使用して、プロジェクトを作成および管理できます。
 
-プロジェクトは完全なハンドルで識別され、これは組織ハンドルとプロジェクトハンドルを連結したものです。たとえば、ハンドルが`tuist`の組織と、ハンドルが`tuist`のプロジェクトがある場合、完全なハンドルは`tuist/tuist`になります。
+プロジェクトはフルハンドルで識別され、これは組織ハンドルとプロジェクトハンドルを連結した結果です。たとえば、ハンドルが`tuist`の組織と、ハンドルが`tuist`のプロジェクトがある場合、フルハンドルは`tuist/tuist`になります。.
 
-ローカルプロジェクトとリモートプロジェクトの紐付けは設定ファイルで行います。存在しない場合は`Tuist.swift`に作成し、以下の内容を追加してください。
+ローカルプロジェクトとリモートプロジェクトのバインドは、設定ファイルを通じて行われます。設定ファイルがない場合は、`Tuist.swift`に作成し、以下の内容を追加します。
 
 ```swift
 let tuist = Tuist(fullHandle: "{account-handle}/{project-handle}") // e.g. tuist/tuist
 ```
 
 > [!WARNING]
-> **Tuist プロジェクト限定の機能**
+> **Tuistプロジェクト専用機能**
 >
-> <.localized_link href="/guides/features/cache/module-cache">module caching</.localized_link>などの一部の機能では、Tuist で管理されたプロジェクトが必要です。Tuist でプロジェクトを管理していない場合、これらの機能は利用できません。
+> <.localized_link href="/guides/features/cache/module-cache">モジュールキャッシュ</.localized_link>などの一部の機能には、Tuistが管理するプロジェクトが必要であることに注意してください。Tuistを使用してプロジェクトを管理していない場合、これらの機能は使用できません。
 
 
-プロジェクトの URL は完全なハンドルを使って構築されます。たとえば、公開されている Tuist のダッシュボードは[tuist.dev/tuist/tuist](https://tuist.dev/tuist/tuist)でアクセスでき、ここで`tuist/tuist`はプロジェクトの完全なハンドルです。
+プロジェクトのURLはフルハンドルを使用して構築されます。たとえば、公開されているTuistのダッシュボードは、次のURLでアクセスできます。 [tuist.dev/tuist/tuist](https://tuist.dev/tuist/tuist)、`tuist/tuist`はプロジェクトのフルハンドルです。

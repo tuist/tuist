@@ -7,4 +7,4 @@ Tuist detecta automáticamente los siguientes proveedores de CI:
 - [Codemagic](#codemagic)
 - [Bitrise](#bitrise)
 
-Para otros proveedores, consulta el archivo `.tuist-shard-matrix.json` para configurar trabajos paralelos.
+Para otros proveedores, consulta el archivo `.tuist-shard-matrix.json` para configurar trabajos en paralelo.

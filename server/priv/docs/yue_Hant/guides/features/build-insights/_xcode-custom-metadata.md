@@ -1,17 +1,17 @@
 ## 自訂元數據 {#custom-metadata}
 
-你可以透過環境變數將元數據附加到構建，以改善篩選功能。
+你可以透過環境變數將元數據附加到建置，以改善篩選。
 
 ### 環境變數
 
-| 變數 | 格式 | 描述 |
+| 變數 | 格式 | 說明 |
 |----------|--------|-------------|
-| `TUIST_BUILD_TAGS` | 逗號分隔 | 單一變數內的多個標籤。 |
+| `TUIST_BUILD_TAGS` | 逗號分隔 | 一個變數中包含多個標籤。 |
 | `TUIST_BUILD_VALUE_*` | 單一值 | 鍵值對，後綴為鍵。 |
 
 ### 範例
 
-在呼叫構建之前，於 CI 或你的 shell 中設定這些值：
+在執行建置前，請在 CI 或 Shell 中設定這些值：
 
 ```sh
 export TUIST_BUILD_TAGS="nightly,ios-team,release-candidate"

@@ -1,8 +1,8 @@
 ---
 {
-  "title": "Instantáneas",
+  "title": "Snapshots",
   "titleTemplate": ":title · Funcionalidades · Guías · Tuist",
-  "description": "Detecta regresiones visuales en proyectos de Xcode y Gradle: Tuist almacena tus imágenes de instantáneas, compara cada pull request con su línea base y te permite aprobar o rechazar los cambios desde el panel o la pull request."
+  "description": "Detecta regresiones visuales en proyectos de Xcode y Gradle: Tuist almacena las imágenes de tus snapshots, compara cada pull request con su línea base y te permite aprobar o rechazar los cambios desde el panel o el pull request."
 }
 ---
 # Snapshots {#snapshots}
@@ -10,31 +10,31 @@
 > [!IMPORTANT]
 > **Solo por invitación**
 >
-> Los snapshots están disponibles solo por invitación. [Ponte en contacto](mailto:contact@tuist.dev) o escríbenos en el [Slack de la comunidad](https://slack.tuist.dev) para solicitar acceso para tu cuenta.
+> Actualmente, Snapshots está disponible solo por invitación. [Contáctanos](mailto:contact@tuist.dev) o escríbenos en el [Discord de la comunidad](https://discord.gg/VDX5Tq8x99) para solicitar acceso para tu cuenta.
 
-Los tests de snapshot renderizan tu interfaz de usuario en imágenes y las comparan con imágenes de referencia para detectar regresiones visuales. En lugar de confirmar esas imágenes de referencia en tu repositorio, subes a Tuist las imágenes que genera cada ejecución de tests. Tuist las compara con una **línea base**, muestra los cambios en el dashboard y hace fallar la ejecución hasta que alguien apruebe los cambios.
+Los tests de snapshots renderizan tu UI en imágenes y las comparan con imágenes de referencia para detectar regresiones visuales. En lugar de hacer commit de esas imágenes de referencia en tu repositorio, subes a Tuist las imágenes que genera cada ejecución de tests. Tuist las compara con una **línea base**, , muestra los cambios en el panel y falla la ejecución hasta que alguien apruebe los cambios.
 
-- Sin imágenes de referencia en Git, así que los checkouts se mantienen pequeños y nadie tiene que resolver conflictos en archivos PNG.
-- Los revisores ven los cambios junto al código: lado a lado, como un diff, o con superposiciones tipo wipe u onion skin.
-- Los cambios se aprueban o rechazan en el dashboard o en la pull request, y la aprobación se convierte en la nueva línea base cuando la rama se fusiona.
+- Sin imágenes de referencia en Git, los checkouts se mantienen pequeños y nadie tiene que resolver conflictos en archivos PNG.
+- Los revisores ven los cambios junto al código: uno al lado del otro, como un diff, o con efectos de barrido o de capa cebolla.
+- Los cambios se aprueban o rechazan en el panel o en el pull request, y la aprobación se convierte en la nueva línea base una vez que se fusiona la rama.
 
 ## Cómo funciona {#how-it-works}
 
-1. Tus tests generan imágenes, por ejemplo de cada preview de SwiftUI o Compose.
-2. El CLI de Tuist o el plugin de Gradle las suben como una **compilación de snapshot** del commit actual.
-3. Tuist elige la línea base: la compilación de tu rama principal en el commit desde el que partió tu rama.
+1. Tus tests renderizan imágenes, por ejemplo, de cada preview de SwiftUI o Compose.
+2. El CLI de Tuist o el plugin de Gradle las sube como un **build de snapshots** del commit actual.
+3. Tuist elige la línea base: el build de tu rama por defecto en el commit desde el que partió tu rama.
 4. Cada imagen se compara con su línea base y se marca como cambiada, añadida, eliminada o sin cambios.
-5. La compilación recibe un veredicto:
+5. El build recibe un veredicto:
 
 | Veredicto | Ejecución | Cuándo |
 | --- | --- | --- |
-| Línea base | Pasa | La compilación es de la rama principal, así que las compilaciones posteriores comparan con ella. |
-| Aprobada | Pasa | Ninguna imagen cambió ni fue eliminada. Las nuevas imágenes no requieren revisión. |
-| Requiere revisión | Falla | Las imágenes cambiaron o fueron eliminadas, y nadie las ha revisado aún. |
-| Aprobada | Pasa | Alguien aprobó los cambios. |
-| Rechazada | Falla | Alguien rechazó los cambios. |
+| Línea base | Pasa | La compilación proviene de la rama por defecto, por lo que las compilaciones posteriores se comparan con ella. Su página muestra los cambios del commit respecto al anterior. |
+| Pasó | Pasa | Ninguna imagen cambió ni se eliminó. Las imágenes nuevas no necesitan revisión. |
+| Necesita revisión | Falla | Las imágenes cambiaron o se eliminaron, y nadie las ha revisado todavía. |
+| Aprobado | Pasa | Alguien aprobó los cambios. |
+| Rechazado | Falla | Alguien ha rechazado los cambios. |
 
-Las compilaciones se comparan dentro de un **conjunto**, como `ios-iphone` o `android-phone`. Usa un conjunto por configuración de dispositivo, para que las imágenes renderizadas a distintos tamaños nunca se comparen entre sí.
+Las compilaciones se comparan dentro de un **conjunto**, como `ios-iphone` o `android-phone`. Usa un conjunto por configuración de dispositivo para que las imágenes renderizadas a diferentes tamaños nunca se comparen entre sí.
 
 ## Configuración {#set-up}
 
@@ -43,39 +43,44 @@ Elige la integración para tu proyecto:
 <.home_cards>
   <.home_card
     title="Xcode"
-    details="Haz snapshot de cada preview de SwiftUI de un proyecto de Xcode con tuist xcodebuild test."
+    details="Snapshot every SwiftUI preview of an Xcode project with tuist xcodebuild test."
     link="/guides/features/snapshots/xcode"
 />
   <.home_card
-    title="Proyectos generados"
-    details="Haz snapshot de cada preview de SwiftUI de un proyecto generado por Tuist con tuist test."
+    title="Generated projects"
+    details="Snapshot every SwiftUI preview of a Tuist generated project with tuist test."
     link="/guides/features/snapshots/generated-xcode-project"
 />
   <.home_card
     title="Gradle"
-    details="Haz snapshot de cada preview de Compose, o sube lo que graben Paparazzi y Roborazzi, con el plugin de Gradle de Tuist."
+    details="Snapshot every Compose preview, or upload what Paparazzi and Roborazzi record, with the Tuist Gradle plugin."
     link="/guides/features/snapshots/gradle"
 />
 </.home_cards>
 
-## Revisar cambios en el dashboard {#dashboard}
+> [!TIP]
+> **Más rápido en Tuist Runners**
+>
+> En <.localized_link href="/guides/features/runners">Tuist Runners</.localized_link>, las imágenes de snapshot se guardan en el almacenamiento propio de los runners, por lo que las subidas y las descargas de la línea base no esperan al almacenamiento predeterminado. Así, la primera línea base de 5000 imágenes tarda unos 13 segundos en lugar de 46.
 
-Cada compilación de snapshot tiene una página bajo **Tests → Snapshots** en el dashboard de tu proyecto. Muestra el veredicto de la compilación, la rama, el commit, la pull request y la línea base, y lista las imágenes por estado y grupo. Usa **Aprobar cambios** o **Rechazar cambios** para revisar la compilación. Puedes cambiar la revisión más tarde.
+## Revisa los cambios en el panel {#dashboard}
 
-![Una compilación de snapshot que requiere revisión, con una imagen cambiada lado a lado con su línea base](/images/guides/features/snapshots/review.png)
+Cada build de snapshots tiene una página en **Tests → Snapshots** del panel de tu proyecto. Muestra el veredicto del build, la rama, el commit, el pull request y la línea base, y lista las imágenes por estado y grupo. Usa **Aprobar cambios** o **Rechazar cambios** para revisar el build. Puedes cambiar la revisión más tarde.
 
-Alterna entre **Lado a lado**, **Diff**, que resalta los píxeles cambiados, **Wipe**, que desliza entre la línea base y la nueva imagen, y **Onion**, que funde una en la otra. Cada imagen se puede abrir en pantalla completa.
+![Un build de snapshots que necesita revisión, con una imagen modificada junto a su línea base](/images/guides/features/snapshots/review.png)
 
-![El modo wipe, deslizándose entre la línea base y la nueva imagen](/images/guides/features/snapshots/wipe.png)
+Cambia entre **Lado a lado**, **Diff**, que resalta los píxeles modificados, **Barrido**, que se desliza entre la línea base y la nueva imagen, y **Cebolla**, que funde una con la otra. Cada imagen se puede abrir a pantalla completa.
 
-## Revisar cambios en la pull request {#pull-request}
+![El modo de barrido, deslizándose entre la línea base y la nueva imagen](/images/guides/features/snapshots/wipe.png)
 
-Con la <.localized_link href="/guides/integrations/gitforge/github">app de GitHub</.localized_link> instalada, cada compilación de snapshot de una pull request recibe un check llamado `tuist/snapshots (<set>)`. Mientras los cambios necesiten revisión, o después de que un revisor los rechace, el check falla y bloquea la fusión si es obligatorio:
+## Revisa los cambios en el pull request {#pull-request}
 
-![La caja de fusión de la pull request con el check de snapshots fallando porque los cambios fueron rechazados](/images/guides/features/snapshots/github-pr-checks.png)
+Con la <.localized_link href="/guides/integrations/gitforge/github">app de GitHub</.localized_link> instalada, cada build de snapshots de un pull request recibe un check llamado `tuist/snapshots (<set>)`. Mientras los cambios necesitan revisión, o después de que un revisor los haya rechazado, el check falla y bloquea el merge si es obligatorio:
 
-El check cuenta las imágenes cambiadas, añadidas y eliminadas del conjunto y enlaza a la compilación en el dashboard. Aprueba o rechaza los cambios desde la página del check, sin salir de GitHub. El check se actualiza con el nombre del revisor, y una compilación rechazada aún puede aprobarse más tarde.
+![El cuadro de merge del pull request con el check de snapshots fallando porque los cambios fueron rechazados](/images/guides/features/snapshots/github-pr-checks.png)
 
-![El check de snapshots en GitHub después de que los cambios fueron rechazados, con el botón para aprobarlos](/images/guides/features/snapshots/github-check-run.png)
+El check cuenta las imágenes modificadas, añadidas y eliminadas del conjunto y enlaza al build en el panel. Aprueba o rechaza los cambios desde la página del check, sin salir de GitHub. El check se actualiza con el nombre del revisor, y un build rechazado aún puede aprobarse más tarde.
 
-Aprobar no vuelve a ejecutar tus tests: hace pasar el check. Las compilaciones posteriores de la misma rama mantienen la aprobación siempre que tengan exactamente los mismos cambios, así que volver a ejecutar la CI o hacer push de un commit que no toque las imágenes revisadas también pasa. Cualquier otro cambio en las imágenes necesita una nueva revisión. Una vez que la rama se fusiona, la compilación de la rama principal se convierte en la nueva línea base.
+![El check de snapshots en GitHub después de que se rechazaron los cambios, con el botón para aprobarlos](/images/guides/features/snapshots/github-check-run.png)
+
+Aprobar no vuelve a ejecutar tus tests: solo pasa el check. Los builds posteriores de la misma rama mantienen la aprobación siempre que tengan exactamente los mismos cambios, por lo que volver a ejecutar el CI o hacer push de un commit que no toque las imágenes revisadas también pasa. Cualquier otro cambio en las imágenes requiere una nueva revisión. Una vez que la rama se fusiona, el build de la rama por defecto se convierte en la nueva línea base.

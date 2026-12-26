@@ -1,22 +1,22 @@
 ---
 {
-  "title": "Rust Derleme İçgörileri",
-  "titleTemplate": ":title · Derleme İçgörileri · Özellikler · Kılavuzlar · Tuist",
-  "description": "Yavaş paketleri bulun, derleme performansını karşılaştırın ve Tuist'te Rust derleyici uyarılarını ve hatalarını inceleyin."
+  "title": "Rust Derleme İçgörüleri",
+  "titleTemplate": ":title · Derleme İçgörüleri · Özellikler · Kılavuzlar · Tuist",
+  "description": "Tuist'te yavaş crate'leri bulun, derleme performansını karşılaştırın ve Rust derleyici uyarılarını ve hatalarını inceleyin."
 }
 ---
 # Rust derleme içgörüleri {#rust-build-insights}
 
-Derleme İçgörüleri, Cargo derlemelerinizi yavaşlatan etkenleri bulmanıza ve bunlar tüm ekibi etkilemeden önce gerilemeleri yakalamanıza yardımcı olur. Yerel derlemeleri CI ile karşılaştırabilir, derleme sürelerinin nasıl değiştiğini görebilir ve her derlemede derlenen paketleri inceleyebilirsiniz.
+Derleme İçgörüleri, Cargo derlemelerinizi yavaşlatan unsurları bulmanıza ve gerilemeleri tüm ekibeyi etkilemeden önce yakalamanıza yardımcı olur. Yerel derlemeleri CI ile karşılaştırabilir, derleme sürelerinin nasıl değiştiğini görebilir ve her derlemede derlenen crate'leri inceleyebilirsiniz.
 
 > [!IMPORTANT]
 > **Gereksinimler**
 >
-> - Projenizi bağlamak ve kimlik doğrulaması yapmak için <.localized_link href="/guides/get-started/rust-project">Rust projesi kurulumu</.localized_link> adımlarını izleyin.
+> - Şu kılavuzu izleyin: <.localized_link href="/guides/get-started/rust-project">Rust proje kurulumu</.localized_link> projenizi bağlamak ve kimlik doğrulaması yapmak için.
 
-## Derlemelerinizi bildirin {#report-your-builds}
+## Derlemelerinizi raporlayın {#report-your-builds}
 
-Alıştığınız Cargo komutlarını Tuist üzerinden çalıştırın:
+Alışıldık Cargo komutlarınızı Tuist üzerinden çalıştırın:
 
 ```sh
 tuist cargo build --workspace
@@ -24,66 +24,66 @@ tuist cargo check --all-targets
 tuist cargo +nightly build --features tracing
 ```
 
-mise kullanıyorsanız, normal `cargo` komutlarını kullanmaya devam etmek için <.localized_link href="/guides/get-started/rust-project#keep-typing-cargo">Cargo sarmalayıcısını yapılandırın</.localized_link>. Argümanlarınız, araç zinciri seçiminiz, çıktınız ve çıkış kodunuz aynı kalır.
+Eğer mise kullanıyorsanız, <.localized_link href="/guides/get-started/rust-project#keep-typing-cargo">bir Cargo sarmalayıcısı yapılandırın</.localized_link> sıradan `cargo` komutları kullanmaya devam edin. Argümanlarınız, araç zinciri seçiminiz, çıktınız ve çıkış kodunuz aynı kalır.
 
-## Bir derlemeyi yavaşlatan şeyi bulun {#explore-your-builds}
+## Derlemeyi yavaşlatan unsurları bulun {#explore-your-builds}
 
-Panodaki **Derlemeler → Derleme Çalıştırmaları** bölümünden bir derleme açın. Benzer derlemeleri karşılaştırmak için tarih, ortam ve Rust sürümü filtrelerini kullanın. Derlemeler ve önbellek sayaçlarına ayrıca `tuist build cargo list`, `tuist build cargo show`, `GET /api/projects/{account_handle}/{project_handle}/cargo/builds` ve `list_cargo_builds` ile `get_cargo_build` <.localized_link href="/guides/features/agentic-coding/mcp">MCP araçları</.localized_link> üzerinden de erişilebilir.
+Şuradan bir derleme açın: **Derlemeler → Derleme Çalıştırmaları** panosunda. Benzer derlemeleri karşılaştırmak için tarih, ortam ve Rust sürümü filtrelerini kullanın. Derlemeler ve önbellek sayaçlarına şunun üzerinden de ulaşılabilir: `tuist build cargo list` ve `tuist build cargo show`, `GET /api/projects/{account_handle}/{project_handle}/cargo/builds`, `list_cargo_builds` ve `get_cargo_build` <.localized_link href="/guides/features/agentic-coding/mcp">MCP araçları</.localized_link>.
 
-**Genel Bakış** sayfasında, yavaş paketleri bulmak için **Derleyici işleri**ni kullanın. **Süre** veya **Başlangıç sonrası** (Cargo komutunun başlamasından bu yana geçen süre) göre sıralayın ya da paket adına veya kök kaynak dosyasına göre arama yapın.
+Şurada: **Genel Bakış**, kullanın **Derleyici işleri** yavaş crate'leri bulmak için. Şuna göre sıralayın: **Süre** veya **Şundan sonra başlama** (Cargo komutunun başlamasından bu yana geçen süre) veya crate adına ya da kök kaynak dosyasına göre arama yapın.
 
-Her satır, birden fazla kaynak dosya içerebilen bir paket için tek bir `rustc` çağrısını temsil eder. **Paket kökü**, kök kaynak dosyasını tanımlar; süre yalnızca o dosya için değil, tüm derleyici işi için geçerlidir. Bir paket, farklı hedefler veya yapılandırmalar için birden fazla kez görünebilir. Derleyici mesajları **Uyarılar** ve **Hatalar** altında gruplanır.
+Her satır, bir `rustc` crate çağrısıdır ve birden fazla kaynak dosya içerebilir. **Crate kökü** kök kaynak dosyasını tanımlar; süre tüm derleyici işi içindir, sadece o dosya için değil. Bir crate, farklı hedefler veya yapılandırmalar için birden fazla görünebilir. Derleyici mesajları şurada gruplandırılır: **Uyarılar** ve **Hatalar**.
 
-### Paketleri derlemeler arasında takip edin {#crate-history}
+### Crate'leri derlemeler arasında takip edin {#crate-history}
 
-Projeniz için mevcut olduğunda, **Derlemeler → Paketler** gözlemlenen paketleri ve derleme geçmişlerini gösterir. Kaydedilen süreleri ve sonuçları derlemeler arasında karşılaştırmak için bir paket açın, ardından derlemeyi ilgili Cargo derlemesine kadar takip edin. Aynı envanter, proje API'sindeki `/cargo/crates` yolu ve `kind: cargo_crates` değerine sahip ortak MCP varlık araçları aracılığıyla da kullanılabilir.
+Projeniz için kullanılabilir olduğunda, **Derlemeler → Kasalar** gözlemlenen kasaları ve derleme geçmişlerini gösterir. Bir kasayı açarak derlemeler arası kayıtlı sürelerini ve sonuçlarını karşılaştırabilir, ardından bir derlemeyi Cargo derlemesine kadar takip edebilirsiniz. Aynı envanter şu yollarla da kullanılabilir `/cargo/crates` proje API'sinde ve paylaşımlı MCP derleme-varlık araçlarında `kind: cargo_crates`.
 
-Paketler, kaydedilen tam kök yoluna, adına ve türüne göre gruplanır. Çıkarma yollarının değiştirilmesi geçmişleri bölebilir; profiller, özellikler ve hedef üçlüleri ayırt edilmez. Bu, çalışma alanınızdaki her paketi değil, gözlemlenen derleyici işlerinin bir envanteridir. Önbelleğe alınmış veya güncel paketler derleme örnekleri oluşturmaz.
+Kasalar, tam kayıtlı kök yollarına, adına ve türüne göre gruplandırılır. Checkout yollarını değiştirmek geçmişleri bölebilir; profiller, özellikler ve hedef üçlüleri ayırt edilmez. Bu, çalışma alanınızdaki her kasanın değil, gözlemlenen derleyici işlerinin bir envanteridir. Önbelleğe alınmış veya güncel kasalar derleme örnekleri oluşturmaz.
 
-### Derleme raporlarını ilişkilendirin {#report-attribution}
+### Derleme raporlarını nitelendirme {#report-attribution}
 
-Kimliği doğrulanmış raporlar, kişisel kimlik bilgilerinin arkasındaki kişiyi tanımlar. Paylaşılan kimlik bilgilerinin bir kişiyi tanımlaması gerekmez. İsteğe bağlı olarak, raporlayan makinede kararlı ve opak bir tanımlayıcı olarak `TUIST_ACTOR_ID` ayarlayın; varsayılan olarak kapalıdır ve doğrulanmamış bir iddia olarak görüntülenir, yetkilendirme için asla kullanılmaz. Eski sunucular bu iddiayı yok sayabilir. İçine gizli anahtarlar koymayın.
+Kimliği doğrulanmış raporlar, kişisel kimlik bilgilerinin arkasındaki kişiyi tanımlar. Paylaşılan kimlik bilgilerinin bir kişiyi tanımlaması gerekmez. İsteğe bağlı olarak `TUIST_ACTOR_ID` kararlı, opak bir tanımlayıcıya ayarlayabilirsiniz; varsayılan olarak kapalıdır ve doğrulanmamış bir iddia olarak görüntülenir, asla yetkilendirme için kullanılmaz. Eski sunucular bu iddiayı göz ardı edebilir. İçine sır koymayın.
 
-## Zamanlamaları okuyun {#timing-boundaries}
+## Zamanlamaları okuma {#timing-boundaries}
 
-Derleme süresi, tüm Cargo komutunun ne kadar sürdüğünü gösterir. Derleyici işleri paralel çalışabilir, bu nedenle süreleri derleme süresine eşit olmaz.
+Derleme süresi, tüm Cargo komutunun ne kadar sürdüğüdür. Derleyici işleri paralel olarak çalışabilir, bu nedenle süreleri derleme süresine eşit olmaz.
 
-Cargo yalnızca yeniden derlenmesi gereken paketleri derler. Zaten güncel olan paketler derleyici listesinde görünmez. Tuist'in derleme önbelleği ile geri yüklenen işler, derleyici yürütmeleri olarak değil, önbellek ölçümlerinde görünür.
+Cargo yalnızca yeniden derlenmesi gereken kasaları derler. Zaten güncel olan kasalar derleyici listesinde görünmez. Tuist'in derleme önbelleği ile geri yüklenen işler, derleyici yürütmeleri olarak değil, önbellek ölçümlerinde görünür.
 
-Tuist, derleme betiklerini ayrı olarak ölçmez veya bir Derleme Zaman Çizelgesi göstermez. Büyük bir derleme, ilk 500 derleyici işini gösterir ve daha fazlası kaydedildiyse buna dair bir bildirim sunar.
+Tuist derleme betiklerini ayrı olarak ölçmez veya bir Derleme Zaman Çizelgesi göstermez. Büyük bir derleme, eğer daha fazlası kaydedildiyse bir bildirimle birlikte ilk 500 derleyici işini gösterir.
 
-## Önbellek ölçümlerini okuyun {#cache-measurements}
+## Önbellek ölçümlerini okuma {#cache-measurements}
 
-`tuist cargo`, Tuist CLI'da uygulanan deneysel bir derleme önbelleği içerir. Kurulum, Kura üzerinden uzaktan okuma ve yazma, desteklenen derlemeler ve sorun giderme için <.localized_link href="/guides/features/cache/rust">Rust önbellek kılavuzu</.localized_link>nu izleyin.
+`tuist cargo` Tuist CLI'de uygulanan deneysel bir derleme önbelleği içerir. Şu kılavuzu takip edin <.localized_link href="/guides/features/cache/rust">Rust önbellek kılavuzu</.localized_link> kurulum, Kura üzerinden uzak okuma ve yazma işlemleri, desteklenen derlemeler ve sorun giderme için.
 
-Projedeki kenar çubuğunda **Cargo Önbelleği**ni açarak derlemeler arasındaki önbellek isabeti oranlarını ve kaydedilen aktarım, gecikme ve verim ölçümlerini takip edin. Tarih veya ortama göre filtreleyin, günlük eğilimler ile tekil derleme isabeti oranları arasında geçiş yapın veya önbellek etkinliğini incelemek için yakın tarihli bir derleme açın. Önbellek ölçümü olmayan derlemeler sıfır olarak sayılmak yerine kullanılamaz durumda kalır.
+Açın **Cargo Önbelleği** proje kenar çubuğunda, derlemeler arası önbellek isabet oranlarını ve kayıtlı aktarım, gecikme ve verim ölçümlerini takip edin. Tarih veya ortama göre filtreleyin, günlük eğilimler ile tekil derleme isabet oranları arasında geçiş yapın veya önbellek etkinliğini incelemek için yakın tarihli bir derlemeyi açın. Önbellek ölçümleri olmayan derlemeler, sıfır olarak sayılmak yerine kullanılamaz olarak kalır.
 
-Görev isabetlerini, görev kaçırıklarını, isabet oranını ve indirilen/yüklenen baytları görmek için bir derlemenin **Önbellek** sekmesini açın. Derleme önbellek verisi bildirdiğinde bu sekme görünür.
+Bir derlemenin **Önbellek** sekmesinde görev isabetlerini, görev ıskalamalarını, isabet oranını ve indirilen ile yüklenen baytları görebilirsiniz. Bu sekme, derleme önbellek verisi raporladığında görünür.
 
-- **Önbelleklenebilir Görevler**, hangi derleyici ve derleme-betiği görevlerinin önbelleğe alınmış çıktıları yeniden kullandığını gösterir. Görevlerde arama veya filtreleme yapın, önbellek okuma/yazma gecikmesini inceleyin ve çıktılarını görmek için bir satırı genişletin.
-- **CAS Çıktıları**, boyutları, süreleri ve verimleri ile birlikte yapıt indirmelerini ve yüklemelerini gösterir. Grafik, tamamlanan aktarımları sayar; zaten mevcut olan yapıtlar ve başarısız denemeler tabloda kalır.
+- **Önbelleklenebilir Görevler** hangi derleyici ve derleme betiği görevlerinin önbelleğe alınmış çıktıları yeniden kullandığını gösterir. Görevlerde arama yapın veya filtreleyin, önbellek okuma/yazma gecikmesini inceleyin ve çıktılarını görmek için bir satırı genişletin.
+- **CAS Çıktıları** boyutları, süreleri ve verimleriyle birlikte yapıt indirmelerini ve yüklemelerini gösterir. Grafik tamamlanan aktarımları sayar; halihazırda mevcut olan yapıtlar ve başarısız denemeler tabloda kalır.
 
-**İsabet**, önbelleğe alınmış çıktıların yeniden kullanıldığı anlamına gelir. **Kaçırıldı**, görevin bunun yerine derlendiği anlamına gelir. İsabetler yerel ve uzak olarak ayrılmaz; CAS Çıktıları kaydedilen yapıt işlemlerini gösterir.
+**İsabet** önbelleğe alınmış çıktıların yeniden kullanıldığı anlamına gelir. **Iskalama** görevin bunun yerine derlendiği anlamına gelir. İsabetler yerel ve uzak olarak ayrılmaz; CAS Çıktıları kayıtlı yapıt işlemlerini gösterir.
 
-Ayrıntılı kayıtlar eksik veya eksikse, sayfa bir bildirim gösterir. Özet yine de tüm derlemeyi kapsar. Tahmini önlenen derleyici işi, **kazanılan geçen derleme süresi değildir**.
+Ayrıntılı kayıtlar eksik veya tamamlanmamışsa sayfa bir bildirim gösterir. Özet yine de tüm derlemeyi kapsar. Tahmini kaçınılan derleyici işi **geçen derleme süresi tasarrufu değil**.
 
 <!-- @snippet: ../cache/_rust-experimental -->
 
 Artımlı derlemeler normal şekilde derlenir.
 
-### Testleri çalıştıran derlemeler {#builds-that-run-tests}
+### Test çalıştıran derlemeler {#builds-that-run-tests}
 
-`tuist cargo test`, testleri de dahil olmak üzere tüm komutun süresini bildirir. Ayrıca, <.localized_link href="/guides/features/test-insights/rust">Rust Test İçgörüleri</.localized_link> aracılığıyla doctestler dahil olmak üzere tekil test sonuçlarını bildirir. Tekil test sonuçları **Testler** altında görünür; komut süresi derleme içgörülerinde görünür.
+`tuist cargo test` testleri de dahil olmak üzere tüm komutun süresini raporlar. Ayrıca şu yol aracılığıyla doctest'ler dahil tekil test sonuçlarını raporlar <.localized_link href="/guides/features/test-insights/rust">Rust Test İçgörüleri</.localized_link>. Tekil test sonuçları şu bölümde görünür **Testler**; komut süresi derleme içgörülerinde görünür.
 
 ## Diğer derleyici araçları {#other-compiler-tools}
 
-Tuist, `RUSTC_WRAPPER`, `CARGO_BUILD_RUSTC_WRAPPER` veya Cargo yapılandırması aracılığıyla yapılandırılan mevcut derleyici sarmalayıcılarını korur ve `RUSTC_WORKSPACE_WRAPPER` değerini olduğu gibi bırakır. Önceden var olan genel bir sarmalayıcı, Tuist'in önbelleğini ve derleyici gözlemcisini devre dışı bırakır: Tuist, bu sarmalayıcının gerçekten rustc'yi çalıştırıp çalıştırmadığını belirleyemez. Özel çalışma alanı sarmalayıcıları da raporda daha az derleyici işi bırakabilir.
+Tuist, şu yollarla yapılandırılmış mevcut derleyici sarmalayıcılarını korur `RUSTC_WRAPPER`, `CARGO_BUILD_RUSTC_WRAPPER`, veya Cargo yapılandırması ve `RUSTC_WORKSPACE_WRAPPER` değişmeden bırakır. Önceden var olan global bir sarmalayıcı, Tuist'in önbelleğini ve derleyici gözlemcisini devre dışı bırakır: Tuist, bu sarmalayıcının gerçekten rustc'yi çalıştırıp çalıştırmadığını belirleyemez. Özel çalışma alanı sarmalayıcıları da raporda daha az derleyici görevi bırakabilir.
 
-Tuist, Cargo'yu rustup aracılığıyla bulur. Özel bir kurulum kullanıyorsanız, `TUIST_CARGO_EXECUTABLE` değerini yürütülebilir dosyanın yoluna ayarlayın. Cargo'yu doğrudan araç zinciri yoluyla çağırmak, mise'nin sarmalayıcısını atlar. Bir Cargo takma adı, `build` gibi yerleşik bir komutun yerini alamaz.
+Tuist, Cargo'yu rustup aracılığıyla bulur. Özel bir kurulum kullanıyorsanız, `TUIST_CARGO_EXECUTABLE` çalıştırılabilir dosya yoluna ayarlayın. Cargo'yu doğrudan bir araç zinciri yoluyla çağırmak, mise'nin sarmalayıcısını atlar. Bir Cargo takma adı, şunun gibi yerleşik bir komutun yerini alamaz: `build`.
 
 Cargo'nun nightly `-C` seçeneğini kullanıyorsanız, bunun yerine önce çalışma alanına geçin: Tuist, `-C` komutlarını iletir ancak derleme zamanlamalarını toplamaz.
 
-## Sorun giderme {#troubleshooting}
+## Sorun Giderme {#troubleshooting}
 
 Bir derleme panoda görünmüyorsa, raporunun neden gönderilmediğini görmek için hata ayıklama çıktısını etkinleştirin:
 

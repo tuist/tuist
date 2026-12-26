@@ -1,26 +1,26 @@
 ## Makine metrikleri {#machine-metrics}
 
-Derleme içgörileri, derleme sırasında yakalanan makine düzeyindeki performans metriklerini (CPU, bellek, ağ ve disk kullanımı) içerebilir. Bunu etkinleştirmek için sistem metriklerini sürekli olarak örnekleyen hafif bir arka plan daemon'u kurun:
+Derleme içgörüleri, derleme sırasında yakalanan makine düzeyindeki performans metriklerini (CPU, bellek, ağ ve disk kullanımı) içerebilir. Bunu etkinleştirmek için sistem metriklerini sürekli olarak örnekleyen hafif bir arka plan süreci kurun:
 
 ```bash
 tuist setup insights
 ```
 
-Bu işlem, metrikleri arka planda örnekleyen yerel bir daemon çalıştırır. Veriler `tuist inspect build` tarafından otomatik olarak alınır ve derleme raporuyla birlikte yüklenir.
+Bu, arka planda metrikleri örnekleyen yerel bir süreç çalıştırır. Veriler otomatik olarak `tuist inspect build` alınır ve derleme raporuyla birlikte yüklenir.
 
-Disk metrikleri okuma/yazma etkinliğini ve uyumlu bir CLI ile sunucu kullanıldığında macOS sistem Veri birimindeki (`/System/Volumes/Data`) toplam ve kullanılabilir alanı içerir. Kullanılabilir alan, temizlenebilir alanı hariç tutar. Disk alanı grafiği, yalnızca yükleme zamanında değil, derleme süreci boyunca kullanılan alanı (toplam eksi kullanılabilir) toplam kapasiteyle birlikte gösterir. Checkout veya DerivedData için kullanılan harici birimleri ölçmez.
+Disk metrikleri okuma/yazma etkinliğini ve uyumlu bir CLI ile sunucu kullanıldığında macOS sistem Veri birimindeki toplam ve kullanılabilir alanı (",") içerir. Kullanılabilir alana silinebilir alan dahil değildir. Disk alanı grafiği, yalnızca yükleme anında değil, derleme süreci boyunca kullanılan alanı (toplam eksi kullanılabilir) toplam kapasite ile birlikte gösterir. Checkout veya DerivedData için kullanılan ayrı harici birimleri ölçmez.`/System/Volumes/Data`CLI'ı yükselttikten sonra, mevcut örnekleyiciyi şu komutla yeniden başlatın:
 
-CLI'yı yükselttikten sonra mevcut örnekleme aracını `tuist teardown insights` komutunu çalıştırıp ardından `tuist setup insights` komutunu çalıştırarak yeniden başlatın. Örnekleme, derleme sırasında çalışıyor olmalıdır; eski raporlar ve başarısız ölçümlerde disk alanı değerleri bulunmaz ve sıfır olarak gösterilmez. Disk alanı örnekleri, mevcut 90 günlük makine metrikleri saklama süresini takip eder.
+ardından `tuist teardown insights` . Derleme sırasında örneklemenin çalışıyor olması gerekir; eski raporlarda ve başarısız ölçümlerde disk alanı değerleri bulunmaz ve sıfır olarak gösterilmezler. Disk alanı örnekleri, mevcut 90 günlük makine metrikleri saklama süresine tabidir. `tuist setup insights`!TIP
 
-> [!TIP]
-> **CI**
+> [CI]
+> **Çalıştır**
 >
-> Makine metriklerini CI makinelerinizde de yakalamak için derlemeden önce `tuist setup insights` komutunu çalıştırın.
+> CI makinelerinizde, makine metriklerini orada da yakalamak için derlemeden önce. `tuist setup insights` Makine metriklerini toplamayı durdurmak için şunu çalıştırın:
 
-Makine metriklerinin toplanmasını durdurmak için şunu çalıştırın:
+Bu işlem, sürecin LaunchAgent'ını devre dışı bırakır, plist dosyasını kaldırır ve örneklenen metrikleri ile süreç günlüklerini
 
 ```bash
 tuist teardown insights
 ```
 
-Bu işlem, daemon'un LaunchAgent'ını kaldırır, plist dosyasını siler ve `~/.local/state` konumundaki örneklenen metrikler ile daemon günlüklerini siler; böylece arka planda çalışan hiçbir şey kalmaz.
+, böylece arka planda çalışan hiçbir şey kalmaz. `~/.local/state`konumundan siler

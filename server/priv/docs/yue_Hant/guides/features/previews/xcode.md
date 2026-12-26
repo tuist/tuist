@@ -1,17 +1,17 @@
 ---
 {
   "title": "Xcode 預覽",
-  "titleTemplate": ":title · Previews · Tuist",
-  "description": "分享來自現有 Xcode 專案同 Tuist 生成專案嘅應用程式預覽。"
+  "titleTemplate": ":title · 預覽 · Tuist",
+  "description": "分享現有 Xcode 專案同 Tuist 生成專案嘅應用程式預覽。"
 }
 ---
 # Xcode 預覽
 
-編譯你的應用程式，然後使用 `tuist share` 將其發布到你的 Tuist 專案。首先參照 <.localized_link href="/guides/get-started/existing-xcode-project">現有 Xcode 專案</.localized_link> 或 <.localized_link href="/guides/get-started/generated-xcode-project">生成專案</.localized_link> 指南來連接你的專案。
+建置你嘅應用程式，然後使用 `tuist share` 將佢發佈到你嘅 Tuist 專案。請先使用<.localized_link href="/guides/get-started/existing-xcode-project">現有 Xcode 專案</.localized_link>或<.localized_link href="/guides/get-started/generated-xcode-project">生成專案</.localized_link>指南連接你嘅專案。
 
-## 編譯與分享
+## 建置同分享
 
-對於由 Tuist 生成的專案：
+對於 Tuist 生成嘅專案：
 
 ```bash
 tuist generate App
@@ -20,7 +20,7 @@ tuist xcodebuild build -scheme App -workspace App.xcworkspace \
 tuist share App
 ```
 
-對於現有的 Xcode 專案：
+對於現有 Xcode 專案：
 
 ```bash
 tuist xcodebuild build -scheme App -project App.xcodeproj \
@@ -28,11 +28,11 @@ tuist xcodebuild build -scheme App -project App.xcodeproj \
 tuist share App --configuration Debug --platforms iOS
 ```
 
-將 scheme、專案和 workspace 名稱替換為你自己的。若要分享 Release 編譯版本，請在編譯時使用 `-configuration Release`，並在分享時使用 `--configuration Release`。
+將 scheme、project 同 workspace 名稱替換成你自己嘅。要分享 Release 建置，請在建置時使用 `-configuration Release`，分享時使用 `--configuration Release`。
 
 ## 實體裝置
 
-你有責任使用允許在接收者裝置上安裝的描述檔來簽署裝置編譯版本。請使用裝置目的地而非模擬器 SDK 進行編譯：
+你有責任使用允許喺接收者裝置上安裝嘅 provisioning profile 嚟簽署裝置建置。請使用裝置目的地而非模擬器 SDK 嚟建置：
 
 ```bash
 tuist xcodebuild build -scheme App -project App.xcodeproj \
@@ -40,24 +40,24 @@ tuist xcodebuild build -scheme App -project App.xcodeproj \
 tuist share App --configuration Debug --platforms iOS
 ```
 
-你也可以分享已匯出的 IPA：
+你亦可以分享已經匯出嘅 IPA：
 
 ```bash
 tuist share App.ipa
 ```
 
-接收者可以在其移動裝置上開啟 IPA 預覽連結以安裝應用程式。身份驗證和專案的預覽可見性設定仍然適用。
+接收者可以喺流動裝置上開啟 IPA 預覽連結嚟安裝應用程式。身份驗證同專案嘅預覽可見性設定仍然適用。
 
-## CI 與編譯版本號
+## CI 同建置編號
 
-使用你現有的 <.localized_link href="/guides/integrations/continuous-integration">CI 身份驗證</.localized_link>，並確保每個新編譯版本的 `CFBundleVersion` 都是唯一的。例如，使用 GitHub Actions 的 <code v-pre>${{ github.run_number }}</code>。透過 `tuist share` 再次上傳相同的二進制檔案和編譯版本號將會失敗，而不會建立重複項目。
+使用你現有嘅<.localized_link href="/guides/integrations/continuous-integration">CI 驗證</.localized_link>，並確保每次新建置嘅 `CFBundleVersion` 都係唯一。例如，使用 GitHub Actions 嘅 <code v-pre>${{ github.run_number }}</code>。透過 `tuist share` 再次上傳相同嘅二進制檔同建置編號會失敗，而唔係建立重複項目。
 
 ```bash
 tuist share App --track beta --release-notes "Fix sign-in"
 ```
 
-請參閱 <.localized_link href="/guides/features/previews#run-a-preview">執行預覽</.localized_link> 以了解如何執行已發布的編譯版本、存取權限、追蹤軌道以及 README 徽章。
+請參閱 <.localized_link href="/guides/features/previews#run-a-preview">執行預覽</.localized_link> 以了解如何執行已發佈嘅建置、存取權限、追蹤同 README 徽章。
 
 <!-- @snippet: ./_tuist-share -->
 
-接收者可以獨立於編譯系統整合之外，使用 <.localized_link href="/guides/features/previews/run/macos">Tuist macOS 應用程式</.localized_link> 或 <.localized_link href="/guides/features/previews/run/ios">iPhone 應用程式</.localized_link>。iPhone 指南還涵蓋了使用 Tuist SDK 的 <.localized_link href="/guides/features/previews/run/ios#in-app-update-notifications">應用程式內更新通知</.localized_link>。
+接收者可以使用 <.localized_link href="/guides/features/previews/run/macos">Tuist macOS 應用程式</.localized_link> 或 <.localized_link href="/guides/features/previews/run/ios">iPhone 應用程式</.localized_link> ，獨立於建置系統整合之外。iPhone 指南亦涵蓋 <.localized_link href="/guides/features/previews/run/ios#in-app-update-notifications">使用 Tuist SDK 嘅應用程式內更新通知</.localized_link> 。

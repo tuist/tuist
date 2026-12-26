@@ -1,231 +1,56 @@
 {
-  "baseline_schema_version": 1,
-  "hash": "cd875ae0bc88185a71739a756ed79e8608808d3add43f6103793fd09d517c418",
+  "hash": "45ced29cebcdd0184237bc07a35ef11fcb588ec8e837a0c508db79d3c75aea73",
+  "source_path": "server/priv/gettext/dashboard_pulse.pot",
+  "output_path": "server/priv/gettext/pl/LC_MESSAGES/dashboard_pulse.po",
+  "output_hash": "95123bf5cd25b4b8ab893df1e942b11feb9a64d2d2259cbe9f402b2199df99a4",
   "hash_tree": {
     "root": {
+      "kind": "translation_input",
+      "label": "server/priv/gettext/dashboard_pulse.pot",
+      "metadata": {},
       "children": [
         {
-          "children": [],
-          "details": {
-            "content_hash": {
-              "omitted_sections_hash": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
-              "sections": {
-                "## \"msgid\"s here are often extracted from source code.": {
-                  "content_hash": "1f0baa3cc0be025e99330c06a9c295d57a6ed412c88c79ad2d27d421849bc405"
-                },
-                "## Add new messages manually only if they're dynamic": {
-                  "content_hash": "2472496a0dd74291d97a5cfe408ffe55ac6af04ae9ee466e813865bd09f67066"
-                },
-                "## Run \"mix gettext.extract\" to bring this file up to": {
-                  "content_hash": "a5f942b1db6f19cb160797d81b44b3115079741cb8c5b6e3d687349efc8e63b6"
-                },
-                "## This file is a PO Template file.": {
-                  "content_hash": "49c33063418b200fd052b956cdb2bb4a3c9205ef23de0688c698c565783740ab"
-                },
-                "## date. Leave \"msgstr\"s empty as changing them here has no": {
-                  "content_hash": "948786e15bda6e2b70dac565241cd528f4c59cca2e7ae4ed23822a5e44c0ce84"
-                },
-                "## effect: edit them in PO (.po) files instead.": {
-                  "content_hash": "a84bac9d33b7e843244420e50e8212f3c5f33c1e9909442a70037b484f9794a3"
-                },
-                "## messages that can't be statically extracted.": {
-                  "content_hash": "953b56d83f9504088c6b842f692f07f39d9f70ba2c334466776a5a6efc791c48"
-                }
-              },
-              "sections_omitted": 0
-            }
-          },
-          "hash": "4350be70aea6e16da60378c401e8ada1d9b455fd56fdbc00bd968e147d19bb15",
           "kind": "source",
           "label": "server/priv/gettext/dashboard_pulse.pot",
           "metadata": {
-            "content_hash": "a408384936504a7e328dd02d594ba85266cd49c38244d25bf323c6b7d09b5275"
-          }
+            "content_hash": "aa82a77e139565f0830c33e04d4fb5c57b972426c187ca948e987c48e981af98"
+          },
+          "children": [],
+          "hash": "cda2017284d88fc22c21c48f87d9d3329d0e69c870d7e656292005cb35c3846a"
         },
         {
-          "children": [],
-          "details": {
-            "validation_hash": {
-              "argv_hash": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
-              "check_cmd_hash": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
-              "check_cmds": {},
-              "relative_path": null
-            }
-          },
-          "hash": "aea04002ac8b0fa39e04d76e1c3d53af9cd30e6372566b64518dff1f2201f861",
           "kind": "translation_config",
           "label": "generation",
           "metadata": {
-            "custom_prompt_hash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-            "format": "po",
-            "frontmatter_mode": "preserve",
+            "engine": "l10n-rust",
+            "engine_version": 1,
+            "provider": "openai-compatible",
+            "endpoint": "https://atlas.tuist.dev/inference/v1",
+            "model": "Translator",
+            "source_language": "en",
             "language": "Polish",
             "locale": "pl",
-            "model": "",
-            "preserve": [],
-            "prompt_version": 8,
-            "provider": "",
-            "retries": 3,
-            "segmentation_version": 1,
-            "source_language": "en",
-            "validation_hash": "d665594a2b8c317a47a848cd8bf459061c9b7b2dc9f4ec6b2a72c9e3d749228b"
-          }
+            "frontmatter_mode": "preserve",
+            "retries": 2,
+            "validation": [],
+            "validator_hashes": []
+          },
+          "children": [],
+          "hash": "629a49c3cd6660dcafb97af75a6c91e6108841eab9489106cda19c3d10c4dc07"
         },
         {
-          "children": [
-            {
-              "children": [],
-              "details": {
-                "content_hash": {
-                  "L10N.md": {
-                    "content_hash": "dddb21b266221a93b654f49df883651011f42ef9fbfc4292c4d0fdde61f63e5b",
-                    "omitted_sections_hash": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
-                    "sections": {
-                      "# Global Translation Context": {
-                        "content_hash": "d18e7200389520fff40a446f68aecb79b9391230297af9e374d8587d60bcf99e"
-                      },
-                      "## Brand & Terminology": {
-                        "content_hash": "e9f38396c1d3a9ffc036cd3832e5c091bd08fa941b494083d17cfc8be109397e"
-                      },
-                      "## Formatting Rules": {
-                        "content_hash": "93747f67c92bfb2c7eb8ee0d05cca7476757fcb6aafe93fa1f29f986c977966b"
-                      },
-                      "## Tone": {
-                        "content_hash": "91ec263d7ccf88c1234cb74976d321d0758722525e60bbe4386945d8e14b7850"
-                      },
-                      "## Write for the Target Language": {
-                        "content_hash": "e9f56601269e3b4f2c494ecf7752a2c7070cd1079ee6469da3072e0ad880fb3d"
-                      }
-                    },
-                    "sections_omitted": 0
-                  },
-                  "server/L10N.md": {
-                    "content_hash": "321837fa7a16ba4eb47639fc34b1ed0160e7be6777040e8d4db450c406e48634",
-                    "omitted_sections_hash": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
-                    "sections": {
-                      "# Tuist Server Translation Context": {
-                        "content_hash": "58337d2257695271cb07c7e3b84cd9a9074191346f443a1548f71b74284162e2"
-                      },
-                      "## Audience and Meaning": {
-                        "content_hash": "eb077d9892263bc1f3010236330a8fba94938010a34ae755baad973faa307e6d"
-                      },
-                      "## Marketing Copy and Split Strings": {
-                        "content_hash": "0d59a1daa3a226cbe0fe6a570cbdb44aa2a616a74423326ba0476e063f0385d9"
-                      },
-                      "## Metrics and Test States": {
-                        "content_hash": "9838a41365add53bd3d61c4afe18e92ed513c57568906ea079e8f044879e771f"
-                      }
-                    },
-                    "sections_omitted": 0
-                  },
-                  "server/priv/gettext/L10N.md": {
-                    "content_hash": "baf67c8575122ab33bf6d55af39a1bcda272121bca06889608f9d3c73007490c",
-                    "omitted_sections_hash": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
-                    "sections": {
-                      "# Tuist Gettext Translation Context": {
-                        "content_hash": "5da0d103cac66e60b0e791e126ea11c78241d1bd2608cc6a02b7f747f9c0ae4e"
-                      },
-                      "## Plural Forms by Locale": {
-                        "content_hash": "b10d1303f4bf6edb70528bbd966e33273bb5ebf0d49577dddcfc7a4665c818d5"
-                      },
-                      "## Translation Domains": {
-                        "content_hash": "efd81eaa1eaab54dae4967bc926c6ac31d2159b53009da858a51687d8cbd7f62"
-                      }
-                    },
-                    "sections_omitted": 0
-                  }
-                }
-              },
-              "hash": "1bdd64400ec983fee41bde23b367af24e84212e74320dba2509ef13497fed684",
-              "kind": "context",
-              "label": "project",
-              "metadata": {
-                "content_hash": "fe9d86afda0962597f76dcec911fb86f1943216c7f641b3831bb30a5cb4dc361"
-              }
-            },
-            {
-              "children": [],
-              "details": {
-                "content_hash": {
-                  "server/L10N/pl.md": {
-                    "content_hash": "9bab68250ccfee92da103e504c318b0d75ef756935be2035dc15310ec7d378c0",
-                    "omitted_sections_hash": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
-                    "sections": {
-                      "## Developer Vocabulary and Marketing": {
-                        "content_hash": "e2cf434bf35e35f9a66fcc746ab7f369aa1cf2e61faa0eae8af441413e8f94bf"
-                      },
-                      "## Polish-specific translation rules": {
-                        "content_hash": "ec15db9433d5c336a5f46e9b559816e6dfd9a0f2ae0b621882c21e94341636be"
-                      },
-                      "## Voice and Typography": {
-                        "content_hash": "55c462900687264a6d5efd4a9b7ddb4c7ef65803eaf7d7d52a8b687b4e267ec8"
-                      }
-                    },
-                    "sections_omitted": 0
-                  }
-                }
-              },
-              "hash": "0a4025f87a7cc143245c8c27414cfdc74b0b16158b49a1b9b06e5820986a6550",
-              "kind": "context",
-              "label": "locale",
-              "metadata": {
-                "content_hash": "dff0d754fa323291f273997543c03d009963974593b97cc2c441522357a21818"
-              }
-            },
-            {
-              "children": [
-                {
-                  "children": [],
-                  "details": {
-                    "content_hash": {}
-                  },
-                  "hash": "7f8274083ec92aa01ecfa47d4192002b3c4d68453327866a774062a4be5acb3a",
-                  "kind": "context",
-                  "label": "voice",
-                  "metadata": {
-                    "content_hash": "12ae32cb1ec02d01eda3581b127c1fee3b0dc53572ed6baf239721a03d82e126"
-                  }
-                },
-                {
-                  "children": [],
-                  "details": {
-                    "content_hash": {}
-                  },
-                  "hash": "aaaa323144d0aa263b3c3b320f63fa40d6f277ca8e12bac4001fb8a508c0d17f",
-                  "kind": "context",
-                  "label": "terminology",
-                  "metadata": {
-                    "content_hash": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
-                  }
-                }
-              ],
-              "details": {},
-              "hash": "c18f36f445e3f1b1119032b90a7907097b5bb97f568b020c7a5a8333447a8658",
-              "kind": "server_context",
-              "label": "organization",
-              "metadata": {
-                "compiler_version": 3,
-                "selector_version": 2
-              }
-            }
-          ],
-          "details": {},
-          "hash": "39bee674fb0f758057208048c22b9e786ed1ad50b8e133c55cb3a487465064fe",
           "kind": "context_bundle",
           "label": "context",
-          "metadata": {}
+          "metadata": {
+            "content_hash": "15848e68dea023b6f9dd81f76656004255c355db4bbbb0e6eb006fcb6a15d47a"
+          },
+          "children": [],
+          "hash": "1c50e34b0406fb3186ad3fabba50f61ff9b09fc739a23ba38e30ba92a18dbb6f"
         }
       ],
-      "details": {},
-      "hash": "cd875ae0bc88185a71739a756ed79e8608808d3add43f6103793fd09d517c418",
-      "kind": "translation_input",
-      "label": "server/priv/gettext/dashboard_pulse.pot",
-      "metadata": {}
+      "hash": "45ced29cebcdd0184237bc07a35ef11fcb588ec8e837a0c508db79d3c75aea73"
     }
   },
-  "model": "",
-  "output_hash": "3c49e02b16591a73ee9201a87890413f7cd6150da5ca0b648dfda321bc5bc611",
-  "output_path": "server/priv/gettext/pl/LC_MESSAGES/dashboard_pulse.po",
   "po_units": {
     "0678b8d93e71c89a00c4c0b2be3395d7b72a64178bc97633830fbc46bb34f713": "1a32bd0b994b427faf86cba78d2dc98ebe257369e3eb5c497e7a99c2bb6213b3",
     "07283babc4e6d1f2e7a340b3bfa381b33aa9aaf719425e72a4619c7c607b1a6e": "c2a113182753a8a8da308d7068d45b46c9fd60c3ce3674040badcdbaa92f7e3f",
@@ -269,6 +94,7 @@
     "4028fd80d8009f2769370eae47aba420452e657258124e408b91887c7bc98c3d": "7e6d1cb2222a5412bf2abb443b7dd44935c1a48309b7b0133abda75d2d09f4ce",
     "41f1566aaa635160c098f087398b38366f627a74e3c6a928a1b30ae251ac6707": "2aea2154161dfb35d20718483540d10fb07c0e9e1ec8e0e00bda520563fd3c52",
     "429cc776673e725bfacb706115d7d6bc2e053c86e92c65c71e45ac35347965d2": "14dc03ae4c0b47df2089892b388df8467ca6b8dde615ab4e4e813eeb2225e22d",
+    "430cad1ab2885b31aea87a5036fd5db3db1465c8a46857479dedc81c1ae62dbc": "aa856440b07ef441561894f4d42c4b8fe489457984155c5e23b7805154eb5938",
     "445f1ab0cad6fc8150ccaeaca3f4d4a65d0ffe66063f17619349263c6ca043a0": "de0344779f3b636b50db57f772bb0ad8e2622c32ce5a8f1f8c1debf205d2fe73",
     "45a8aa1ac6934cb276553f314f613cbbe622a8f53ce229f80cd9c940c8ff4e36": "e276b9e54e19c9ad43da1e1a634ebdbf24386c45aad31927a15ef0378820c892",
     "4625c38590abce435c6f21075ae114bb72c03c7196d7ab65eb1706a8209d7b68": "9ec883c27e65beb13390681df8dfc2b8425629a3f0b1f4b52a1105e5730cdb1d",
@@ -292,7 +118,6 @@
     "5993b595cb958559af08f43dc5d17270d1f14b8de131cb9ff78130f1df3b21d8": "d5c06f266f63c30ea78f20db4e84d9d472d132677af4f35560228db18de4662b",
     "5be6fb8e2a74760241c94b722e258bcd0d5216ba04bbd9256e67038049a12bf5": "a2a3b581d7534c204411dfa8a9d4e20fdd310716633e2bf56cca46cad6762955",
     "5d57340b76a48a3f830ad34aaae687fca30aa80fa2d1055b0caa8224160fdc4c": "5449c6d1988ca6caf7063147198a31d8dc31294b4e27d9b99166c09783c2177f",
-    "5dce7d673b3c858af4116ef1ee3e1d00cbb61ca065ae271327f2dacb4c2c339d": "055539df4a0b804c58caf46c0cd2941af10d64c1395ddd8e50b5f55d945841e6",
     "5e09d1f604f5c58a3198448d6109cc15fd3e42dad55ac64db14fc5e29c1a909b": "7b781601884ddab732dced6e0aecf1d1b505fe9e6e980a583fd7f76277867d3f",
     "5e33c1555ad2add381f4cd11729ebfd813344dbf7559c21d48a1266d1318c996": "e8a8ab2a0d11566af8f75916aa2adb2cf159b0a12d5b6b7d12caee1f903dee1f",
     "5ef29a3ee86af614e40b27c6b75a9db30801d27be29c71bfa0fb7effd2c5eec6": "c6141f7b042d10bf62c1d1ba57c08f48903c1bb4c4425802ccb63e5a1886813a",
@@ -321,6 +146,7 @@
     "7c13e000a9b113512bf64d79f1e0c928fa86c25a31c984994efcffaf72b12151": "3c48bb1d7bbd2cb2ea286f809bd9773e3d5bec30e6dcc35f5a3321238aade95b",
     "7c4b455bafe33bd615c58551a4529351b9e3e3c6139a4c271bec393297eb33fe": "f105b6c19d85e47ff06e87fe3a20e018156272e107a68b42365d1bb0bf6cbef8",
     "7de5bece2104759d2de949d66b6ca9605a715203caaed50cf43a285194767e3c": "23af62a102dab10e1ba39f694f7fb1184992be0014663a07b42c4151642bb9c5",
+    "7e990bc10876752e86588abb19484b3de428863f7ed9b01c067bdf79bf66e8e2": "8d43eb62da30c2cc1ad74c6d617c204719f7f6cc1f5f5747623fb4e84fad3bfc",
     "80a39d70354e29fccba85ac51965bf36a4e9419b1166d65f858343e56535c03a": "9f4d587bfeb4fb20632f578d94f2e82f72bbf88d3ea0a0d7ed0190ebe27f69bf",
     "80af3f47daefed9067ca163b0387b73f457caf87cff804394baeb89e82c87ea2": "443efbbeb82f27833a256d0b9ca1aa62de526a31a94a21286126e403a06c9dc9",
     "80ea67ab39af7631df662d0489bda86a3afdd97bc80c52d2e83dcf1c637c6cd7": "6ce6d9e426a4bb751e0aad9778a2139dbbaf71e94704ef5f82742de996c8131b",
@@ -336,6 +162,7 @@
     "8ac055eeb0cacb19a096bf46419462ad738290e1441328955a79182da1f7bc37": "16667a197fa1a1e75a6a2eb471c84e1732c5341627100d74936d366f4ce7b503",
     "8ac3a2d9bceb1bcbdcb903c322923c53e168fe5f78c36f2751b311807d114b0c": "3d9c665ec09a7eec77785294d92bc37544697b92517b42008242fb3f4fc6eda8",
     "8adaabe56e4cd02b3f3db230628c1bb96a2554bec4f467997eac56d0ce98b9d6": "fa61b22edeb19273ea1ac175b55526c019dfc1e5e6eb5b881f20a695c7f8de57",
+    "8aeda8f72bfb3f1e5f2f0b737ca4c648b4c78b21609d184e38c004fbc0cc5fd6": "2d9a6c99061c22b252c232f924d32a659cb110f89fe84b22c2ca28bdd5fab0b2",
     "8c8bb7f45d7150bb937a99f51b4042919ed3fcd543a94ad17bc01817ffc3da11": "312f1e373440c58d90e8da4a5df247653c1ffb4837d4e4cb34c66a8089b84c6d",
     "8fccb71db5f0eea93550c5ae31f2cea1b589c0ce67e544cb24de24dcfbe84a0c": "bb7ac4cefe8d67e16ef44b3d0decb9991e4ee0c0e2af6a7dd476ee93a8450409",
     "906090b7f6ceb04ade0e5b9fd59154d086d54b3ced1ba525493091eb67f05ff2": "b6f1bc045f0b67b59c87f502df1711e1e7f2cec7d556342f7fbbb26ffe480adf",
@@ -420,26 +247,15 @@
     "f99e8bc259c6afc0a54e16e0118ee0addf20619d2735ebe4aaa08114ca04b248": "9a24a1828c699845dee8f11789caa22b930e6375a6814b93977d1d413cb2f892",
     "fb1ae441b2924a4989e676dc65aaeda4a8de12233b3e6278b63b5e187d9bf7dd": "8bacec850072652d6fa696e3b5ba38415fb2e37766c34103ff24bd001bfd439d",
     "fb8dbb02fbc8a3347569dc44fdd7d7b44d696aaf0a81eca7971024e2dace8d0f": "44f87ceaf992b916457ce575c1f719afc62a9799a4e34a8a4ff608c5a892ed40",
-    "fc6ea05b60ebaaa2595895382664ab03225457da64716be02ffad42d8b2b24f5": "7f3eedb9f7d139a1b9d8dbdbba359ae87d6c58acc90c918944eb91b8a6630f2f"
+    "fc6ea05b60ebaaa2595895382664ab03225457da64716be02ffad42d8b2b24f5": "7f3eedb9f7d139a1b9d8dbdbba359ae87d6c58acc90c918944eb91b8a6630f2f",
+    "header": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
   },
+  "baseline_schema_version": 1,
+  "model": "Translator",
   "protection_state": "recorded",
-  "provider": "",
-  "server_context": {
-    "compiler_version": 3,
-    "glossary": {
-      "applied": [],
-      "content_hash": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
-      "shadowed": [],
-      "version": null
-    },
-    "selector_version": 2,
-    "voice": {
-      "content_hash": "12ae32cb1ec02d01eda3581b127c1fee3b0dc53572ed6baf239721a03d82e126",
-      "version": null
-    }
-  },
-  "source_commit_sha": "10f38caf22602059bdcbf138639c4ae7b285acb3",
-  "source_path": "server/priv/gettext/dashboard_pulse.pot",
-  "translated_at": "2026-11-26T18:45:00.272419Z",
-  "translation_session_id": "01a2192b-60a4-7423-9e4e-82e16eb4a2a1"
+  "provider": "openai-compatible",
+  "server_context": null,
+  "source_commit_sha": "6ed6a4b19504c545c9a78c1004c8ba4940de9c21",
+  "translated_at": "2026-12-26T18:49:06Z",
+  "translation_session_id": null
 }

@@ -1,8 +1,8 @@
 ---
 {
-  "title": "Proyecto de Bazel",
+  "title": "Proyecto Bazel",
   "titleTemplate": ":title · Primeros pasos · Guías · Tuist",
-  "description": "Conecta un espacio de trabajo de Bazel a Tuist para obtener una caché remota compartida y análisis de compilación y tests en CI, sin modificar ningún archivo BUILD."
+  "description": "Conecta un workspace de Bazel a Tuist para disfrutar de una caché remota compartida y análisis de compilaciones y tests en CI, sin cambiar ningún archivo BUILD."
 }
 ---
 # Proyecto Bazel {#bazel-project}
@@ -16,60 +16,64 @@ https://tuist.dev/en/docs/guides/get-started/bazel-project
 
 :::
 
-Sigue esta ruta para conectar un espacio de trabajo de Bazel existente a Tuist. Tuist expone una caché de la [API de ejecución remota](https://github.com/bazelbuild/remote-apis) a la que Bazel se conecta como caché remota, y un flujo del servicio de eventos de compilación que convierte cada compilación y test en datos visibles en el panel. Para obtener una visión general de lo que Tuist añade a Bazel, consulta [Bazel con Tuist](https://tuist.dev/build-systems/bazel). Si estás migrando desde otro proveedor de Bazel, las comparativas de [BuildBuddy](https://tuist.dev/compare/buildbuddy) y [EngFlow](https://tuist.dev/compare/engflow) explican los cambios.
+Sigue esta ruta para conectar un workspace de Bazel existente a Tuist. Tuist expone una [Remote Execution API](https://github.com/bazelbuild/remote-apis) caché a la que Bazel se conecta como caché remota, y un flujo de Build Event Service que convierte cada compilación y test en datos visibles en el panel. Para ver un resumen de lo que Tuist aporta a Bazel, consulta [Bazel con Tuist](https://tuist.dev/build-systems/bazel). Si vienes de otro proveedor de Bazel, las [BuildBuddy](https://tuist.dev/compare/buildbuddy) y [EngFlow](https://tuist.dev/compare/engflow) comparaciones explican los cambios.
 
-Cada sección siguiente comienza indicando qué falta hoy y luego te guía por la funcionalidad que cubre esa carencia.
+Cada sección a continuación comienza con lo que falta hoy en día y luego te guía a través de la funcionalidad que cubre esa carencia.
 
 ## Requisitos previos
 
-- Un espacio de trabajo de Bazel (un `WORKSPACE` o `MODULE.bazel` en su raíz) y Bazel en tu `PATH`.
+- Un workspace de Bazel (un `WORKSPACE` o `MODULE.bazel` en su raíz) y Bazel en tu `PATH`.
 - La <.localized_link href="/guides/install-tuist">interfaz de línea de comandos de Tuist</.localized_link>.
 
-## Conectar el espacio de trabajo
+## Conectar el workspace
 
-Desde la raíz del espacio de trabajo de Bazel, ejecuta `tuist init`. Tuist detecta el `WORKSPACE` / `MODULE.bazel` y ofrece **Integrar un espacio de trabajo de Bazel**. Autentícate en el navegador y elige la cuenta que debe ser propietaria del proyecto.
+Para una configuración impulsada por agentes, sigue la <.localized_link href="/guides/get-started#account-and-project">creación de cuenta y proyecto MCP</.localized_link> con `build_system: "bazel"`, luego llama a `get_bazel_integration_guide`. Esto vincula el proyecto existente en `tuist.toml`, configura Bazel a través de `tuist bazel setup` y verifica la evidencia de caché y compilación a través de MCP. Un `TUIST_TOKEN` autorizado o una identidad de carga de trabajo compatible evita el inicio de sesión en el navegador; la CLI de Tuist sigue siendo necesaria para la configuración y su asistente de credenciales.
+
+Si prefieres una configuración interactiva:
+
+Desde la raíz del workspace de Bazel, ejecuta `tuist init`. Tuist detecta el `WORKSPACE` / `MODULE.bazel` y ofrece **Integrar un workspace de Bazel**. Autentícate en el navegador y elige la cuenta que debe ser propietaria del proyecto.
 
 ```bash
 tuist init
 ```
 
-Si lo haces desde un agente de programación o un script, ejecuta primero `tuist auth login` (el flujo del navegador espera a que pulses Intro) y luego usa la forma no interactiva:
+Si eliges la configuración por CLI en lugar de MCP, autentica primero la CLI y luego usa el formulario no interactivo:
 
 ```bash
 tuist init --build-system bazel --name <project-handle> --account <account>
 ```
 
-Cuando finaliza init, Tuist:
+Una vez que init termina, Tuist:
 
-1. Escribe un `tuist.toml` en la raíz del espacio de trabajo con el identificador del proyecto.
-2. Escribe un `.bazelrc.tuist` junto a tu `.bazelrc`, configurado para la región de caché de Tuist más cercana y autenticado mediante un asistente de credenciales por espacio de trabajo.
+1. Escribe un `tuist.toml` en la raíz del workspace con el identificador del proyecto.
+2. Escribe un `.bazelrc.tuist` junto a tu `.bazelrc`, conectado a la región de caché de Tuist más cercana y autenticado a través de un asistente de credenciales por workspace.
 3. Añade una línea `try-import %workspace%/.bazelrc.tuist` a tu `.bazelrc`.
 
-Confirma la línea `try-import`. Es idéntica en todas las máquinas. Añade `.bazelrc.tuist` a tu `.gitignore`. La ruta del asistente de credenciales es por usuario y la región de caché es por ubicación, por lo que no debe compartirse.
+Haz commit de la línea `try-import`. Es idéntica en cada máquina. Añade `.bazelrc.tuist` a tu `.gitignore`. La ruta del asistente de credenciales es por usuario y la región de caché es por ubicación, por lo que no debe compartirse.
 
-Todo lo siguiente se activa automáticamente una vez conectado el espacio de trabajo.
+Todo lo siguiente se activa automáticamente una vez que el workspace está conectado.
 
 ## Caché remota
 
-La caché de disco local propia de Bazel reside en `~/.cache/bazel` (o donde indique `--disk_cache`). Un acierto en la máquina de un desarrollador no llega a los demás, y los contenedores de trabajos de CI comienzan cada ejecución con una caché vacía.
+La propia caché de disco local de Bazel se encuentra en `~/.cache/bazel` (o donde apunte `--disk_cache`). Un acierto de caché en la máquina de un desarrollador no llega a nadie más, y los contenedores de trabajos de CI comienzan con una caché vacía en cada ejecución.
 
-La [API de ejecución remota](https://github.com/bazelbuild/remote-apis) de Bazel es el protocolo para extender esa misma caché a un extremo compartido. Tuist la implementa. Una vez que `.bazelrc.tuist` está configurado, Bazel omite las acciones cuyos resultados ya están en la caché compartida y los descarga en su lugar. El trabajo de una máquina beneficia a todas las demás que compilan la misma revisión.
+La [Remote Execution API](https://github.com/bazelbuild/remote-apis) es el protocolo para extender esa misma caché a un endpoint compartido. Tuist lo entiende. Una vez que `.bazelrc.tuist` está en su lugar, Bazel omite las acciones cuyos resultados ya están en la caché compartida y los descarga en su lugar. El trabajo de una máquina beneficia a cualquier otra máquina que compile la misma revisión.
 
-Verifícalo con dos compilaciones limpias contra la misma revisión (localmente, o una local + una de CI):
+Verifícalo con dos compilaciones limpias sobre la misma revisión (localmente, o una local + una en CI):
 
 ```bash
 bazel clean
 bazel build //...
 ```
 
-El resumen de la segunda ejecución debería mostrar aciertos de caché. Abre **Caché** en el panel para ver las tasas de acierto a lo largo del tiempo.
+El resumen de la segunda ejecución debería reportar aciertos de caché. Abre **Caché** en el panel para ver las tasas de aciertos a lo largo del tiempo.
 
 ## Análisis de compilaciones y tests
 
-El flujo de eventos de compilación de Bazel y los informes XML por test se emiten por invocación. Comparar duraciones a nivel de objetivo durante una semana, o detectar un test que se ha vuelto inestable en varias ejecuciones de CI, implica recopilar y agregar esos eventos en algún lugar.
+El flujo de eventos de compilación de Bazel y los informes XML por test se emiten en cada invocación. Comparar las duraciones a nivel de target durante una semana, o detectar un test que se ha vuelto inestable en varias ejecuciones de CI, implica recopilar y agregar esos eventos en algún lugar.
 
-El protocolo del servicio de eventos de compilación que Bazel ya emite está diseñado precisamente para eso. El `.bazelrc.tuist` que escribió `tuist init` configura el flujo BES hacia Tuist, de modo que los análisis de compilaciones y tests comienzan a fluir en la siguiente `bazel build` y `bazel test`. No hay nada extra que configurar. Abre **Compilaciones** y **Tests** en el panel para ver los datos.
+El protocolo Build Event Service que Bazel ya emite está diseñado exactamente para eso. El archivo `.bazelrc.tuist` que escribió `tuist init` configura el flujo de BES hacia Tuist, por lo que los análisis de compilaciones y tests empiezan a fluir en el siguiente `bazel build` y `bazel test`. No hay nada más que configurar. Abre **Compilaciones** y **Tests** en el panel para ver los datos.
 
-## Incorpora al equipo
+## Incorpora a tu equipo
 
-Los aciertos de caché y los análisis se potencian con el número de personas conectadas al proyecto. Invita a tus compañeros a la organización desde la configuración de la cuenta en el panel y configura el <.localized_link href="/guides/integrations/authentication/sso">inicio de sesión único</.localized_link> (Google, Okta, Microsoft) para que la incorporación sea un clic en lugar de un `tuist auth login` por persona.
+Los aciertos de caché y los análisis se potencian con el número de personas conectadas al proyecto. Invita a tus compañeros a la organización desde la configuración de la cuenta en el panel y configura el <.localized_link href="/guides/integrations/authentication/sso">Single Sign-On</.localized_link> (Google, Okta, Microsoft) para que la incorporación sea un solo clic en lugar de un `tuist auth login` por persona.

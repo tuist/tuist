@@ -2,16 +2,16 @@
 {
   "title": "GitLab CI",
   "titleTemplate": ":title · Proveedores de CI · Runners · Funcionalidades · Guías · Tuist",
-  "description": "Ejecuta trabajos de GitLab CI en los runners de Tuist con selección de máquinas mediante etiquetas de pipeline."
+  "description": "Ejecuta jobs de GitLab CI en los Runners de Tuist con selección de máquina mediante etiquetas de pipeline."
 }
 ---
 # GitLab CI {#gitlab-ci}
 
-Tus pipelines permanecen en GitLab. Tuist proporciona una máquina Linux o macOS aislada para cada job e informa sus registros y resultado a GitLab y al panel de Tuist. Se requiere GitLab 19.3 o superior. Se admiten GitLab.com e instancias autoadministradas accesibles mediante HTTPS público.
+Tus pipelines se quedan en GitLab. Tuist proporciona una máquina aislada con Linux o macOS para cada job y reporta sus logs y resultados a GitLab y al dashboard de Tuist. Se requiere GitLab 19.3 o superior. Se admiten GitLab.com y las instancias autoadministradas accesibles a través de HTTPS público.
 
-1. **Crea un runner de GitLab.** En la sección **Settings → CI/CD → Runners** de tu proyecto, crea un runner de proyecto. También puedes usar un runner de grupo. Añade todas las etiquetas de perfil de Tuist que quieras utilizar como etiquetas del runner, por ejemplo `tuist-linux` y `tuist-macos`, y desactiva **Run untagged jobs**. Conserva el token de autenticación que muestra GitLab, que comienza con `glrt-`. No necesitas instalar un runner en tu propia máquina.
-2. **Conecta una vez en Tuist.** En **Settings → Integrations**, elige **Connect** en la tarjeta de GitLab CI. Introduce tu URL de GitLab y el token de autenticación del runner. La conexión puede atender jobs que usan distintos perfiles. Los tokens se almacenan cifrados y no se vuelven a mostrar. Opcionalmente, añade un token de acceso a la API para que las pipelines de merge request puedan guardar volúmenes de caché; consulta [Merge request pipelines](#merge-request-pipelines).
-3. **Elige la máquina en cada job.** Establece exactamente una <.localized_link href="/guides/features/runners/profiles">etiqueta de perfil de Tuist</.localized_link> en las `tags` del job. Se permiten otras etiquetas, siempre que el runner de GitLab registrado también las tenga:
+1. **Crea un runner de GitLab** En **Ajustes → CI/CD → Runners**, crea un runner de proyecto. También puedes usar un runner de grupo. Añade todas las etiquetas de perfil de Tuist que quieras usar como etiquetas del runner, por ejemplo `tuist-linux` y `tuist-macos`, y desactiva **Ejecutar jobs sin etiquetar**. Guarda el token de autenticación que muestra GitLab, que empieza por `glrt-`. No necesitas instalar un runner en tu propia máquina.
+2. **Conecta una vez en Tuist** En **Ajustes → Integraciones**, elige **Conectar** en la tarjeta de GitLab CI. Introduce la URL de tu GitLab y el token de autenticación del runner. La conexión puede atender jobs que usen diferentes perfiles. Los tokens se almacenan cifrados y no se vuelven a mostrar. Opcionalmente, añade un token de acceso a la API para que los pipelines de merge request puedan guardar volúmenes de caché; consulta [Pipelines de merge request](#merge-request-pipelines).
+3. **Elige la máquina en cada job** Establece exactamente una <.localized_link href="/guides/features/runners/profiles">etiqueta de perfil de Tuist</.localized_link> en las `tags` del job. Se permiten otras etiquetas, siempre que el runner de GitLab registrado también las tenga:
 
    ```yaml
    # .gitlab-ci.yml
@@ -29,33 +29,41 @@ Tus pipelines permanecen en GitLab. Tuist proporciona una máquina Linux o macOS
        when: runner_system_failure
    ```
 
-4. **Haz push y observa.** Tuist comienza a sondear en menos de un minuto. Los jobs aparecen bajo **Runners**, con un enlace al job de GitLab, los registros y las métricas de la máquina. GitLab recibe los registros mientras el job se ejecuta; Tuist recibe el registro enmascarado cuando finaliza.
+4. **Haz push y supervisa** Tuist empieza a hacer polling en menos de un minuto. Los jobs aparecen en **Runners**, con un enlace al job de GitLab, los logs y las métricas de la máquina. GitLab recibe los logs mientras se ejecuta el job; Tuist recibe el log enmascarado cuando termina.
 
-Tuist lee `CI_JOB_TAGS` de cada asignación y resuelve el perfil dentro de la cuenta de Tuist conectada. No infiere la máquina a partir de `CI_RUNNER_TAGS` ni usa un perfil predeterminado. Las etiquetas de perfil de Tuist ausentes, desconocidas o múltiples hacen fallar el job adquirido con una explicación en su registro de GitLab. No sobrescribas `CI_JOB_TAGS` en las variables de tu pipeline.
+Tuist lee `CI_JOB_TAGS` de cada asignación y resuelve el perfil dentro de la cuenta de Tuist conectada. No infiere la máquina a partir de `CI_RUNNER_TAGS` ni usa un perfil por defecto. Si faltan etiquetas de perfil de Tuist, son desconocidas o hay varias, el job adquirido falla y se muestra una explicación en su log de GitLab. No sobrescribas `CI_JOB_TAGS` en las variables de tu pipeline.
 
 ## Entorno de ejecución {#execution-environment}
 
-Los jobs usan el **shell executor** de GitLab dentro de una máquina aislada. El checkout, las variables de CI, `before_script`, `script`, `after_script`, los artefactos y la cancelación los gestiona GitLab Runner. Las configuraciones `image:` y `services:` de la pipeline no configuran este entorno de shell; usa las herramientas instaladas en la <.localized_link href="/guides/features/runners/profiles">imagen del runner</.localized_link> o instálalas en tu script.
+Los jobs usan el **shell executor** dentro de una máquina aislada. El checkout, las variables de CI, `before_script`, `script`, `after_script`, los artefactos y la cancelación los gestiona GitLab Runner. Los ajustes `image:` y `services:` del pipeline no configuran este entorno shell; usa las herramientas instaladas en la <.localized_link href="/guides/features/runners/profiles">imagen del runner</.localized_link> o instálalas en tu script.
 
-El token de autenticación reutilizable del runner permanece en el servidor de Tuist. Las máquinas reciben credenciales solo para el job asignado. Los permisos de firma de caché están retenidos actualmente para los jobs de GitLab. Los volúmenes de caché personalizados de Linux verifican la identidad del job y el permiso de guardado a través de la API de GitLab; las variables de CI anulables no establecen confianza.
+El token de autenticación reutilizable del runner se queda en el servidor de Tuist. Las máquinas solo reciben credenciales para el job asignado. Actualmente, los permisos de firma de caché se retienen para los jobs de GitLab. Los volúmenes de caché personalizados de Linux verifican la identidad del job y el permiso de guardado a través de la API de GitLab; las variables de CI sobrescribibles no establecen confianza.
 
-GitLab marca un job como en ejecución y comienza su tiempo de espera tan pronto como Tuist lo adquiere. Mientras los jobs que Tuist ya ha adquirido consumen el límite de concurrencia de tu cuenta, los demás jobs permanecen pendientes en GitLab. Un job adquirido espera una máquina hasta su tiempo de espera de job, como máximo 12 horas. Si ninguna máquina está disponible para entonces, Tuist hace fallar la asignación con `runner_system_failure`, y la política de reintento anterior permite que GitLab lo reintente. La misma política cubre una máquina runner perdida.
+GitLab marca un job como en ejecución y empieza su timeout en cuanto Tuist lo adquiere. Mientras los jobs que Tuist ya ha adquirido consumen el límite de concurrencia de tu cuenta, los demás jobs siguen pendientes en GitLab. Un job adquirido espera una máquina hasta su timeout de job, con un máximo de 12 horas. Si ninguna máquina está disponible para entonces, Tuist falla la asignación con `runner_system_failure`, y la política de reintentos anterior permite que GitLab lo reintente. La misma política cubre la pérdida de una máquina runner.
 
 ## Rotación de tokens y desconexión {#rotating-tokens-and-disconnecting}
 
-Actualiza los tokens de la conexión y elige **Save changes** para rotarlos. Dejar un token en blanco conserva la credencial existente.
+Actualiza los tokens de la conexión y elige **Guardar cambios** para rotarlos. Dejar un token en blanco conserva la credencial existente.
 
-**Disconnect** detiene la adquisición y hace fallar las asignaciones en espera. Los jobs en ejecución continúan con sus propias credenciales. Si no se puede alcanzar GitLab, Tuist mantiene la conexión deshabilitada mientras reintenta la cancelación de las asignaciones en espera. La conexión se elimina una vez que esas asignaciones se han resuelto.
+**Desconectar** detiene la adquisición y falla las asignaciones en espera. Los jobs en ejecución continúan con sus propias credenciales. Si no se puede alcanzar GitLab, Tuist conserva la conexión deshabilitada mientras reintenta la cancelación de las asignaciones en espera. La conexión se elimina una vez que esas asignaciones se han resuelto.
 
 ## Volúmenes de caché {#cache-volumes}
 
-Mantén las cachés de Xcode, de módulos y de Gradle, así como otros directorios, entre jobs con <.localized_link href="/guides/features/runners/cache-volumes">volúmenes de caché</.localized_link>. Añádelos después del checkout y antes de los comandos que los utilizan.
+Conserva las cachés de Xcode, de módulos y de Gradle, y otros directorios entre trabajos mediante <.localized_link href="/guides/features/runners/cache-volumes">volúmenes de caché</.localized_link>. Añádelos después del checkout y antes de los comandos que los utilizan. El volumen de caché de Xcode guarda los resultados de la compilación en el runner; para compartirlos entre runners y con las máquinas de los desarrolladores, activa también <.localized_link href="/guides/features/runners/cache-volumes#xcode-remote-cache">la caché remota de Xcode</.localized_link>..
 
 ### Pipelines de merge request {#merge-request-pipelines}
 
-Las pipelines de push, programadas y web del proyecto guardan sus cambios en volúmenes de caché. Las pipelines de merge request usan la caché y guardan sus cambios solo cuando la conexión tiene un token de acceso a la API:
+Los pipelines de push, schedule y web del proyecto guardan sus cambios en los volúmenes de caché. Los pipelines de merge request usan la caché y guardan sus cambios solo cuando la conexión tiene un token de acceso a la API:
 
-1. En GitLab, crea un token de acceso de proyecto o de grupo con el rol **Reporter** y el ámbito `read_api`. Un token de grupo cubre todos los proyectos del grupo que se ejecutan en runners de Tuist.
-2. En **Settings → Integrations**, pégalo en **API access token** en la tarjeta de GitLab CI y elige **Save changes**.
+1. En GitLab, crea un token de acceso de proyecto o grupo con el **Reporter** rol y el scope `read_api`. Un token de grupo cubre todos los proyectos del grupo que se ejecutan en runners de Tuist.
+2. En **Ajustes → Integraciones**, pégalo en **Token de acceso a la API** de la tarjeta de GitLab CI y elige **Guardar cambios**.
 
-A continuación, Tuist lee la merge request de cada pipeline de merge request. Las pipelines de merge requests abiertas desde una rama del propio proyecto guardan sus cambios bajo la rama de origen de la merge request, por lo que la <.localized_link href="/guides/features/runners/cache-volumes#choose-which-branches-save">configuración de ramas</.localized_link> del perfil del runner se aplica a esa rama. Las merge requests desde forks nunca guardan. Si Tuist no puede leer la merge request, el job sigue ejecutándose y usa la caché, pero sus cambios se descartan.
+Tuist luego lee el merge request de cada pipeline de merge request. Los pipelines de los merge requests abiertos desde una rama del propio proyecto guardan sus cambios bajo la rama de origen del merge request, por lo que la <.localized_link href="/guides/features/runners/cache-volumes#choose-which-branches-save">configuración de ramas</.localized_link> del perfil del runner se aplica a esa rama. Los merge requests de forks nunca guardan cambios.
+
+Un pipeline de merge train también compila los merge requests que le preceden, por lo que solo guarda cambios cuando todos provienen del proyecto. No guarda nada si compila más de 10 merge requests, o en un tren fast-forward cuando un merge request anterior o el suyo propio añade varios commits sin hacer squash.
+
+Si Tuist no puede leer un merge request, el trabajo se ejecuta igualmente y usa la caché, pero sus cambios se descartan.
+
+## Prebuilds de sandbox {#sandbox-prebuilds}
+
+El mismo token de acceso a la API permite a Tuist preparar <.localized_link href="/guides/features/sandboxes#ready-macs">Macs listos</.localized_link> para tus proyectos de GitLab: lee el `tuist.toml` de la rama predeterminada de un proyecto y lo clona en los Mac que ejecutan sus prebuilds. Para ello, añade el scope `read_repository` al token. Consulta <.localized_link href="/guides/features/sandboxes#gitlab-repositories">Repositorios de GitLab</.localized_link>.

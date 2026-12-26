@@ -1,56 +1,58 @@
 ---
 {
-  "title": "კეში",
-  "titleTemplate": ":title · ფუნქციები · სახელმძღვანელოები · Tuist",
-  "description": "აოპტიმიზეთ კომპილაციის დრო Tuist Cache-ით Xcode, Gradle, Bazel, Elixir, Rust და Struo პროექტებისთვის."
+  "title": "ქეში",
+  "titleTemplate": ":title · ფუნქციები · გიდები · Tuist",
+  "description": "ოპტიმიზაცია გაუკეთეთ ბილდის დროს Tuist Cache-ით Xcode, Gradle, Bazel, Elixir, Rust და Struo-სთვის."
 }
 ---
-# კეში {#cache}
+# ქეში {#cache}
 
-ბილდის არტიფაქტები არ ნაწილდება გარემოებს შორის, რაც გაიძულებთ ერთი და იგივე კოდის ხელახლა აგებას. Tuist-ის ქეშირების ფუნქცია დისტანციურად აზიარებს არტიფაქტებს, რათა თქვენმა გუნდმა და CI-მ მიიღონ უფრო სწრაფი ბილდები უკვე აგებული კომპონენტების ხელახალი აგების გარეშე. იმის შესახებ, თუ როგორ მუშაობენ ლოკალური და დისტანციური ბილდის ქეშები სხვადასხვა ბილდ-სისტემებში და რა არის Xcode-ის საკუთარი ქეშები, იხილეთ <.localized_link href="/references/concepts/build-cache">რა არის ბილდის ქეში?</.localized_link>. იმის გასარკვევად, თუ რატომ არის ბილდები ნელი ქეშის არჩევამდე, იხილეთ [ნელი ბილდები](https://tuist.dev/solutions/slow-builds).
+ბილდის არტეფაქტები არ ნაწილდება გარემოებს შორის, რაც გაიძულებთ თავიდან და თავიდან აკომპილიროთ ერთი და იგივე კოდი. Tuist-ის ქეშირების ფუნქცია აზიარებს არტეფაქტებს დისტანციურად, რათა თქვენმა გუნდმა და CI-მ მიიღონ უფრო სწრაფი ბილდები უკვე აგებულის ხელახალი აგების გარეშე. იმისთვის, თუ როგორ მუშაობს ლოკალური და დისტანციური ბილდის ქეშები სხვადასხვა ბილდ სისტემებში და რა არის Xcode-ის საკუთარი ქეშები, იხილეთ <.localized_link href="/references/concepts/build-cache">რა არის ბილდის ქეში?</.localized_link>. იმის დასადგენად, თუ რატომ არის ბილდები ნელი, სანამ ქეშს აირჩევთ, იხილეთ [ნელი ბილდები](https://tuist.dev/solutions/slow-builds).
 
-შეისწავლეთ ქეშის სამუშაო პროცესი, რომელიც შეესაბამება თქვენს პროექტს ან განლაგების მოდელს:
+ქეშში მოხვედრის მაჩვენებლის დაცემაზე შეტყობინების მისაღებად, შექმენით <.localized_link href="/guides/features/automations#project-regressions">ქეშში მოხვედრის მაჩვენებლის ავტომატიზაცია</.localized_link>.
+
+გაეცანით ქეშის სამუშაო პროცესს, რომელიც შეესაბამება თქვენი პროექტის ან დეპლოიმენტის მოდელს:
 
 <.home_cards>
   <.home_card
-    title="მოდულის ქეში"
-    details="ინდივიდუალური მოდულების ქეშირება ბინარული სახით Tuist-ის გენერირებული პროექტებისთვის. საჭიროა Tuist-ის პროექტის გენერაცია."
+    title="Module cache"
+    details="Cache individual modules as binaries for projects using Tuist's generated projects. Requires Tuist project generation."
     link="/guides/features/cache/module-cache"
 />
   <.home_card
-    title="Xcode-ის ქეში"
-    details="Xcode-ის კომპილაციის არტიფაქტების გაზიარება გარემოებს შორის. მუშაობს ნებისმიერ Xcode პროექტთან, პროექტის გენერაცია არ არის საჭირო."
+    title="Xcode cache"
+    details="Share Xcode compilation artifacts across environments. Works with any Xcode project, no project generation required."
     link="/guides/features/cache/xcode-cache"
 />
   <.home_card
-    title="Gradle-ის ქეში"
-    details="Gradle-ის ბილდის ქეშის არტიფაქტების დისტანციურად გაზიარება. მოიცავს ბილდის ინსაიტებს წარმადობის ხილვადობისთვის."
+    title="Gradle cache"
+    details="Share Gradle build cache artifacts remotely. Includes build insights for performance visibility."
     link="/guides/features/cache/gradle-cache"
 />
   <.home_card
-    title="Bazel-ის ქეში"
-    details="მიმართეთ Bazel Tuist-ის Remote Execution API ქეშისკენ, რათა გააზიაროთ action-ების გამომავალი მონაცემები თქვენს გუნდსა და CI-ში."
+    title="Bazel cache"
+    details="Point Bazel at Tuist's Remote Execution API cache to share action outputs across your team and CI."
     link="/guides/features/cache/bazel-cache"
 />
   <.home_card
-    title="Elixir-ის ქეში"
-    details="ჩართეთ ქეშირება მხარდაჭერილი Elixir დამოკიდებულებებისთვის და განაგრძეთ Mix-ის გამოყენება. დააკვირდით ქეშის მოხვედრებსა და გადაცემებს დაშბორდზე."
+    title="Elixir cache"
+    details="Enable caching for supported Elixir dependencies and keep using Mix. Inspect cache hits and transfers in the dashboard."
     link="/guides/features/cache/elixir"
 />
   <.home_card
-    title="Rust-ის ქეში (ექსპერიმენტული)"
-    details="ხელახლა გამოიყენეთ მხარდაჭერილი Rust კომპილაციის გამომავალი მონაცემები და build-script-ის გაშვებები ლოკალურად და Kura-ს მეშვეობით. შეისწავლეთ, თუ როგორ ჩართოთ ქეშირება და დააკვირდეთ ქეშის აქტივობას."
+    title="Rust cache (experimental)"
+    details="Reuse supported Rust compilation outputs and build-script runs locally and through Kura. Learn how to enable caching and inspect cache activity."
     supported_for="rust"
     link="/guides/features/cache/rust"
 />
   <.home_card
-    title="Struo-ს ქეში"
-    details="გააზიარეთ ქეშირებული სკრიპტისა და გრაფის action-ების შედეგები დეველოპერულ მანქანებსა და CI-ში Struo-ს ნატიური Tuist პროვაიდერის მეშვეობით."
+    title="Struo cache"
+    details="Share cached script and graph action results across developer machines and CI with Struo's native Tuist provider."
     link="/guides/features/cache/struo"
 />
   <.home_card
-    title="თვითმასპინძლობა"
-    details="გაუშვით ქეშის კვანძები CI-თან, ოფისებთან ან რეგიონულ გამოთვლებთან ახლოს და დააკავშირეთ ისინი დაჰოსტულ ან თვითმასპინძელ Tuist-თან."
+    title="Self-hosting"
+    details="Run cache nodes close to CI, offices, or regional compute and connect them to hosted or self-hosted Tuist."
     link="/guides/features/cache/self-hosting"
 />
 </.home_cards>
@@ -58,11 +60,11 @@
 > [!TIP]
 > **ყველაზე სწრაფი Tuist Runners-ზე**
 >
-> <.localized_link href="/guides/features/runners">Tuist Runners-ზე</.localized_link>, ქეში განთავსებულია რანერის პირად ქსელში და გაზიარებულია იმავე ქეშთან, რომელსაც თქვენი დეველოპერული მანქანები იყენებენ, ამიტომ CI ჯობები იღებენ „თბილ“ მოხვედრებს თავიდანვე, ცალკე CI ქეშის გათბობის გარეშე.
+> ჩართული <.localized_link href="/guides/features/runners">Tuist Runners</.localized_link>, ქეში განთავსებულია runner-ის პირად ქსელში და საერთოა იმავე ქეშთან, რომელსაც დეველოპერული მანქანები იყენებენ, ამიტომ CI-ს ამოცანები თავიდანვე იღებს ქეშში მოხვედრებს, ცალკე CI ქეშის გახურების საჭიროების გარეშე.
 
 
-## შეზღუდეთ ატვირთვები მხოლოდ CI-სთვის {#restrict-uploads-to-ci}
+## ატვირთვის შეზღუდვა მხოლოდ CI-სთვის {#restrict-uploads-to-ci}
 
-ანგარიშის ადმინისტრატორებს შეუძლიათ დეველოპერებს მიაკუთვნონ მხოლოდ კითხვის უფლება, ხოლო CI-ს ნება დართონ ქეშის არტიფაქტების ატვირთვა. გახსენით ანგარიშის **ქეშის** პარამეტრები Tuist-ში და დააყენეთ **ქეშის ატვირთვის წვდომა** მნიშვნელობაზე **მხოლოდ CI და ანგარიშის ტოკენები**. ამის შემდეგ, შესვლის სესიებით ავთენტიფიცირებულ წევრებს კვლავ შეეძლებათ ქეშიდან ჩამოტვირთვა, მაგრამ ატვირთვები მოითხოვს CI OIDC ავთენტიფიკაციას ან ანგარიშის ტოკენს ქეშის ჩაწერის სკოპებით, როგორიცაა `project:cache:write` ან `ci`.
+ანგარიშის ადმინისტრატორებს შეუძლიათ დეველოპერებს მხოლოდ კითხვის უფლება მისცენ, ხოლო CI-ს დაუტოვონ ქეშის არტეფაქტების ატვირთვის ნებართვა. გახსენით ანგარიშის **ქეში** პარამეტრები Tuist-ში და დააყენეთ **ქეშის ატვირთვაზე წვდომა** მნიშვნელობაზე **მხოლოდ CI და ანგარიშის ტოკენები**. ამის შემდეგ, შესვლის სესიებით ავთენტიფიცირებულ წევრებს კვლავ შეუძლიათ ქეშიდან ჩამოტვირთვა, მაგრამ ატვირთვას სჭირდება CI OIDC ავთენტიფიკაცია ან ანგარიშის ტოკენი ქეშის ჩაწერის უფლებებით, როგორიცაა `project:cache:write` ან `ci`.
 
-გამოიყენეთ ეს, როდესაც CI არის სანდო ქეშის მწარმოებელი და ლოკალურმა მანქანებმა მხოლოდ უნდა მოიხმარონ ქეში. პარამეტრი მოქმედებს მხოლოდ ქეშის ატვირთვის ავტორიზაციაზე.
+გამოიყენეთ ეს, როცა CI სანდო ქეშის მწარმოებელია და ლოკალურ მანქანებს მხოლოდ ქეშის მოხმარება შეუძლიათ. ეს პარამეტრი გავლენას ახდენს მხოლოდ ქეშის ატვირთვის ავტორიზაციაზე.

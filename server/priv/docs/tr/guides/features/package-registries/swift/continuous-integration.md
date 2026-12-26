@@ -1,23 +1,23 @@
 ---
 {
   "title": "Sürekli entegrasyon",
-  "titleTemplate": ":title · Swift · Paket Kayıtları · Özellikler · Kılavuzlar · Tuist",
-  "description": "Tuist Registry'nin sürekli entegrasyonda nasıl kullanılacağını öğrenin."
+  "titleTemplate": ":title · Swift · Package Registries · Özellikler · Kılavuzlar · Tuist",
+  "description": "Sürekli entegrasyonda Tuist Registry'nin nasıl kullanılacağını öğrenin."
 }
 ---
-# Sürekli Entegrasyon (CI) {#continuous-integration-ci}
+# Sürekli entegrasyon (CI) {#continuous-integration-ci}
 
-Kayıt defteri, ek bir kimlik doğrulama kurulumu gerektirmeden CI ortamında hazır olarak çalışır. Varsayılan olarak, kimliği doğrulanmamış istekler IP adresi başına dakikada **1.000 istek** ile sınırlanır.
+Registry, CI ortamında herhangi bir ek kimlik doğrulama kurulumu gerektirmeden doğrudan çalışır. Varsayılan olarak, kimliği doğrulanmamış isteklerin hız sınırı şu kadardır: **dakikada 1.000 istek** IP adresi başınadır.
 
-Dakikada **20.000 istek** gibi daha yüksek bir hız sınırı gerekiyorsa, `tuist registry login` komutunu çalıştırarak kimlik doğrulaması yapabilirsiniz. Bu işlem, `TUIST_TOKEN` ortam değişkeninin ayarlanmış olmasını gerektirir. Bir hesap jetonu oluşturmak için <.localized_link href="/guides/server/authentication#account-tokens">kimlik doğrulama kılavuzunu</.localized_link> takip edebilirsiniz.
+Daha yüksek bir hız sınırına, yani **dakikada 20.000 istek**, `tuist registry login` komutunu çalıştırarak kimlik doğrulaması yapabilirsiniz. Bu işlem için `TUIST_TOKEN` ortam değişkeninin ayarlanmış olması gerekir. <.localized_link href="/guides/server/authentication#account-tokens">Kimlik doğrulama kılavuzunu</.localized_link> izleyerek bir hesap belirteci oluşturabilirsiniz..
 
 > [!NOTE]
-> Aşağıdaki anahtar zinciri kurulumu yalnızca daha yüksek hız sınırları elde etmek için `tuist registry login` kullanıyorsanız gereklidir. Çoğu durumda varsayılan kimliği doğrulanmamış hız sınırı yeterlidir ve bu adımı tamamen atlayabilirsiniz.
+> Aşağıdaki anahtarlık kurulumu yalnızca daha yüksek hız sınırları almak için `tuist registry login` kullanıyorsanız gereklidir. Çoğu durumda, varsayılan kimliği doğrulanmamış hız sınırı yeterlidir ve bunu tamamen atlayabilirsiniz.
 >
-> Ek olarak, önceden kilidi açılmış yeni bir anahtar zinciri oluşturmak yalnızca paketlerin Xcode entegrasyonu kullanılırken gereklidir.
+> Ayrıca, yeni bir önceden kilidi açılmış anahtarlık oluşturmak yalnızca paketlerin Xcode entegrasyonu kullanılırken gereklidir.
 
 
-`tuist registry login` kimlik bilgilerini bir anahtar zincirinde sakladığından, anahtar zincirine CI ortamından erişilebildiğinden emin olmanız gerekir. Bazı CI sağlayıcılarının veya [Fastlane](https://fastlane.tools/) gibi otomasyon araçlarının zaten geçici bir anahtar zinciri oluşturduğunu veya bunun nasıl yapılacağına dair yerleşik bir yol sunduğunu unutmayın. Yine de aşağıdaki kodla özel bir adım oluşturarak kendiniz de bir anahtar zinciri oluşturabilirsiniz:
+`tuist registry login` kimlik bilgilerini bir anahtarlıkta depoladığından, anahtarlığa CI ortamında erişilebildiğinden emin olmanız gerekir. Bazı CI sağlayıcılarının veya şu gibi otomasyon araçlarının: [Fastlane](https://fastlane.tools/) zaten geçici bir anahtarlık oluşturduğunu veya bir tane oluşturmak için yerleşik bir yol sağladığını unutmayın. Ancak, aşağıdaki kodla özel bir adım oluşturarak da bir tane oluşturabilirsiniz:
 ```bash
 TMP_DIRECTORY=$(mktemp -d)
 KEYCHAIN_PATH=$TMP_DIRECTORY/keychain.keychain
@@ -28,11 +28,12 @@ security default-keychain -s $KEYCHAIN_PATH
 security unlock-keychain -p $KEYCHAIN_PASSWORD $KEYCHAIN_PATH
 ```
 
-Varsayılan anahtar zincirinizin _öncesinde_ oluşturulduğundan ve kilidinin açıldığından emin olun; ardından `tuist registry login` komutunu çalıştırın.
+Varsayılan anahtarlığınızın oluşturulduğundan ve kilidinin açıldığından emin olun _önce_ `tuist registry login` çalıştırmadan.
 
-## Ortamlar arasında artımlı çözümleme {#incremental-resolution-across-environments}
+## Ortamlar arası artımlı çözümleme {#incremental-resolution-across-environments}
 
-Temiz/soğuk çözümlemeler kayıt defterimizle biraz daha hızlıdır ve çözülen bağımlılıkları CI derlemeleri arasında kalıcı hale getirirseniz çok daha büyük iyileştirmeler yaşayabilirsiniz. Kayıt defteri sayesinde, depolamanız ve geri yüklemeniz gereken dizinin boyutu kayıt defteri olmadan duruma kıyasla çok daha küçüktür ve bu da önemli ölçüde daha az zaman alır. Varsayılan Xcode paket entegrasyonunu kullanırken bağımlılıkları önbelleğe almanın en iyi yolu, bağımlılıkları `xcodebuild` aracılığıyla çözerken özel bir `clonedSourcePackagesDirPath` belirtmektir. Bunu `Tuist.swift` dosyanıza aşağıdakileri ekleyerek yapabilirsiniz:
+Temiz/soğuk çözümlemeler registry'mizle biraz daha hızlıdır ve çözümlenmiş bağımlılıkları CI derlemeleri arasında kalıcı hale getirirseniz çok daha büyük iyileştirmeler yaşayabilirsiniz. Registry sayesinde, depolamanız ve geri yüklemeniz gereken dizinin boyutu registry olmadığında duruma göre çok daha küçüktür ve bu da önemli ölçüde daha az zaman alır.
+Varsayılan Xcode paket entegrasyonunu kullanırken bağımlılıkları önbelleğe almak için en iyi yol, `xcodebuild` aracılığıyla bağımlılıkları çözerken özel bir `clonedSourcePackagesDirPath` belirtmektir. Bu, `Tuist.swift` dosyanıza aşağıdakileri ekleyerek yapılabilir:
 
 ```swift
 import ProjectDescription
@@ -46,11 +47,11 @@ let tuist = Tuist(
 )
 ```
 
-Ek olarak, `Package.resolved` dosyasının yolunu bulmanız gerekecektir. `ls **/Package.resolved` komutunu çalıştırarak yolu alabilirsiniz. Yol genellikle `App.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved` gibi görünür.
+Ayrıca, `Package.resolved` dosyasının yolunu bulmanız gerekir. `ls **/Package.resolved` komutunu çalıştırarak yolu alabilirsiniz. Yol şuna benzer görünmelidir: `App.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved`.
 
-Swift paketleri ve XcodeProj tabanlı entegrasyon için projenin kök dizininde veya `Tuist` dizininde bulunan varsayılan `.build` dizinini kullanabiliriz. Boru hattınızı kurarken yolun doğru olduğundan emin olun.
+Swift paketleri ve XcodeProj tabanlı entegrasyon için, projenin kök dizininde veya `Tuist` dizininde bulunan varsayılan `.build` dizinini kullanabiliriz. İş hattınızı kurarken yolun doğru olduğundan emin olun.
 
-Varsayılan Xcode paket entegrasyonunu kullanırken bağımlılıkları çözmek ve önbelleğe almak için GitHub Actions üzerinde örnek bir iş akışı:
+Varsayılan Xcode paket entegrasyonunu kullanırken bağımlılıkları çözmek ve önbelleğe almak için GitHub Actions iş akışı örneği:
 ```yaml
 - name: Restore cache
   id: cache-restore

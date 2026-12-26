@@ -1,35 +1,35 @@
 ---
 {
-  "title": "Kendi altyapınızda barındırma",
+  "title": "Kendi Sunucunuzda Barındırma",
   "titleTemplate": ":title | Önbellek | Kılavuzlar | Tuist",
-  "description": "Tuist önbellek düğümlerini kendi altyapınızda nasıl barındıracağınızı ve Tuist tarafından barındırılan ağ ile nasıl çoğaltacağınızı öğrenin."
+  "description": "Tuist önbellek düğümlerini kendi sunucunuzda nasıl barındıracağınızı ve Tuist tarafından barındırılan ağ ile nasıl çoğaltacağınızı öğrenin."
 }
 ---
 
-# Kendiniz Barındırılan Önbellek {#self-host-cache}
+# Önbelleği Kendi Sunucunuzda Barındırın {#self-host-cache}
 
-Tuist önbelleği, yapıtları birbirine çoğaltan bir **düğüm ağı** olarak çalışır. Önbelleğin geliştiricilerinizin ve CI sistemlerinizin yanında konumlanması için kendi altyapınızda önbellek düğümleri çalıştırabilir; bu sayede önbellekleme hızını düşüren ağ gecikmesini azaltırsınız.
+Tuist'in önbelleği, bir **düğüm ağı** olarak çalışır ve artefaktları birbirleriyle çoğaltır. Kendi altyapınızda kendi önbellek düğümlerinizi çalıştırarak önbelleği geliştiricilerinizin ve CI ortamlarınızın yanına taşıyabilir, aksi takdirde önbelleğin sağladığı hız avantajını törpüleyecek ağ mesafesini ortadan kaldırabilirsiniz.
 
-Kendiniz barındırılan bir düğüm, yerel diskte yapıtları depolayan tek bir kapsayıcıdır (`ghcr.io/tuist/kura`) ve bir eş ağına katıldığında dahili eş bağlantı noktası üzerinden ağın geri kalanıyla iletişim kurar. Tuist, **kontrol düzlemi** olarak hareket eder: trafiği doğrular, yönetilen önbellek kapasitesini sağlar ve kullanımı ölçer. Düğümlerinize asla doğrudan erişmez.
+Kendi sunucunuzda barındırılan bir düğüm, tek bir konteynerdir (`ghcr.io/tuist/kura`) ve artefaktları yerel diskte depolar; bir eş ağına katıldığında ise dahili eş bağlantı noktası üzerinden ağın geri kalanıyla iletişim kurar. Tuist, **kontrol düzlemi**: rolünü üstlenir: trafiği doğrular, yönetilen önbellek kapasitesini tahsis eder ve kullanımı ölçer. Düğümlerinize asla doğrudan müdahale etmez.
 
 > [!NOTE]
-> Önbellek düğümlerini kendiniz barındırmak için bir **Enterprise planı** gerekir.
+> Önbellek düğümlerini kendi sunucunuzda barındırmak için bir **Enterprise planı**.
 >
-> Düğümler ya barındırılan Tuist sunucusuna (`https://tuist.dev`) ya da kendiniz barındırdığınız bir Tuist sunucusuna bağlanır. Tuist sunucusunu kendiniz barındırmak ayrı bir sunucu lisansı gerektirir. Daha fazla bilgi için <.localized_link href="/guides/server/self-host/server">sunucu kendiniz barındırma kılavuzuna</.localized_link> bakın.
+> Düğümler, barındırılan Tuist sunucusuna (`https://tuist.dev`) veya kendi altyapınızda barındırdığınız bir Tuist sunucusuna bağlanır. Tuist sunucusunu kendi altyapınızda barındırmak ayrı bir sunucu lisansı gerektirir. Ayrıntılar için <.localized_link href="/guides/server/self-host/server">sunucuyu kendi altyapınızda barındırma kılavuzuna</.localized_link>.
 
 ## İki topoloji {#topologies}
 
-Kendiniz barındırılan düğümleri çalıştırmanın iki yolu vardır ve hangisini kullanacağınız tamamen hesabınızın ayrıca bir **Tuist tarafından yönetilen** önbellek bölgesi çalıştırıp çalıştırmadığına bağlıdır.
+Kendi sunucunuzda barındırılan düğümleri çalıştırmanın iki yolu vardır ve hangisini kullanacağınız tamamen hesabınızın aynı zamanda bir **Tuist tarafından yönetilen** önbellek bölgesini de çalıştırıp çalıştırmadığına bağlıdır.
 
-### Köprülenmiş: Tuist tarafından barındırılan ağ + sizin düğümleriniz {#topology-bridged}
+### Köprü: Tuist tarafından barındırılan ağ + kendi düğümleriniz {#topology-bridged}
 
-Hesabınız en az bir Tuist tarafından yönetilen önbellek bölgesi çalıştırır ve kendiniz barındırdığınız düğümler **bu ağa katılır**. Düğümlerinize yapılan yazmalar sürekli olarak yönetilen ağa yayılır ve bir düğüm katıldığında yönetilen ağdaki mevcut önbellekten ısınır. Bu, çoğu yazmayı yapan çalıştırıcılarınızın yanına düşük gecikmeli bir önbellek koyarken, onların yazmaları paylaşılan önbelleği besler. Yönetilen ağda başka yerlerde, bir düğüm katıldıktan **sonra** yazılan yeni yapıtların henüz sürekli olarak o düğüme geri yayılmadığını unutmayın; bu planlanan bir geliştirmedir.
+Hesabınız en az bir Tuist tarafından yönetilen önbellek bölgesini çalıştırır ve kendi sunucunuzda barındırılan düğümleriniz **bu ağa katılır**. Düğümlerinize yapılan yazma işlemleri yönetilen ağa sürekli olarak yayılır ve bir düğüm katıldığında yönetilen ağın mevcut önbelleğinden ön ısınma yapar. Bu sayede, koşucularınızın (işlemlerin çoğunu yazanların) yanına düşük gecikmeli bir önbellek yerleşirken, bu yazmalar paylaşılan önbelleği besler. Yönetilen ağın başka bir bölgesinde yazılan yeni artefaktların **sonra** bir düğüme katıldıktan sonra henüz sürekli olarak kendisine geri yayılmadığını unutmayın; bu planlanan bir geliştirmedir.
 
-Paylaşılan, her zaman açık yönetilen önbellekten vazgeçmeden şirket içi önbellek hızını istediğinizde bu doğru seçimdir.
+Paylaşılan ve her zaman açık olan yönetilen önbellekten vazgeçmeden, şirket içi önbelleğin hızından yararlanmak istiyorsanız doğru seçim budur.
 
-### Bağımsız: yalnızca sizin düğümleriniz {#topology-standalone}
+### Bağımsız: yalnızca kendi düğümleriniz {#topology-standalone}
 
-Hesabınız **hiçbir** yönetilen önbellek bölgesi çalıştırmaz. Düğümleriniz altyapınızda kendi izole ağınızı oluşturur. Tuist yine de düğümlerinizin varlığını bilir (böylece kullanım ölçülür), ancak böyle bir ağ olmadığı için **Tuist tarafından yönetilen herhangi bir ağla veri alışverişi yapılmaz**. Eş üyeliği ve çoğaltma tamamen kendi düğümleriniz içinde gerçekleşir.
+Hesabınız **hiç** yönetilen önbellek bölgesi çalıştırmaz. Düğümleriniz altyapınızda kendi yalıtılmış ağını oluşturur. Tuist yine de düğümlerinizin var olduğunu bilir (bu nedenle kullanım ölçülür), ancak **Tuist tarafından yönetilen hiçbir ağla veri alışverişi yapılmaz**, çünkü ortada böyle bir ağ yoktur. Eş üyelik ve çoğaltma işlemleri tamamen kendi düğümleriniz arasında gerçekleşir.
 
 ```mermaid
 graph LR
@@ -43,60 +43,60 @@ graph LR
   end
 ```
 
-Yapılandırmadaki temel fark, **köprülenmiş** topolojinin düğümün başlatmada anahtar çiftini oluşturduğu ve Tuist’in ağ sertifikasını verdiği **kayıt** sürecini kullanmasıdır; **bağımsız** topolojide ise Tuist tarafından verilen bir ağ sertifikası yoktur. Tek bir bağımsız düğüm, eş TLS’si devre dışı bırakılmış şekilde çalışabilir; çok düğümlü bağımsız bir ağ ise sizin sağladığınız eş TLS malzemesini kullanır.
+Yapılandırmadaki temel fark, **köprü** topolojisinin **kayıt**, işlemini kullanmasıdır; bu topolojide düğüm açılışta kendi anahtar çiftini oluşturur ve Tuist onun ağ sertifikasını sağlar. Oysa **bağımsız** topolojisinde Tuist tarafından sağlanan bir ağ sertifikası bulunmaz. Tek bir bağımsız düğüm, eş TLS'si devre dışı bırakılarak çalıştırılabilir; çok düğümlü bağımsız bir ağ ise sizin sağladığınız eş TLS materyalini kullanır.
 
 ## CLI uç noktasını yapılandırın {#cli-endpoint}
 
-Tuist’in yönetilen önbelleği `https://<account>.cache.tuist.dev` adresini kullanır. Kendiniz barındırdığınız bir Tuist sunucusunda CLI, önbellek URL’sini sunucunun `TUIST_CACHE_ENDPOINTS` ayarından alır. Bunu ana önbellek sunucunuzun veya yük dengeleyicinizin URL’sine ayarlayın. Birden fazla URL içeriyorsa ilk olanı kullanılır.
+Tuist'in yönetilen önbelleği `https://<account>.cache.tuist.dev`. Kendi altyapınızda barındırılan bir Tuist sunucusunda, CLI önbellek URL'sini sunucunun `TUIST_CACHE_ENDPOINTS` ayarından alır. Bunu ana önbellek sunucunuzun veya yük dengeleyicinizin URL'si olarak ayarlayın. Birden fazla URL içeriyorsa ilki kullanılır.
 
-Özel/özel yapım önbellek düğümlerini **barındırılan Tuist sunucusuna** bağlarken, geliştirici kabuklarında ve CI’da açık bir uç nokta yapılandırın:
+Özel veya kişisel önbellek düğümlerini **barındırılan Tuist sunucusuna**, bağlarken geliştirici kabuklarında ve CI ortamında açık bir uç nokta yapılandırın:
 
 ```sh
 export TUIST_CACHE_ENDPOINT=https://cache.example.com
 ```
 
-Bu geçersiz kılma, her iki sunucu türünde de önceliklidir ve kendiniz barındırdığınız bir Tuist sunucusu için isteğe bağlıdır. Xcode önbellek arka plan programı için, LaunchAgent’in güncellenmiş ortamı alması amacıyla ayarı yaptıktan sonra `tuist setup cache` komutunu yeniden çalıştırın. Birden fazla düğüm için yük dengeleyicinizi veya DNS yönlendirme adınızı kullanın.
+Bu geçersiz kılma her iki sunucu türünde de önceliklidir ve kendi altyapınızda barındırılan bir Tuist sunucusu için isteğe bağlıdır. Xcode önbellek arka plan programı için, ayarladıktan sonra `tuist setup cache` komutunu yeniden çalıştırın, böylece LaunchAgent güncellenmiş ortamı alır. Birden fazla düğüm için yük dengeleyicinizi veya DNS yönlendirme adını kullanın.
 
 ## Ön koşullar {#prerequisites}
 
 
-- Docker ve Docker Compose (veya herhangi bir kapsayıcı çalışma zamanı)
-- Çalışan bir Tuist sunucusu (barındırılan veya kendiniz barındırdığınız)
-- Önbellek için disk alanı. Köprülenmiş bir düğüm ilk katılımda hesabın **tüm** ağını çeker, bu nedenle veri birimini buna göre boyutlandırın.
+- Docker ve Docker Compose (veya herhangi bir konteyner çalışma zamanı)
+- Çalışan bir Tuist sunucusu (barındırılan veya kendi altyapınızda barındırılan)
+- Önbellek için disk alanı. Köprülenmiş bir düğüm, hesabın **tüm** ağını ilk katılımda çeker, bu nedenle veri birimini buna göre boyutlandırın.
 
 ## Bir kontrol düzlemi istemcisi sağlayın {#control-plane-client}
 
-Bir düğüm, önbellek isteklerini doğrulamak (token introspection), panoya rapor vermek ve kullanım verilerini iletmek için bir kontrol düzlemi istemci kimlik bilgisi kullanır. Bu, istemcilerin kendi kendine barındırılan bir Tuist sunucusundaki düğümlerinize nasıl yönlendirildiği **değildir** (bkz. [İstemciler düğümlerinize nasıl ulaşır](#routing)).
+Bir düğüm, önbellek isteklerinin kimliğini doğrulamak (belirteç introspeksiyonu), panoya rapor vermek ve kullanımı iletmek için bir kontrol düzlemi istemci kimlik bilgisini kullanır. Bu, **değil** kendi altyapınızda barındırılan bir Tuist sunucusunda istemcilerin düğümlerinize nasıl yönlendirildiği (bkz. [İstemciler düğümlerinize nasıl ulaşır](#routing)).
 
-Tamamen kendiniz barındırdığınız bir dağıtım için bir **UUID istemci kimliği** ve rastgele bir gizli dizi oluşturun, ardından aynı çifti Tuist sunucusunda ve her bir Kura düğümünde yapılandırın:
+Tamamen kendi altyapınızda barındırılan bir dağıtım için bir **UUID istemci kimliği** ve rastgele bir gizli anahtar oluşturun, ardından aynı çifti Tuist sunucusunda ve her Kura düğümünde yapılandırın:
 
 ```bash
 KURA_CONTROL_PLANE_CLIENT_ID="$(uuidgen | tr '[:upper:]' '[:lower:]')"
 KURA_CONTROL_PLANE_CLIENT_SECRET="$(openssl rand -base64 32)"
 ```
 
-Bu değerleri Tuist sunucu ortamında `KURA_CONTROL_PLANE_CLIENT_ID` ve `KURA_CONTROL_PLANE_CLIENT_SECRET` olarak ayarlayın, ardından aşağıdaki Kura yapılandırmasında aynı değerleri kullanın. Kayıt kalp atışları, hesabın kalıcı önbellek kimliği olan `KURA_TENANT_ID` bilgisini içerir; böylece sunucu, hesap yeniden adlandırılsa bile düğümü doğru hesaba ekleyebilir.
+Bu değerleri `KURA_CONTROL_PLANE_CLIENT_ID` ve `KURA_CONTROL_PLANE_CLIENT_SECRET` olarak Tuist sunucu ortamında ayarlayın, ardından aşağıdaki Kura yapılandırmasında aynı değerleri kullanın. Kayıt kalp atışları şunları içerir `KURA_TENANT_ID`, hesabın kalıcı önbellek kimliği, böylece sunucu düğümü hesap yeniden adlandırılsa bile doğru hesaba bağlayabilir.
 
 > [!WARNING]
-> İstemci kimliği, `kura_` ön eki olmadan bir UUID olmalıdır. UUID olmayan kimlikler, her iki hizmette de kimlik bilgileri eşleşse bile token introspection işleminin HTTP `400` hatasıyla başarısız olmasına neden olur.
+> İstemci kimliği, bir `kura_` önek içermeyen bir UUID olmalıdır. UUID olmayan kimlikler, belirteç introspeksiyonunun HTTP `400`ile başarısız olmasına neden olur, her iki hizmette de kimlik bilgileri uyuşsa bile.
 
-Barındırılan `tuist.dev` sunucusuna bağlanıyorsanız veya kullanıcı arayüzünden döndürülebilen hesap başına bir kimlik bilgisi istiyorsanız, hesabın **Önbellek** sayfasını açın, **Kimlik bilgisi oluştur** seçeneğini belirleyin ve `client_id` ile tek kullanımlık `secret` değerlerini kopyalayın. Barındırılan sunucuda, kendiniz barındırılan düğüm kimlik bilgisi oluşturmak için bir Enterprise planı gerekir.
+Barındırılan `tuist.dev` sunucusuna bağlanıyorsanız veya kullanıcı arayüzünden döndürülebilen hesap başına bir kimlik bilgisi istiyorsanız, hesabın **Önbellek** sayfasını açın, **Kimlik bilgisi oluştur**, seçin ve `client_id` ile birlikte tek kullanımlık `secret`kopyalayın. Barındırılan sunucuda, kendi altyapınızda barındırılan bir düğüm için kimlik bilgisi oluşturmak bir Enterprise planı gerektirir.
 
 ## Kalıcı kiracıyı seçin {#permanent-tenant}
 
-`KURA_TENANT_ID`, başlangıçta hesabın orijinal kullanıcı adından türetilen kalıcı bir depolama ve eş kimliğidir. Hiçbir zaman yeniden adlandırılmamış bir hesap için mevcut kullanıcı adıyla eşleşir. **Hesap yeniden adlandırıldıktan sonra orijinal değerini koruyun**; bu, aynı ağa yedek düğümler veya başka bir düğüm eklerken de geçerlidir. Örneğin, `original` adını `renamed` olarak değiştirmek, her düğümde `KURA_TENANT_ID=original` bırakır. Bunu değiştirmek farklı bir nesne anahtarı ad alanı seçer; hesabı yeniden adlandırmak depolanan yapıtları veya eş kimliğini taşımaz.
+`KURA_TENANT_ID` , kalıcı bir depolama ve eş kimliğidir ve başlangıçta hesabın orijinal tanıtıcısından türetilir. Hiç yeniden adlandırılmamış bir hesap için mevcut tanıtıcıyla eşleşir. **Hesap yeniden adlandırıldıktan sonra orijinal değerini koru**, aynı mesh'e yedek düğümler veya başka bir düğüm eklerken de dahil. Örneğin, yeniden adlandırmak `original` şuna `renamed` değerini korur `KURA_TENANT_ID=original` her düğümde. Değiştirmek farklı bir nesne anahtarı ad alanı seçer; hesabı yeniden adlandırmak depolanan artefaktları veya eş kimliğini taşımaz.
 
-Aşağıdaki örneklerde `<permanent-kura-tenant>` ifadesini bu değerle değiştirin. Mevcut doğru yapılandırılmış bir düğümden gelen kiracıyı veya kayıt işleminden döndürülen `tenant_id` değerini yeniden kullanın. Kendiniz barındırdığınız bir Tuist sunucusunun operatörü, hesabın `kura_tenant_id` veritabanı alanını inceleyebilir. Değeri, yeniden adlandırılmış bir hesabın URL’sinden tahmin etmeyin.
+Değiştir `<permanent-kura-tenant>` aşağıdaki örneklerde bu değerle. Mevcut doğru yapılandırılmış bir düğümden kiracıyı yeniden kullanın veya `tenant_id` kayıt tarafından döndürülen. Kendi kendine barındırılan bir Tuist sunucusunun operatörü, hesabın `kura_tenant_id` veritabanı alanını inceleyebilir. Değeri yeniden adlandırılmış bir hesabın URL'sinden tahmin etmeyin.
 
-Geçerli bir dağıtım düzeyinde kontrol düzlemi kimlik bilgisiyle, düğüm kalıcı kiracısından farklı bir mevcut veya saklanmış kullanıcı adı sağlarsa kayıt ve eş keşfi **409 Çakışma** ile `error: "tenant_mismatch"` ve `expected_tenant_id` döndürür. Düğümü kaydetmezler veya sessizce farklı bir depolama kimliği ikame etmezler. Geçersiz kimlik bilgileri ve bilinmeyen kiracılar, bir kiracıyı ifşa etmeden yine de **401 Yetkisiz** döndürür. Bir düğüm zaten farklı bir kiracıyla veri yazdıysa, bunu değiştirmeden önce yapılandırmasını ve depolama geçmişini gözden geçirin; hata yanıtı bir depolama taşıması gerçekleştirmez.
+Geçerli bir dağıtım düzeyinde kontrol düzlemi kimlik bilgisiyle, kayıt ve eş keşfi **409 Conflict** ile `error: "tenant_mismatch"` ve `expected_tenant_id` düğüm kalıcı kiracısından farklı bir geçerli veya saklı tanıtıcı sağlarsa. Düğümü kaydetmezler veya sessizce farklı bir depolama kimliği yerine koymazlar. Geçersiz kimlik bilgileri ve bilinmeyen kiracılar hala **401 Unauthorized** kiracıyı ifşa etmeden döndürür. Bir düğüm zaten farklı bir kiracıyla veri yazdıysa, değiştirmeden önce yapılandırmasını ve depolama geçmişini inceleyin; hata yanıtı bir depolama geçişi gerçekleştirmez.
 
 ## İstemciler düğümlerinize nasıl ulaşır {#routing}
 
-Geliştirici makinelerinin ve CI’nın düğümlerinize ulaşabilmesi için önbellek URL’sini [yukarıda](#cli-endpoint) yapılandırın. Her düğümün adresini ve hazır durumunu panoda raporlamak için düğümde `KURA_REGISTRATION_URL` ve `KURA_ADVERTISED_HTTP_URL` ayarlayın.
+Önbellek URL'sini yapılandırın [yukarıda](#cli-endpoint) böylece geliştirici makineleri ve CI düğümlerinize ulaşabilir. Her düğümün adresini ve hazırlık durumunu kontrol panelinde raporlamak için `KURA_REGISTRATION_URL` ve `KURA_ADVERTISED_HTTP_URL` düğümde ayarlayın.
 
 ## Köprülenmiş kurulum {#bridged-setup}
 
-Düğüm önyüklemede kayıt olur: yerel olarak bir anahtar çifti oluşturur (özel anahtar altyapınızdan asla ayrılmaz), bir sertifika imzalama isteği gönderir ve imzalı sertifikasını, hesap CA’sını ve yönetilen ağın ağ geçidi adresini alır. **Herhangi bir TLS materyali sağlamazsınız**. Kayıt işlemi bunları monte edilen birime yazar.
+Düğüm açılışta kaydolur: yerel olarak bir anahtar çifti oluşturur (özel anahtar altyapınızdan asla çıkmaz), bir sertifika imzalama isteği gönderir ve imzalanmış sertifikasını, hesap CA'sını ve yönetilen mesh'in ağ geçidi adresini alır. **Herhangi bir TLS materyali sağlamazsınız**. Kayıt, onu bağlanan birime yazar.
 
 ```yaml
 # docker-compose.yml
@@ -148,11 +148,11 @@ volumes:
   kura-data: {}
 ```
 
-Sizin sağladıklarınız: kontrol düzlemi istemcisi, ağınız üzerindeki iki adres (`KURA_NODE_URL`, `KURA_ADVERTISED_HTTP_URL`) ve iki boş yazılabilir birim. Geri kalan her şey (anahtar çifti, sertifika, hesap CA’sı ve yönetilen ağın adresi) önyüklemede otomatik olarak sağlanır.
+Sağladıklarınız: kontrol düzlemi istemcisi, iki adres (`KURA_NODE_URL`, `KURA_ADVERTISED_HTTP_URL`) ağınızda ve iki boş yazılabilir birim. Geri kalan her şey (anahtar çifti, sertifika, hesap CA'sı ve yönetilen mesh'in adresi) açılışta otomatik olarak sağlanır.
 
 ## Bağımsız kurulum {#standalone-setup}
 
-Yönetilen bir bölge olmadığında Tuist tarafından verilen bir ağ CA’sı yoktur, bu nedenle kayıt uygulanmaz (kayıt uç noktası `503 ca_unavailable` döndürür). Düğüm, token kimlik doğrulaması, pano kayıt kalp atışları ve kullanım raporlaması için Tuist sunucunuzu kullanır.
+Yönetilen bir bölge olmadığında Tuist tarafından verilen bir mesh CA'sı yoktur, bu nedenle kayıt geçerli değildir (kayıt uç noktası `503 ca_unavailable`döndürür). Düğüm, belirteç kimlik doğrulaması, kontrol paneli kayıt heartbeat'leri ve kullanım raporlaması için Tuist sunucunuzu kullanır.
 
 ```yaml
 # docker-compose.yml for a single node connected to a self-hosted Tuist server
@@ -193,15 +193,15 @@ volumes:
   kura-data: {}
 ```
 
-Tek bir düğüm için eş TLS’yi ayarlanmamış bırakın ve `KURA_PEERS` değerini boş bir dizeye ayarlayın. `KURA_PEERS` ayarlanmadığında Kura, statik eş keşfini `KURA_NODE_URL` üzerinden başlatır ve periyodik olarak o URL’nin `/_internal/status` uç noktasını denetler. Eş TLS devre dışıyken, düğüme özel bir ağ adı üzerinden erişilebilir olsa bile `KURA_NODE_URL` mutlaka `http://` şemasını kullanmalıdır.
+Tek bir düğüm için, eş TLS'sini ayarlanmamış bırakın ve `KURA_PEERS` boş bir dizeye ayarlayın.  `KURA_PEERS` Değer ayarlanmamışsa, Kura statik eş keşfini `KURA_NODE_URL` ve düzenli olarak o URL'nin `/_internal/status` uç noktasını kontrol eder. Eş TLS'si devre dışı bırakıldığında, `KURA_NODE_URL` kullanmalıdır `http://` şemasını, düğüm özel bir ağ adı üzerinden erişilebilir olsa bile.
 
-Bu örnekte `KURA_CONTROL_PLANE_URL` gerekli değildir çünkü yetkilendirme ve kullanım raporlayıcısı her ikisi de Tuist temel URL’si olarak `KURA_AUTH_TUIST_URL` kullanır. `KURA_ADVERTISED_HTTP_URL`, düğümün panodaki istemciye yönelik adresini tanımlar. CLI’nın önbellek istekleri için bu adresi kullanması amacıyla Tuist sunucusunda `TUIST_CACHE_ENDPOINTS=https://kura.acme.internal` ayarlayın.
+`KURA_CONTROL_PLANE_URL` bu örnekte gerekli değildir çünkü yetkilendirme ve kullanım raporlayıcısı her ikisi de `KURA_AUTH_TUIST_URL` Tuist temel URL'si olarak kullanır. `KURA_ADVERTISED_HTTP_URL` düğümün kontrol panelindeki istemciye yönelik adresini tanımlar. Ayarla `TUIST_CACHE_ENDPOINTS=https://kura.acme.internal` Tuist sunucusunda CLI bu adresi önbellek istekleri için kullanacak şekilde ayarlayın.
 
 ### Helm ile Kubernetes {#standalone-helm}
 
-Kendiniz barındırdığınız Tuist sunucusu Kubernetes üzerinde çalışıyorsa Kura’yı bağımsız Kura chart’ı ile kurun ve aynı kontrol düzlemi ayarlarını `extraEnv` aracılığıyla iletin. Tuist sunucu chart’ı bu Kura chart’ını alt chart olarak kurmaz.
+Kendi barındırdığınız Tuist sunucunuz Kubernetes üzerinde çalışıyorsa, Kura'yı bağımsız Kura chart'ı ile kurun ve aynı kontrol düzlemi ayarlarını `extraEnv`. Tuist sunucu chart'ı bu Kura chart'ını bir alt chart olarak kurmaz.
 
-Önce Tuist sunucu chart’ını dağıtım düzeyindeki Kura kimlik bilgisiyle yapılandırın:
+Öncelikle, Tuist sunucu chart'ını dağıtım düzeyindeki Kura kimlik bilgisi ile yapılandırın:
 
 ```yaml
 # tuist-values.yaml
@@ -219,7 +219,7 @@ server:
           key: client-secret
 ```
 
-Ardından Kura’yı aynı ad alanında aynı Secret ile kurun:
+Ardından Kura'yı aynı Secret ile aynı ad alanında kurun:
 
 ```yaml
 # kura-values.yaml
@@ -274,11 +274,11 @@ helm upgrade --install kura oci://ghcr.io/tuist/charts/kura \
   -f kura-values.yaml
 ```
 
-Kura, Tuist sunucusundan farklı bir ad alanında çalışıyorsa `kura-control-plane` Secret’ını her iki ad alanına da oluşturun veya senkronize edin.
+Kura, Tuist sunucusundan farklı bir ad alanında çalışıyorsa, `kura-control-plane` Secret'i her iki ad alanında da oluşturun veya senkronize edin.
 
-Görüntüden gelen paketli Tuist hook’unu kullanırken `extension.enabled` ayarlanmamış bırakın; bu chart değeri, bir ConfigMap’ten özel bir hook bağlamak içindir. Chart, `KURA_NODE_URL`, `KURA_PEERS`, headless hizmeti, kalıcılığı ve prob’ları sizin için oluşturur. `replicaCount: 1` ile oluşturulan eş URL’si pod’un kendi kararlı DNS adıdır, bu nedenle küme içinde erişilebilir kalır ve yukarıda açıklanan tek düğüm uyarısını üretmez. Birden fazla kopya için chart, StatefulSet DNS’inden eş listesini oluşturur; dahili eş düzleminde mTLS istediğinizde `peerTls` etkinleştirin ve bir TLS Secret sağlayın.
+Boş bırakın `extension.enabled` imajdaki paketlenmiş Tuist kancasını kullanırken boş; bu chart değeri bir ConfigMap'ten özel bir kanca bağlamak içindir. Chart, `KURA_NODE_URL`, `KURA_PEERS`, headless service, kalıcılık ve probları sizin için oluşturur. ile `replicaCount: 1`, oluşturulan eş URL'si pod'un kendi kalıcı DNS adıdır, bu nedenle küme içinde erişilebilir kalır ve yukarıda açıklanan tek düğüm uyarısını üretmez. Birden fazla kopya için chart, eş listesini StatefulSet DNS'inden oluşturur; `peerTls` ve dahili eş düzleminde mTLS kullanmak istediğinizde bir TLS Secret'ı sağlayın.
 
-Birden fazla bağımsız düğüm çalıştırmak için **kendi eş TLS’nizi** `/tls` konumuna monte edin (düğümlerin birbirine güvenmesi için paylaşılan bir CA artı düğüm başına bir leaf sertifika ve anahtar), `KURA_NODE_URL` değerini `https://...:<KURA_INTERNAL_PORT>` olarak değiştirin ve `KURA_PEERS` ekleyin:
+Birden fazla bağımsız düğüm çalıştırmak için kendi **eş TLS** bağlanmış `/tls` (düğüm başına bir CA artı bir yaprak sertifika ve anahtarı, düğümlerin birbirine güvenmesi için bir CA'yı paylaşır), geçin `KURA_NODE_URL` şuna `https://...:<KURA_INTERNAL_PORT>`, ve ekleyin `KURA_PEERS`:
 
 ```yaml
 environment:
@@ -293,72 +293,72 @@ volumes:
 
 ## Her topolojinin gerektirdikleri {#requirements-summary}
 
-| Sizin sağladıklarınız | Köprülenmiş | Bağımsız |
+| Sağladığınız | Köprülenmiş | Bağımsız |
 |---|---|---|
 | Kontrol düzlemi istemcisi (`client_id` / `secret`) | Evet | Evet |
 | `KURA_NODE_URL` | Evet | Evet |
-| `KURA_ADVERTISED_HTTP_URL` | Evet | Pano kaydı için; yönlendirme ayrıdır (aşağıya bakın) |
-| CLI’ya yönlendirme | Otomatik (kayıt) | Hazır kayıt kalp atışlarından otomatik |
+| `KURA_ADVERTISED_HTTP_URL` | Evet | Kontrol paneli kaydı için; yönlendirme ayrıdır (aşağıya bakın) |
+| CLI'ye yönlendirme | Otomatik (kayıt) | Hazır kayıt heartbeat'lerinden otomatik |
 | Veri + geçici birim | Evet | Evet |
-| `KURA_ENROLL_ON_BOOT` | Evet | Hayır (`ca_unavailable` döndürür) |
-| Eş TLS (`/tls` CA + leaf) | Hayır, kayıt bunu yazar | Yalnızca çok düğümlü ağ için |
-| `KURA_PEERS` (eş listesi) | Hayır, kayıt ağ geçidini tohumlar | Tek düğüm için boş; birden fazla düğüm için eş URL’leri |
+| `KURA_ENROLL_ON_BOOT` | Evet | Hayır (döndürür `ca_unavailable`) |
+| Eş TLS (`/tls` CA + yaprak) | Hayır, enrollment yazar | Yalnızca çok düğümlü bir mesh için |
+| `KURA_PEERS` (eş listesi) | Hayır, enrollment ağ geçidini başlatır | Tek düğüm için boş; birden fazla düğüm için eş URL'leri |
 
 ## Gerekli yapılandırma {#required-config}
 
-Bu değişkenler topolojiden bağımsız olarak her düğümü yapılandırır (eş TLS aşağıda belirtilen istisnadır):
+Bu değişkenler, topolojiden bağımsız olarak her düğümü yapılandırır (eş TLS, aşağıda belirtilen istisnadır):
 
 | Değişken | Açıklama |
 |---|---|
 | `KURA_TENANT_ID` | Hesabınızın kalıcı Kura kiracısı. Hesabı yeniden adlandırdıktan sonra orijinal değerini koruyun; bkz. [Kalıcı kiracıyı seçin](#permanent-tenant). |
-| `KURA_NODE_URL` | Bu düğümün ağınız üzerindeki eş URL’si. |
-| `KURA_PEERS` | Statik eş keşif listesi. Tek bir bağımsız düğüm için boş bir dize olarak ayarlayın; çok düğümlü bir ağ için erişilebilir eş URL’lerini ayarlayın. |
-| `KURA_REGION` | Serbest biçimli bir bölge etiketi (ör. `office`, `ci`). |
-| `KURA_PORT` / `KURA_INTERNAL_PORT` | Önbellek bağlantı noktası (HTTP önbellek API’si ve REAPI gRPC tek bir dinleyicide birlikte barındırılır) ve ağ eş bağlantı noktası (`4000` / `7443`). |
+| `KURA_NODE_URL` | Ağınızdaki bu düğümün eş URL'si. |
+| `KURA_PEERS` | Statik eş keşif listesi. Tek bağımsız düğüm için boş bir dize olarak ayarlayın; çok düğümlü bir mesh için erişilebilir eş URL'lerini ayarlayın. |
+| `KURA_REGION` | Serbest biçimli bir bölge etiketi (örn. `office`, `ci`). |
+| `KURA_PORT` / `KURA_INTERNAL_PORT` | Önbellek bağlantı noktası (HTTP önbellek API'si ve REAPI gRPC tek bir dinleyicide birlikte barındırılır) ve mesh eş bağlantı noktası (`4000` / `7443`). |
 | `KURA_DATA_DIR` / `KURA_TMP_DIR` | Disk üzerindeki yapıt depolama ve geçici dizin. |
-| `KURA_INTERNAL_TLS_CA_CERT_PATH` / `KURA_INTERNAL_TLS_CERT_PATH` / `KURA_INTERNAL_TLS_KEY_PATH` | Eş TLS dosyaları. Kayıt tarafından yazılır (köprülenmiş) veya sizin tarafınızdan sağlanır (çok düğümlü bağımsız). Tek bir düğüm için gerekli değildir; bunları atlayın ve bir `http://` `KURA_NODE_URL` kullanın. |
+| `KURA_INTERNAL_TLS_CA_CERT_PATH` / `KURA_INTERNAL_TLS_CERT_PATH` / `KURA_INTERNAL_TLS_KEY_PATH` | Eş TLS dosyaları. Enrollment tarafından yazılır (köprülü) veya sizin tarafınızdan sağlanır (çok düğümlü bağımsız). Tek bir düğüm için gerekmez; bunları atlayın ve bir `http://` `KURA_NODE_URL`. |
 | `KURA_OTEL_SERVICE_NAME` / `KURA_OTEL_DEPLOYMENT_ENVIRONMENT` | Telemetri için hizmet adı ve ortam etiketi. |
 
-Köprülenmiş düğümler ayrıca `KURA_ENROLL_ON_BOOT`, `KURA_CONTROL_PLANE_URL` ve kontrol düzlemi istemci kimlik bilgilerini ayarlar. `KURA_REGISTRATION_URL` ve `KURA_ADVERTISED_HTTP_URL` bir düğümü kaydeder, böylece düğüm **Önbellek** sayfasında görünür ve Kura etkinleştirilmiş CLI istemcileri ona yönlendirilebilir (bkz. [İstemciler düğümlerinize nasıl ulaşır](#routing)).
+Köprülü düğümler ek olarak ayarlar `KURA_ENROLL_ON_BOOT`, `KURA_CONTROL_PLANE_URL`, ve kontrol düzlemi istemci kimlik bilgileri. `KURA_REGISTRATION_URL` ve `KURA_ADVERTISED_HTTP_URL` bir düğüm kaydedin, böylece **Önbellek** sayfasında görünür ve böylece Kura etkin CLI istemcileri ona yönlendirilebilir (bkz. [İstemciler düğümlerinize nasıl ulaşır](#routing)).
 
 ## Depolama ve tahliye {#storage}
 
-Bir düğüm, yapıtları isteğe bağlı bir değişkenle ayarlayabileceğiniz bir CAS depolama bütçesine kadar `KURA_DATA_DIR` altında saklar:
+Bir düğüm yapıtları `KURA_DATA_DIR` bir CAS depolama bütçesine kadar depolar; bu bütçeyi isteğe bağlı bir değişkenle ayarlayabilirsiniz:
 
 | Değişken | Açıklama |
 |---|---|
-| `KURA_CAS_CAPACITY_BYTES` | Düğümün byte cinsinden CAS depolama bütçesi. Pozitif bir tamsayı olmalıdır. Ayarlanmadığında, bütçe `KURA_DATA_DIR` içeren dosya sisteminin boyutunun %50’sidir. |
+| `KURA_CAS_CAPACITY_BYTES` | Düğümün CAS depolama bütçesi (bayt cinsinden). Pozitif bir tam sayı olmalıdır. Ayarlanmadığında bütçe, şunu tutan dosya sisteminin boyutunun %50'sidir: `KURA_DATA_DIR`. |
 
-Ayarlasanız da ayarlamasanız da bütçe, `KURA_DATA_DIR` içeren dosya sisteminin %80’i ile sınırlıdır, böylece en eski segmenti tahliye etmeden önce yeni bir segment yazan rotasyon diski dolduramaz. Bütçe, minimum 2,5 GiB olmak üzere tam 512 MiB segmentlere yuvarlanır. Düğüm, başlangıçta çözümlenen bütçeyi günlüğe kaydeder (`resolved CAS segment ring limits`).
+Ayarlayıp ayarlamadığınıza bakılmaksızın, bütçe şunu tutan dosya sisteminin %80'i ile sınırlıdır: `KURA_DATA_DIR`, böylece en eski segmenti tahliye etmeden önce yeni bir segment yazan döndürme işlemi diski dolduramaz. Bütçe, minimum 2,5 GiB olacak şekilde 512 MiB'lik tam segmentlere yuvarlanır. Düğüm, başlangıçta çözümlenen bütçeyi günlüğe kaydeder (`resolved CAS segment ring limits`).
 
-Tahliye otomatiktir. Yapıtlar bir segment halkasında saklanır ve bütçeye ulaşıldığında en eski segment tahliye edilir. Daha eski segmentlerden okunan yapıtlar geçerli olanına yükseltilir, bu nedenle sık kullanılan yapıtlar korunur ve tahliye davranışı en son kullanılanlara yakın olur.
+Tahliye otomatiktir. Yapıtlar bir segment halkasında depolanır ve bütçeye ulaşıldığında en eski segment tahliye edilir. Eski segmentlerden okunan yapıtlar mevcut segmente terfi ettirilir, böylece sık kullanılan yapıtlar saklanır ve tahliye en uzun süredir kullanılmayanlara en yakın davranır.
 
-`KURA_DATA_DIR` konumunu ayrılmış bir birime yerleştirin. Hem varsayılan bütçe hem de üst sınır, dosya sisteminin boş alanının değil toplam boyutunun yüzdesidir, bu nedenle aynı dosya sistemindeki diğer veriler bütçenin varsaydığınından daha az alan bırakabilir.
+Yerleştirin `KURA_DATA_DIR` adanan bir birime. Hem varsayılan bütçe hem de üst sınır, dosya sisteminin boş alanının değil toplam boyutunun yüzdeleridir, bu nedenle aynı dosya sistemindeki diğer veriler bütçenin varsaydığından daha az yer bırakabilir.
 
 ## Önbellek isteklerinin kimlik doğrulaması {#cache-auth}
 
-Varsayılan olarak bir düğüm, ağınızda ona ulaşabilen herkese HTTP önbellek API’sini sunar. Yalnızca kuruluşunuzun kimliği doğrulanmış üyelerinin okuma ve yazma yapabilmesi için arayanların geçerli bir Tuist jetonu sunmasını zorunlu kılmak amacıyla düğümü Tuist sunucunuza yönlendirin. Yukarıdaki bağımsız kurulum bunu yapar.
+Varsayılan olarak bir düğüm, HTTP önbellek API'sini ağınızda ona ulaşabilen herkese sunar. Arayanların geçerli bir Tuist belirteci sunmasını zorunlu kılmak ve böylece yalnızca kuruluşunuzun kimliği doğrulanmış üyelerinin okuyup yazabilmesini sağlamak için düğümü Tuist sunucunuza yönlendirin. Yukarıdaki bağımsız kurulum bunu yapar.
 
 | Değişken | Değer |
 |---|---|
 | `KURA_AUTH_ENABLED` | `1` |
-| `KURA_AUTH_TUIST_URL` | Tuist sunucu URL’niz |
+| `KURA_AUTH_TUIST_URL` | Tuist sunucu URL'niz |
 
-Yetkilendirme, jetonları incelemek için zaten ayarladığınız kontrol düzlemi istemcisini (`KURA_CONTROL_PLANE_CLIENT_ID` / `KURA_CONTROL_PLANE_CLIENT_SECRET`) yeniden kullanır, bu nedenle ek bir kimlik bilgisine gerek yoktur. Kendi barındırdığınız bir düğüm yalnızca **inceleme** modunda çalışır: herhangi bir kiracı için jeton basabilecek ve asla paylaşılmayan simetrik Guardian JWT doğrulayıcı gizli anahtarını asla tutmaz, bu nedenle her istek sunucunuza karşı yetkilendirilir. Ona ulaşamayan bir düğüm hizmet vermek yerine reddeder ve bunu değiştiren bir ayar yoktur. Tuist tarafından yönetilen düğümler aynı yetkilendirmeyi çalıştırır; tek fark, doğrulama anahtarını da tutmalarıdır, bu da çoğu isteği yalnızca jetondan çözümlemelerine olanak tanır.
+Yetkilendirme, daha önce ayarladığınız kontrol düzlemi istemcisini yeniden kullanır (`KURA_CONTROL_PLANE_CLIENT_ID` / `KURA_CONTROL_PLANE_CLIENT_SECRET`) belirteçleri incelemek için kullanır, bu nedenle ek bir kimlik bilgisi gerekmez. Kendi sunucunuzda barındırdığınız bir düğüm  **yalnızca inceleme**: modunda çalışır; simetrik Guardian JWT doğrulayıcı sırrını asla elinde tutmaz (bu sır herhangi bir kiracı için belirteç oluşturabilir ve asla paylaşılmaz), bu nedenle her istek sunucunuza karşı yetkilendirilir. Buna erişemeyen bir düğüm hizmet vermek yerine isteği reddeder ve bunu değiştiren hiçbir ayar yoktur. Tuist tarafından yönetilen düğümler aynı yetkilendirmeyi çalıştırır; tek fark, çoğu isteği yalnızca belirteçten çözmelerine olanak tanıyan doğrulama anahtarını da tutmalarıdır.
 
 ## Ağ {#networking}
 
-Bir düğüm, hangi entegrasyonları etkinleştirdiğinize bağlı olarak **giden** bağlantılar kurar:
+Bir düğüm, etkinleştirdiğiniz entegrasyonlara bağlı olarak  **giden** bağlantılar kurar:
 
-- jeton incelemesi (`KURA_AUTH_TUIST_URL`), kayıt kalp atışları (`KURA_REGISTRATION_URL`), kullanım (`KURA_CONTROL_PLANE_URL` veya `KURA_AUTH_TUIST_URL`) ve köprülenmiş topolojide kayıt için Tuist sunucunuz ve
-- köprülenmiş topolojide, çoğaltma için yönetilen ağın eş ağ geçidi.
+- belirteç incelemesi için Tuist sunucunuz (`KURA_AUTH_TUIST_URL`), kayıt yoklamaları (`KURA_REGISTRATION_URL`), kullanım (`KURA_CONTROL_PLANE_URL` veya `KURA_AUTH_TUIST_URL`) ve köprülenmiş topolojiye kayıt, ayrıca
+- köprülenmiş topolojide, yeniden üretim için yönetilen ağın eş ağ geçididir.
 
-Geliştiricileriniz ve CI, düğümün `KURA_ADVERTISED_HTTP_URL` adresine ulaşır (ve çok düğümlü bir ağ için düğümler eş bağlantı noktasında birbirine ulaşır). Bu adreslerin yalnızca **ağınız içinde** erişilebilir olması gerekir. Genel internete açılmaları gerekmez.
+Geliştiricileriniz ve CI sistemleri düğümün  `KURA_ADVERTISED_HTTP_URL` (ve çok düğümlü bir ağ için, düğümler birbirine eş bağlantı noktası üzerinden ulaşır). Bu adreslerin yalnızca  **ağınız içinde**. erişilebilir olması yeterlidir. Herkese açık internete açık olmaları gerekmez.
 
 ## Nasıl davranır {#behavior}
 
-- **Köprülenmiş.** Önyüklemede düğüm kaydolur, yönetilen ağın tam önbelleğini çeker ve halkanın hizmet veren bir üyesine geçer. İlk çekme bir kez gerçekleşir ve önbelleğinizin boyutuna bağlı olarak WAN üzerinden biraz zaman alabilir. O andan itibaren, düğümdeki yazmalar sürekli olarak yönetilen ağa yayılır. Düğüm katıldıktan sonra yönetilen ağda başka yerlere yazılan yeni yapıtlar henüz sürekli olarak ona yayılmaz (planlanan bir geliştirme), bu nedenle katılma sırasındaki çekmeyi canlı bir yansıma yerine anlık görüntü olarak değerlendirin.
-- **Bağımsız.** Düğüm(ler) altyapınızda izole bir ağ olarak çalışır. Çoğaltma, varsa yalnızca kendi düğümleriniz arasında gerçekleşir. Yapılandırıldığında Tuist’in rolü kontrol düzlemiyle sınırlıdır: pano görünürlüğü, önbellek uç noktası reklamı, kullanım ölçümü ve jeton incelemesi. Düğümlerinizi hiçbir zaman sağlamaz, yükseltmez, eşleştirmez veya içlerine erişmez.
+- **Köprülenmiş.** Başlangıçta düğüm kaydolur, yönetilen ağın tam önbelleğini çeker ve halkanın hizmet veren bir üyesine dönüşür. İlk çekme işlemi yalnızca bir kez gerçekleşir ve WAN üzerinden önbelleğinizin boyutuna bağlı olarak biraz zaman alabilir. Bundan sonra, düğümdeki yazmalar sürekli olarak yönetilen ağa yayılır. Düğüm katıldıktan sonra yönetilen ağın başka bir yerine yazılan yeni yapıtlar henüz düğüme sürekli olarak yayılmamaktadır (planlanan bir iyileştirme), bu nedenle katılma anındaki çekme işlemini canlı bir yansıma yerine bir anlık görüntü olarak kabul edin.
+- **Bağımsız.** Düğüm veya düğümler, altyapınızda yalıtılmış bir ağ olarak çalışır. Varsa, çoğaltma yalnızca kendi düğümleriniz arasında gerçekleşir. Yapılandırıldığında, Tuist'in rolü kontrol düzlemi ile sınırlıdır: pano görünürlüğü, önbellek uç noktası duyurusu, kullanım ölçümü ve belirteç incelemesi. Düğümlerinizi asla hazırlamaz, yükseltmez, onlarla eşleşmez veya içlerine erişmez.
 
 ## Doğrulama {#verify}
 
@@ -367,9 +367,9 @@ curl --fail-with-body http://localhost:4000/ready   # 200 once the node has join
 curl --fail-with-body http://localhost:4000/up      # liveness + mesh membership
 ```
 
-Köprülenmiş bir düğüm, ağı çekerken `state: joining` durumunu bildirir ve yakaladıktan sonra `state: serving` durumuna geçer. Kayıt kalp atışları başladığında düğümünüz ayrıca hesabın **Önbellek** sayfasındaki **Kayıtlı düğümler** altında görünür.
+Köprülenmiş bir düğüm, ağdan çekme yaparken  `state: joining` , ağdan çekme işlemini tamamladığında ise  `state: serving` olarak raporlar. Düğümünüz ayrıca  **Kayıtlı düğümler** bölümü altında, hesabın  **Önbellek** sayfasında, kayıt yoklamaları başladığında görünür hale gelir.
 
-Uzak önbelleğe almayı doğrulamak için önbelleğe alınmamış, önbelleklenebilir hedeflerle `tuist cache` çalıştırın ve Kura günlüklerinde başarılı yüklemeleri onaylayın. Sıfır çıkış durumu tek başına yapıtların depolandığını doğrulamaz.
+Uzak önbelleğe almayı doğrulamak için  `tuist cache` önbelleğe alınmamış, önbelleğe alınabilir hedeflerle çalıştırın ve Kura günlüklerinde başarılı yüklemeleri doğrulayın. Yalnızca sıfır çıkış durumu, yapıtların depolandığını doğrulamaz.
 
 ## Yükseltme {#upgrading}
 
@@ -378,4 +378,4 @@ docker compose pull
 docker compose up -d
 ```
 
-Düğümler, tek bir sürüm farkı boyunca yan yana çalışacak şekilde tasarlanmıştır; bu nedenle birden fazla düğümde kademeli yükseltme yapmak güvenlidir.
+Düğümler, bir sürüm farkı boyunca yan yana çalışacak şekilde tasarlanmıştır, bu nedenle birden fazla düğüm arasında kademeli bir yükseltme güvenlidir.

@@ -1,8 +1,8 @@
 ---
 {
   "title": "ハンドブック",
-  "titleTemplate": ":title · Code · Contributors · Tuist",
-  "description": "Tuistハンドブックに貢献する。"
+  "titleTemplate": ":title · コード · コントリビューター · Tuist",
+  "description": "Tuistハンドブックにコントリビュートする。"
 }
 ---
 # ハンドブック {#handbook}
@@ -11,9 +11,9 @@
 
 ## 目的 {#what-it-is-for}
 
-このハンドブックでは、Tuist が企業としてどのように運営されているか（価値観、ポリシー、エンジニアリングプラクティス）を文書化しています。VitePress で構築されたサイトです。
+このハンドブックでは、価値観、ポリシー、エンジニアリングプラクティスをはじめ、Tuistが企業としてどのように運営されているかを記載しています。VitePressで構築されたサイトです。
 
-## 貢献方法 {#how-to-contribute}
+## コントリビュート方法 {#how-to-contribute}
 
 ### ローカル環境のセットアップ {#set-up-locally}
 

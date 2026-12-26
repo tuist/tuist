@@ -2,7 +2,7 @@
 {
   "title": "Gradle projesi",
   "titleTemplate": ":title · Başlangıç · Kılavuzlar · Tuist",
-  "description": "Bir Gradle projesini Tuist'e bağlayarak ortak uzak derleme önbelleği, CI'da derleme ve test içgörüleri, paket boyutu takibi ve önizleme bağlantılarının avantajlarından yararlanın."
+  "description": "Paylaşılan bir uzak derleme önbelleği, CI genelinde derleme ve test içgörüleri, paket boyutu takibi ve önizleme bağlantıları için bir Gradle projesini Tuist'e bağlayın."
 }
 ---
 # Gradle projesi {#gradle-project}
@@ -16,42 +16,48 @@ https://tuist.dev/en/docs/guides/get-started/gradle-project
 
 :::
 
-Mevcut bir Gradle projesini Tuist’e yönlendirmek için bu yolu izleyin. `dev.tuist` Gradle eklentisi, Gradle’ın yerel derleme önbelleğini Tuist’in uzak önbelliğine bağlar ve tek bir `./gradlew` komutunu değiştirmeden derleme ve test verilerini panoya yükler.
+Mevcut bir Gradle projesini Tuist'e yönlendirmek için bu yolu izleyin. `dev.tuist` Gradle eklentisi, Gradle'ın yerel derleme önbelleğini Tuist'in uzak önbelleğine bağlar ve tek bir `./gradlew` komutunu değiştirmeden derleme ve test verilerini kontrol paneline yükler.
 
-Aşağıdaki her bölüm, bugün eksik olanla başlar ve ardından bu boşluğu dolduran özelliği adım adım anlatır.
+Aşağıdaki her bölüm, günümüzde eksik olan şeylerle başlar ve ardından bu açığı kapatan özelliği adım adım anlatır.
 
 ## Ön koşullar
 
-- Bir `settings.gradle.kts` (veya `settings.gradle`) içeren bir Gradle projesi.
-- <.localized_link href="/guides/install-tuist">Tuist komut satırı arayüzü</.localized_link>.
+- `settings.gradle.kts` (veya `settings.gradle`) içeren bir Gradle projesi).
+- Gradle 8.12.1 veya üzeri. Eklentiye yetkili bir `TUIST_TOKEN` sağlandığında Tuist CLI isteğe bağlıdır.
 
-## Projeyi bağlayın
+## Projeyi bağlama
 
-Gradle projesinin kök dizininden `tuist init` komutunu çalıştırın. **Gradle projesini entegre et** seçeneğini belirleyin, ardından tarayıcıda kimlik doğrulaması yapın ve projeye sahip olması gereken hesabı seçin.
+Agent odaklı bir kurulum için <.localized_link href="/guides/get-started#account-and-project">MCP hesap ve proje oluşturma</.localized_link> adımlarını `build_system: "gradle"` ile takip edin, ardından `get_gradle_integration_guide` komutunu çağırın. Bu kılavuz depo yapılandırmasını, ayrı derleme kimlik bilgilerini ve MCP rapor doğrulamasını kapsar. Kapsamlı bir `TUIST_TOKEN` ile bu yolun ne tarayıcı oturum açmasına ne de Tuist CLI'a ihtiyacı vardır.
+
+Eşdeğer manuel kurulum, döndürülen tanıtıcıyı kullanarak kök dizindeki bir `tuist.toml` dosyasına `project = "account/project"` yazmak ve ardından aşağıdaki ayarlar eklentisini uygulamaktır. Farklı bir Tuist sunucusu kullanırken bu dosyada `url` değerini ayarlayın. Kimlik bilgilerini dosyanın dışında tutun.
+
+Bunun yerine <.localized_link href="/guides/install-tuist">Tuist CLI</.localized_link> ile etkileşimli kurulum için:
+
+Gradle projesinin kök dizininden `tuist init` komutunu çalıştırın. Seçin **Gradle projesini entegre et**, ardından tarayıcıda kimlik doğrulaması yapın ve projeye sahip olması gereken hesabı seçin.
 
 ```bash
 tuist init
 ```
 
-Bunu bir kodlama aracından veya betikten yürütüyorsanız, önce `tuist auth login` komutunu çalıştırın (tarayıcı akışı Enter tuşuna basmanızı bekler), ardından etkileşimsiz formu kullanın:
+MCP yerine CLI kurulumunu seçtiğinizde, önce CLI'da kimlik doğrulaması yapın, ardından etkileşimsiz formu kullanın:
 
 ```bash
 tuist init --build-system gradle --name <project-handle> --account <account>
 ```
 
-Tuist, depo köküne proje tanıtıcısını içeren bir `tuist.toml` yazar ve bir `plugins { ... }` bloğu çıktılar. Bunu `settings.gradle.kts` dosyasının en üstüne yapıştırın:
+Tuist, depo kök dizinine proje tanıtıcısını içeren bir `tuist.toml` dosyası yazar ve bir `plugins { ... }` bloğu çıktısı verir. Bunu `settings.gradle.kts` dosyasının en üstüne yapıştırın:
 
 <!-- @snippet: ../_gradle-plugin-block -->
 
-`./gradlew help` ile temel kontrol yapın. Gradle hatasız yüklenmelidir. Eklentiyi bulamazsa, bloğun `build.gradle.kts` içinde değil `settings.gradle.kts` içinde olduğundan emin olun.
+`./gradlew help` ile sağlama yapın. Gradle hatasız yüklenmelidir. Eklentiyi bulamazsa, bloğun `build.gradle.kts` içinde değil, `settings.gradle.kts` içinde olduğundan emin olun.
 
-Aşağıdakilerin tümü isteğe bağlı ve bağımsızdır.
+Aşağıdaki her şey isteğe bağlıdır ve bağımsızdır.
 
 ## Uzak derleme önbelleği
 
-Gradle’ın yerel derleme önbelleği, görev çıktılarını onları üreten makinede saklar. Aynı dal üzerindeki iki geliştirici, önbelleğe kendi `~/.gradle` dizinlerinden erişir, birbirininkinden değil; CI ise her işte taze, boş bir önbellekle karşılaşır.
+Gradle'ın yerel derleme önbelleği, görev çıktılarını onları üreten makinede saklar. Aynı dal üzerindeki iki geliştirici önbellek isabetini kendi `~/.gradle` dizinlerinde alır, birbirlerinin dizinlerinde değil; CI ise her işte yepyeni ve boş bir önbellek isabeti alır.
 
-Tuist uzak önbelleği, Gradle’ın makineler arasında zaten kullandığı aynı anahtar/değer protokolünü genişletir. Bir görevin çıktıları, onu ilk çalıştıran makinede yüklenir ve aynı girdilerle karşılaşan diğer herkes tarafından indirilir. `gradle.properties` içinde etkinleştirin:
+Tuist uzak önbelleği, Gradle'ın makineler arasında zaten kullandığı aynı anahtar/değer protokolünü genişletir. Bir görevin çıktıları, onu ilk çalıştıran makinede yüklenir ve aynı girdilerle karşılaşan diğer herkes tarafından indirilir. `gradle.properties` dosyasında etkinleştirin:
 
 ```properties
 org.gradle.caching=true
@@ -63,21 +69,21 @@ Ardından iki ortamda derleme yapın:
 ./gradlew clean build --build-cache --info
 ```
 
-Önbelleklenebilir görevler ikinci çalıştırmada `FROM-CACHE` bildirir. Zaman içindeki isabet oranlarını görmek için panoda **Önbellek** bölümünü açın.
+Önbelleğe alınabilir görevler ikinci çalıştırmada `FROM-CACHE` raporlar. Açın **Önbellek** kontrol panelinde zaman içindeki isabet oranlarını görmek için.
 
-## Derleme içgörüler
+## Derleme içgörüleri
 
-Gradle, bir derlemenin sonunda görev zamanlamalarını yayımlar ve `--profile` ile derleme başına HTML raporu yazar. Hiçbiri çalıştırmalar arasında toplama yapmaz. Bir dizi commit boyunca yavaşlayan bir görev, herhangi bir tek derlemenin raporunda her zamanki gibi görünür.
+Gradle, bir derlemenin sonunda görev zamanlamalarını yayımlar ve `--profile` ile derleme bazlı bir HTML raporu yazar. Bunların hiçbiri çalıştırmalar arasında toplama yapmaz. Bir dizi commit boyunca yavaşlayan bir görev, tek bir derlemenin raporunda her zamanki gibi görünür.
 
-`dev.tuist` eklentisi, eklenti uygulandıktan sonra her derleme için görev zamanlamalarını otomatik olarak panoya yükler. Ekstra yapılandırma gerekmez. Eğilimi görmek için sonraki `./gradlew build` komutundan sonra panoda **Derlemeler** bölümünü açın.
+`dev.tuist` eklentisi, eklenti uygulandıktan sonra her derleme için görev zamanlamalarını otomatik olarak kontrol paneline yükler. Yapılandırılması gereken ekstra bir şey yoktur. Açın **Derlemeler** kontrol panelinde bir sonraki `./gradlew build` işleminden sonra trendi görmek için.
 
-## Test içgörüler
+## Test içgörüleri
 
-Gradle’ın test raporları derleme başına `build/reports/tests/` altında bulunur. On CI çalıştırması boyunca aralıklı olarak başarısız olan bir test, herhangi bir raporda bir kez başarısız olmuş kararlı bir test gibi görünür.
+Gradle'ın test raporları derleme bazlı olarak `build/reports/tests/` altında bulunur. On farklı CI çalıştırması boyunca aralıklı olarak başarısız olan bir test, belirli bir raporda, yalnızca bir kez başarısız olmuş kararlı bir test gibi görünür.
 
-Test içgörüler, her `./gradlew test` çalıştırması için her görevin sonucunu ve süresini kaydeder ve sonuçları çalıştırmalar arasında ilişkilendirir. Kararsız testler, yavaş testler ve hatalar panonun **Testler** sekmesinde görünür. Kararsızlık biriktiğinde, birleşmeleri engellememeleri için bunları panodan karantinaya alın.
+Test içgörüleri, her `./gradlew test` çalıştırması için her görevin sonucunu ve süresini kaydeder ve sonuçları çalıştırmalar arasında ilişkilendirir. Kararsız testler, yavaş testler ve başarısızlıklar kontrol panelinin **Testler** sekmesinde görünür. Kararsız testler biriktiğinde, birleştirmeleri engellemeyi durdurmaları için onları kontrol panelinden karantinaya alın.
 
-Eklenti ayrıca, bir derlemenin tanıttığı test durumlarını yeniden çalıştıran ve kararsız oldukları kanıtlandığında işaretleyen bir **stres testi modunu** destekler. Bunu `settings.gradle.kts` içindeki `tuist` uzantısına ekleyin:
+Eklenti ayrıca bir **yük testi modunu** destekler; bu mod, bir derlemenin tanıttığı test senaryolarını yeniden çalıştırır ve yerleşmeden önce kararsız olduğu kanıtlananları işaretler. `settings.gradle.kts` içindeki `tuist` uzantısına ekleyin:
 
 ```kotlin
 tuist {
@@ -87,11 +93,11 @@ tuist {
 }
 ```
 
-## Kod kapsamı
+## Kod kapsama oranı
 
-JaCoCo, test görevi başına ve makine başına bir kapsam raporu yazar. Bir commit’in CI işlerinin raporlarını birleştiren veya bir dalın kapsamının artıp azaldığını gösteren hiçbir şey yoktur.
+JaCoCo, her test görevi ve makine için ayrı bir kapsama raporu oluşturur. Bir commit'in CI işlerinin raporlarını birleştiren veya bir dalın kapsamasının artıp azaldığını gösteren bir araç yoktur.
 
-Eklenti, JVM ve Android birim testlerinizi JaCoCo ile ölçebilir ve kapsamı her test çalıştırmasıyla yükleyebilir. Tuist, bir commit’in çalıştırmalarını (parçalar dahil) tek bir rakamda birleştirir. `settings.gradle.kts` içindeki `tuist` uzantısında etkinleştirin:
+Eklenti, JVM ve Android birim testlerinizi JaCoCo ile ölçebilir ve her test çalıştırmasında kapsama verilerini yükleyebilir. Tuist, bir commit'in tüm çalıştırmalarını, shard'lar dahil olmak üzere tek bir değerde birleştirir. `settings.gradle.kts` dosyasındaki `tuist` uzantısında etkinleştirin.:
 
 ```kotlin
 tuist {
@@ -101,38 +107,38 @@ tuist {
 }
 ```
 
-Commit ve dosya başına görmek için panoda **Kod Kapsamı** bölümünü açın. CI üzerinde bir commit’i tamamlamak ve Robolectric kurulumu için <.localized_link href="/guides/features/test-code-coverage/gradle">Gradle kod kapsamı</.localized_link> sayfasına bakın.
+Aç **Kod Kapsaması** panosunda her commit ve dosya bazında görmek için. CI'da bir commit'i tamamlama ve Robolectric kurulumu için <.localized_link href="/guides/features/test-code-coverage/gradle">Gradle kod kapsaması</.localized_link> kılavuzuna bakın.
 
-## Paket içgörüler
+## Bundle insights
 
-Android Gradle Plugin, üretilen `.aab` boyutunu derleme çıktısında bildirir. Bu sayı dal ile birlikte kaybolur ve sürümler arasındaki boyutları karşılamak manuel bir muhasebe işidir. Play Console aynı sayıları bildirir, ancak yalnızca yapıt yüklendikten sonra.
+Android Gradle Plugin, oluşturulan `.aab` dosyasının boyutunu derleme çıktısında raporlar. Bu rakam dal silindiğinde kaybolur ve sürümler arası boyutları karşılaştırmak manuel bir hesaplama işidir. Play Console da aynı boyutları raporlar, ancak yalnızca artifact yüklendikten sonra.
 
-Paket içgörüler, her `.aab` (önerilen) veya `.apk` için kurulum ve indirme boyutlarını kaydeder ve dal başına eşik aşıldığında PR kontrolünü başarısız hale getirebilir. Bunu derleme adımınızdan hemen sonra CI’nize ekleyin:
+Bundle insights, her `.aab` (önerilen) veya `.apk` için kurulum ve indirme boyutlarını kaydeder ve dal bazlı bir eşik aşıldığında PR kontrolünü başarısız olarak işaretleyebilir. Bunu CI'ınıza derleme adımınızdan hemen sonra ekleyin:
 
 ```bash
 tuist inspect bundle App.aab
 ```
 
-Eğilimi görmek ve eşikleri yapılandırmak için panoda **Paket içgörüler → Android** bölümünü açın.
+Aç **Bundle insights → Android** panosunda trendi görmek ve eşikleri yapılandırmak için.
 
-## Ön izlemeler
+## Previews
 
-Play Console’un dahili test kanalı, her paylaşımda inceleme ve yayılma gecikmesi ekler. Ham bir `.apk` dosyasını Slack veya e-posta üzerinden göndermek daha hızlıdır ancak belirli bir mesajın hangi derlemeye atıfta bulunduğunu takip etmeyi zorlaştırır.
+Play Console'un dahili test kanalı, her paylaşımda inceleme ve yayılma gecikmesi ekler. Ham bir `.apk` dosyasını Slack veya e-posta ile göndermek daha hızlıdır, ancak belirli bir mesajın hangi derlemeye atıfta bulunduğunu takip edemezsiniz.
 
-Eklenti, ayrı bir CLI yüklemesi olmadan doğrudan bir uygulama varyantı oluşturup yayınlayabilir:
+Eklenti, ayrı bir CLI yüklemesi olmadan doğrudan bir uygulama varyantını derleyip yayınlayabilir:
 
 ```bash
 ./gradlew :app:tuistShareDebug --track nightly
 ```
 
-Bir `tuistShare<Variant>` görevi istemek, o çağrıyı yayınlamaya dahil eder; normal derlemeler asla ön izleme yüklemez. Desteklenen APK’lar, imzalama ve kurulum için <.localized_link href="/guides/features/previews/gradle">Gradle ön izlemeleri</.localized_link> sayfasına bakın.
+Bir `tuistShare<Variant>` görevi çağırmak, o çalıştırmayı yayınlamaya dahil eder; sıradan derlemeler asla preview yüklemez. Desteklenen APK'lar, imzalama ve kurulum için <.localized_link href="/guides/features/previews/gradle">Gradle previews</.localized_link> kılavuzuna bakın.
 
-## Ekibi de dahil edin
+## Ekibi dahil edin
 
-Önbellek isabetleri, içgörüler ve stres testi, projeye bağlı kişi sayısı arttıkça katlanarak değer kazanır. Panodaki hesap ayarlarından takım arkadaşlarınızı organizasyona davet edin ve kayıt sürecinin kişi başı `tuist auth login` yerine tek tıklama olması için <.localized_link href="/guides/integrations/authentication/sso">Tek Oturum Açma</.localized_link> (Google, Okta, Microsoft) kurulumunu yapın.
+Önbellek isabetleri, içgörüler ve stres testleri, projeye bağlı kişi sayısıyla birlikte katlanarak değer kazanır. Ekip arkadaşlarınızı panodaki hesap ayarlarından kuruluşa davet edin ve <.localized_link href="/guides/integrations/authentication/sso">Tekil Oturum Açma</.localized_link> (Google, Okta, Microsoft) özelliğini ayarlayın; böylece yeni üye eklemek kişi başına `tuist auth login` yerine tek bir tıklamaya dönüşür..
 
-CI için kişisel giriş kullanmayın. CI sağlayıcınızın OIDC kimliğiyle kimlik doğrulaması yapın veya panoda **CI** ön ayarıyla bir hesap jetonu oluşturun ve bunu `TUIST_TOKEN` olarak ayarlayın. Ayrıntılar için <.localized_link href="/guides/server/authentication#gradle-plugin-authentication">Gradle eklenti kimlik doğrulaması</.localized_link> sayfasına bakın.
+CI için kişisel bir giriş kullanmayın. CI sağlayıcınızın OIDC kimliği ile kimlik doğrulaması yapın veya **CI** ön ayarıyla panoda bir hesap belirteci oluşturun ve bunu `TUIST_TOKEN` olarak ayarlayın. <.localized_link href="/guides/server/authentication#gradle-plugin-authentication">Gradle eklenti kimlik doğrulaması</.localized_link> kılavuzuna bakın..
 
-## Eklenti başvuru kılavuzu
+## Tam eklenti referansı
 
-Burada ele alınan her şey, Gradle projesinde Tuist’ten değer elde etmek için gereken asgari düzeydir. `tuist` eklenti bloğu yapılandırma seçenekleri, `stressNewTests` modu ve CI kimlik doğrulaması hakkında bilgi [Gradle eklentisini yükle](https://tuist.dev/en/docs/guides/install-gradle-plugin) başvuru kılavuzunda yer alır.
+Burada ele alınan her şey, bir Gradle projesinde Tuist'ten değer almanın temel gereksinimleridir. `tuist` uzantı bloğu, `stressNewTests` modu ve CI kimlik doğrulaması için yapılandırma seçenekleri [Gradle eklentisini yükle](https://tuist.dev/en/docs/guides/install-gradle-plugin) referansında yer alır.

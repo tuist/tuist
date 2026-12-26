@@ -1,116 +1,111 @@
 ---
 {
   "title": "Amp",
-  "titleTemplate": ":title · Sandboxes · Özellikler · Kılavuzlar · Tuist",
-  "description": "Amp çalışma alanınızın orb'larını Tuist Sandboxes üzerinde, Linux veya macOS'ta çalıştırın ya da Tuist Mac eklentisiyle herhangi bir Amp iş parçacığına Xcode derlemeleri için bir Mac sağlayın."
+  "titleTemplate": ":title · Sandboxes · Features · Guides · Tuist",
+  "description": "Amp çalışma alanınızın orb'larını Tuist Sandboxes üzerinde, Linux veya macOS'ta çalıştırın ya da Tuist Mac eklentisi ile herhangi bir Amp thread'ine Xcode derlemeleri için bir Mac verin."
 }
 ---
 # Amp {#amp}
 
-> [!IMPORTANT]
-> **Davet usulü erişim**
->
-> Tuist Sandboxes, hem Linux hem de macOS için şu anda davet usulü erişime açıktır. Hesabınız için erişim talep etmek üzere [bize ulaşın](mailto:contact@tuist.dev) veya [topluluk Slack](https://slack.tuist.dev) kanalından bize yazın.
+[Amp](https://ampcode.com) her thread'in araçlarını bir [orb](https://ampcode.com/docs/orbs), thread'in deposunun checkout edildiği bir makinedir. Tuist, Amp çalışma alanınızın [kendi sunucusunda barındırılan orb sağlayıcısı](https://ampcode.com/docs/orbs/self-hosted)olabilir: bunu seçen her thread, kendi Tuist <.localized_link href="/guides/features/sandboxes">sandbox</.localized_link>'ında, Linux veya macOS üzerinde çalışır. Kendiniz hiçbir şey çalıştırmaz veya barındırmazsınız.
 
-[Amp](https://ampcode.com), her iş parçacığının araçlarını bir [orb](https://ampcode.com/docs/orbs) içinde çalıştırır; bu, iş parçacığının deposunun klonlandığı bir makinedir. Tuist, Amp çalışma alanınızın [kendi kendine barındırılan orb sağlayıcısı](https://ampcode.com/docs/orbs/self-hosted) olabilir: onu seçen her iş parçacığı, Linux veya macOS üzerinde kendi Tuist <.localized_link href="/guides/features/sandboxes">sandbox</.localized_link> ortamında çalışır. Kendi başınıza hiçbir şey çalıştırmaz veya barındırmazsınız.
+Thread'lerinizi mevcut orb'larında tutmak ve yalnızca Apple platformu kodunu bir Mac üzerinde derlemek, test etmek ve çalıştırmak için [Tuist Mac eklentisini](#remote-mac) kullanın.
 
-İş parçacıklarınızı mevcut orb'larınızda tutmak ve yalnızca Apple platformu kodunu bir Mac üzerinde derlemek, test etmek ve çalıştırmak için bunun yerine [Tuist Mac eklentisini](#remote-mac) kullanın.
-
-## Amp'i Bağla {#connect}
+## Amp'i Bağlayın {#connect}
 
 Hem Amp çalışma alanının hem de Tuist hesabının yöneticisi olmanız gerekir.
 
-1. Amp'te çalışma alanınızın **Ayarlar → Orbs** bölümünü açın, **Orb Sağlayıcı Ekle** seçeneğine tıklayın ve buna örneğin `tuist` adını verin. Üyeler sağlayıcıyı bu ada göre seçer. `aop_live_…` token'ını kopyalayın; Amp bunu yalnızca bir kez gösterir.
-2. Amp'teki sağlayıcının **Düzenle** iletişim kutusunda, sunmak istediğiniz **Orb türlerini** ekleyin ve varsayılanı seçin. Linux türleri, [Amp'in kendi orb'larının](https://ampcode.com/docs/orbs/sizes-and-costs) belleğiyle eşleşir. Her biri, GiB başına çeyrek vCPU garantisi alır ve makinesinde boşta çekirdekler olduğunda 16 vCPU'ya kadar çıkar (bkz. <.localized_link href="/guides/features/sandboxes#guaranteed-cpu">Garantili CPU</.localized_link>):
+1. Amp'te, çalışma alanınızın **Ayarlar → Orb'lar**, tıklayın **Orb Sağlayıcı Ekle**, ve adını örneğin `tuist` olarak belirleyin. Üyeler sağlayıcıyı bu adla seçer. `aop_live_…` belirtecini kopyalayın; Amp bunu yalnızca bir kez gösterir.
+2. Sağlayıcının **Düzenle** iletişim kutusunda, sunmak istediğiniz **Orb türlerini** ekleyin ve varsayılanı seçin. Linux türleri, bellek boyutu olarak [Amp'in kendi orb'larıyla](https://ampcode.com/docs/orbs/sizes-and-costs)aynıdır. Her birine GiB başına çeyrek vCPU garanti edilir ve makinesinde boşta çekirdek olduğunda 16 vCPU'ya kadar çıkabilir (bkz. <.localized_link href="/guides/features/sandboxes#guaranteed-cpu">Garantili CPU</.localized_link>):
 
-   | Tür | Yapılandırma |
+   | Tür | Yapı |
    | --- | --- |
    | `linux` | Linux, 8 GiB RAM, 2 garantili vCPU |
-   | `linux-tiny` | Linux, 2 GiB RAM, 0.5 garantili vCPU |
+   | `linux-tiny` | Linux, 2 GiB RAM, 0,5 garantili vCPU |
    | `linux-small` | Linux, 4 GiB RAM, 1 garantili vCPU |
    | `linux-medium` | `linux` ile aynı |
    | `linux-large` | Linux, 16 GiB RAM, 4 garantili vCPU |
    | `linux-xxlarge` | Linux, 32 GiB RAM, 8 garantili vCPU |
    | `linux-3xlarge` | Linux, 44 GiB RAM, 11 garantili vCPU |
-   | `macos` | macOS, varsayılan Xcode ile, 8 vCPU, 8 GiB RAM |
-   | `macos-xcode-<version>` | macOS, belirtilen [Xcode](#xcode) ile, 8 vCPU, 8 GiB RAM |
+   | `macos` | Varsayılan Xcode ile macOS, 8 vCPU, 8 GiB RAM |
+   | `macos-xcode-<version>` | O Xcode ile macOS [Xcode](#xcode), 8 vCPU, 8 GiB RAM |
 
-   Linux türlerinde 10 GB çalışma alanı, macOS türlerinde 30 GB çalışma alanı bulunur.
+   Linux türlerinin çalışma alanı 10 GB, macOS türlerinin ise 30 GB'dır.
 
-3. Tuist'te hesabınızın kontrol panelinde **Sandboxes** bölümünü açın, Amp kartındaki **Bağlan** düğmesine tıklayın ve token'ı yapıştırın.
+3. Tuist'te aç **Sandbox'lar** hesabınızın kontrol panelinde, tıklayın **Bağlan** Amp kartında ve belirteci yapıştırın.
 
-Tuist sağlayıcıyı sunduğunda kart **Bağlı** durumunu gösterir. Bir Tuist hesabı tek bir sağlayıcıya hizmet verir. Amp'te sağlayıcıyı kullanabilen herkes, orb'ları bağlı Tuist hesabı üzerinden çalıştırır ve faturalandırılır. Durdurmak için karttaki **Bağlantıyı Kes** düğmesine tıklayın veya Amp'te sağlayıcıyı kapatın.
+Kart, **Bağlandı** durumunu gösterir. Bir Tuist hesabı bir sağlayıcıya hizmet verir. Amp'te sağlayıcıyı kullanabilen herkes, orb'ları bağlı Tuist hesabı üzerinden çalıştırır ve bu hesap üzerinden ücretlendirilir. Durdurmak için **Bağlantıyı Kes** kartındaki düğmeye tıklayın veya Amp'te sağlayıcıyı kapatın.
 
-## Bir iş parçacığı başlat {#start-a-thread}
+## Bir thread başlatın {#start-a-thread}
 
-Amp'in yeni iş parçacığı oluşturucusunda **Orb** seçeneğine tıklayın, **Kendi Kendine Barındırılan** altındaki Tuist sağlayıcısını seçin ve bir tür belirleyin; örneğin, `linux-small` türü `linux` türünden daha az kaynak gerektiren bir depo için, `linux-large` türü ise daha fazla kaynak gerektiren bir depo için uygundur. Amp CLI'dan:
+Amp'in yeni thread oluşturucuda **Orb**, altındaki Tuist sağlayıcıyı seçin **Self-Hosted**, ve bir tür seçin; örneğin `linux`'tan daha azına ihtiyaç duyan bir depo için `linux-small` veya daha fazlasına ihtiyaç duyan bir depo için `linux-large` seçin. Amp CLI'den:
 
 ```bash
 amp -ox "Fix the failing snapshot tests" --orb-provider tuist --orb-size macos
 ```
 
-Bir iş parçacığı, ömrü boyunca orb türünü korur. Bir tür belirtilmezse, sağlayıcının varsayılanı atanır. Her yeni iş parçacığı için aynı türü kullanmak üzere, Amp'in **Ayarlar → Orbs** bölümündeki **Varsayılan Orb** altında sağlayıcıyı ve türünü seçin.
+Bir thread, ömrü boyunca orb türünü korur. Bir tür belirtilmezse, sağlayıcının varsayılan türünü alır. Her yeni thread için aynı türü kullanmak üzere, sağlayıcıyı ve türünü altındaki **Varsayılan Orb** altındaki Amp'in **Ayarlar → Orb'lar**.
 
-### Bir Xcode seç {#xcode}
+### Bir Xcode seçin {#xcode}
 
-`macos`, varsayılan <.localized_link href="/guides/features/sandboxes#xcode">Xcode</.localized_link> sürümünü çalıştırır. Başka bir sürüm için, adına göre bir orb türü ekleyin ve noktaları tire ile değiştirin: `macos-xcode-26-1-1`, Xcode 26.1.1'i çalıştırır; `macos-xcode-27-0`, Xcode 27.0'ı çalıştırır. Depolarınızın sabitlediği her Xcode sürümü için bir tür ekleyin ve diğer türlerde olduğu gibi iş parçacığı başına seçin:
+`macos`, varsayılan <.localized_link href="/guides/features/sandboxes#xcode">Xcode</.localized_link> sürümünü çalıştırır. Farklı bir sürüm için, noktaları tire ile değiştirerek adlandırılmış bir orb türü ekleyin: `macos-xcode-26-1-1` Xcode 26.1.1'i, `macos-xcode-27-0` ise Xcode 27.0'ı çalıştırır. Depolarınızın sabitlediği her Xcode için bir tane ekleyin ve diğer türlerde olduğu gibi her thread için seçin:
 
 ```bash
 amp -ox "Fix the failing snapshot tests" --orb-provider tuist --orb-size macos-xcode-26-1-1
 ```
 
-Tuist'in sunmadığı bir Xcode için tanımlanan bir tür, yeni bir orb başlatıldığında başarısız olur. Tuist'in o Xcode'u sunmayı durdurmasından sonra bile, üzerinde zaten başlatılmış olan bir orb çalışmaya devam eder.
+Tuist'in sunmadığı bir Xcode türü, yeni bir orb başlatıldığında hata verir. Tuist'in o Xcode sürümünü sunmayı bırakmasından sonra bile, üzerinde zaten başlatılmış olan bir orb çalışmaya devam eder.
 
-Amp, depoyu klonlar, `.agents/setup` betiğinizi çalıştırır ve Git kimlik bilgilerini ayarlar; bunu her orb için yapar. Her orb ayrıca hesabınızın Tuist <.localized_link href="/guides/features/cache">önbelleğine</.localized_link> de erişebilir.
+Amp, depoyu klonlar, `.agents/setup` betiğinizi çalıştırır ve her orb için yaptığı gibi Git kimlik bilgilerini ayarlar. Her orb ayrıca hesabınızın Tuist <.localized_link href="/guides/features/cache">önbelleğini</.localized_link> de okuyabilir.
 
 ## Duraklatma ve saklama {#retention}
 
-Bir iş parçacığı boşta kaldığında, Amp orb'unu duraklatır. Sonraki mesaj, dosyaları bozulmadan kalarak orb'u yeniden başlatır.
+Bir thread boşta kaldığında, Amp orb'unu duraklatır. Bir sonraki mesaj, dosyaları bozulmadan onu devam ettirir.
 
-- **Linux:** Çalışan süreçler duraklatmadan etkilenmez. Uzun süre duraklatılmış bir orb, arşiv depolamaya taşınır ve sonraki mesajda süreçleri olmadan geri yüklenir. Linux orb'ları, Amp iş parçacığının orb'unu silene kadar dosyalarını korur.
-- **macOS:** 7 gün boyunca duraklatılan veya hata durumunda kalan bir orb silinir. İş parçacığının sonraki mesajı yeni bir orb başlatır ve Amp `.agents/setup` betiğini tekrar çalıştırır. Bir makinedeki ilk macOS orb'u, Amp CLI'yi kurar; bu nedenle başlatılması iki dakikaya kadar sürebilir.
+- **Linux:** Çalışan süreçler duraklatma işleminden sağ çıkar. Uzun süre duraklatılan bir orb arşiv depolamaya taşınır ve bir sonraki mesajda, genellikle belleği ve çalışan süreçleriyle birlikte geri yüklenir. Geri yükleme işlemi önce depolanan belleği indirdiği için onlarca saniye sürebilir. Linux orb'ları, Amp thread'in orb'unu silene kadar dosyalarını korur.
+- **macOS:** 7 gün boyunca duraklatılmış veya hata durumunda olan bir orb silinir. Thread'in bir sonraki mesajı yeni bir orb başlatır ve Amp `.agents/setup` betiğini tekrar çalıştırır. Bir makinedeki ilk macOS orb'u Amp CLI'yi kurar, bu nedenle başlaması iki dakikaya kadar sürebilir.
 
-Amp tarafından duraklatılmadan boşta kalan bir orb, örneğin duraklatma komutu hiç gelmediyse, neredeyse hiç CPU kullanımı olmadan on dakika sonra duraklatılır.
+Amp tarafından duraklatılmadan boşta kalan bir orb, örneğin bir duraklatma hiç ulaşmadığı için, on dakika sonra neredeyse hiç CPU kullanımı olmadan duraklatılır.
 
-## Herhangi bir Amp iş parçacığından Mac kullan {#remote-mac}
+## Herhangi bir Amp thread'inden bir Mac sidecar kullanın {#remote-mac}
 
-Tuist Mac eklentisi, bir Amp iş parçacığına Xcode, iOS simülatörleri ve Homebrew içeren bir macOS sandbox ortamı sağlar; iş parçacığı çalıştığı yerde, örneğin Amp'in kendi Linux orb'larından birinde çalışmaya devam eder. Amp'ten işi istediğinizde, ihtiyaç duyduğunda bir Mac başlatır:
+Tuist Mac eklentisi, thread çalıştığı yerde çalışmaya devam ederken (örneğin Amp'in kendi Linux orb'larından birinde), bir Amp thread'ine Xcode, iOS simülatörleri ve Homebrew içeren bir macOS sandbox'ı sağlar. Amp'ten işi isteyin, ihtiyaç duyduğunda bir Mac başlatacaktır:
 
-> Ayarlar ekranına karanlık mod anahtarı ekle, uygulamayı iOS Simülatöründe çalıştır ve bana bir ekran görüntüsü göster.
+> Ayarlar ekranına karanlık mod geçişi ekleyin, uygulamayı iOS Simülatöründe çalıştırın ve bana bir ekran görüntüsü gösterin.
 
-Amp, kod düzenlemeyi çalıştığı yerde sürdürür. Mac üzerindeki her komuttan önce eklenti `tuist sandbox sync` komutunu çalıştırır; bu komut, Git'in yoksaymadığı dosyaları (commit edilmiş olsun veya olmasın) kopyalar ve sonrasında yalnızca değişenleri kopyalar. Mac'in oluşturduğu derleme ürünleri ve diğer yoksayılan dosyalar orada kalır, böylece derlemeler artımlı olarak devam eder. Eklenti bu araçları ve Amp'e bunları ne zaman ve nasıl kullanacağını söyleyen bir `remote-mac` becerisini ekler:
+Amp, kodu çalıştığı yerde düzenlemeye devam eder. Mac'teki her komuttan önce, eklenti `tuist sandbox sync` komutunu çalıştırır; bu komut Git'in yoksaymadığı dosyaları, işlenmiş olup olmadıklarına bakılmaksızın kopyalar ve sonrasında yalnızca değişenleri kopyalar. Mac'in oluşturduğu derleme ürünleri ve diğer yoksayılan dosyalar orada kalır, böylece derlemeler artımlı olmaya devam eder. Eklenti bu araçları ve Amp'e bunları ne zaman ve nasıl kullanacağını söyleyen bir `remote-mac` yeteneği ekler:
 
 | Araç | Ne yapar |
 | --- | --- |
-| `tuist_mac_start` | İş parçacığının Mac'ini oluşturur veya yeniden kullanır ve senkronize eder |
-| `tuist_mac_shell` | Senkronize eder, ardından Mac üzerinde bir komut çalıştırır |
-| `tuist_mac_screenshot` | Simülatörü veya ekranı iş parçacığında gösterir |
+| `tuist_mac_start` | İleti dizisinin Mac'ini oluşturur veya yeniden kullanır ve senkronize eder |
+| `tuist_mac_shell` | Senkronize eder, ardından Mac'te bir komut çalıştırır |
+| `tuist_mac_screenshot` | İleti dizisinde simülatörü veya ekranı gösterir |
 | `tuist_mac_download` | Derlenmiş bir `.app` gibi bir dosyayı geri kopyalar |
-| `tuist_mac_stop` | İş parçacığının Mac'ini siler |
+| `tuist_mac_stop` | İleti dizisinin Mac'ini siler |
 
-Mac'te Tuist CLI bulunur ve proje mise aracılığıyla bir sürüm sabitlediğinde projenin kendi sürümünü çalıştırır; `tuist_mac_shell`, mise'nin shim'lerini `PATH` yolunun başına ekler. Mac üzerindeki her komut, Tuist 4.218.0 veya sonraki sürümlerle kendi başına <.localized_link href="/guides/features/sandboxes#tuist-in-sandbox">hesabınızın önbelleğine giriş yapar</.localized_link>; 4.215.0 ile 4.217.x arasında Amp önce `tuist auth login` komutunu çalıştırır.
+Mac, Tuist CLI'ye sahiptir ve mise aracılığıyla bir sürüm sabitlediğinde projenin kendi sürümünü çalıştırır; `tuist_mac_shell`, mise'ın shim'lerini `PATH`'in en başına koyar. Mac'teki her komut, Tuist 4.218.0 veya sonraki bir sürümle kendi başına <.localized_link href="/guides/features/sandboxes#tuist-in-sandbox">hesabınızın önbelleğinde oturum açar</.localized_link>; 4.215.0 ile 4.217.x sürümleri arasında Amp önce `tuist auth login` komutunu çalıştırır.
 
-Bir iş parçacığı tek bir Mac kullanır. Amp, `tuist_mac_start` komutuna depo tarafından sabitlenen <.localized_link href="/guides/features/sandboxes#xcode">Xcode</.localized_link> sürümünü (örneğin `.xcode-version` dosyasında belirtilen) iletir veya siz bir sürüm isteyebilirsiniz ("Xcode 26.1.1 kullan"); bir sürüm belirtilmezse Mac varsayılanı çalıştırır. Mac Xcode sürümünü korur, bu nedenle değiştirmek onu durdurup başka birini başlatmayı gerektirir. Tuist boşta kaldığında onu duraklatır ve sonraki komutla yeniden başlatır. Amp görev tamamlandığında onu siler; geride kalan bir Mac 14 gün duraklatıldıktan sonra silinir. Mac'ler, diğer sandbox'lar gibi Tuist hesabınıza yansır.
+Bir thread tek bir Mac kullanır. Amp, `tuist_mac_start` komutuna, depoda `.xcode-version` dosyasında olduğu gibi sabitlenmiş <.localized_link href="/guides/features/sandboxes#xcode">Xcode</.localized_link> sürümünü iletir; ayrıca siz de bir sürüm belirtebilirsiniz ("Xcode 26.1.1 kullan"); aksi takdirde Mac, deponun <.localized_link href="/guides/features/sandboxes#repository-toolchain">`tuist.toml` içinde sabitlediği</.localized_link> Xcode ve macOS sürümlerini, o da yoksa varsayılan sürümleri kullanır. Mac, Xcode kurulumunu korur; bu nedenle sürüm değiştirmek, mevcut Mac'i durdurup yenisini başlatmak anlamına gelir. Tuist, Mac boştayken onu duraklatır ve bir sonraki komutla yeniden başlatır. Amp, görev tamamlandığında Mac'i siler; geride kalan ve duraklatılmış bir Mac ise 30 gün sonra silinir. Mac'ler, diğer tüm sandbox'lar gibi Tuist hesabınıza dahil edilir.
 
 ### Kurulum {#remote-mac-setup}
 
-1. **Eklentiyi yükleyin.** Tek bir dosyadır: [`tuist-mac.ts`](https://github.com/tuist/tuist/blob/main/.amp/plugins/tuist-mac.ts). Amp çalışma alanınızdaki herkesin kullanımına açmak için bir çalışma alanı yöneticisi bir iş parçacığında Amp'e şunu sorar:
+1. **Eklentiyi yükleyin.** Tek bir dosyadır, [`tuist-mac.ts`](https://github.com/tuist/tuist/blob/main/.amp/plugins/tuist-mac.ts). Amp çalışma alanınızdaki herkesin kullanabilmesi için, bir çalışma alanı yöneticisi bir ileti dizisinde Amp'e şunu sorar:
 
-   > https://raw.githubusercontent.com/tuist/tuist/main/.amp/plugins/tuist-mac.ts adresini çalışma alanı eklentilerimize ekle.
+   > Add https://raw.githubusercontent.com/tuist/tuist/main/.amp/plugins/tuist-mac.ts to our workspace plugins.
 
-   Amp, bunu çalışma alanının [eklenti deposuna](https://ampcode.com/docs/customize/global-plugins-and-skills) commit eder ve push etmeden önce onay ister. Yalnızca kendiniz yüklemek için bunun yerine "kişisel eklentilerim" isteyin veya yalnızca belirli bir depoda kullanmak üzere dosyayı `.amp/plugins/tuist-mac.ts` olarak kaydedin. Eklenti bir kopyadır; güncellemek için Amp'ten aynı URL'den en son sürümle değiştirmesini isteyin.
-2. **Tuist CLI'yi** Amp'in çalıştığı yere yükleyin. Orb'larda, deponun [`.agents/setup`](https://ampcode.com/docs/orbs/customizing) betiğine ekleyin, örneğin `mise use -g tuist@latest` veya `curl -fsSL https://github.com/tuist/tuist/releases/download/<version>/tuist-linux-x86_64.tar.gz | tar -xz -C /usr/local/bin tuist`.
-3. **CLI'nin hesabınızın sandbox'larını kullanmasına izin verin.** Orb'larda, Amp çalışma alanınızı <.localized_link href="/guides/server/authentication#amp-orbs">Amp orb'ları</.localized_link> bölümünde açıklandığı gibi Tuist hesabınıza bağlayın. Orb'lar daha sonra sandbox erişimiyle kendi başlarına giriş yapar. Başka yerlerde, örneğin bir Linux makinesindeki Amp CLI'sında, bir hesap üyesi olarak `tuist auth login` komutunu çalıştırın veya Mac'in önbelleği kullanabilmesi için `account:sandboxes:write` kapsamına sahip bir <.localized_link href="/guides/server/authentication#account-tokens">hesap jetonu</.localized_link> artı `ci` ile `TUIST_MAC_TOKEN` değerini ayarlayın. Eklenti, `TUIST_TOKEN` yerine CLI'ye `TUIST_MAC_TOKEN` iletir; bu nedenle orb'larınızda bu kapsama sahip olmayan bir `TUIST_TOKEN` zaten varsa bunu da ayarlayın.
-4. Depoda `project = "<account>/<project>"` içeren bir `tuist.toml` yoksa **kullanılacak hesabı belirtin**. Linux'ta CLI, hesabı `Tuist.swift` dosyasından okuyamaz. Amp projenizin ortam değişkenlerinde `TUIST_MAC_ACCOUNT` değerini hesap adınıza ayarlayın. Bu yapılmazsa Amp, `Tuist.swift` içindeki `fullHandle` değerini `tuist_mac_start` komutuna iletir.
+   Amp bunu çalışma alanının [eklenti deposuna](https://ampcode.com/docs/customize/global-plugins-and-skills) işler ve push etmeden önce sorar. Yalnızca kendiniz için yüklemek isterseniz bunun yerine "my personal plugins" diye sorun veya yalnızca orada kullanmak için dosyayı bir depoda `.amp/plugins/tuist-mac.ts` olarak kaydedin. Eklenti bir kopyadır: güncellemek için Amp'ten aynı URL'deki en son sürümle değiştirmesini isteyin.
+2. **Tuist CLI'yi yükleyin** Amp'in çalıştığı yere. Orb'larda, deponun [`.agents/setup`](https://ampcode.com/docs/orbs/customizing) betiğine ekleyin, örneğin `mise use -g tuist@latest` veya `curl -fsSL https://github.com/tuist/tuist/releases/download/<version>/tuist-linux-x86_64.tar.gz | tar -xz -C /usr/local/bin tuist`.
+3. **CLI'nin hesabınızın sandbox'larını kullanmasına izin verin.** Orb'larda, Amp çalışma alanınızı <.localized_link href="/guides/server/authentication#amp-orbs">Amp orb'ları</.localized_link>nde açıklandığı gibi Tuist hesabınıza bağlayın. Orb'lar ardından sandbox'lara erişimle kendi kendilerine oturum açar. Linux makinesindeki Amp CLI gibi başka yerlerde, bir hesap üyesi olarak `tuist auth login` komutunu çalıştırın veya `TUIST_MAC_TOKEN`'ı `account:sandboxes:write` kapsamına sahip bir <.localized_link href="/guides/server/authentication#account-tokens">hesap belirteci</.localized_link> olarak ayarlayın; Mac'in önbelleği kullanması için buna `ci` de ekleyin. Eklenti, `TUIST_TOKEN` yerine `TUIST_MAC_TOKEN`'ı CLI'ye iletir, bu nedenle orb'larınız zaten bu kapsama sahip olmayan bir `TUIST_TOKEN` içeriyorsa onu da ayarlayın.
+4. **Hangi hesabın kullanılacağını belirtin**, eğer depoda `project = "<account>/<project>"` içeren bir `tuist.toml` yoksa. Linux'ta CLI hesabı `Tuist.swift`'ten okuyamaz. Amp projenizin ortam değişkenlerinde `TUIST_MAC_ACCOUNT`'ı hesap adınıza ayarlayın. Bu olmadan Amp, hesabı `Tuist.swift`'teki `fullHandle`'den `tuist_mac_start`'a iletir.
 
-CLI, Mac'e yalnızca `tuist.dev` üzerinden erişir; bu nedenle ağ erişimini kısıtlayan bir ortamın yalnızca bu alana izin vermesi gerekir. `PATH` üzerinde olmayan bir CLI kullanmak için `TUIST_MAC_CLI` değerini onun yoluna ayarlayın.
+CLI Mac'e yalnızca `tuist.dev` üzerinden ulaşır, bu nedenle ağ erişimini kısıtlayan bir ortamın yalnızca bu etki alanına izin vermesi gerekir. `PATH`'te olmayan bir CLI kullanmak için `TUIST_MAC_CLI`'yi yoluna ayarlayın.
 
-Claude Code veya Cursor gibi Amp eklentilerini desteklemeyen ajanlar, <.localized_link href="/guides/features/sandboxes#coding-agents">Kodlama ajanından Mac'te derleme</.localized_link> bölümünde açıklandığı gibi Tuist MCP sunucusu ve CLI aracılığıyla aynı işlemi yapabilir.
+Claude Code veya Cursor gibi Amp eklentilerini desteklemeyen ajanlar, <.localized_link href="/guides/features/sandboxes#coding-agents">Kodlama ajanları için Mac sidecar</.localized_link> bölümünde açıklandığı gibi Tuist MCP sunucusu ve CLI aracılığıyla aynı şekilde yararlanabilir..
 
-### Amp'in macOS Satellites yerine Tuist Mac'leri kullan {#remote-mac-satellites}
+### Amp'in macOS Satellites yerine Tuist Mac'lerini kullanın {#remote-mac-satellites}
 
-Amp ayrıca bekleyen listeye katılan çalışma alanları için beta aşamasında olan kendi bulut Mac'lerine, [macOS Satellites](https://ampcode.com/docs/orbs/mac)'e sahiptir. Bir iş parçacığı her ikisini de başlatabildiğinde, Amp'in yerleşik talimatları macOS işlerini uydularına gönderir, bu nedenle eklenti nadiren seçilir. İş parçacıklarının Tuist Mac'leri kullanmasını sağlamak için şunlardan birini yapın:
+Amp'in ayrıca kendi bulut Mac'leri de vardır, [macOS Satellites](https://ampcode.com/docs/orbs/mac), bekleme listesine katılan çalışma alanları için beta aşamasındadır. Bir ileti dizisi her ikisini de başlatabildiğinde, Amp'in yerleşik talimatları macOS işini kendi uydularına gönderir, bu nedenle eklentiyi nadiren seçer. İleti dizilerinin Tuist Mac'lerini kullanmasını sağlamak için şunlardan birini yapın:
 
-- **macOS Satellites'i kendiniz için kapatın.** Her üye, Amp'in [Ayarlar → Deneysel Özellikler](https://ampcode.com/settings/experimental-features) bölümündeki **Mac Satellites** altında bunları kapatır.
-- **Bunları çalışma alanı için kapatın.** Çalışma alanınızın orb'ları [Tuist üzerinde çalıştığında](#connect), bir çalışma alanı yöneticisi Amp'in çalışma alanı ayarlarında, **Orbs** altında **Orb'ların Çalışma Yeri** seçeneğini **Yalnızca Kendi Sunucularım** olarak ayarlayabilir. Ajanlar daha sonra Amp tarafından barındırılan uyduları başlatamaz, ancak üyeler Amp'in yerleşik orb'larını da kullanamaz; bu nedenle bunu yalnızca tüm iş parçacıklarınız kendi orb sağlayıcılarınızda çalışıyorsa yapın.
-- **Tuist Mac'leri isteyin.** İsteme (prompt) metnine veya Amp'in çalışma alanı ayarlarındaki çalışma alanı ajan rehberine "macOS işleri için macOS Satellites yerine `tuist_mac_*` araçlarını kullan." ifadesini ekleyin, böylece her iş parçacığı buna uyar.
+- **macOS Satellites'i kendiniz için kapatın.** Her üye bunları **Mac Satellites** altındaki Amp'in [Ayarlar → Deneysel Özellikler](https://ampcode.com/settings/experimental-features).
+- **Çalışma alanı için kapatın.** Çalışma alanınızın orb'ları [Tuist üzerinde çalıştığında](#connect), bir çalışma alanı yöneticisi şunu ayarlayabilir **Orb'ların Çalıştığı Yer** şuraya **Yalnızca Kendi Sunucunuz** Amp'in çalışma alanı ayarlarında, altında **Orbs**. Böylece aracılar Amp tarafından barındırılan uyduları başlatamaz, ancak üyeler de Amp'in yerleşik orb'larını kullanamaz. Bu nedenle bu işlemi yalnızca tüm iş parçacıklarınız kendi orb sağlayıcılarınızda çalışıyorsa yapın.
+- **Tuist Mac'lerini isteyin.** İstem metnine veya Amp'in çalışma alanı ayarlarında yer alan çalışma alanı aracı yönergelerinize "macOS işleri için macOS Uyduları yerine `tuist_mac_*` araçlarını kullanın." ifadesini ekleyin, böylece her iş parçacığı buna uyar.

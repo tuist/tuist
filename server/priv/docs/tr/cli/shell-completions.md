@@ -1,29 +1,30 @@
 ---
 {
-  "title": "Kabuk tamamlamaları",
+  "title": "Shell tamamlamaları",
   "titleTemplate": ":title · CLI · Tuist",
-  "description": "Tuist komutlarını otomatik tamamlamak için kabuğunuzu nasıl yapılandıracağınızı öğrenin."
+  "description": "Tuist komutlarını otomatik tamamlamak üzere shell'inizi nasıl yapılandıracağınızı öğrenin."
 }
 ---
-# Kabuk tamamlamaları {#shell-completions}
+# Shell tamamlamaları {#shell-completions}
 
-Tuist'i **global olarak yüklediyseniz** (örneğin Homebrew aracılığıyla), komutları ve seçenekleri otomatik tamamlamak için Zsh, Bash ve Fish için kabuk tamamlamalarını yükleyebilirsiniz.
+Tuist yüklüyse **global olarak yüklediyseniz** (örneğin Homebrew aracılığıyla),
+komutları ve seçenekleri otomatik tamamlamak için Zsh, Bash ve Fish için shell tamamlamalarını yükleyebilirsiniz.
 
 > [!NOTE]
 > **Global kurulum nedir**
 >
-> Global kurulum, kabuğunuzun `$PATH` ortam değişkeninde bulunan bir kurulumdur. Bu, `tuist` komutunu terminalinizdeki herhangi bir dizinden çalıştırabileceğiniz anlamına gelir. Bu, Homebrew için varsayılan kurulum yöntemidir.
+> Genel kurulum, shell'inizin `$PATH` ortam değişkeninde bulunan bir kurulumdur. Bu, şunu çalıştırabileceğiniz anlamına gelir: `tuist` terminalinizdeki herhangi bir dizinden çalıştırabilirsiniz. Bu, Homebrew için varsayılan kurulum yöntemidir.
 
 
 ## Zsh {#zsh}
 
-[oh-my-zsh](https://ohmyz.sh/) yüklüyse, tamamlama betiklerini otomatik olarak yükleyen bir dizininiz zaten vardır — `.oh-my-zsh/completions`. Yeni tamamlama betiğinizi bu dizindeki `_tuist` adlı yeni bir dosyaya kopyalayın:
+Eğer [oh-my-zsh](https://ohmyz.sh/) kuruluysa, otomatik yüklenen tamamlama betikleri için bir dizine zaten sahipsiniz — `.oh-my-zsh/completions`. Yeni tamamlama betiğinizi, o dizinde şu adla yeni bir dosyaya kopyalayın: `_tuist`:
 
 ```bash
 tuist --generate-completion-script > ~/.oh-my-zsh/completions/_tuist
 ```
 
-`oh-my-zsh` olmadan, tamamlama betikleri için işlev yoluna bir yol eklemeniz ve tamamlama betiği otomatik yüklemeyi açmanız gerekir. İlk olarak, şu satırları `~/.zshrc` dosyasına ekleyin:
+Olmadan `oh-my-zsh`, tamamlama betikleri için bir yolu işlev yolunuza eklemeniz ve tamamlama betiği otomatik yüklemeyi etkinleştirmeniz gerekir. İlk olarak, şu satırları şuraya ekleyin: `~/.zshrc`:
 
 ```bash
 fpath=(~/.zsh/completion $fpath)
@@ -31,36 +32,36 @@ autoload -U compinit
 compinit
 ```
 
-Ardından, `~/.zsh/completion` konumunda bir dizin oluşturun ve tamamlama betiğini yine `_tuist` adlı bir dosyaya olacak şekilde yeni dizine kopyalayın.
+Ardından, şu konumda bir dizin oluşturun `~/.zsh/completion` ve tamamlama betiğini yeni dizine, yine şu adlı bir dosyaya kopyalayın: `_tuist`.
 
 ```bash
 tuist --generate-completion-script > ~/.zsh/completion/_tuist
 ```
 
-## Bash {#bash}
+##  konumunda bir dizin oluşturun ve tamamlama betiğini yeni dizine, yine  {#bash}
 
-[bash-completion](https://github.com/scop/bash-completion) yüklüyse, yeni tamamlama betiğinizi doğrudan bash-completion'ın dizinine kopyalayabilirsiniz:
+Eğer [Eğer ](https://github.com/scop/bash-completion) kuruluysa, yeni tamamlama betiğinizi doğrudan bash-completion dizinine kopyalayabilirsiniz:
 
 ```bash
 tuist --generate-completion-script bash > "$(brew --prefix)/etc/bash_completion.d/_tuist"
 ```
 
-bash-completion olmadan, tamamlama betiğini doğrudan kaynaklamanız gerekir. Betiği `~/.bash_completions/` gibi bir dizine yazın:
+bash-completion olmadan, tamamlama betiğini doğrudan source komutuyla yüklemeniz gerekir. Betiği şunun gibi bir dizine yazın: `~/.bash_completions/`:
 
 ```bash
 mkdir -p ~/.bash_completions
 tuist --generate-completion-script bash > ~/.bash_completions/tuist.bash
 ```
 
-Ardından aşağıdaki satırı `~/.bash_profile` veya `~/.bashrc` dosyasına ekleyin:
+Ardından aşağıdaki satırı şuraya ekleyin: `~/.bash_profile` veya `~/.bashrc`:
 
 ```bash
 source ~/.bash_completions/tuist.bash
 ```
 
-## Fish {#fish}
+##  veya  {#fish}
 
-[fish shell](https://fishshell.com) kullanıyorsanız, yeni tamamlama betiğinizi `~/.config/fish/completions/tuist.fish` konumuna kopyalayabilirsiniz:
+Eğer [Eğer ](https://fishshell.com), kullanıyorsanız yeni tamamlama betiğinizi şuraya kopyalayabilirsiniz: `~/.config/fish/completions/tuist.fish`:
 
 ```bash
 mkdir -p ~/.config/fish/completions

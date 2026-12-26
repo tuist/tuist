@@ -2,7 +2,7 @@
 {
   "title": "Proyecto Struo",
   "titleTemplate": ":title · Primeros pasos · Guías · Tuist",
-  "description": "Conecta Struo a Tuist para caché compartida, análisis en tiempo real de compilaciones y tests, distribución de tests y previsualizaciones de aplicaciones."
+  "description": "Conecta Struo a Tuist para compartir caché, obtener análisis de compilación y tests en vivo, fragmentación de tests y previsualizaciones de aplicaciones."
 }
 ---
 # Proyecto Struo {#struo-project}
@@ -18,74 +18,81 @@ https://tuist.dev/en/docs/guides/get-started/struo-project
 
 :::
 
-[Struo](https://struo.run) ejecuta scripts y grafos de compilación con caché. Conéctalo a Tuist para compartir trabajo en caché entre máquinas, seguir las ejecuciones en directo y publicar aplicaciones para que tu equipo las pruebe. Mantén las fuentes de tu proyecto y las definiciones de compilación actuales; la integración se configura en `struo.toml`.
+[Struo](https://struo.run/?utm_source=tuist.dev&utm_medium=referral&utm_campaign=cross-site&utm_content=docs-get-started) ejecuta scripts cacheables y grafos de compilación. Conéctalo a Tuist para compartir el trabajo en caché entre máquinas, seguir las ejecuciones en vivo y publicar aplicaciones para que tu equipo las pruebe. Mantén las fuentes y definiciones de compilación de tu proyecto; la integración se encuentra en `struo.star`, en la raíz de tu repositorio.
 
 ## Requisitos previos
 
-- [Struo 1.0.0](https://github.com/tuist/struo/releases/tag/1.0.0) o una versión posterior instalada, junto con un espacio de trabajo o un script con caché. Sigue la [guía de instalación](https://struo.run/docs/guide/getting-started) o fíjalo con mise:
+- [Struo 4.4.0](https://github.com/tuist/struo/releases/tag/4.4.0) o posterior instalado y un espacio de trabajo o script compilable. Sigue la [guía de instalación](https://struo.run/docs/guide/getting-started?utm_source=tuist.dev&utm_medium=referral&utm_campaign=cross-site&utm_content=docs-get-started), o fíjalo con mise:
 
   ```bash
-  mise use -g github:tuist/struo@1.0.0
+  mise use -g github:tuist/struo@4.4.0
   ```
 
-- Una cuenta de Tuist. La CLI de Tuist no es necesaria para la integración con Struo.
+- Una cuenta de Tuist. No se requiere la CLI de Tuist para la integración con Struo.
 
-## Actualización desde Once {#upgrading-from-once}
+## Actualizar desde struo.toml {#upgrading-from-struo-toml}
 
-Struo es el nuevo nombre de Once. Cambia el nombre de los archivos `once.toml` a `struo.toml`, actualiza las referencias fijadas en mise de `github:tuist/once` a `github:tuist/struo` y sustituye los comandos `once` por `struo`. Actualiza las cabeceras de los scripts de `# once` a `# struo` y los shebangs a `#!/usr/bin/env -S struo exec -- bash`. Cambia el nombre de las variables de entorno `ONCE_*` a `STRUO_*`, como `STRUO_CACHE_PROVIDER`; las credenciales de Tuist siguen usando `TUIST_TOKEN`.
+Struo 4.4.0 reemplazó `struo.toml` por un único `struo.star` en la raíz del repositorio. Ignora los archivos `struo.toml` sin advertir, por lo que un proyecto que todavía los tenga perderá su conexión con Tuist al actualizarse. Antes de actualizar, mueve los ajustes y targets de cada `struo.toml` al `struo.star` de la raíz. Consulta [Un único struo.star para todo el repositorio](https://struo.run/changelog/2026-12-24-one-struo-star?utm_source=tuist.dev&utm_medium=referral&utm_campaign=cross-site&utm_content=docs-get-started) para saber cómo declarar targets en subcarpetas.
 
-Cambia las entradas `.once/` en los archivos de ignorados por `.struo/`. Las salidas ahora se guardan en `.struo/out/` y la caché local compartida de contenido usa `$XDG_CACHE_HOME/struo/cas` (por defecto `~/.cache/struo/cas`). Las claves de caché y el almacenamiento local usan el nuevo nombre, así que espera una caché local vacía tras actualizar en lugar de mover las entradas antiguas. Vuelve a iniciar sesión con `struo auth login --provider tuist`.
+## Actualizar desde Once {#upgrading-from-once}
 
-El cambio de nombre no modifica los extremos de compatibilidad de Tuist: los informes en tiempo real siguen usando `once.events.v1` y las rutas existentes `/api/.../once` continúan siendo compatibles. Consulta la [guía de cambio de nombre upstream](https://struo.run/changelog/2026-11-18-once-is-now-struo).
+Struo es el nuevo nombre de Once. Mueve los ajustes y targets de tus archivos `once.toml` a un único `struo.star` en la raíz del repositorio, actualiza los pins de mise de `github:tuist/once` a `github:tuist/struo` y reemplaza los comandos `once` por `struo`. Actualiza las cabeceras de los scripts de `# once` a `# struo` y los shebangs a `#!/usr/bin/env -S struo exec -- bash`. Cambia el nombre de las variables de entorno `ONCE_*` a `STRUO_*`, como `STRUO_CACHE_PROVIDER`; las credenciales de Tuist siguen usando `TUIST_TOKEN`.
+
+Cambia las entradas `.once/` en los archivos de ignorar a `.struo/`. Las salidas ahora se encuentran en `.struo/out/` y la caché de contenido local compartida usa `$XDG_CACHE_HOME/struo/cas` (por defecto `~/.cache/struo/cas`). Las claves de caché y el almacenamiento local usan el nuevo nombre, así que espera una caché local vacía después de actualizar en lugar de mover las entradas de caché antiguas. Inicia sesión de nuevo con `struo auth login --provider tuist`.
+
+El cambio de nombre no altera los endpoints de compatibilidad de Tuist: los informes en vivo siguen usando `once.events.v1` y las rutas `/api/.../once` existentes siguen siendo compatibles. Consulta la [guía de cambio de nombre upstream](https://struo.run/changelog/2026-11-18-once-is-now-struo?utm_source=tuist.dev&utm_medium=referral&utm_campaign=cross-site&utm_content=docs-get-started).
 
 ## Conectar el proyecto {#connect-the-project}
 
-Desde la raíz de tu repositorio, ejecuta:
+Para una configuración dirigida por agentes, sigue <.localized_link href="/guides/get-started#account-and-project">creación de cuenta y proyecto MCP</.localized_link> con `build_system: "once"` (el valor de compatibilidad de Struo), y luego usa la vinculación manual del proveedor a continuación. Proporciona un `TUIST_TOKEN` autorizado o la autenticación OIDC headless compatible con Struo. La autenticación MCP no inicia sesión en Struo; no se necesita un navegador ni la CLI de Tuist cuando las credenciales de compilación ya están disponibles.
+
+Para una configuración interactiva, ejecuta desde la raíz de tu repositorio:
 
 ```bash
 struo connect --provider tuist --create
 ```
 
-Struo inicia sesión cuando es necesario, crea un proyecto de Tuist en tu cuenta personal y escribe la vinculación del proveedor en `struo.toml`. Consulta [Conectar un proyecto](https://struo.run/docs/guide/infrastructure/connect) para seleccionar otra cuenta o un proyecto existente.
+Struo inicia tu sesión cuando es necesario, crea un proyecto de Tuist en tu cuenta personal y escribe el binding del provider en `struo.star`. Consulta [Conectar un proyecto](https://struo.run/docs/guide/infrastructure/connect?utm_source=tuist.dev&utm_medium=referral&utm_campaign=cross-site&utm_content=docs-get-started) para seleccionar otra cuenta o un proyecto existente.
 
-Para un proyecto de Tuist ya existente, configura tú mismo el proveedor y la vinculación de caché:
+Para un proyecto de Tuist existente, configura el proveedor y la vinculación de caché tú mismo:
 
-```toml
-[infrastructures.tuist]
-kind = "tuist"
-account = "acme"
-project = "app"
-# url = "https://your-tuist-server.example.com"
+```python
+infrastructure(
+    name = "tuist",
+    kind = "tuist",
+    account = "acme",
+    project = "app",
+    # url = "https://your-tuist-server.example.com",
+)
 
-[infrastructure.cache]
-provider = "tuist"
+use_infrastructure(cache = {"provider": "tuist"})
 ```
 
-Sustituye `acme` y `app` por los identificadores de tu cuenta y proyecto, y luego autentícate:
+Reemplaza `acme` y `app` con los identificadores de tu cuenta y proyecto. Con las credenciales de compilación autorizadas proporcionadas, ejecuta tus comandos directamente; de lo contrario, autentícate de forma interactiva:
 
 ```bash
 struo auth login --provider tuist
 ```
 
-Confirma `struo.toml` para que tus compañeros y la CI compartan el destino, no tus credenciales. Cada desarrollador inicia sesión en su propia máquina.
+Haz commit de `struo.star` para que tus compañeros y el CI compartan el destino, no tus credenciales. Cada desarrollador inicia sesión en su propia máquina.
 
 ## Caché compartida
 
-Una caché local solo beneficia a la máquina que la llenó. Con Tuist configurado, Struo puede restaurar resultados coincidentes generados por otro desarrollador o por la CI en lugar de volver a ejecutar el mismo trabajo.
+Una caché local solo ayuda a la máquina que la pobló. Con Tuist configurado, Struo puede restaurar resultados coincidentes producidos por otro desarrollador o el CI en lugar de ejecutar el mismo trabajo de nuevo.
 
-Ejecuta tu script con caché o un objetivo del grafo como de costumbre:
+Ejecuta tu script compilable o un objetivo del grafo como de costumbre:
 
 ```bash
 struo build MyApplication
 ```
 
-Abre **Struo Cache** en el panel para inspeccionar la actividad de la caché remota. Consulta <.localized_link href="/guides/features/cache/struo">Caché de Struo</.localized_link> para ver la configuración y comprobar la reutilización entre máquinas.
+Abre **Caché de Struo** en el panel para inspeccionar la actividad de la caché remota. Consulta <.localized_link href="/guides/features/cache/struo">Caché de Struo</.localized_link> para ver la configuración y una comprobación de reutilización entre máquinas.
 
 ## Análisis de compilaciones
 
-Struo muestra un enlace al panel cuando comienza una ejecución. Ábrelo para seguir el grafo, el estado de las acciones y las decisiones de caché mientras avanza la ejecución. Usa **Compilaciones** para comparar el rendimiento local y de la CI e investigar acciones fallidas. Conserva los registros de la CI para obtener la salida completa del proceso; la ingesta cruda de registros de acción no está disponible actualmente.
+Struo imprime un enlace al panel cuando comienza una ejecución. Ábrelo para seguir el grafo, el estado de las acciones y las decisiones de caché mientras avanza la ejecución. Usa **Compilaciones** para comparar el rendimiento local y del CI e investigar las acciones fallidas. Conserva los registros del CI para obtener la salida completa del proceso; la ingesta de registros de acciones sin procesar no está disponible actualmente.
 
-Consulta <.localized_link href="/guides/features/build-insights/struo">Análisis de compilaciones de Struo</.localized_link> para saber qué se registra y cómo acceder desde agentes de programación o Grafana.
+Consulta <.localized_link href="/guides/features/build-insights/struo">Análisis de compilaciones de Struo</.localized_link> para saber qué se registra y cómo acceder a ello desde agentes de programación o Grafana.
 
 ## Análisis de tests y fragmentación
 
@@ -95,30 +102,32 @@ Ejecuta tus objetivos de test de Struo:
 struo test
 ```
 
-Abre **Tests** para inspeccionar las suites reportadas, los casos, las duraciones y los fallos. Los resultados dependen de las capacidades de informe del objetivo de test; una acción que ejecuta un proceso de test no genera automáticamente un informe por caso.
+Abre **Tests** para inspeccionar los suites, casos, duraciones y fallos reportados. Los resultados dependen de las capacidades de reporte del target de tests; una acción que ejecuta un proceso de test no es automáticamente un reporte por caso de test.
 
-Cuando la suite supera la capacidad de una sola máquina, crea un plan de fragmentación alojado y distribuye sus lotes entre los trabajadores de la CI. Consulta <.localized_link href="/guides/features/test-insights/struo">Análisis de tests de Struo</.localized_link> y <.localized_link href="/guides/features/test-sharding/struo">Fragmentación de tests de Struo</.localized_link>.
+Cuando el suite supera la capacidad de una sola máquina, crea un plan de sharding alojado y distribuye sus lotes entre los workers de CI. Consulta <.localized_link href="/guides/features/test-insights/struo">Struo test insights</.localized_link> y <.localized_link href="/guides/features/test-sharding/struo">Struo test sharding</.localized_link>.
 
-## Previews y tamaño del paquete
+## Previews y tamaño del bundle
 
-Añade una vinculación de artefactos al mismo proveedor para publicar aplicaciones compatibles de Android, simulador de Apple y macOS:
+Añade un binding de artefacto al mismo provider para publicar aplicaciones compatibles de Android, simulador de Apple y macOS. Struo acepta una única llamada a `use_infrastructure`, así que añade `artifacts` a la que ya tienes:
 
-```toml
-[infrastructure.artifacts]
-name = "tuist"
+```python
+use_infrastructure(
+    cache = {"provider": "tuist"},
+    artifacts = {"provider": "tuist"},
+)
 ```
 
 ```bash
 struo artifact publish MyApplication --track review
 ```
 
-El enlace devuelto abre las previews de tu proyecto; el procesamiento puede tardar un momento. Consulta <.localized_link href="/guides/features/previews/struo">Previews de Struo</.localized_link> para ver los requisitos de firma y la publicación opcional después de las compilaciones.
+El enlace devuelto abre las previews de tu proyecto; el procesamiento puede tardar un momento. Consulta <.localized_link href="/guides/features/previews/struo">Struo previews</.localized_link> para ver los requisitos de firma y la publicación opcional tras las compilaciones.
 
-Para hacer seguimiento del tamaño del paquete, usa la CLI de Tuist por separado sobre un `.app`, `.ipa`, `.xcarchive`, `.apk` o `.aab` ya compilado. Sigue la <.localized_link href="/guides/features/bundle-insights">guía de análisis de paquetes para Apple o Android</.localized_link>; publicar un artefacto de Struo no sube automáticamente un informe de tamaño del paquete.
+Para hacer un seguimiento del tamaño del bundle, usa la CLI de Tuist por separado sobre una `.app` compilada, `.ipa`, `.xcarchive`, `.apk` o `.aab`. Sigue la <.localized_link href="/guides/features/bundle-insights">guía de bundle insights para Apple o Android</.localized_link>; publicar un artifact de Struo no sube automáticamente un reporte de tamaño del bundle.
 
 ## Integración continua
 
-Usa un token de cuenta autorizado para las operaciones del proyecto en `TUIST_TOKEN` o autentícate a través de la identidad OpenID Connect de un proveedor de CI compatible:
+Usa un token de cuenta autorizado para las operaciones del proyecto en `TUIST_TOKEN`, o autentícate a través de la identidad OpenID Connect de un proveedor de CI compatible:
 
 ```bash
 struo auth login --provider tuist --no-browser
@@ -126,8 +135,8 @@ struo build MyApplication
 struo test
 ```
 
-En GitHub Actions, concede al trabajo `id-token: write` y `contents: read`. Consulta <.localized_link href="/guides/integrations/continuous-integration#struo">Struo en integración continua</.localized_link> para ver un ejemplo. Un inicio de sesión personal de desarrollador no es una credencial de CI.
+En GitHub Actions, otorga al job `id-token: write` y `contents: read`. Consulta <.localized_link href="/guides/integrations/continuous-integration#struo">Struo en integración continua</.localized_link> para ver un ejemplo. Un inicio de sesión personal de desarrollador no es una credencial de CI.
 
 ## Ejecución remota
 
-Las cuentas con ejecución remota habilitada también pueden ejecutar acciones elegibles de comandos del grafo en los trabajadores Linux de Tuist. Esto es independiente de compartir resultados en caché y de ejecutar un flujo completo de CI. Consulta <.localized_link href="/guides/features/runners/struo">Ejecución remota de Struo</.localized_link> para ver los requisitos y la configuración de los trabajadores.
+Las cuentas con la ejecución remota habilitada también pueden ejecutar acciones de comandos de grafo elegibles en los workers de Linux de Tuist. Esto es independiente de compartir resultados en caché y de ejecutar un flujo de trabajo de CI completo. Consulta <.localized_link href="/guides/features/runners/struo">Struo remote execution</.localized_link> para ver los requisitos y la configuración de los workers.

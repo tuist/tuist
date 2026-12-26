@@ -1,7 +1,7 @@
 ---
 {
   "title": "CLI",
-  "titleTemplate": ":title · კოდი · წევრები · Tuist",
+  "titleTemplate": ":title · კოდი · კონტრიბუტორები · Tuist",
   "description": "შეიტანეთ წვლილი Tuist CLI-ში."
 }
 ---
@@ -9,9 +9,9 @@
 
 წყარო: [github.com/tuist/tuist/tree/main/Tuist](https://github.com/tuist/tuist/tree/main/Tuist) და [github.com/tuist/tuist/tree/main/cli](https://github.com/tuist/tuist/tree/main/cli)
 
-## რისთვის არის {#what-it-is-for}
+## რისთვისაა განკუთვნილი {#what-it-is-for}
 
-CLI არის Tuist-ის გული. ის მართავს პროექტის გენერაციას, ავტომატიზაციის სამუშაო ნაკადებს (ტესტი, გაშვება, გრაფი და ინსპექცია) და უზრუნველყოფს ინტერფეისს Tuist სერვერთან ისეთი ფუნქციებისთვის, როგორიცაა ავთენტიკაცია, ქეში, ინსაიტები, პრივიუები, რეესტრი და შერჩევითი ტესტირება.
+CLI არის Tuist-ის გული. ის მართავს პროექტების გენერაციას, ავტომატიზაციის სამუშაო პროცესებს (ტესტირება, გაშვება, გრაფი და ინსპექტირება) და უზრუნველყოფს ინტერფეისს Tuist სერვერთან ისეთი ფუნქციებისთვის, როგორიცაა ავთენტიფიკაცია, ქეში, ინსაითები, პრევიუები, რეგისტრი და შერჩევითი ტესტირება.
 
 ## როგორ შეიტანოთ წვლილი {#how-to-contribute}
 
@@ -20,42 +20,42 @@ CLI არის Tuist-ის გული. ის მართავს პრ�
 - macOS 14.0+
 - Xcode 26+
 
-### ლოკალურად მოწყობა {#set-up-locally}
+### ლოკალურად დაყენება {#set-up-locally}
 
-- დააკლონეთ რეპოზიტორია: `git clone git@github.com:tuist/tuist.git`
-- დააინსტალირეთ Mise [მათი ოფიციალური ინსტალაციის სკრიპტის](https://mise.jdx.dev/getting-started.html) გამოყენებით (და არა Homebrew) და გაუშვით `mise install`
-- დააინსტალირეთ Tuist-ის დამოკიდებულებები: `tuist install`
-- გენერირება სამუშაო სივრცის: `tuist generate`
+- რეპოზიტორიის კლონირება: `git clone git@github.com:tuist/tuist.git`
+- დააინსტალირეთ Mise-ის მეშვეობით [მათი ოფიციალური ინსტალაციის სკრიპტის](https://mise.jdx.dev/getting-started.html) (არა Homebrew) და გაუშვით `mise install`
+- Tuist-ის დამოკიდებულებების ინსტალაცია: `tuist install`
+- სამუშაო სივრცის გენერაცია: `tuist generate`
 
 გენერირებული პროექტი ავტომატურად იხსნება. თუ მოგვიანებით ხელახლა გახსნა დაგჭირდებათ, გაუშვით `open Tuist.xcworkspace`.
 
 > [!NOTE]
 > **`xed .`**
 >
-> თუ ცდილობთ პროექტის გახსნას `xed .`-ის გამოყენებით, ის გახსნის პაკეტს და არა Tuist-ის მიერ გენერირებულ სამუშაო სივრცეს. გამოიყენეთ `Tuist.xcworkspace`.
+> თუ პროექტის გახსნას ეცდებით გამოიყენოთ `xed .`, ის გახსნის პაკეტს და არა Tuist-ის მიერ გენერირებულ სამუშაო სივრცეს. გამოიყენეთ `Tuist.xcworkspace`.
 
 
 ### Tuist-ის გაშვება {#run-tuist}
 
 #### Xcode-დან {#from-xcode}
 
-ჩაასწორეთ `tuist` სქემა და დააყენეთ არგუმენტები, მაგალითად `generate --no-open`. დააყენეთ სამუშაო დირექტორია პროექტის ძირში (ან გამოიყენეთ `--path`).
+დაარედაქტირეთ `tuist` სქემა და დააყენეთ არგუმენტები, როგორიცაა `generate --no-open`. დააყენეთ სამუშაო დირექტორია პროექტის root-ზე (ან გამოიყენეთ `--path`).
 
 > [!WARNING]
 > **ProjectDescription-ის კომპილაცია**
 >
-> CLI დამოკიდებულია `ProjectDescription`-ის აგებაზე. თუ გაშვება ვერ ხერხდება, ჯერ ააგეთ `Tuist-Workspace` სქემა.
+> CLI დამოკიდებულია `ProjectDescription` აგებაზე. თუ გაშვება ვერ ხერხდება, ჯერ ააგეთ `Tuist-Workspace` სქემა.
 
 
 #### ტერმინალიდან {#from-the-terminal}
 
-ჯერ გენერირება სამუშაო სივრცის:
+ჯერ დაგენერირეთ სამუშაო სივრცე:
 
 ```bash
 tuist generate --no-open
 ```
 
-შემდეგ ააგეთ `tuist` შესრულებადი ფაილი Xcode-ით და გაუშვით DerivedData-დან:
+შემდეგ ააგეთ `tuist` გამშვები ფაილი Xcode-ით და გაუშვით DerivedData-დან:
 
 ```bash
 tuist_build_dir="$(xcodebuild -workspace Tuist.xcworkspace -scheme tuist -configuration Debug -destination 'platform=macOS' -showBuildSettings | awk -F' = ' '/BUILT_PRODUCTS_DIR/{print $2; exit}')"

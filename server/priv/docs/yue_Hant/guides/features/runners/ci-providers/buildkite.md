@@ -2,15 +2,15 @@
 {
   "title": "Buildkite",
   "titleTemplate": ":title · CI 供應商 · Runners · 功能 · 指南 · Tuist",
-  "description": "在 Tuist Runners 上執行你嘅第一個 Buildkite 工作：連接你嘅叢集、以 Tuist 設定檔命名佇列，並從步驟中定位該佇列。"
+  "description": "喺 Tuist Runners 執行你首個 Buildkite job：連接你嘅 cluster，用 Tuist profile 命名 queue，然後喺 step 度指向佢。"
 }
 ---
 # Buildkite {#buildkite}
 
-Tuist 會監察你 Buildkite 集群中的自託管佇列，並在機隊上執行找到的工作。你的流水線仍會在 Buildkite 上運行；只有運算資源改變。要在機隊上執行工作，需要三個步驟：連接你的集群、以 Tuist <.localized_link href="/guides/features/runners/profiles">設定檔</.localized_link> 命名佇列，並從步驟中指向它。
+Tuist 會監察你 Buildkite cluster 入面嘅 self-hosted queues，並喺 fleet 上執行搵到嘅 jobs。你嘅 pipelines 會繼續喺 Buildkite 運行，只有運算資源會改變。喺 fleet 上執行 job 需要三個改動：連接你嘅 cluster、用 Tuist <.localized_link href="/guides/features/runners/profiles">profile</.localized_link> 命名 queue，然後喺 step 度指向佢。
 
-1. **連接你的集群。** 在 Buildkite 中，打開你的集群，前往 **Agent Tokens**，並建立一個令牌；它以 `bkct_` 開頭。在你的 Tuist 儀表板中，前往 **Settings → Integrations**，在 Buildkite 卡片上選擇 **Connect**，然後輸入你的組織 slug 和令牌。令牌會以加密方式儲存，且不會再次顯示。如需稍後更改組織或輪換令牌，請編輯卡片上的欄位並選擇 **Save changes**。Tuist 會在一分鐘內開始監察該集群。
-2. **以 Tuist 設定檔命名佇列。** 每個已啟用的帳戶都會預設兩個可用的 <.localized_link href="/guides/features/runners/profiles">設定檔</.localized_link>：`linux` 和 `macos`。當工作的佇列鍵與設定檔的標籤匹配時，工作就會被接收。在你的集群中建立鍵為 `tuist-linux` 和 `tuist-macos` 的自託管佇列，然後從步驟中指向其中一個：
+1. **連接你嘅 cluster。** 喺 Buildkite，打開你嘅 cluster，前往 **Agent Tokens**, 建立一個 token；佢會以 `bkct_` 開頭。喺你嘅 Tuist dashboard，前往 **設定 → 整合**, 選擇 **連接** 喺 Buildkite 卡片上，輸入你嘅 organization slug 同 token。Token 會加密儲存，之後唔會再顯示。之後若要更改 organization 或輪換 token，請編輯卡片上嘅欄位並選擇 **儲存變更**. Tuist 會喺一分鐘內開始監察 cluster。
+2. **用 Tuist profile 命名 queue。** 每個啟用嘅帳戶都有兩個即用嘅 <.localized_link href="/guides/features/runners/profiles">profiles</.localized_link>, `linux` 同 `macos`，當 job 嘅 queue key 匹配 profile 嘅 label 時就會被接取。喺你嘅 cluster 建立以 `tuist-linux` 同 `tuist-macos` 為 key 嘅 self-hosted queues，然後喺 step 度指向其中一個：
 
    ```yaml
    # .buildkite/pipeline.yml
@@ -21,14 +21,14 @@ Tuist 會監察你 Buildkite 集群中的自託管佇列，並在機隊上執行
          queue: tuist-macos # or tuist-linux
    ```
 
-3. **推送並監察。** 工作會被加入佇列，由 runner 領取，並串流回 Tuist 儀表板的 **Runners** 部分，你可以在那裡追蹤其日誌、步驟和機器指標。Runner 會使用僅限該工作的憑證，從工作內部傳送日誌，因此不需要 Buildkite API 令牌。
+3. **Push 並監察。** Job 會排隊、由 runner 接取，並串流返去 **Runners** Tuist dashboard 嘅部分，你可以喺嗰度追蹤佢嘅 logs、steps 同機器指標。Runner 會喺 job 內部使用僅限該 job 嘅憑證傳送 log，因此唔需要 Buildkite API token。
 
-## 暫停與斷開連接 {#pausing-and-disconnecting}
+## 暫停同斷開連接 {#pausing-and-disconnecting}
 
-暫停 Buildkite 佇列的分派會阻止 Tuist 從中接收新工作。已經運行的工作不受影響。
+暫停 Buildkite queue 嘅 dispatch 會阻止 Tuist 從中接取新 jobs。已經運行緊嘅 jobs 不受影響。
 
-在 **Settings → Integrations** 下的 Buildkite 卡片上斷開集群連接，會使 Tuist 完全停止監察它。
+喺 Buildkite 卡片上斷開 cluster 連接，位於 **設定 → 整合** 會令 Tuist 完全停止監察佢。
 
-## 快取卷冊 {#cache-volumes}
+## 快取磁碟區 {#cache-volumes}
 
-使用 <.localized_link href="/guides/features/runners/cache-volumes">快取卷冊</.localized_link> 在工作之間保留 Xcode、模組和 Gradle 快取以及其他目錄。在檢出之後以及使用它們的命令之前添加它們。
+使用 <.localized_link href="/guides/features/runners/cache-volumes">快取磁碟區</.localized_link> 喺 jobs 之間保留 Xcode、module 同 Gradle 快取及其他目錄。喺 checkout 之後及使用佢哋嘅指令之前加入佢哋。

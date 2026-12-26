@@ -1,63 +1,63 @@
 ---
 {
   "title": "什么是 Tuist？",
-  "description": "Tuist 是面向工程团队及其 AI 编程助手的构建平台。它支持 Xcode、Gradle、Bazel、Elixir 和 Rust 的构建与测试工作流；Struo 支持处于 Canary 阶段。功能因工具链而异，Rust 编译缓存为实验性功能。"
+  "description": "Tuist 是面向工程团队及其 AI 编程代理的构建平台。它支持跨 Xcode、Gradle、Bazel、Elixir 和 Rust 的构建与测试工作流；Struo 支持处于金丝雀阶段。功能因工具链而异，且 Rust 编译缓存为实验性功能。"
 }
 ---
 
-# 面向团队及其 AI 编码助手的构建平台
+# 面向团队及其 AI 编程代理的构建平台
 
-**Tuist 是面向工程团队及其 AI 编码助手的构建平台。** 它支持 Xcode、Gradle、Bazel、Elixir 和 Rust 的构建与测试工作流；Struo 支持处于金丝雀阶段。它与你已使用的构建系统协同工作，而非取而代之。可用功能取决于你的工具链：Rust 项目可获得 Cargo 构建和测试洞察，包括文档测试、不稳定测试检测以及实验性编译缓存。Struo 原生连接以提供共享缓存、构建与测试洞察、分片以及受支持的应用预览。
+**Tuist 是面向工程团队及其 AI 编程代理的构建平台。** 它支持跨 Xcode、Gradle、Bazel、Elixir 和 Rust 的构建与测试工作流；Struo 支持处于金丝雀阶段。它能与你现有的构建系统协同工作，而非将其替换。可用功能取决于你的工具链：Rust 项目可获得 Cargo 构建与测试洞察，包括文档测试、不稳定测试检测以及实验性编译缓存。Struo 原生接入以支持共享缓存、构建与测试洞察、分片以及受支持的应用预览。
 
-根据你的构建系统，选择一条<.localized_link href="/guides/get-started">入门路径</.localized_link>。Struo 无需 Tuist CLI 即可直接连接；其他路径会说明需要安装哪些 Tuist 工具。
+根据你的构建系统选择相应的<.localized_link href="/guides/get-started">入门路径</.localized_link>。Struo 可直接连接，无需 Tuist CLI；其他路径会说明需要安装哪些 Tuist 工具。
 
 <br/>
 
 <.home_cards>
   <.home_card
-    title="缓存"
-    details="在团队和 CI 之间共享构建产物。支持与 Xcode 的编译缓存、Tuist 的模块缓存、Gradle 的构建缓存、Bazel 的远程缓存、Elixir 的依赖缓存、Rust 的实验性编译缓存以及 Struo 的共享动作缓存配合使用。"
+    title="Cache"
+    details="Share build outputs across your team and CI. Works with Xcode's compilation cache, Tuist's module cache, Gradle's build cache, Bazel's remote cache, Elixir's dependency cache, Rust's experimental compilation cache, and Struo's shared action cache."
     supported_for="apple,gradle,bazel,elixir,rust,struo"
     link="/guides/features/cache"
 />
   <.home_card
-    title="构建与测试洞察"
-    details="跟踪 Xcode、Gradle、Bazel、Elixir、Rust 和 Struo 项目的构建与测试耗时、失败、不稳定性以及回归情况。"
+    title="Build & test insights"
+    details="Track build and test duration, failures, flakiness, and regressions across Xcode, Gradle, Bazel, Elixir, Rust, and Struo projects."
     supported_for="apple,gradle,bazel,elixir,rust,struo"
     link="/guides/features/build-insights"
 />
   <.home_card
-    title="选择性测试"
-    details="在生成的 Xcode 项目中跳过未变更的测试目标，并提供用于单独选择 XCTest/XCUITest 的早期访问覆盖策略。"
+    title="Selective testing"
+    details="Skip unchanged test targets in generated Xcode projects, with an early-access coverage strategy for individual XCTest/XCUITest selection."
     link="/guides/features/selective-testing"
 />
   <.home_card
-    title="运行器"
-    details="在托管的 macOS 和 Linux 运行器上运行 CI，这些运行器靠近开发者机器使用的同一缓存。"
+    title="Runners"
+    details="Run CI on managed macOS and Linux runners, close to the same cache your developer machines use."
     link="/guides/features/runners"
 />
   <.home_card
-    title="预览"
-    details="通过 URL 分享受支持的移动应用、macOS 应用以及 macOS/Linux 命令行工具。需满足构建、签名和接收方兼容性要求。"
+    title="Previews"
+    details="Share supported mobile apps, macOS apps, and macOS/Linux command-line tools through a URL. Build, signing, and recipient compatibility requirements apply."
     link="/guides/features/previews"
 />
   <.home_card
-    title="生成的项目"
-    details="用 Swift 描述 Xcode 项目并一致地生成它们。减少项目文件冲突并启用模块缓存。"
+    title="Generated projects"
+    details="Describe Xcode projects in Swift and generate them consistently. Reduce project-file conflicts and unlock the module cache."
     link="/guides/features/projects"
 />
   <.home_card
-    title="包注册表"
-    details="通过注册表协议获取受支持的 Swift 包，而无需克隆其 Git 仓库。"
+    title="Package Registry"
+    details="Retrieve supported Swift packages through the registry protocol instead of cloning their Git repositories."
     link="/guides/features/package-registries/swift"
 />
   <.home_card
-    title="包体积"
-    details="随时间跟踪受支持的 Apple 和 Android 包体积，并调查体积回归。"
+    title="Bundle size"
+    details="Track supported Apple and Android bundle sizes over time and investigate size regressions."
     link="/guides/features/bundle-insights"
 />
 </.home_cards>
 
 ## 深受大规模交付软件的团队信赖
 
-阅读[客户案例](https://tuist.dev/customers)，了解团队采用的工作流以及他们报告的结果。
+阅读 [客户案例](https://tuist.dev/customers) 了解团队采用的工作流及其取得的成果。

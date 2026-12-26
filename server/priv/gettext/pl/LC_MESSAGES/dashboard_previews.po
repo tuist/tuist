@@ -1,60 +1,58 @@
-## This file is a PO Template file.
-##
-## "msgid"s here are often extracted from source code.
-## Add new messages manually only if they're dynamic
-## messages that can't be statically extracted.
-##
-## Run "mix gettext.extract" to bring this file up to
-## date. Leave "msgstr"s empty as changing them here has no
-## effect: edit them in PO (.po) files instead.
+#  This file is a PO Template file.
 #
+#  "msgid"s here are often extracted from source code.
+#  Add new messages manually only if they're dynamic
+#  messages that can't be statically extracted.
+#
+#  Run "mix gettext.extract" to bring this file up to
+#  date. Leave "msgstr"s empty as changing them here has no
+#  effect: edit them in PO (.po) files instead.
 msgid ""
-msgstr "Language: pl\nMIME-Version: 1.0\nContent-Type: text/plain; charset=UTF-8\nContent-Transfer-Encoding: 8bit\nPlural-Forms: nplurals=3; plural=(n==1 ? 0 : n%10>=2 && n%10<=4 && (n%100<10||n%100>=20) ? 1 : 2);\n"
+msgstr ""
+"Language: pl\n"
+"Plural-Forms: nplurals=3; plural=(n==1 ? 0 : n%10>=2 && n%10<=4 && (n%100<10||n%100>=20) ? 1 : 2);\n"
 
 #: lib/tuist_web/live/preview_live.html.heex:75
 #, elixir-autogen, elixir-format
 msgid "%{app_name} icon"
 msgstr "Ikona %{app_name}"
 
-#: lib/tuist_web/live/preview_live.ex:43
+#: lib/tuist_web/live/preview_live.ex:46
 #, elixir-autogen, elixir-format
 msgid "%{display_name} · Tuist"
 msgstr "%{display_name} · Tuist"
 
-#: lib/tuist_web/live/preview_live.html.heex:175
-#: lib/tuist_web/live/previews_live.ex:176
-#: lib/tuist_web/live/previews_live.html.heex:88
+#: lib/tuist_web/live/preview_live.html.heex:235 lib/tuist_web/live/previews_live.ex:177 lib/tuist_web/live/previews_live.html.heex:93
 #, elixir-autogen, elixir-format
 msgid "Branch"
 msgstr "Gałąź"
 
-#: lib/tuist_web/live/previews_live.html.heex:97
+#: lib/tuist_web/live/previews_live.html.heex:102
 #, elixir-autogen, elixir-format
 msgid "Built at"
-msgstr "Zbudowano o"
+msgstr "Data kompilacji"
 
-#: lib/tuist_web/live/preview_live.html.heex:156
+#: lib/tuist_web/live/preview_live.html.heex:216
 #, elixir-autogen, elixir-format
 msgid "Bundle identifier"
 msgstr "Identyfikator pakietu"
 
-#: lib/tuist_web/live/preview_live.html.heex:182
-#: lib/tuist_web/live/previews_live.html.heex:91
+#: lib/tuist_web/live/preview_live.html.heex:242 lib/tuist_web/live/previews_live.html.heex:96
 #, elixir-autogen, elixir-format
 msgid "Commit SHA"
-msgstr "SHA commita"
+msgstr "SHA commitu"
 
-#: lib/tuist_web/live/preview_live.html.heex:146
+#: lib/tuist_web/live/preview_live.html.heex:206
 #, elixir-autogen, elixir-format
 msgid "Created by"
-msgstr "Utworzone przez"
+msgstr "Utworzono przez"
 
 #: lib/tuist_web/live/preview_live.html.heex:42
 #, elixir-autogen, elixir-format
 msgid "Delete preview"
 msgstr "Usuń podgląd"
 
-#: lib/tuist_web/live/preview_live.html.heex:132
+#: lib/tuist_web/live/preview_live.html.heex:192
 #, elixir-autogen, elixir-format
 msgid "Details"
 msgstr "Szczegóły"
@@ -64,13 +62,12 @@ msgstr "Szczegóły"
 msgid "Don't have the Tuist app installed?"
 msgstr "Nie masz zainstalowanej aplikacji Tuist?"
 
-#: lib/tuist_web/live/preview_live.html.heex:24
-#: lib/tuist_web/live/preview_live.html.heex:110
+#: lib/tuist_web/live/preview_live.html.heex:24 lib/tuist_web/live/preview_live.html.heex:110
 #, elixir-autogen, elixir-format
 msgid "Download"
 msgstr "Pobierz"
 
-#: lib/tuist_web/live/preview_live.html.heex:215
+#: lib/tuist_web/live/preview_live.html.heex:275
 #, elixir-autogen, elixir-format
 msgid "Install App"
 msgstr "Zainstaluj aplikację"
@@ -80,53 +77,47 @@ msgstr "Zainstaluj aplikację"
 msgid "Latest app previews"
 msgstr "Najnowsze podglądy aplikacji"
 
-#: lib/tuist_web/live/previews_live.html.heex:71
+#: lib/tuist_web/live/previews_live.html.heex:76
 #, elixir-autogen, elixir-format
 msgid "Name"
 msgstr "Nazwa"
 
-#: lib/tuist_web/live/preview_live.html.heex:178
-#: lib/tuist_web/live/previews_live.ex:184
+#: lib/tuist_web/live/preview_live.html.heex:238 lib/tuist_web/live/previews_live.ex:186
 #, elixir-autogen, elixir-format
 msgid "None"
 msgstr "Brak"
 
-#: lib/tuist_web/live/preview_live.html.heex:325
+#: lib/tuist_web/live/preview_live.html.heex:385
 #, elixir-autogen, elixir-format
 msgid "Or run using CLI"
 msgstr "Lub uruchom za pomocą CLI"
 
-#: lib/tuist_web/live/previews_live.html.heex:78
+#: lib/tuist_web/live/previews_live.html.heex:83
 #, elixir-autogen, elixir-format
 msgid "Platforms"
 msgstr "Platformy"
 
-#: lib/tuist_web/live/preview_live.html.heex:30
-#: lib/tuist_web/live/previews_live.ex:25
-#: lib/tuist_web/live/previews_live.ex:29
-#: lib/tuist_web/live/previews_live.html.heex:19
-#: lib/tuist_web/live/previews_live.html.heex:33
+#: lib/tuist_web/live/preview_live.html.heex:30 lib/tuist_web/live/previews_live.ex:25 lib/tuist_web/live/previews_live.ex:29 lib/tuist_web/live/previews_live.html.heex:19 lib/tuist_web/live/previews_live.html.heex:33
 #, elixir-autogen, elixir-format
 msgid "Previews"
-msgstr "Podglądy"
+msgstr "Previews"
 
-#: lib/tuist_web/live/preview_live.html.heex:240
-#: lib/tuist_web/live/preview_live.html.heex:286
+#: lib/tuist_web/live/preview_live.html.heex:300 lib/tuist_web/live/preview_live.html.heex:346
 #, elixir-autogen, elixir-format
 msgid "QR code"
 msgstr "Kod QR"
 
-#: lib/tuist_web/live/preview_live.html.heex:164
+#: lib/tuist_web/live/preview_live.html.heex:224
 #, elixir-autogen, elixir-format
 msgid "Ran at"
 msgstr "Uruchomiono o"
 
-#: lib/tuist_web/live/previews_live.html.heex:94
+#: lib/tuist_web/live/previews_live.html.heex:99
 #, elixir-autogen, elixir-format
 msgid "Ran by"
-msgstr "Uruchomiono przez"
+msgstr "Uruchomione przez"
 
-#: lib/tuist_web/live/preview_live.html.heex:121
+#: lib/tuist_web/live/preview_live.html.heex:134 lib/tuist_web/live/preview_live.html.heex:164 lib/tuist_web/live/preview_live.html.heex:174
 #, elixir-autogen, elixir-format
 msgid "Run"
 msgstr "Uruchom"
@@ -136,33 +127,32 @@ msgstr "Uruchom"
 msgid "Run the following command to share app preview."
 msgstr "Uruchom poniższe polecenie, aby udostępnić podgląd aplikacji."
 
-#: lib/tuist_web/live/preview_live.html.heex:227
-#: lib/tuist_web/live/preview_live.html.heex:273
+#: lib/tuist_web/live/preview_live.html.heex:287 lib/tuist_web/live/preview_live.html.heex:333
 #, elixir-autogen, elixir-format
 msgid "Scan QR code"
 msgstr "Zeskanuj kod QR"
 
-#: lib/tuist_web/live/preview_live.html.heex:276
+#: lib/tuist_web/live/preview_live.html.heex:336
 #, elixir-autogen, elixir-format
 msgid "Scan this QR code on your iOS device to install this version of the app"
-msgstr "Zeskanuj ten kod QR na swoim urządzeniu z iOS, aby zainstalować tę wersję aplikacji"
+msgstr "Zeskanuj ten kod QR na urządzeniu z iOS, aby zainstalować tę wersję aplikacji"
 
 #: lib/tuist_web/live/previews_live.html.heex:5
 #, elixir-autogen, elixir-format
 msgid "Share app previews in one click"
 msgstr "Udostępniaj podglądy aplikacji jednym kliknięciem"
 
-#: lib/tuist_web/live/preview_live.html.heex:138
+#: lib/tuist_web/live/preview_live.html.heex:198
 #, elixir-autogen, elixir-format
 msgid "Supported platforms"
 msgstr "Obsługiwane platformy"
 
-#: lib/tuist_web/live/preview_live.html.heex:316
+#: lib/tuist_web/live/preview_live.html.heex:376
 #, elixir-autogen, elixir-format
 msgid "This preview is only supported on simulators and can't be installed on a physical device"
-msgstr "Ten podgląd jest obsługiwany tylko na symulatorach i nie może zostać zainstalowany na fizycznym urządzeniu"
+msgstr "Ten podgląd jest obsługiwany tylko na symulatorach i nie można go zainstalować na fizycznym urządzeniu"
 
-#: lib/tuist_web/live/preview_live.html.heex:310
+#: lib/tuist_web/live/preview_live.html.heex:370
 #, elixir-autogen, elixir-format
 msgid "This preview isn't available for device installation"
 msgstr "Ten podgląd nie jest dostępny do instalacji na urządzeniu"
@@ -175,56 +165,54 @@ msgstr "Aby uruchomić podgląd bezpośrednio z przeglądarki, pobierz i zainsta
 #: lib/tuist_web/live/preview_live.html.heex:95
 #, elixir-autogen, elixir-format
 msgid "V %{version}"
-msgstr "W %{version}"
+msgstr "Wersja %{version}"
 
 #: lib/tuist_web/live/previews_live.html.heex:52
 #, elixir-autogen, elixir-format
 msgid "Filter"
-msgstr "Filtr"
+msgstr "Filtruj"
 
 #: lib/tuist_web/live/previews_live.html.heex:44
 #, elixir-autogen, elixir-format
 msgid "Search..."
 msgstr "Szukaj..."
 
-#: lib/tuist_web/live/preview_live.html.heex:190
-#: lib/tuist_web/live/previews_live.ex:168
-#: lib/tuist_web/live/previews_live.html.heex:85
+#: lib/tuist_web/live/preview_live.html.heex:250 lib/tuist_web/live/previews_live.ex:168 lib/tuist_web/live/previews_live.html.heex:90
 #, elixir-autogen, elixir-format
 msgid "Track"
 msgstr "Śledź"
 
-#: lib/tuist_web/live/preview_live.html.heex:154
+#: lib/tuist_web/live/preview_live.html.heex:214
 #, elixir-autogen, elixir-format
 msgid "Package name"
 msgstr "Nazwa pakietu"
 
-#: lib/tuist_web/live/preview_live.html.heex:230
+#: lib/tuist_web/live/preview_live.html.heex:290
 #, elixir-autogen, elixir-format
 msgid "Scan this QR code on your Android device to download and install this version of the app"
 msgstr "Zeskanuj ten kod QR na urządzeniu z Androidem, aby pobrać i zainstalować tę wersję aplikacji"
 
-#: lib/tuist_web/live/preview_live.html.heex:258
+#: lib/tuist_web/live/preview_live.html.heex:318
 #, elixir-autogen, elixir-format
 msgid "The APK for this preview is no longer available"
-msgstr "Plik APK dla tego podglądu nie jest już dostępny"
+msgstr "APK dla tego podglądu nie jest już dostępny"
 
-#: lib/tuist_web/live/preview_live.html.heex:252
+#: lib/tuist_web/live/preview_live.html.heex:312
 #, elixir-autogen, elixir-format
 msgid "This preview isn't available for download"
 msgstr "Ten podgląd nie jest dostępny do pobrania"
 
-#: lib/tuist_web/live/preview_live.ex:60
+#: lib/tuist_web/live/preview_live.ex:63
 #, elixir-autogen, elixir-format
 msgid "App preview"
 msgstr "Podgląd aplikacji"
 
-#: lib/tuist_web/live/preview_live.ex:53
+#: lib/tuist_web/live/preview_live.ex:56
 #, elixir-autogen, elixir-format
 msgid "Preview"
 msgstr "Podgląd"
 
-#: lib/tuist_web/live/preview_live.html.heex:203
+#: lib/tuist_web/live/preview_live.html.heex:263
 #, elixir-autogen, elixir-format
 msgid "Release notes"
 msgstr "Informacje o wydaniu"
@@ -239,17 +227,17 @@ msgstr "CLI"
 msgid "Command-line preview"
 msgstr "Podgląd z wiersza poleceń"
 
-#: lib/tuist_web/live/preview_live.html.heex:335
+#: lib/tuist_web/live/preview_live.html.heex:395
 #, elixir-autogen, elixir-format
 msgid "Desktop previews run as your user, with access to your files and environment. They are not sandboxed."
-msgstr "Podglądy desktopowe działają jako Twój użytkownik, z dostępem do Twoich plików i środowiska. Nie są izolowane."
+msgstr "Podglądy na komputerze są uruchamiane jako Twój użytkownik, z dostępem do Twoich plików i środowiska. Nie są izolowane w piaskownicy."
 
-#: lib/tuist_web/live/preview_live.html.heex:333
+#: lib/tuist_web/live/preview_live.html.heex:393
 #, elixir-autogen, elixir-format
 msgid "Only run previews you trust"
 msgstr "Uruchamiaj tylko zaufane podglądy"
 
-#: lib/tuist_web/live/preview_live.html.heex:214
+#: lib/tuist_web/live/preview_live.html.heex:274
 #, elixir-autogen, elixir-format
 msgid "Run preview"
 msgstr "Uruchom podgląd"
@@ -258,3 +246,53 @@ msgstr "Uruchom podgląd"
 #, elixir-autogen, elixir-format
 msgid "Open in app"
 msgstr "Otwórz w aplikacji"
+
+#: lib/tuist_web/live/previews_live.html.heex:62
+#, elixir-autogen, elixir-format
+msgid "Clear filters"
+msgstr "Wyczyść filtry"
+
+#: lib/tuist_web/live/previews_live.html.heex:53
+#, elixir-autogen, elixir-format
+msgid "All filters in use"
+msgstr "Wszystkie filtry w użyciu"
+
+#: lib/tuist_web/live/previews_live.ex:178
+#, elixir-autogen, elixir-format
+msgid "Enter branch"
+msgstr "Wprowadź gałąź"
+
+#: lib/tuist_web/live/previews_live.ex:169
+#, elixir-autogen, elixir-format
+msgid "Enter track"
+msgstr "Wprowadź ścieżkę"
+
+#: lib/tuist_web/live/preview_live.html.heex:123
+#, elixir-autogen, elixir-format
+msgid "Starting simulator…"
+msgstr "Uruchamianie symulatora…"
+
+#: lib/tuist_web/live/preview_live.ex:198
+#, elixir-autogen, elixir-format
+msgid "The simulator could not be started. Please retry."
+msgstr "Nie udało się uruchomić symulatora. Spróbuj ponownie."
+
+#: lib/tuist_web/live/preview_live.html.heex:152
+#, elixir-autogen, elixir-format
+msgid "In the Tuist app"
+msgstr "W aplikacji Tuist"
+
+#: lib/tuist_web/live/preview_live.html.heex:143
+#, elixir-autogen, elixir-format
+msgid "In the browser"
+msgstr "W przeglądarce"
+
+#: lib/tuist_web/live/preview_live.html.heex:144
+#, elixir-autogen, elixir-format
+msgid "Streams a cloud simulator in this page"
+msgstr "Strumieniuje symulator w chmurze na tej stronie"
+
+#: lib/tuist_web/live/preview_live.html.heex:154
+#, elixir-autogen, elixir-format
+msgid "Opens the preview in the Tuist app on your Mac"
+msgstr "Otwiera podgląd w aplikacji Tuist na Twoim Macu"

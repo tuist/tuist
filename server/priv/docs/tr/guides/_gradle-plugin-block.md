@@ -1,5 +1,5 @@
 ```kotlin
 plugins {
-    id("dev.tuist") version "0.22.0"
+    id("dev.tuist") version "0.33.0"
 }
 ```

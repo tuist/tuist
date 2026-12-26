@@ -2,61 +2,89 @@
 {
   "title": "Webhook'lar",
   "titleTemplate": ":title | Entegrasyonlar | Kılavuzlar | Tuist",
-  "description": "HTTPS uç noktalarını Tuist olaylarına abone edin, imzalı yüklerle teslimatları doğrulayın ve her denemeyi panodan inceleyin."
+  "description": "HTTPS uç noktalarını Tuist olaylarına abone edin, teslimatları imzalı bir yük ile doğrulayın ve panodan her denemeyi inceleyin."
 }
 ---
-# Webhooks {#webhooks}
+# Webhook'lar {#webhooks}
 
-Webhooks, sistemlerinizin Tuist içindeki değişikliklere gerçekleştiği anda tepki vermesini sağlar. İlgili bir olay meydana geldiğinde — yeni bir test senaryosu gözlemlendiğinde, bir önizleme yüklemeyi tamamladığında, kararsız bir test düzeltildiğinde — Tuist, bu olay türüne abone olduğunuz her uç noktaya bir HTTP POST isteği gönderir. İstek gövdesi bir JSON zarfıdır ve her teslimat, uç noktanın imzalama gizli anahtarıyla doğrulayabileceğiniz bir imza başlığı taşır.
+Webhook'lar, sistemlerinizin Tuist içindeki değişikliklere gerçekleştiği anda tepki vermesini sağlar. İlgili bir olay oluştuğunda, örneğin yeni bir test senaryosu gözlemlendiğinde, bir önizleme yüklemesi tamamlandığında veya kararsız bir test düzeltildiğinde, Tuist o olay türüne abone olduğunuz her uç noktaya bir HTTP POST isteği gönderir. İstek gövdesi bir JSON zarfıdır ve her teslimat, uç noktanın imzalama sırrıyla doğrulayabileceğiniz bir imza başlığı taşır.
 
-Bir hedef URL kaydedersiniz, istediğiniz olayları seçersiniz ve Tuist imzalama, yeniden denemeler ve teslimat denetim günlüğü işlemlerini yönetir.
+Bir hedef URL kaydedersiniz, istediğiniz olayları seçersiniz ve imzalama, yeniden denemeler ile teslimat denetim günlüğü işlemlerini Tuist üstlenir.
 
-## Webhook alma adımları {#steps}
+## Webhook'ları almak için adımlar {#steps}
 
-Uygulamanızda olay bildirimlerini almaya şu adımlarla başlayabilirsiniz:
+Uygulamanızda bu adımlarla olay bildirimleri almaya başlayabilirsiniz:
 
-1. [Uygulamanızın almak istediği olayları belirleyin.](#event-types)
-2. [Yerel sunucunuzda bir HTTP uç noktası (URL) olarak bir webhook uç noktası oluşturun.](#create-an-endpoint)
-3. [Yükü ayrıştırarak](#payload) ve [bir 2xx durumu döndürerek](#responding) Tuist'ten gelen istekleri işleyin; böylece Tuist teslimatı başarılı olarak işaretler.
-4. İsteğin Tuist'ten geldiğini kanıtlamak için her istekte [imzayı doğrulayın.](#verify-signature)
-5. Geliştirme yaparken hata ayıklamak için Tuist kontrol panelindeki [olay günlüğünü](#inspect-deliveries) kullanın.
+1. [Olayları belirleyin](#event-types) uygulamanızın almasını istediğiniz.
+2. [Bir webhook uç noktası oluşturun](#create-an-endpoint) yerel sunucunuzda bir HTTP uç noktası (URL) olarak.
+3. Tuist'ten gelen istekleri [yükü ayrıştırarak](#payload) ve [bir 2xx durumu döndürerek](#responding) yönetin, böylece Tuist teslimatı başarılı olarak işaretler.
+4. [İmzayı doğrulayın](#verify-signature) her istekte, isteğin Tuist'ten geldiğini kanıtlamak için.
+5. Kullanın: [olay günlüğünü](#inspect-deliveries) Tuist panosunda, geliştirme sırasında hata ayıklamak için.
 
 ## Olay türleri {#event-types}
 
-Tuist, olayları açıkladıkları kaynağa göre gruplar. Zarf içindeki `type` alanı noktalı gösterim kullanır (`{resource}.{action}`) — bu, kontrol panelinde abone olacağınız değerle aynıdır.
+Tuist, olayları tanımladıkları kaynağa göre gruplandırır. Zarftaki `type` alanı noktalı gösterim kullanır (`{resource}.{action}`) - panoda abone olacağınız değerle aynıdır.
 
 {{webhook_events_table}}
 
-Daha fazla olay türü eklenecek. Henüz yayınlamadığımız bir türe ihtiyacınız varsa bize bildirin, kataloğa ekleyelim.
+Daha fazla olay türü eklenecektir. Henüz yayınlamadığımız bir türe ihtiyacınız varsa bize bildirin, kataloğa ekleyelim.
 
-## Uç nokta oluşturma {#create-an-endpoint}
+## Bir uç nokta oluşturun {#create-an-endpoint}
 
-Uç noktalar hesap başına yapılandırılır. Hesap ayarlarınızdan **Webhooks** seçeneğini açın, **Add endpoint** düğmesine tıklayın ve şunları girin:
+Uç noktalar hesap bazında yapılandırılır. Açın **Webhook'lar** hesap ayarlarınızdan, ardından **Uç nokta ekle**, düğmesine tıklayın ve şunları girin:
 
-- **Name** — uç noktanın listede nasıl görüneceği.
-- **Endpoint URL** — `https://` kullanmalıdır.
-- **Events to listen for** — belirli olayları seçin veya grup düzeyinde **Select all** kullanın. Tuist yalnızca abone olunan olaylardan biri tetiklendiğinde uç noktaya POST isteği gönderir.
+- **Ad** - uç noktanın listede nasıl görüneceği.
+- **Uç Nokta URL'si** - `https://` kullanmalıdır.
+- **Dinlenecek olaylar** - belirli olayları seçin veya **Tümünü seç** seçeneğini grup düzeyinde kullanın. Tuist, yalnızca abone olunan olaylardan biri tetiklendiğinde uç noktaya POST isteği gönderir.
 
-![Her biri iki olaya abone olmuş iki webhook uç noktasını gösteren Uç Noktalar listesi](/images/guides/integrations/webhooks/endpoints.png)
+![Her biri iki olaya abone olmuş iki webhook uç noktası içeren Uç Noktalar listesi](/images/guides/integrations/webhooks/endpoints.png)
 
-Kaydettiğinizde Tuist yeni bir imzalama gizli anahtarı oluşturur ve bunu bir kez gösterir. Hemen uygulamanızın yapılandırmasına kopyalayın — kontrol panelinden tekrar alamazsınız. Anahtarı kaybederseniz, uç noktanın eylem menüsündeki **Rotate secret** seçeneğini kullanarak yeni bir tane oluşturun.
+Kaydettiğinizde Tuist yeni bir imzalama sırrı oluşturur ve bunu yalnızca bir kez gösterir. Hemen uygulamanızın yapılandırmasına kopyalayın; panodan tekrar alamazsınız. Kaybederseniz şunu kullanın: **Sırrı döndür** yeni bir tane oluşturmak için uç noktanın eylemler menüsünden.
 
-<img src="/images/guides/integrations/webhooks/create-endpoint.png" alt="Ad, URL ve gruplanmış olay türü onay kutularını içeren Webhook uç noktası oluşturma iletişim kutusu" style="max-width: 500px;" />
+<img src="/images/guides/integrations/webhooks/create-endpoint.png" alt="The Webhook endpoint creation modal with name, URL, and grouped event-type checkboxes" style="max-width: 500px;" />
 
 ## Yük {#payload}
 
-Her teslimat tek bir JSON nesnesidir. Zarf, teslimatları yinelenmeleri önlemek, yönlendirmek ve denetlemek için kullanabileceğiniz meta verilerle olaya özgü bir kaynak anlık görüntüsünü sarar:
+Her teslimat tek bir JSON nesnesidir. Kapsayıcı, olaya özgü bir kaynak anlık görüntüsünü, teslimatları tekilleştirmek, yönlendirmek ve denetlemek için kullanabileceğiniz meta verilerle sarar:
 
 | Alan     | Açıklama                                                              |
 | --------- | ------------------------------------------------------------------------ |
-| `id`      | Bu teslimata özgü bir UUID. Yeniden denemeler sırasında yinelenmeleri önlemek için kullanın. |
+| `id`      | Bu teslimata özgü benzersiz bir UUID. Yeniden denemeler tetiklendiğinde tekilleştirmek için kullanın. |
 | `type`    | Noktalı olay türü, örn. `test_case.updated`.                         |
 | `created` | Tuist'in teslimatı kuyruğa aldığı Unix zaman damgası (saniye).           |
-| `object`  | Kaynak anlık görüntüsü. Yapısı olay türüne bağlıdır.              |
+| `object`  | Kaynak anlık görüntüsü. Yapı olay türüne bağlıdır.              |
 
-Her olay türü için kesin yük şeması, [Tuist API referansı](https://tuist.dev/api/docs#section/Webhook-events) altında **Webhook events** bölümünde belgelenmiştir — her olayın `components.schemas` altında eşleşen bir `WebhookXxxEvent` şeması vardır ve bunu bir kod üretecidan `$ref` ile başvurabilirsiniz.
+Her olay türü için kesin yük şeması [Tuist API referansı](https://tuist.dev/api/docs#section/Webhook-events) altındaki **Webhook olayları** - her olayın `components.schemas` altında, bir kod oluşturucudan `$ref` ile başvurabileceğiniz eşleşen bir `WebhookXxxEvent` şeması bulunur.
 
-Örneğin bir `test_case.updated` yükü, yazmaya neden olan standart geçişleri listeleyen bir `events` dizisi (`marked_flaky`, `muted`, `unskipped`, …) ve alıcıların manuel düzenlemeleri otomasyon kaynaklı değişikliklerden ayırt etmesini sağlayan `actor_id` ile `alert_id` de taşır.
+Örneğin bir `test_case.updated` payload'ı, ayrıca yazma işlemini tetikleyen kanonik geçişleri listeleyen bir `events` dizisi de içerir (`marked_flaky`, `muted`, `unskipped`, …) ve alıcıların manuel düzenlemeleri otomasyon kaynaklı değişikliklerden ayırt edebilmesi için `actor_id` ve `alert_id` bilgilerini de içerir.
+
+Test senaryosu anlık görüntüleri `account_handle`, `project_handle` ve panodaki test senaryosuna ait bir `url` içerir.
+
+### Proje olayları {#project-events}
+
+Otomasyon oluşturmadan, hesaptaki tüm projeler için bildirim almak üzere bu olaylara doğrudan abone olun. Her `object` `project_id` içerir.
+
+- `build.failed` `build_system` içerir, `build_id` (Bazel için çağrı kimliği), `is_ci` ve `git_branch`.
+- `test_run.failed` `test_run_id` içerir, `is_ci` ve `git_branch`.
+- `preview.published` `preview_id` içerir. Tuist önizleme kaydını oluşturduğunda tetiklenen `preview.created`ın aksine, bu olay yüklemenin bitmesini bekler. Uzak derlemelerden yapılan özel yüklemeler bunu göndermez.
+
+Ağ güveni aracılığıyla kimlik bilgileri olmadan bildirilen derleme ve test hataları webhook göndermez. Bilinmeyen bir dal boş bir dizedir.
+
+### Otomasyon olayları {#automation-events}
+
+Belirli bir kuraldan olay almak için `automation.triggered` veya `automation.recovered` olaylarına abone olun. <.localized_link href="/guides/features/automations">Otomasyonlar</.localized_link>'da, altındaki projeleri işaretleyin **Nerede** ve ekleyin **Webhook gönder** altındaki **Ne** veya **Kurtarma**, sırasıyla. Hesaptaki yalnızca eşleşen olaya abone olan uç noktalar görüntülenir. Gibi tek seferlik olaylar **Önizleme yayınlandı** kurtarma eylemi yoktur.
+
+`automation` alanı otomasyonun `id`, `name` ve `monitor_type` alanlarını içerir. `object` test senaryosu anlık görüntüsünü, yukarıda listelenen proje olayı alanlarını veya izlenen metriğin `project_id`, `category`, `current`, `previous`, `deviation` ve koşul ayarlarını içerir. <.localized_link href="/guides/integrations/amp">Amp</.localized_link>, bir test kararsız hale geldiğinde bir iş parçacığını uyandırmak için bu olayları kullanır.
+
+İçin **Harcama**, `automation.triggered` seçeneğini belirleyin. Kural organizasyonu kapsar ve herhangi bir proje veya kurtarma eylemi içermez. `object` alanı `account_name` bilgisini içerir, `product`, `measure` (`actual` veya `projected`), `amount_cents`, `threshold_cents`, `currency` (USD), `period_start` ve `period_end`.
+
+### Snapshot olayları {#snapshot-events}
+
+`snapshot.changed`, bir projenin varsayılan dalındaki bir commit, bunları içeren önceki varsayılan dal commit'i ile karşılaştırıldığında <.localized_link href="/guides/features/snapshots">snapshot</.localized_link>'ları değiştirdiğinde veya kaldırdığında gönderilir; bu, bir pull request tarafından incelenip incelenmediğine bakılmaksızın geçerlidir. Yalnızca yeni snapshot'lar bu olayı tetiklemez ve CI'ı asla başarısız yapmaz. Tek bir olay, commit'in tüm setlerini, shard'larını ve yeniden çalıştırmalarını kapsar: Tuist bunu, CI'ınız `tuist coverage complete` komutunu çalıştırdığında veya çalıştırmazsa son sonuçlardan beş dakika sonra gönderir. CI'ın saatler sonra yeniden çalıştırılması bunu tekrar gönderebilir, bu nedenle zaten işlediğiniz bir commit'i tanımak için `git_commit_sha` kullanın.
+
+`object`, `account_handle` ve `project_handle`, karşılaştırıldığı `git_commit_sha` ve `previous_commit_sha`, panodaki commit'e ait bir `url` ve değiştirilen ilk 100 `images` alanlarını barındırır. Commit mesajında bir `Amp-Thread-ID` trailer'ı olduğunda ve proje GitHub deposuna bağlı olduğunda, `amp_thread_id` ve `amp_thread_url` değişikliği yapan Amp thread'ini belirtir, böylece alıcınız olayı bu thread'e iletebilir.
+
+### İstek başlıkları {#request-headers}
 
 Her istek ayrıca şu HTTP başlıklarını taşır:
 
@@ -64,21 +92,22 @@ Her istek ayrıca şu HTTP başlıklarını taşır:
 | ------------------- | --------------------------------------------------------------------------------------------- |
 | `Content-Type`      | Her zaman `application/json`.                                                                    |
 | `User-Agent`        | `Tuist-Webhooks/1.0`.                                                                         |
-| `Tuist-Event-Id`    | Gövdedeki `id` ile aynı UUID — yükü ayrıştırmadan önce başlıkları günlüğe kaydediyorsanız kullanışlıdır.     |
+| `Tuist-Event-Id`    | Gövdedeki `id` ile aynı UUID - yükü ayrıştırmadan önce başlıkları günlüğe kaydederseniz kullanışlıdır.     |
 | `Tuist-Event-Type`  | Gövdedeki `type` ile aynı dize.                                                            |
-| `Tuist-Signature`   | HMAC-SHA256 imzası, `t={timestamp},v1={hex_digest}` biçiminde — aşağıya bakın.          |
+| `Tuist-Signature`   | HMAC-SHA256 imzası, `t={timestamp},v1={hex_digest}` olarak biçimlendirilmiştir - aşağıya bakın.          |
+| `Idempotency-Key`   | `id` ile aynı UUID. İstekleri kuyruğa alan alıcılar, bunu bir yeniden denemeyi tanımak için kullanabilir.             |
 
 ## Webhook'a yanıt verme {#responding}
 
-Bir teslimatı onaylamak için uç noktanız herhangi bir `2xx` durum kodu döndürmelidir. `2xx` aralığının dışındaki tüm durumlar — bağlantı hataları ve zaman aşımları dahil — teslimat hatası olarak değerlendirilir ve yeniden denenir. Tuist `3xx` yanıtlarını takip etmez, bu nedenle yeniden yönlendirmek yerine doğrudan canonical URL'de yanıt verin.
+Bir teslimatı onaylamak için uç noktanız herhangi bir `2xx` durum kodu döndürmelidir. `2xx` aralığının dışındaki herhangi bir şey - bağlantı hataları ve zaman aşımları ile birlikte - teslimat hatası olarak kabul edilir ve yeniden denenir. Tuist `3xx` yanıtlarını takip etmez, bu nedenle yeniden yönlendirmek yerine doğrudan kanonik URL'de yanıt verin.
 
-İşleyicinizi **hızlı** tutun: Tuist, yanıt için en fazla **10 saniye** bekler. Ağır işler yapmanız gerekiyorsa (başka bir API'yi çağırmak, veritabanını güncellemek, bildirim göndermek), isteği kabul edin ve eşzamansız olarak işleyin. Erken yanıt vermek, alt hizmetlerinizdeki geçici yavaşlamalara karşı dayanıklılığınızı da artırır.
+İşleyicinizi **hızlı**: Tuist en fazla **10 saniye** yanıt için. Eğer yapacak ağır işiniz varsa (başka bir API çağrısı, veritabanı güncelleme, bildirim gönderme), isteği kabul edin ve eşzamansız olarak işleyin. Erken yanıt vermek, aynı zamanda aşağı akış hizmetlerinizdeki geçici yavaşlamalara karşı dayanıklı olmanızı sağlar.
 
-## İmzayı doğrulama {#verify-signature}
+## İmzayı doğrulayın {#verify-signature}
 
-Uç nokta URL'nizi öğrenen herkes ona POST isteği gönderebilir. İmzalama gizli anahtarı, sunucunuzun Tuist'ten gelmeyen her şeyi reddetmesini sağlar.
+Uç nokta URL'nizi öğrenen herkes oraya POST isteği gönderebilir. İmzalama sırrı, sunucunuzun Tuist'ten gelmeyen her şeyi reddetmesini sağlar.
 
-Tuist her istek için şunu hesaplar:
+Tuist her istek için şunları hesaplar:
 
 ```
 signed_payload = "{timestamp}.{raw_request_body}"
@@ -88,15 +117,15 @@ header         = "t={timestamp},v1={hex(signature)}"
 
 Kendi tarafınızda doğrulamak için:
 
-1. `Tuist-Signature` başlığını okuyun ve `t=` (zaman damgası) ile `v1=` (hex özeti) kısımlarına ayırın.
-2. Zaman damgası sunucunuzun mevcut zamanından **5 dakika** fazla uzaksa isteği reddedin. Bu, yeniden oynatma penceresini *sınırlar* ancak kapatmaz — bunu aşağıdaki idempotens ile birlikte kullanın.
-3. `HMAC-SHA256(signing_secret, "{timestamp}.{raw_body}")` değerini yeniden hesaplayın ve özeti **sabit zamanda** karşılaştırın.
-4. Teslimatları yük `id` üzerinden yinelenmelerden arındırın (aynı zamanda `Tuist-Event-Id` başlığı olarak da görünür). Yeniden denemeler boyunca sabittir, bu nedenle zaten işlediğiniz kimlikleri kalıcı hale getirmek, yakalanan bir isteğin tolerans penceresi içinde yeniden oynatılmasını engeller ve yeniden deneme sırasında çift işlemeye karşı sizi korur.
+1. `Tuist-Signature` başlığını okuyun ve bunu `t=` (zaman damgası) ve `v1=` (onaltılık özet) kısımlarına bölün.
+2. Zaman damgası **5 dakika** fazla uzaksa isteği reddedin. Bu *sınırlandırır* yeniden oynatma penceresini ancak tamamen kapatmaz — bunu aşağıdaki idempotentlik ile birleştirin.
+3. `HMAC-SHA256(signing_secret, "{timestamp}.{raw_body}")` değerini yeniden hesaplayın ve bunu aşağıdaki özetle **sabit sürede**.
+4. Teslimatları, yükün `id` değerine göre tekilleştirin (aynı zamanda `Tuist-Event-Id` başlığı olarak da sunulur). Yeniden denemeler arasında kararlıdır, bu nedenle zaten işlediğiniz kimlikleri kalıcı hale getirmek, yakalanan bir isteğin tolerans penceresi içinde yeniden oynatılmasını engeller ve yeniden denemede çift işlenmeye karşı korur.
 
-> [!IMPORTANT] USE THE RAW BODY
-> İmza, Tuist'in gönderdiği baytlar üzerinden hesaplanır. Web çerçeveniz doğrulamadan önce JSON'u yeniden ayrıştırıp yeniden serileştirirse özet eşleşmez. Ham gövdeyi yakalayın (örneğin Rack'te `request.body.read`, Express'te ham `Buffer`) ve doğrulayıcınıza iletin.
+> [!IMPORTANT] HAM GÖVDEYİ KULLANIN
+> İmza, Tuist'in gönderdiği baytlar üzerinden hesaplanır. Web çerçeveniz doğrulamadan önce JSON'u yeniden ayrıştırır ve yeniden serileştirirse özet eşleşmez. Ham gövdeyi yakalayın (örneğin Rack'te `request.body.read`, Express'te ham `Buffer`) ve bunu doğrulayıcınıza iletin.
 
-Node.js için bir referans doğrulayıcı — alıcınızın yazıldığı dile göre aynı dört adımı (başlığı ayrıştırma, zaman damgası sapmasını kontrol etme, HMAC'i yeniden hesaplama, sabit zamanda karşılaştırma) uygulayın:
+Node.js'de bir referans doğrulayıcı — alıcınızın yazıldığı dile göre aynı dört adımı (başlığı ayrıştır, zaman damgası kaymasını kontrol et, HMAC'i yeniden hesapla, sabit sürede karşılaştır) uyarlayın:
 
 ```javascript
 import crypto from "node:crypto";
@@ -123,11 +152,11 @@ function verifyTuistSignature(rawBody, header, secret, toleranceSeconds = 300) {
 }
 ```
 
-## Yeniden denemeler {#retries}
+## Yeniden Denemeler {#retries}
 
-Tuist, non-`2xx` durumu döndüren, zaman aşımına uğrayan veya bağlantı kuramayan tüm teslimatları yeniden dener. Zamanlama sabittir:
+Tuist, `2xx` olmayan bir durum döndüren, zaman aşımına uğrayan veya bağlanamayan her teslimatı yeniden dener. Takvim sabittir:
 
-| Deneme | Göndermeden önce bekleme süresi |
+| Deneme | Göndermeden önceki bekleme |
 | ------- | ------------------- |
 | 1       | (anında)         |
 | 2       | 1 dakika            |
@@ -137,34 +166,36 @@ Tuist, non-`2xx` durumu döndüren, zaman aşımına uğrayan veya bağlantı ku
 | 6       | 8 saat             |
 | 7       | 24 saat            |
 
-Yedinci deneme başarısız olduktan sonra teslimat kalıcı olarak başarısız olarak işaretlenir. Her deneme, gönderildiği zaman damgasıyla imzalandığından, yeniden oynatma koruma pencereniz yeniden denemelerde de geçerlidir — onu genişletmeniz gerekmez.
+Uç noktanız saniye cinsinden bir `Retry-After` başlığı ile `429 Too Many Requests` yanıtı verdiğinde, Tuist tekrar denemeden önce o kadar bekler (başlık yoksa 10 dakikaya kadar veya 1 dakika) ve bu bekleme yedi denemeden biri olarak sayılmaz. 30 böyle beklemenin ardından `429` yanıtları yukarıdaki takvimi izler.
 
-## Teslimatları inceleme {#inspect-deliveries}
+Yedinci deneme başarısız olduktan sonra, teslimat kalıcı olarak başarısız olarak işaretlenir. Her deneme gönderildiği zaman damgası ile imzalandığından, yeniden oynatma koruma pencereniz yeniden denemelerde de geçerli olmaya devam eder — pencereyi genişletmenize gerek yoktur.
 
-Teslimat geçmişini görmek için **Webhooks** sayfasından bir uç nokta açın. Ayrıntı sayfası şunları gösterir:
+## Teslimatları inceleyin {#inspect-deliveries}
 
-- Hedef URL'yi, maskelenmiş imzalama gizli anahtarını, abone olunan olayları ve oluşturma tarihini içeren bir **özet kartı**.
-- Seçilen zaman aralığına göre çalışan toplamları ve hata sayısını gösteren bir **teslimat grafiği**.
-- Durum, olay türü veya olay kimliğine göre filtreleyebileceğiniz bir **olay tablosu**.
+Şuradan bir uç nokta açın **Webhook'lar** sayfasına giderek teslimat geçmişini görebilirsiniz. Detay sayfasında şunlar yer alır:
 
-![Özet kartı ve olay teslimatları grafiğini gösteren bir webhook uç noktası ayrıntı sayfası](/images/guides/integrations/webhooks/endpoint-detail.png)
+- Bir **özet kartı** hedef URL, maskelenmiş imzalama sırrı, abone olunan olaylar ve oluşturulma tarihi ile
+- Bir **teslimat grafiği** seçili zaman aralığına göre kümülatif toplamları ve hata sayısını gösteren
+- Bir **olay tablosu** durum, olay türü veya olay kimliğine göre filtreleyebileceğiniz
 
-Bu denemeden gelen tam isteği ve yanıtı görmek için bir olaya tıklayın — Tuist'in gönderdiği kesin yükü, başlıkları, upstream durum kodunu ve yanıt gövdesini. Bu, sunucunuzun gördüğüyle aynı veridir, bu da imza doğrulama uyumsuzluğunu veya 5xx upstream hatalarını hata ayıklamanın en hızlı yoludur.
+![Özet kartını ve olay teslimatları grafiğini gösteren bir webhook uç noktası detay sayfası](/images/guides/integrations/webhooks/endpoint-detail.png)
 
-![Özeti, istek başlıklarını ve gövdesini ve upstream yanıtını gösteren bir webhook olayı ayrıntı sayfası](/images/guides/integrations/webhooks/event-detail.png)
+Bir olaya tıklayarak o denemeye ait tam isteği ve yanıtı görebilirsiniz - Tuist'in gönderdiği tam payload, başlıklar, upstream durum kodu ve yanıt gövdesi. Bu, sunucunuzun gördüğü verilerin aynısıdır; bu da onu imza doğrulama uyumsuzluğunu veya bir 5xx upstream hatasını ayıklamanın en hızlı yolu yapar.
 
-Teslimat kayıtları, bir entegrasyonu hata ayıklarken geriye bakabilmeniz için süresiz olarak saklanır. Alt sisteminizin kalıcı kopyalara ihtiyacı varsa (örneğin uyumluluk için), teslimatlar geldikçe kendi altyapınızda yakalayın.
+![Özeti, istek başlıklarını, gövdesini ve upstream yanıtını gösteren bir webhook olayı detay sayfası](/images/guides/integrations/webhooks/event-detail.png)
+
+Teslimat kayıtları, bir entegrasyonda hata ayıklarken geçmişe bakabilmeniz için süresiz olarak saklanır. Downstream sisteminiz kalıcı kopyalara ihtiyaç duyuyorsa (örneğin uyumluluk için), teslimatları gerçekleştiği anda kendi altyapınızda yakalayın.
 
 ## Bir uç noktayı döndürme veya silme {#rotate-or-delete}
 
-Her iki eylem de uç nokta satırındaki kebab menüsünde ve uç noktanın ayrıntı sayfasında bulunur:
+Her iki işlem de uç nokta satırındaki kebab menüsünde ve uç noktanın detay sayfasında bulunur:
 
-- **Gizli anahtarı döndür** — yeni bir imzalama gizli anahtarı oluşturur ve bir kez gösterir. Mevcut tüketiciler, siz onları güncelleyene kadar doğrulamada başarısız olur, bu nedenle döndürmeyi bir dağıtım ile birlikte planlayın.
-- **Uç noktayı sil** — uç noktayı kaldırır ve teslimatı durdurur. Daha önce kaydedilmiş teslimat denemeleri, standart saklama süresi dolana kadar korunur.
+- **Sırrı döndür** - yeni bir imzalama sırrı oluşturur ve bunu yalnızca bir kez gösterir. Mevcut tüketiciler siz onları güncelleyene kadar doğrulamada başarısız olur, bu nedenle döndürme işlemini bir deploy ile birlikte planlayın.
+- **Uç noktayı sil** - uç noktayı kaldırır ve teslimatı durdurur. Daha önce kaydedilmiş teslimat denemeleri, standart saklama süresi dolana kadar saklanır.
 
 ## Güvenlik notları {#security}
 
 - Uç nokta URL'leri HTTPS olmalıdır. Tuist, düz metin hedeflere teslimat yapmayı reddeder.
-- Tuist, her teslimattan önce hedef ana bilgisayar adını çözer ve loopback, RFC1918, link-local, ULA ve bulut meta verisi adreslerini (`169.254.169.254`, `fd00::/8`, …) reddeder. Bu, yanlış yapılandırılmış bir webhook'un Tuist sunucunuzu çalıştıran ana bilgisayarı taramak veya saldırmak için kullanılmasını önler.
-- Uç nokta URL'si ve imzalama gizli anahtarı diskte şifrelenir. Taşıyıcı kimlik bilgileri olarak GDPR/CCPA veri dışa aktarmalarından hariç tutulurlar.
-- İmzalama gizli anahtarı yalnızca bir kez gösterilir. Bir parola gibi ele alın: depoda değil, gizli anahtar yöneticinizde saklayın.
+- Tuist, her teslimattan önce hedef ana bilgisayar adını çözer ve loopback, RFC1918, link-local, ULA ve cloud-metadata adreslerini (`169.254.169.254`, `fd00::/8`, …). Bu, yanlış yapılandırılmış bir webhook'un Tuist sunucunuzu çalıştıran ana bilgisayarı taramak veya ona saldırmak için kullanılmasını engeller.
+- Uç nokta URL'si ve imzalama sırrı saklanırken şifrelenir. Bearer kimlik bilgileri olarak GDPR/CCPA veri dışa aktarımlarından hariç tutulurlar.
+- İmzalama sırrı tam olarak yalnızca bir kez gösterilir. Ona bir şifre gibi davranın: onu repoda değil, secret manager'da saklayın.

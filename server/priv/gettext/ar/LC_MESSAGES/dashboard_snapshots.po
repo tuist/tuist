@@ -1,19 +1,18 @@
-## This file is a PO Template file.
-##
-## "msgid"s here are often extracted from source code.
-## Add new messages manually only if they're dynamic
-## messages that can't be statically extracted.
-##
-## Run "mix gettext.extract" to bring this file up to
-## date. Leave "msgstr"s empty as changing them here has no
-## effect: edit them in PO (.po) files instead.
+#  This file is a PO Template file.
 #
+#  "msgid"s here are often extracted from source code.
+#  Add new messages manually only if they're dynamic
+#  messages that can't be statically extracted.
+#
+#  Run "mix gettext.extract" to bring this file up to
+#  date. Leave "msgstr"s empty as changing them here has no
+#  effect: edit them in PO (.po) files instead.
 msgid ""
-msgstr "Language: ar\nMIME-Version: 1.0\nContent-Type: text/plain; charset=UTF-8\nContent-Transfer-Encoding: 8bit\nPlural-Forms: nplurals=6; plural=(n==0 ? 0 : n==1 ? 1 : n==2 ? 2 : n%100>=3 && n%100<=10 ? 3 : n%100>=11 ? 4 : 5);\n"
+msgstr ""
+"Language: ar\n"
+"Plural-Forms: nplurals=6; plural=(n==0 ? 0 : n==1 ? 1 : n==2 ? 2 : n%100>=3 && n%100<=10 ? 3 : n%100>=11 ? 4 : 5);\n"
 
-#: lib/tuist_web/live/snapshot_build_live.ex:447
-#: lib/tuist_web/live/snapshot_build_live.ex:528
-#: lib/tuist_web/live/snapshot_history_live.ex:204
+#: lib/tuist_web/live/snapshot_build_live.ex:447 lib/tuist_web/live/snapshot_build_live.ex:528 lib/tuist_web/live/snapshot_history_live.ex:205
 #, elixir-autogen, elixir-format
 msgid "%{percentage}% of pixels changed"
 msgstr "تغيّر %{percentage}% من البكسلات"
@@ -21,133 +20,109 @@ msgstr "تغيّر %{percentage}% من البكسلات"
 #: lib/tuist_web/live/snapshot_build_live.ex:452
 #, elixir-autogen, elixir-format
 msgid "%{percentage}% of pixels differ, within the %{threshold}% threshold"
-msgstr "اختلاف %{percentage}% من البكسلات، ضمن عتبة %{threshold}%"
+msgstr "يختلف %{percentage}% من البكسلات، ضمن حد %{threshold}%"
 
-#: lib/tuist_web/live/snapshot_build_live.ex:838
+#: lib/tuist_web/live/snapshot_build_live.ex:871
 #, elixir-autogen, elixir-format
 msgid "Added"
-msgstr "مضاف"
+msgstr "أُضيف"
 
-#: lib/tuist_web/live/snapshot_commit_live.ex:220
-#: lib/tuist_web/live/snapshot_commit_live.ex:226
-#: lib/tuist_web/live/snapshots_live.html.heex:217
-#: lib/tuist_web/live/snapshots_live.html.heex:223
-#: lib/tuist_web/live/snapshots_live.html.heex:235
-#: lib/tuist_web/live/snapshots_live.html.heex:247
+#: lib/tuist_web/live/snapshot_commit_live.ex:260 lib/tuist_web/live/snapshot_commit_live.ex:266 lib/tuist_web/live/snapshots_live.html.heex:208 lib/tuist_web/live/snapshots_live.html.heex:214 lib/tuist_web/live/snapshots_live.html.heex:224 lib/tuist_web/live/snapshots_live.html.heex:236
 #, elixir-autogen, elixir-format
 msgid "All"
 msgstr "الكل"
 
-#: lib/tuist_web/live/snapshots_live.html.heex:109
+#: lib/tuist_web/live/snapshots_live.html.heex:100
 #, elixir-autogen, elixir-format
 msgid "Analytics"
 msgstr "التحليلات"
 
-#: lib/tuist_web/live/snapshots_live.html.heex:97
+#: lib/tuist_web/live/snapshots_live.html.heex:88
 #, elixir-autogen, elixir-format
 msgid "Apply"
 msgstr "تطبيق"
 
-#: lib/tuist_web/live/snapshot_build_live.ex:213
-#: lib/tuist_web/live/snapshot_commit_live.ex:130
+#: lib/tuist_web/live/snapshot_build_live.ex:213 lib/tuist_web/live/snapshot_commit_live.ex:148
 #, elixir-autogen, elixir-format
 msgid "Approve changes"
-msgstr "الموافقة على التغييرات"
+msgstr "اعتماد التغييرات"
 
-#: lib/tuist_web/live/snapshot_build_live.ex:758
-#: lib/tuist_web/live/snapshot_build_live.ex:873
+#: lib/tuist_web/live/snapshot_build_live.ex:775 lib/tuist_web/live/snapshot_build_live.ex:906
 #, elixir-autogen, elixir-format
 msgid "Approved"
-msgstr "تمت الموافقة"
+msgstr "معتمد"
 
-#: lib/tuist_web/live/snapshot_build_live.ex:249
-#: lib/tuist_web/live/snapshot_build_live.ex:617
-#: lib/tuist_web/live/snapshot_build_live.ex:641
-#: lib/tuist_web/live/snapshot_build_live.ex:663
-#: lib/tuist_web/live/snapshot_build_live.ex:664
-#: lib/tuist_web/live/snapshot_build_live.ex:678
-#: lib/tuist_web/live/snapshot_build_live.ex:679
-#: lib/tuist_web/live/snapshot_build_live.ex:872
+#: lib/tuist_web/live/snapshot_build_live.ex:249 lib/tuist_web/live/snapshot_build_live.ex:617 lib/tuist_web/live/snapshot_build_live.ex:641 lib/tuist_web/live/snapshot_build_live.ex:667 lib/tuist_web/live/snapshot_build_live.ex:670 lib/tuist_web/live/snapshot_build_live.ex:690 lib/tuist_web/live/snapshot_build_live.ex:693 lib/tuist_web/live/snapshot_build_live.ex:905
 #, elixir-autogen, elixir-format
 msgid "Baseline"
-msgstr "الخط الأساسي"
+msgstr "الأساس"
 
-#: lib/tuist_web/live/snapshot_build_live.ex:240
-#: lib/tuist_web/live/snapshot_commit_live.ex:168
+#: lib/tuist_web/live/snapshot_build_live.ex:240 lib/tuist_web/live/snapshot_commit_live.ex:190
 #, elixir-autogen, elixir-format
 msgid "Branch"
 msgstr "الفرع"
 
-#: lib/tuist_web/live/snapshot_commit_live.ex:157
+#: lib/tuist_web/live/snapshot_commit_live.ex:179
 #, elixir-autogen, elixir-format
 msgid "CI"
 msgstr "CI"
 
-#: lib/tuist_web/live/snapshots_live.ex:214
+#: lib/tuist_web/live/snapshots_live.ex:215
 #, elixir-autogen, elixir-format
 msgid "CI signalled that every job of this commit reported its snapshots."
-msgstr "أشار CI إلى أن كل مهمة من هذا الالتزام أبلغت عن لقطاتها."
-
-#: lib/tuist_web/live/snapshots_live.html.heex:88
-#, elixir-autogen, elixir-format
-msgid "Cancel"
-msgstr "إلغاء"
+msgstr "أشار CI إلى أن جميع مهام هذا الالتزام قد أبلغت عن لقطاتها."
 
 #: lib/tuist_web/live/snapshots_live.html.heex:4
 #, elixir-autogen, elixir-format
 msgid "Catch visual regressions on every pull request"
-msgstr "التقاط التراجعات البصرية في كل طلب سحب"
+msgstr "اكتشف التراجعات المرئية في كل طلب سحب"
 
-#: lib/tuist_web/live/snapshot_build_live.ex:837
+#: lib/tuist_web/live/snapshot_build_live.ex:870
 #, elixir-autogen, elixir-format
 msgid "Changed"
-msgstr "مُغيّر"
+msgstr "تغيّر"
 
-#: lib/tuist_web/live/snapshot_build_live.ex:244
-#: lib/tuist_web/live/snapshot_commit_live.ex:172
+#: lib/tuist_web/live/snapshot_build_live.ex:244 lib/tuist_web/live/snapshot_commit_live.ex:194
 #, elixir-autogen, elixir-format
 msgid "Commit SHA"
 msgstr "SHA الالتزام"
 
-#: lib/tuist_web/live/snapshot_commit_live.ex:180
+#: lib/tuist_web/live/snapshot_commit_live.ex:219
 #, elixir-autogen, elixir-format
 msgid "Compared with"
 msgstr "مقارنة مع"
 
-#: lib/tuist_web/live/snapshots_live.ex:206
+#: lib/tuist_web/live/snapshots_live.ex:207
 #, elixir-autogen, elixir-format
 msgid "Complete"
 msgstr "مكتمل"
 
-#: lib/tuist_web/live/snapshot_history_live.ex:154
+#: lib/tuist_web/live/snapshot_history_live.ex:155
 #, elixir-autogen, elixir-format
 msgid "Current"
-msgstr "حالي"
+msgstr "الحالي"
 
 #: lib/tuist_web/live/snapshots_live.html.heex:79
 #, elixir-autogen, elixir-format
 msgid "Custom"
 msgstr "مخصص"
 
-#: lib/tuist_web/live/snapshot_build_live.ex:652
-#: lib/tuist_web/live/snapshot_build_live.ex:653
-#: lib/tuist_web/live/snapshot_build_live.ex:851
-#: lib/tuist_web/live/snapshot_history_live.ex:213
+#: lib/tuist_web/live/snapshot_build_live.ex:652 lib/tuist_web/live/snapshot_build_live.ex:655 lib/tuist_web/live/snapshot_build_live.ex:884 lib/tuist_web/live/snapshot_history_live.ex:214
 #, elixir-autogen, elixir-format
 msgid "Diff"
-msgstr "فرق"
+msgstr "الفرق"
 
-#: lib/tuist_web/live/snapshot_build_live.ex:870
+#: lib/tuist_web/live/snapshot_build_live.ex:903
 #, elixir-autogen, elixir-format
 msgid "Failed"
 msgstr "فشل"
 
-#: lib/tuist_web/live/snapshot_history_live.ex:92
+#: lib/tuist_web/live/snapshot_history_live.ex:93
 #, elixir-autogen, elixir-format
 msgid "File"
 msgstr "ملف"
 
-#: lib/tuist_web/live/snapshot_history_live.ex:96
+#: lib/tuist_web/live/snapshot_history_live.ex:97
 #, elixir-autogen, elixir-format
 msgid "Group"
 msgstr "مجموعة"
@@ -157,7 +132,7 @@ msgstr "مجموعة"
 msgid "Images"
 msgstr "الصور"
 
-#: lib/tuist_web/live/snapshots_live.ex:207
+#: lib/tuist_web/live/snapshots_live.ex:208
 #, elixir-autogen, elixir-format
 msgid "In progress"
 msgstr "قيد التنفيذ"
@@ -182,20 +157,17 @@ msgstr "آخر 30 يومًا"
 msgid "Last 7 days"
 msgstr "آخر 7 أيام"
 
-#: lib/tuist_web/live/snapshot_commit_live.ex:203
+#: lib/tuist_web/live/snapshot_commit_live.ex:243
 #, elixir-autogen, elixir-format
 msgid "Last uploaded"
-msgstr "آخر رفع"
+msgstr "آخر ما تم رفعه"
 
-#: lib/tuist_web/live/snapshot_build_live.ex:875
+#: lib/tuist_web/live/snapshot_build_live.ex:908
 #, elixir-autogen, elixir-format
 msgid "Needs review"
-msgstr "تحتاج إلى مراجعة"
+msgstr "يحتاج إلى مراجعة"
 
-#: lib/tuist_web/live/snapshot_build_live.ex:623
-#: lib/tuist_web/live/snapshot_build_live.ex:642
-#: lib/tuist_web/live/snapshot_build_live.ex:667
-#: lib/tuist_web/live/snapshot_build_live.ex:668
+#: lib/tuist_web/live/snapshot_build_live.ex:623 lib/tuist_web/live/snapshot_build_live.ex:642 lib/tuist_web/live/snapshot_build_live.ex:675 lib/tuist_web/live/snapshot_build_live.ex:678
 #, elixir-autogen, elixir-format
 msgid "New"
 msgstr "جديد"
@@ -203,9 +175,9 @@ msgstr "جديد"
 #: lib/tuist_web/live/snapshot_build_live.ex:637
 #, elixir-autogen, elixir-format
 msgid "New image opacity"
-msgstr "عتامة الصورة الجديدة"
+msgstr "شفافية الصورة الجديدة"
 
-#: lib/tuist_web/live/snapshot_build_live.ex:871
+#: lib/tuist_web/live/snapshot_build_live.ex:904
 #, elixir-autogen, elixir-format
 msgid "No changes"
 msgstr "لا توجد تغييرات"
@@ -215,14 +187,12 @@ msgstr "لا توجد تغييرات"
 msgid "No images in this category."
 msgstr "لا توجد صور في هذه الفئة."
 
-#: lib/tuist_web/live/snapshots_live.html.heex:272
+#: lib/tuist_web/live/snapshots_live.html.heex:257
 #, elixir-autogen, elixir-format
 msgid "No snapshots match this search."
-msgstr "لا تتطابق أي لقطات مع هذا البحث."
+msgstr "لا توجد لقطات تطابق هذا البحث."
 
-#: lib/tuist_web/live/snapshot_build_live.ex:241
-#: lib/tuist_web/live/snapshot_build_live.ex:724
-#: lib/tuist_web/live/snapshot_commit_live.ex:169
+#: lib/tuist_web/live/snapshot_build_live.ex:241 lib/tuist_web/live/snapshot_build_live.ex:741 lib/tuist_web/live/snapshot_commit_live.ex:191
 #, elixir-autogen, elixir-format
 msgid "None"
 msgstr "لا شيء"
@@ -230,110 +200,94 @@ msgstr "لا شيء"
 #: lib/tuist_web/live/snapshot_build_live.ex:263
 #, elixir-autogen, elixir-format
 msgid "None, first build of the set"
-msgstr "لا شيء، أول بناء للمجموعة"
+msgstr "لا شيء، أول بناء في المجموعة"
 
 #: lib/tuist_web/live/snapshot_build_live.ex:463
 #, elixir-autogen, elixir-format
 msgid "Not rendered in this run; carried over from the baseline"
-msgstr "لم تُعرض في هذه الجلسة؛ مُحتفَظ بها من الأساس"
+msgstr "لم يتم عرضها في هذا التشغيل؛ تم ترحيلها من الأساس"
 
-#: lib/tuist_web/live/snapshot_commit_live.ex:192
+#: lib/tuist_web/live/snapshot_commit_live.ex:231
 #, elixir-autogen, elixir-format
 msgid "Nothing, no earlier snapshots"
-msgstr "لا يوجد، لا توجد لقطات سابقة"
+msgstr "لا شيء، لا توجد لقطات سابقة"
 
-#: lib/tuist_web/live/snapshot_build_live.ex:853
-#: lib/tuist_web/live/snapshot_history_live.ex:215
+#: lib/tuist_web/live/snapshot_build_live.ex:886 lib/tuist_web/live/snapshot_history_live.ex:216
 #, elixir-autogen, elixir-format
 msgid "Onion"
-msgstr "Onion"
+msgstr "البصل"
 
-#: lib/tuist_web/live/snapshot_build_live.ex:869
+#: lib/tuist_web/live/snapshot_build_live.ex:902
 #, elixir-autogen, elixir-format
 msgid "Processing"
-msgstr "جارٍ المعالجة"
+msgstr "قيد المعالجة"
 
-#: lib/tuist_web/live/snapshot_build_live.ex:721
+#: lib/tuist_web/live/snapshot_build_live.ex:738
 #, elixir-autogen, elixir-format
 msgid "Pull request"
-msgstr "طلب سحب"
+msgstr "طلب السحب"
 
-#: lib/tuist_web/live/snapshot_build_live.ex:222
-#: lib/tuist_web/live/snapshot_commit_live.ex:139
+#: lib/tuist_web/live/snapshot_build_live.ex:222 lib/tuist_web/live/snapshot_commit_live.ex:157
 #, elixir-autogen, elixir-format
 msgid "Reject changes"
 msgstr "رفض التغييرات"
 
-#: lib/tuist_web/live/snapshot_build_live.ex:757
-#: lib/tuist_web/live/snapshot_build_live.ex:874
+#: lib/tuist_web/live/snapshot_build_live.ex:774 lib/tuist_web/live/snapshot_build_live.ex:907
 #, elixir-autogen, elixir-format
 msgid "Rejected"
 msgstr "مرفوض"
 
-#: lib/tuist_web/live/snapshot_build_live.ex:839
+#: lib/tuist_web/live/snapshot_build_live.ex:872
 #, elixir-autogen, elixir-format
 msgid "Removed"
-msgstr "تمت الإزالة"
+msgstr "مزال"
 
-#: lib/tuist_web/live/snapshot_build_live.ex:840
+#: lib/tuist_web/live/snapshot_build_live.ex:873
 #, elixir-autogen, elixir-format
 msgid "Renamed"
-msgstr "تمت إعادة التسمية"
+msgstr "مُعاد تسميته"
 
 #: lib/tuist_web/live/snapshot_build_live.ex:460
 #, elixir-autogen, elixir-format
 msgid "Renamed from %{name}"
-msgstr "تمت إعادة التسمية من %{name}"
+msgstr "أُعيدت تسميته من %{name}"
 
 #: lib/tuist_web/live/snapshot_build_live.ex:276
 #, elixir-autogen, elixir-format
 msgid "Same changes as %{commit}"
-msgstr "نفس التغييرات كما في %{commit}"
+msgstr "نفس التغييرات في %{commit}"
 
-#: lib/tuist_web/live/snapshot_history_live.ex:88
+#: lib/tuist_web/live/snapshot_history_live.ex:89
 #, elixir-autogen, elixir-format
 msgid "Set"
-msgstr "ضبط"
+msgstr "مجموعة"
 
-#: lib/tuist_web/live/snapshot_commit_live.ex:221
-#: lib/tuist_web/live/snapshots_live.html.heex:218
+#: lib/tuist_web/live/snapshot_commit_live.ex:261 lib/tuist_web/live/snapshots_live.html.heex:209
 #, elixir-autogen, elixir-format
 msgid "Set:"
-msgstr "مجموعة:"
+msgstr "المجموعة:"
 
-#: lib/tuist_web/live/snapshot_build_live.ex:850
-#: lib/tuist_web/live/snapshot_history_live.ex:212
+#: lib/tuist_web/live/snapshot_build_live.ex:883 lib/tuist_web/live/snapshot_history_live.ex:213
 #, elixir-autogen, elixir-format
 msgid "Side by side"
-msgstr "جنباً إلى جنب"
+msgstr "جنبًا إلى جنب"
 
-#: lib/tuist_web/live/snapshot_build_live.ex:841
+#: lib/tuist_web/live/snapshot_build_live.ex:874
 #, elixir-autogen, elixir-format
 msgid "Skipped"
-msgstr "تم التجاوز"
+msgstr "تم تخطيه"
 
-#: lib/tuist_web/live/snapshot_build_live.ex:48
-#: lib/tuist_web/live/snapshot_build_live.ex:201
-#: lib/tuist_web/live/snapshot_build_live.ex:290
-#: lib/tuist_web/live/snapshot_commit_live.ex:36
-#: lib/tuist_web/live/snapshot_commit_live.ex:118
-#: lib/tuist_web/live/snapshot_history_live.ex:39
-#: lib/tuist_web/live/snapshot_history_live.ex:71
-#: lib/tuist_web/live/snapshots_live.ex:28
-#: lib/tuist_web/live/snapshots_live.ex:29
-#: lib/tuist_web/live/snapshots_live.ex:157
-#: lib/tuist_web/live/snapshots_live.html.heex:202
+#: lib/tuist_web/live/snapshot_build_live.ex:48 lib/tuist_web/live/snapshot_build_live.ex:201 lib/tuist_web/live/snapshot_build_live.ex:290 lib/tuist_web/live/snapshot_commit_live.ex:36 lib/tuist_web/live/snapshot_commit_live.ex:136 lib/tuist_web/live/snapshot_history_live.ex:39 lib/tuist_web/live/snapshot_history_live.ex:71 lib/tuist_web/live/snapshots_live.ex:28 lib/tuist_web/live/snapshots_live.ex:29 lib/tuist_web/live/snapshots_live.ex:158 lib/tuist_web/live/snapshots_live.html.heex:193
 #, elixir-autogen, elixir-format
 msgid "Snapshots"
-msgstr "لقطات الشاشة"
+msgstr "اللقطات"
 
-#: lib/tuist_web/live/snapshots_live.ex:179
+#: lib/tuist_web/live/snapshots_live.ex:180
 #, elixir-autogen, elixir-format
 msgid "Snapshots in the latest run on the default branch, summed over snapshot sets. These are the baselines pull requests are compared with."
-msgstr "لقطات الشاشة في آخر تشغيل على الفرع الافتراضي، مجمعة عبر مجموعات اللقطات. هذه هي الصور الأساسية التي تُقارَن معها طلبات الدمج."
+msgstr "اللقطات في أحدث تشغيل على الفرع الافتراضي، مجمّعة عبر مجموعات اللقطات. هذه هي الخطوط الأساسية التي تُقارن بها طلبات السحب."
 
-#: lib/tuist_web/live/snapshot_build_live.ex:236
-#: lib/tuist_web/live/snapshot_commit_live.ex:153
+#: lib/tuist_web/live/snapshot_build_live.ex:236 lib/tuist_web/live/snapshot_commit_live.ex:171
 #, elixir-autogen, elixir-format
 msgid "Status"
 msgstr "الحالة"
@@ -341,25 +295,24 @@ msgstr "الحالة"
 #: lib/tuist_web/live/snapshot_build_live.ex:404
 #, elixir-autogen, elixir-format
 msgid "Still being compared with the baseline."
-msgstr "لا يزال قيد المقارنة مع الخط الأساس."
+msgstr "لا يزال يجري مقارنته بالخط الأساسي."
 
-#: lib/tuist_web/live/snapshot_history_live.ex:107
+#: lib/tuist_web/live/snapshot_history_live.ex:108
 #, elixir-autogen, elixir-format
 msgid "Tags"
-msgstr "الوسوم"
+msgstr "العلامات"
 
-#: lib/tuist_web/live/snapshot_build_live.ex:842
+#: lib/tuist_web/live/snapshot_build_live.ex:875
 #, elixir-autogen, elixir-format
 msgid "Unchanged"
-msgstr "دون تغيير"
+msgstr "غير متغير"
 
-#: lib/tuist_web/live/snapshots_live.ex:195
+#: lib/tuist_web/live/snapshots_live.ex:196
 #, elixir-autogen, elixir-format
 msgid "Unknown"
 msgstr "غير معروف"
 
-#: lib/tuist_web/live/snapshot_build_live.ex:852
-#: lib/tuist_web/live/snapshot_history_live.ex:214
+#: lib/tuist_web/live/snapshot_build_live.ex:885 lib/tuist_web/live/snapshot_history_live.ex:215
 #, elixir-autogen, elixir-format
 msgid "Wipe"
 msgstr "مسح"
@@ -374,10 +327,10 @@ msgstr "موضع المسح"
 msgid "since last month"
 msgstr "منذ الشهر الماضي"
 
-#: lib/tuist_web/live/snapshots_live.ex:152
+#: lib/tuist_web/live/snapshots_live.ex:152 lib/tuist_web/live/snapshots_live.ex:154
 #, elixir-autogen, elixir-format
 msgid "since last period"
-msgstr "منذ الفترة الأخيرة"
+msgstr "منذ الفترة الماضية"
 
 #: lib/tuist_web/live/snapshots_live.ex:150
 #, elixir-autogen, elixir-format
@@ -392,55 +345,54 @@ msgstr "منذ العام الماضي"
 #: lib/tuist_web/live/snapshots_live.ex:149
 #, elixir-autogen, elixir-format
 msgid "since yesterday"
-msgstr "منذ الأمس"
+msgstr "منذ أمس"
 
-#: lib/tuist_web/live/snapshots_live.html.heex:265
+#: lib/tuist_web/live/snapshots_live.html.heex:250
 #, elixir-autogen, elixir-format
 msgid "%{count} of %{total}"
 msgstr "%{count} من %{total}"
 
-#: lib/tuist_web/live/snapshots_live.ex:155
+#: lib/tuist_web/live/snapshots_live.ex:156
 #, elixir-autogen, elixir-format
 msgid "Snapshot runs"
-msgstr "عمليات تشغيل اللقطات"
+msgstr "تشغيلات اللقطات"
 
-#: lib/tuist_web/live/snapshots_live.ex:165
+#: lib/tuist_web/live/snapshots_live.ex:166
 #, elixir-autogen, elixir-format
 msgid "Snapshot uploads from CI and local runs in the period. Each set, shard and rerun counts, so a sharded pull request counts once per shard."
-msgstr "تحميلات اللقطات من CI والتشغيلات المحلية خلال الفترة. يُحتسب كل مجموعة وشظية وإعادة تشغيل، لذا تُحتسب طلبات السحب المقسمة مرة واحدة لكل شظية."
+msgstr "تحميلات اللقطات من CI والتشغيلات المحلية في الفترة. تُحتسب كل مجموعة وشريحة وإعادة تشغيل، لذا يُحتسب طلب السحب المُجزّأ مرة واحدة لكل شريحة."
 
-#: lib/tuist_web/live/snapshots_live.ex:156
+#: lib/tuist_web/live/snapshots_live.ex:157
 #, elixir-autogen, elixir-format
 msgid "Visual changes"
 msgstr "التغييرات المرئية"
 
-#: lib/tuist_web/live/snapshots_live.ex:172
+#: lib/tuist_web/live/snapshots_live.ex:173
 #, elixir-autogen, elixir-format
 msgid "Commits in which at least one snapshot looked different from its baseline or was removed. It counts commits rather than runs because a commit pools its shards and reruns: one shard alone sees the images other shards rendered as removed. New snapshots alone don't count."
-msgstr "التغييرات التي اختلف فيها لقطة شاشة واحدة على الأقل عن الصورة الأساسية أو حُذفت. يُحتسب عدد التغييرات بدلاً من عمليات التنفيذ لأن كل تغيير يجمع الشرائد ويعيد تشغيلها: شريحة واحدة فقط ترى الصور التي اعتبرتها الشرائد الأخرى محذوفة. اللقطات الجديدة وحدها لا تُحتسب."
+msgstr "عمليات الإرسال التي تبدو فيها لقطة واحدة على الأقل مختلفة عن خط الأساس الخاص بها أو تمت إزالتها. يتم حساب عمليات الإرسال بدلاً من عمليات التشغيل لأن عملية الإرسال تجمع أجزائها وإعادة تشغيلها: جزء واحد فقط يرى الصور التي عرضتها الأجزاء الأخرى على أنها تمت إزالتها. اللقطات الجديدة وحدها لا تُحسب."
 
-#: lib/tuist_web/live/snapshot_build_live.ex:339
-#: lib/tuist_web/live/snapshots_live.html.heex:210
+#: lib/tuist_web/live/snapshot_build_live.ex:339 lib/tuist_web/live/snapshots_live.html.heex:201
 #, elixir-autogen, elixir-format
 msgid "Search snapshots..."
 msgstr "البحث في اللقطات..."
 
-#: lib/tuist_web/live/snapshots_live.html.heex:236
+#: lib/tuist_web/live/snapshots_live.html.heex:225
 #, elixir-autogen, elixir-format
 msgid "Group:"
 msgstr "المجموعة:"
 
-#: lib/tuist_web/live/snapshot_history_live.ex:124
+#: lib/tuist_web/live/snapshot_history_live.ex:125
 #, elixir-autogen, elixir-format
 msgid "Timeline"
 msgstr "الجدول الزمني"
 
-#: lib/tuist_web/live/snapshot_history_live.ex:188
+#: lib/tuist_web/live/snapshot_history_live.ex:189
 #, elixir-autogen, elixir-format
 msgid "Show older versions"
 msgstr "عرض الإصدارات الأقدم"
 
-#: lib/tuist_web/live/snapshots_live.html.heex:241
+#: lib/tuist_web/live/snapshots_live.html.heex:230
 #, elixir-autogen, elixir-format
 msgid "Search groups..."
 msgstr "البحث في المجموعات..."
@@ -455,22 +407,17 @@ msgstr "حالات الصور"
 msgid "No images in this category match the search."
 msgstr "لا توجد صور في هذه الفئة تطابق البحث."
 
-#: lib/tuist_web/live/snapshot_build_live.ex:371
-#: lib/tuist_web/live/snapshot_build_live.ex:373
-#: lib/tuist_web/live/snapshot_build_live.ex:420
-#: lib/tuist_web/live/snapshot_build_live.ex:589
+#: lib/tuist_web/live/snapshot_build_live.ex:371 lib/tuist_web/live/snapshot_build_live.ex:373 lib/tuist_web/live/snapshot_build_live.ex:420 lib/tuist_web/live/snapshot_build_live.ex:589
 #, elixir-autogen, elixir-format
 msgid "Ungrouped"
-msgstr "غير مُجمَّع"
+msgstr "غير مجمّعة"
 
-#: lib/tuist_web/live/snapshot_build_live.ex:570
-#: lib/tuist_web/live/snapshot_build_live.ex:571
+#: lib/tuist_web/live/snapshot_build_live.ex:570 lib/tuist_web/live/snapshot_build_live.ex:571
 #, elixir-autogen, elixir-format
 msgid "Close full screen"
 msgstr "إغلاق ملء الشاشة"
 
-#: lib/tuist_web/live/snapshot_build_live.ex:560
-#: lib/tuist_web/live/snapshot_build_live.ex:561
+#: lib/tuist_web/live/snapshot_build_live.ex:560 lib/tuist_web/live/snapshot_build_live.ex:561
 #, elixir-autogen, elixir-format
 msgid "Next image"
 msgstr "الصورة التالية"
@@ -478,25 +425,24 @@ msgstr "الصورة التالية"
 #: lib/tuist_web/live/snapshot_build_live.ex:438
 #, elixir-autogen, elixir-format
 msgid "Open %{name} full screen"
-msgstr "فتح %{name} في ملء الشاشة"
+msgstr "فتح %{name} بملء الشاشة"
 
 #: lib/tuist_web/live/snapshot_build_live.ex:442
 #, elixir-autogen, elixir-format
 msgid "Open full screen"
-msgstr "فتح ملء الشاشة"
+msgstr "فتح بملء الشاشة"
 
-#: lib/tuist_web/live/snapshot_build_live.ex:549
-#: lib/tuist_web/live/snapshot_build_live.ex:550
+#: lib/tuist_web/live/snapshot_build_live.ex:549 lib/tuist_web/live/snapshot_build_live.ex:550
 #, elixir-autogen, elixir-format
 msgid "Previous image"
 msgstr "الصورة السابقة"
 
-#: lib/tuist_web/live/snapshot_build_live.ex:766
+#: lib/tuist_web/live/snapshot_build_live.ex:783
 #, elixir-autogen, elixir-format
 msgid "Not reviewed"
-msgstr "لم تتم المراجعة"
+msgstr "غير مُراجعة"
 
-#: lib/tuist_web/live/snapshot_build_live.ex:765
+#: lib/tuist_web/live/snapshot_build_live.ex:782
 #, elixir-autogen, elixir-format
 msgid "Review"
 msgstr "مراجعة"
@@ -509,29 +455,60 @@ msgstr "تم الرفع"
 #: lib/tuist_web/live/snapshots_live.html.heex:7
 #, elixir-autogen, elixir-format
 msgid "Enable snapshots in the Tuist Gradle plugin, then run your tests in CI on %{branch} to set the baselines pull requests are compared with."
-msgstr "فعّل اللقطات في إضافة Tuist لـ Gradle، ثم شغّل اختباراتك في CI على %{branch} لتحديد الصور الأساسية التي تُقارن معها طلبات الدمج."
+msgstr "فعّل اللقطات في إضافة Tuist لـ Gradle، ثم شغّل اختباراتك في CI على %{branch} لتعيين الأساسيات التي تُقارن بها طلبات السحب."
 
 #: lib/tuist_web/live/snapshots_live.html.heex:41
 #, elixir-autogen, elixir-format
 msgid "Generated project? Run"
-msgstr "مشروع مُولَّد؟ شغّل"
+msgstr "مشروع مُنشأ؟ شغّل"
 
 #: lib/tuist_web/live/snapshots_live.html.heex:45
 #, elixir-autogen, elixir-format
 msgid "Recording images another way? Upload them with"
-msgstr "تسجيل الصور بطريقة أخرى؟ ارفعها باستخدام"
+msgstr "تُسجّل الصور بطريقة أخرى؟ ارفعها باستخدام"
 
 #: lib/tuist_web/live/snapshots_live.html.heex:13
 #, elixir-autogen, elixir-format
 msgid "Turn your SwiftUI previews into snapshot tests with the tuist/snapshots library, then run your tests in CI on %{branch} to set the baselines pull requests are compared with."
-msgstr "حوّل معاينات SwiftUI إلى اختبارات لقطات باستخدام مكتبة tuist/snapshots، ثم شغّل اختباراتك في CI على %{branch} لتحديد الصور الأساسية التي تُقارن معها طلبات الدمج."
+msgstr "حوّل معاينات SwiftUI إلى اختبارات لقطات باستخدام مكتبة tuist/snapshots، ثم شغّل اختباراتك في CI على %{branch} لتعيين الأساسيات التي تُقارن بها طلبات السحب."
 
 #: lib/tuist_web/live/snapshots_live.html.heex:36
 #, elixir-autogen, elixir-format
 msgid "Turn them on in your build first:"
-msgstr "فعّلها أولاً في عملية البناء لديك:"
+msgstr "فعّلها في عملية البناء أولاً:"
 
-#: lib/tuist_web/live/snapshots_live.ex:217
+#: lib/tuist_web/live/snapshots_live.ex:218
 #, elixir-autogen, elixir-format
 msgid "More sets or shards may still upload: CI hasn't signalled the commit complete, with `tuist coverage complete` or `./gradlew tuistCoverageComplete`."
-msgstr "قد تستمر مجموعات أو أجزاء إضافية في الرفع: لم يُشِر CI إلى اكتمال الالتزام، عبر `tuist coverage complete` أو `./gradlew tuistCoverageComplete`."
+msgstr "قد تستمر مجموعات أو أجزاء أخرى في الرفع: لم يُرسل CI إشارة اكتمال الإيداع، باستخدام `tuist coverage complete` أو `./gradlew tuistCoverageComplete`."
+
+#: lib/tuist_web/live/snapshot_commit_live.ex:120
+#, elixir-autogen, elixir-format
+msgid "%{count} screen changed in this commit"
+msgid_plural "%{count} screens changed in this commit"
+msgstr[0] "لم تتغير أي شاشة في هذا الالتزام"
+msgstr[1] "تغيرت شاشة واحدة في هذا الالتزام"
+msgstr[2] "تغيرت شاشتان في هذا الالتزام"
+msgstr[3] "تغيرت %{count} شاشات في هذا الالتزام"
+msgstr[4] "تغيرت %{count} شاشة في هذا الالتزام"
+msgstr[5] "تغيرت %{count} شاشة في هذا الالتزام"
+
+#: lib/tuist_web/live/snapshot_commit_live.ex:202
+#, elixir-autogen, elixir-format
+msgid "Amp thread"
+msgstr "محادثة Amp"
+
+#: lib/tuist_web/live/snapshot_commit_live.ex:175
+#, elixir-autogen, elixir-format
+msgid "Changes"
+msgstr "التغييرات"
+
+#: lib/tuist_web/live/snapshot_commit_live.ex:112
+#, elixir-autogen, elixir-format
+msgid "First snapshots"
+msgstr "اللقطات الأولى"
+
+#: lib/tuist_web/live/snapshot_commit_live.ex:117
+#, elixir-autogen, elixir-format
+msgid "No screens changed in this commit"
+msgstr "لم تتغير أي شاشة في هذا الالتزام"

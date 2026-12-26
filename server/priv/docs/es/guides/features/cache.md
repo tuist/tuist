@@ -7,62 +7,64 @@
 ---
 # Caché {#cache}
 
-Los artefactos de compilación no se comparten entre entornos, lo que te obliga a recompilar el mismo código una y otra vez. La funcionalidad de caché de Tuist comparte los artefactos de forma remota para que tu equipo y la CI obtengan compilaciones más rápidas sin volver a compilar lo que ya está compilado. Para saber cómo funcionan las cachés de compilación locales y remotas en distintos sistemas de compilación, y qué son las propias cachés de Xcode, consulta <.localized_link href="/references/concepts/build-cache">¿Qué es una caché de compilación?</.localized_link>. Para averiguar por qué las compilaciones son lentas antes de elegir una caché, consulta [Compilaciones lentas](https://tuist.dev/solutions/slow-builds).
+Los artefactos de compilación no se comparten entre entornos, lo que te obliga a recompilar el mismo código una y otra vez. La funcionalidad de caché de Tuist comparte los artefactos de forma remota para que tu equipo y tu CI obtengan compilaciones más rápidas sin tener que recompilar lo que ya se ha compilado. Para saber cómo funcionan las cachés de compilación locales y remotas en los distintos sistemas de compilación y cuáles son las cachés propias de Xcode, consulta <.localized_link href="/references/concepts/build-cache">¿Qué es una caché de compilación?</.localized_link>. Para averiguar por qué las compilaciones son lentas antes de elegir una caché, consulta [Compilaciones lentas](https://tuist.dev/solutions/slow-builds).
 
-Conoce el flujo de trabajo de caché que mejor se adapta a tu proyecto o modelo de despliegue:
+Para recibir una notificación cuando la tasa de aciertos de caché disminuya, configura una <.localized_link href="/guides/features/automations#project-regressions">automatización de la tasa de aciertos de caché</.localized_link>.
+
+Aprende el flujo de trabajo de la caché que se adapta a tu proyecto o modelo de despliegue:
 
 <.home_cards>
   <.home_card
-    title="Caché de módulos"
-    details="Almacena en caché módulos individuales como binarios para proyectos que usan los proyectos generados por Tuist. Requiere la generación de proyectos con Tuist."
+    title="Module cache"
+    details="Cache individual modules as binaries for projects using Tuist's generated projects. Requires Tuist project generation."
     link="/guides/features/cache/module-cache"
 />
   <.home_card
-    title="Caché de Xcode"
-    details="Comparte artefactos de compilación de Xcode entre entornos. Funciona con cualquier proyecto de Xcode, sin necesidad de generar el proyecto."
+    title="Xcode cache"
+    details="Share Xcode compilation artifacts across environments. Works with any Xcode project, no project generation required."
     link="/guides/features/cache/xcode-cache"
 />
   <.home_card
-    title="Caché de Gradle"
-    details="Comparte artefactos de la caché de compilación de Gradle de forma remota. Incluye análisis de compilaciones para visibilidad del rendimiento."
+    title="Gradle cache"
+    details="Share Gradle build cache artifacts remotely. Includes build insights for performance visibility."
     link="/guides/features/cache/gradle-cache"
 />
   <.home_card
-    title="Caché de Bazel"
-    details="Configura Bazel para usar la caché de la API de Ejecución Remota de Tuist y compartir los resultados de las acciones entre tu equipo y la CI."
+    title="Bazel cache"
+    details="Point Bazel at Tuist's Remote Execution API cache to share action outputs across your team and CI."
     link="/guides/features/cache/bazel-cache"
 />
   <.home_card
-    title="Caché de Elixir"
-    details="Habilita la caché para las dependencias de Elixir compatibles y sigue usando Mix. Inspecciona los aciertos de caché y las transferencias en el panel."
+    title="Elixir cache"
+    details="Enable caching for supported Elixir dependencies and keep using Mix. Inspect cache hits and transfers in the dashboard."
     link="/guides/features/cache/elixir"
 />
   <.home_card
-    title="Caché de Rust (experimental)"
-    details="Reutiliza los resultados de compilación de Rust compatibles y las ejecuciones de scripts de compilación de forma local y a través de Kura. Aprende a habilitar la caché e inspeccionar su actividad."
+    title="Rust cache (experimental)"
+    details="Reuse supported Rust compilation outputs and build-script runs locally and through Kura. Learn how to enable caching and inspect cache activity."
     supported_for="rust"
     link="/guides/features/cache/rust"
 />
   <.home_card
-    title="Caché de Struo"
-    details="Comparte los resultados en caché de scripts y acciones del grafo entre las máquinas de desarrollo y la CI con el proveedor nativo de Tuist de Struo."
+    title="Struo cache"
+    details="Share cached script and graph action results across developer machines and CI with Struo's native Tuist provider."
     link="/guides/features/cache/struo"
 />
   <.home_card
-    title="Autoalojamiento"
-    details="Ejecuta nodos de caché cerca de la CI, oficinas o infraestructura regional y conéctalos a Tuist alojado o autoalojado."
+    title="Self-hosting"
+    details="Run cache nodes close to CI, offices, or regional compute and connect them to hosted or self-hosted Tuist."
     link="/guides/features/cache/self-hosting"
 />
 </.home_cards>
 
 > [!TIP]
-> **Máxima velocidad en Tuist Runners**
+> **Más rápido en Tuist Runners**
 >
-> En <.localized_link href="/guides/features/runners">Tuist Runners</.localized_link>, la caché está ubicada en la red privada del runner y se comparte con la misma caché que usan tus máquinas de desarrollo, por lo que los trabajos de CI obtienen aciertos en caliente desde el primer momento, sin necesidad de calentar una caché de CI separada.
+> En <.localized_link href="/guides/features/runners">Tuist Runners</.localized_link>, la caché está ubicada en la red privada del runner y se comparte con la misma caché que usan las máquinas de los desarrolladores, por lo que los trabajos de CI obtienen aciertos de caché de forma inmediata, sin necesidad de preparar una caché de CI separada.
 
 
-## Restringir subidas a la CI {#restrict-uploads-to-ci}
+## Restringir subidas a CI {#restrict-uploads-to-ci}
 
-Los administradores de cuenta pueden configurar a los desarrolladores como solo lectura mientras permiten que la CI suba artefactos de caché. Abre la configuración de **Caché** de la cuenta en Tuist y establece **Acceso de subida a caché** en **Solo tokens de CI y de cuenta**. Después, los miembros autenticados con sesiones de inicio seguirán pudiendo descargar de la caché, pero las subidas requieren autenticación OIDC de CI o un token de cuenta con permisos de escritura en caché, como `project:cache:write` o `ci`.
+Los administradores de la cuenta pueden configurar a los desarrolladores como solo lectura mientras permiten que la CI suba artefactos de caché. Abre la configuración de **Caché** de la cuenta en Tuist y establece **Acceso de subida a caché** a **Solo tokens de CI y de cuenta**. Después de eso, los miembros autenticados con sesiones de inicio de sesión aún pueden descargar de la caché, pero las subidas requieren autenticación OIDC de CI o un token de cuenta con ámbitos de escritura de caché como `project:cache:write` o `ci`.
 
-Usa esta opción cuando la CI sea el productor de caché de confianza y las máquinas locales deban solo consumir la caché. La configuración afecta únicamente a la autorización de subida a la caché.
+Usa esta opción cuando la CI es el productor de caché de confianza y las máquinas locales solo deben consumir la caché. Esta configuración afecta únicamente a la autorización de subida a la caché.

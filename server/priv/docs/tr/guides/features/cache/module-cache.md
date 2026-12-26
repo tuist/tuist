@@ -2,31 +2,31 @@
 {
   "title": "Modül önbelleği",
   "titleTemplate": ":title · Önbellek · Özellikler · Kılavuzlar · Tuist",
-  "description": "Derlenmiş ikili dosyaları önbelleğe alın ve Tuist Modül Önbelleği ile ekibiniz arasında paylaşın."
+  "description": "Tuist Modül Önbelleği ile derlenmiş ikili dosyaları önbelleğe alın ve ekibiniz genelinde paylaşın."
 }
 ---
 
 # Modül önbelleği {#module-cache}
 
-> [!IMPORTANT]
+> [!ÖNEMLİ]
 > **Gereksinimler**
 >
-> - Bir <.localized_link href="/guides/features/projects">oluşturulmuş proje</.localized_link>. Modül önbelleği, hedefleri hashlemek ve ikili dosyalarıyla değiştirmek için Tuist’in `Project.swift` arkasında tuttuğu proje grafiğini okur.
+> - Bir <.localized_link href="/guides/features/projects">oluşturulan proje</.localized_link>. Modül önbelleği, Tuist'in arka planda tuttuğu proje grafiğini okur `Project.swift` hedeflerin hash değerini oluşturmak ve ikili dosyalarını değiştirmek için
 
-Tuist Modül Önbelleği, modüllerinizi ikili dosyalar (`.xcframework`) olarak önbelleğe alıp farklı ortamlarda paylaşarak derleme sürelerini optimize etmenin güçlü bir yolunu sunar. Bu yetenek, daha önce oluşturulmuş ikili dosyalardan yararlanmanızı sağlayarak tekrarlanan derleme ihtiyacını azaltır ve geliştirme sürecini hızlandırır. Önbelleğin yavaş bir derlemenin hangi bölümünü ortadan kaldırdığını öğrenmek için bkz. [Yavaş derlemeler](https://tuist.dev/solutions/slow-builds).
+Tuist Modül Önbelleği, modüllerinizi ikili dosyalar (`.xcframework`s) olarak önbelleğe alıp farklı ortamlar arasında paylaşarak derleme sürelerini optimize etmenin güçlü bir yolunu sunar. Bu yetenek, önceden oluşturulan ikili dosyalardan yararlanmanıza olanak tanıyarak tekrarlanan derleme ihtiyacını azaltır ve geliştirme sürecini hızlandırır. Önbelleğin yavaş bir derlemenin hangi kısmını ortadan kaldırdığını öğrenmek için bkz. [Yavaş derlemeler](https://tuist.dev/solutions/slow-builds).
 
 > [!TIP]
 > **Xcode önbelleği ile birleştirin**
 >
-> Modül önbelleği ve <.localized_link href="/guides/features/cache/xcode-cache">Xcode önbelleği</.localized_link>, farklı granülerite seviyelerinde çalıştıkları için birbirini tamamlar. Modül önbelleği, derleme çalışmadan önce tüm modülleri önceden oluşturulmuş `.xcframework` dosyalarıyla değiştirirken, Xcode önbelleği derleme sırasında derleme çıktılarını yeniden kullanır.
+> Modül önbelleği ile <.localized_link href="/guides/features/cache/xcode-cache">Xcode önbelleği</.localized_link> birbirini tamamlar çünkü farklı ayrıntı düzeylerinde çalışırlar. Modül önbelleği, tüm modülleri önceden derlenmiş `.xcframework`s ile değiştirir; Xcode önbelleği ise derleme sırasında derleme çıktılarını yeniden kullanır.
 >
-> Derleme önbelleği ayarları modül önbelleği hashlerinin bir parçası değildir, bu nedenle Xcode önbelleğini açıp kapatmak zaten ısıttığınız ikili dosyaları korur. Xcode 27 ve sonrasında, bununla birlikte gelen ön ek eşleme ayarları hashlenir. Bkz. <.localized_link href="/guides/features/cache/xcode-cache#module-cache-hashes">modül önbelleği hashleri</.localized_link>.
+> Derleme önbelleği ayarları modül önbelleği hash değerlerinin bir parçası değildir, bu nedenle Xcode önbelleğini açıp kapatmak zaten hazırladığınız ikili dosyaları korur. Xcode 27 ve sonraki sürümlerde, bununla birlikte gelen ön ek eşleme ayarları hash'lenir. Bkz. <.localized_link href="/guides/features/cache/xcode-cache#module-cache-hashes">modül önbelleği hash değerleri</.localized_link>.
 
-## Isıtma {#warming}
+## Hazırlama {#warming}
 
-Tuist, bağımlılık grafiğindeki her hedef için değişiklikleri algılamak amacıyla <.localized_link href="/guides/features/projects/hashing">hashleri verimli şekilde kullanır</.localized_link>. Bu verileri kullanarak, bu hedeflerden türetilen ikili dosyaları oluşturur ve benzersiz tanımlayıcılar atar. Grafik oluşturma sırasında Tuist, orijinal hedefleri karşılık gelen ikili sürümleriyle sorunsuz bir şekilde değiştirir.
+Tuist verimli bir şekilde <.localized_link href="/guides/features/projects/hashing">hash değerlerini kullanır</.localized_link> . Bu verileri kullanarak, bu hedeflerden türetilen ikili dosyaları derler ve bunlara benzersiz tanımlayıcılar atar. Grafik oluşturma sırasında Tuist, orijinal hedefleri karşılık gelen ikili sürümleriyle sorunsuz bir şekilde değiştirir.
 
-*"Isıtma"* olarak bilinen bu işlem, yerel kullanım veya Tuist aracılığıyla ekip arkadaşlarınız ve CI ortamlarıyla paylaşım için ikili dosyalar üretir. Önbelleği ısıtma süreci basittir ve tek bir komutla başlatılabilir:
+Bu işlem, *"hazırlama,"* olarak bilinir ve yerel kullanım için veya Tuist aracılığıyla ekip arkadaşları ve CI ortamlarıyla paylaşmak üzere ikili dosyalar üretir. Önbelleği hazırlama süreci basittir ve basit bir komutla başlatılabilir:
 
 ```bash
 tuist cache
@@ -34,11 +34,21 @@ tuist cache
 
 Komut, süreci hızlandırmak için ikili dosyaları yeniden kullanır.
 
-Bir ikili dosyanın yüklenmesi başarısız olursa, komut geri kalanlarını yine de yükler, ardından sıfır dışı bir durum koduyla çıkar ve yüklenmemiş hedefleri listeler. Bir makinenin yerel önbelleğindeki ikili dosyalar önbelleğe alınmış sayılır, bu nedenle bunları aynı makineden tekrar yüklemek için ısıtmadan önce `tuist clean binaries` komutunu çalıştırın. İkili dosyaları yalnızca yerel önbellekte depolamak için `--no-upload` seçeneğini kullanın.
+Bir ikili dosya yüklenemezse, komut yine de geri kalanını yükler, ardından sıfır olmayan bir durumla çıkar ve yüklenmeyen hedefleri listeler. Tekrar denemek için `tuist cache` komutunu tekrar çalıştırın: yerel önbellekte bulduğu ikili dosyaları kontrol eder ve uzak önbellekte olmayanları yükler, böylece önce yerel önbelleği temizlemeniz gerekmez. Yalnızca yerel önbellekte depolamak için `--no-upload` ikili dosyaları yalnızca yerel önbellekte saklamak için
+
+### xcodebuild wrapper kullanma {#xcodebuild-wrapper}
+
+Uygulama derlemeniz özel bir araç zinciri seçmek için bir wrapper kullanıyorsa, önbelleği ısıtırken `TUIST_XCODEBUILD_PATH` değişkenini aynı yürütülebilir dosyanın mutlak yolu olarak ayarlayın:
+
+```bash
+TUIST_XCODEBUILD_PATH="$PWD/scripts/custom xcodebuild" tuist cache
+```
+
+Tuist wrapper'ı doğrudan çalıştırır. Tüm argümanları `xcodebuild`'e `"$@"` ile iletin. Yalnızca wrapper'ı değiştirmek mevcut önbelleğe alınmış ikili dosyaları geçersiz kılmaz.
 
 ### Hedef seçimi {#destination-selection}
 
-Tek bir hedef için önbelleğe almak, oluşturmak ve test etmek üzere `--destination simulator` veya `--destination device` kullanın:
+Kullanın `--destination simulator` veya `--destination device` tek bir hedef için önbelleğe almak, oluşturmak ve test etmek için:
 
 ```bash
 tuist cache --destination simulator
@@ -50,28 +60,28 @@ tuist generate --destination device
 tuist test --destination device -- -destination 'platform=iOS,id=DEVICE_IDENTIFIER'
 ```
 
-Varsayılan değer `all` olup, Mac Catalyst dahil olmak üzere hedeflerinizin desteklediği tüm hedefleri korur. Daha sonra çalıştırılan bir `tuist cache`, önbelleğe alınmış dilimleri yeniden kullanır ve yalnızca eksik SDK’ları derler. Normal oluşturma, gerekli herhangi bir dilim eksikse modülün kaynaklarını korur.
+Varsayılan değer `all`, hedefleriniz tarafından desteklenen Mac Catalyst de dahil olmak üzere her hedefi korur. Daha sonraki bir `tuist cache` önbelleğe alınmış dilimleri yeniden kullanır ve yalnızca eksik SDK'ları derler. Normal oluşturma, gerekli dilimlerden herhangi biri eksikse bir modülün kaynaklarını korur.
 
-Kısıtlı oluşturma, kaynak hedefleri seçilen hedefle sınırlar ve makrolar dahil olmak üzere yerel macOS hedeflerini korur. Kısıtlı modların hiçbiri Mac Catalyst’i içermez. Tüm hedefleri geri yüklemek için `--destination all` ile yeniden oluşturun.
+Kısıtlı oluşturma, kaynak hedefleri seçilen hedefle sınırlar ve makrolar dahil olmak üzere yerel macOS hedeflerini korur. Kısıtlı modların hiçbirinde Mac Catalyst bulunmaz. Tüm hedefleri geri yüklemek için `--destination all` ile yeniden oluşturun.
 
-`tuist test --destination`, yalnızca seçilen hedefin dilimlerini kullanır ve indirir; bu nedenle simülatör test çalıştırması, yalnızca simülatöre yönelik veya tam bir ısıtmadan gelen ikili dosyaları kullanabilir. `--` sonrasında `xcodebuild` öğesine geçirilen hedef eşleşmediğinde başarısız olur ve `--destination device` bir cihaz `-destination` gerektirir. Seçici test hashleri hedefe bağlı değildir, bu nedenle farklı `--destination` değerlerine sahip çalıştırmalar test sonuçlarını paylaşır.
+`tuist test --destination` yalnızca seçilen hedefin dilimlerini kullanır ve indirir, böylece bir simülatör test çalıştırması yalnızca simülatöre özel veya tam bir hazırlamadan gelen ikili dosyaları kullanabilir. Şuraya iletilen hedef `xcodebuild` sonra `--` eşleşmezse ve `--destination device` bir cihaz gerektirir `-destination`. Seçici test karmaları hedefe bağlı değildir, bu nedenle farklı `--destination` değerlerine sahip çalıştırmalar test sonuçlarını paylaşır.
 
-Dilim bazlı önbellekleme, standart mimarilere sahip iOS ve macOS’u destekler. Diğer platformlar, özel mimariler ve desteklenmeyen ürünler tam artefact önbelleklemeyi korur. Eski modül önbellekleme her zaman tam artefact’leri indirir ve ısıtma sırasında `--destination all` gerektirir.
+Dilim bazlı önbellekleme iOS ve macOS'u destekler. SDK'nın standart setinden daha az mimariyi derleyen bir dilim, örneğin `EXCLUDED_ARCHS[sdk=iphonesimulator*] = x86_64`, kendi mimarileri altında önbelleğe alınır ve yalnızca ayarları aynı mimarileri hariç tutan derlemeler tarafından kullanılır. Tuist bu ayarları projenin ve hedeflerin derleme ayarlarından ve xcconfig dosyalarından ve `XCODE_XCCONFIG_FILE`. Değerlendiremediği mimari ayarları, örneğin diğer derleme ayarlarına referans veren değerler, tam yapı önbelleklemesini korur; diğer platformlar ve desteklenmeyen ürünler de böyledir. Eski modül önbellekleme her zaman tam yapıları indirir ve `--destination all` ısıtma sırasında gerektirir.
 
-### Uzak yükleme kabulü {#remote-upload-admission}
+### Uzak karşıya yükleme kabulü {#remote-upload-admission}
 
-Modern modül önbellekleme REAPI kullanır. Yoğun bir önbellek, bir yüklemeyi `RESOURCE_EXHAUSTED` ile geçici olarak reddettiğinde Tuist, jitter ile geri çekilir, standart `google.rpc.RetryInfo` minimum gecikmelerine uyar ve sınırlı bir bekleme bütçesi içinde yeniden dener. Yükleme kabulü, çağrı başına en fazla altı yeniden denemeye izin verir. Her blob yükleme işlemi, varlık kontrolleri, toplu yüklemeler ve akış yazmaları arasında tek bir 60 saniyelik kümülatif geri çekilme bütçesini paylaşır; eşzamanlı beklemeler bütçeyi tüketir, bu nedenle tekrarlanan reddetmeler kuyruktaki her bloğa başka bir dakika yeniden deneme hakkı vermez. Başarılı aktarımlar bu bütçeyi tüketmez ve bütçe tükendiğinde iptal edilmez. Eylem sonucu yayınlamanın kendi sınırlı bütçesi vardır. Üstel gecikme bir saniyede başlar ve orantılı jitter’dan önce 30 saniyeye doğru artar. Bir sunucunun gereken gecikmesi kalan bütçeyi aşarsa, Tuist talimat verilenden daha erken yeniden denemek yerine başarısız olur. İptal etme işlemi geri çekilmeyi keser ve önbellek okumaları kısa yeniden denemeleri korur, böylece aşırı yüklenme oluşturmaya engel olmaz.
+Modern modül önbellekleme REAPI kullanır. Yoğun bir önbellek, karşıya yüklemeyi `RESOURCE_EXHAUSTED`ile geçici olarak reddettiğinde, Tuist gecikme ekleyerek geri çekilir, standart `google.rpc.RetryInfo` minimum gecikmelere uyar ve sınırlı bir bekleme bütçesi içinde yeniden dener. Karşıya yükleme kabulü, çağrı başına en fazla altı yeniden denemeye izin verir. Her blob karşıya yükleme işlemi, varlık kontrolleri, toplu karşıya yüklemeler ve akış yazmaları arasında tek bir 60 saniyelik kümülatif geri çekilme bütçesini paylaşır; eşzamanlı beklemelerin her biri bütçeyi tüketir, bu nedenle tekrarlanan reddetmeler kuyruktaki her bloğa bir dakikalık yeniden deneme süresi tanımaz. Başarılı aktarımlar bu bütçeyi tüketmez ve bütçe bittiğinde iptal edilmez. Eylem sonucu yayınlamanın kendi sınırlı bütçesi vardır. Üstel gecikme bir saniyeden başlar ve orantılı gecikme eklemeden önce 30 saniyeye doğru büyür. Bir sunucunun gerekli gecikmesi kalan bütçeyi aşarsa, Tuist talimat verilenden daha erken yeniden denemek yerine başarısız olur. İptal, geri çekilmeyi kesintiye uğratır ve önbellek okumaları, aşırı yüklemenin oluşturmayı durdurmaması için kısa yeniden denemeleri korur.
 
-Bu varsayılanlar, yeniden deneme ipuçları olmayan eski Kura sürümlerine de yardımcı olur. Daha uzun yeniden denemeler geçici çekişmeyi emer, sürekli aşırı yüklenmeyi değil: reddetmeler devam ederse ısıtma işlerinde [önbellek eşzamanlılık sınırını](#cache-concurrency-limit) düşürün veya sunucu kapasitesini artırın. Pod belleği tahminleri ve kabul metrikleri için bkz. [Kura yükleme boyutlandırma](https://github.com/tuist/tuist/blob/main/kura/README.md#upload-admission-and-sizing).
+Bu varsayılanlar, yeniden deneme ipuçları olmayan eski Kura sürümlerine de yardımcı olur. Daha uzun yeniden denemeler geçici çekişmeyi emer, sürekli aşırı yüklenmeyi değil: [önbellek eşzamanlılık sınırı](#cache-concurrency-limit) sınırını düşürün veya reddetmeler devam ederse sunucu kapasitesini artırın. Bakınız: [Kura karşıya yükleme boyutlandırması](https://github.com/tuist/tuist/blob/main/kura/README.md#upload-admission-and-sizing) pod belleği tahminleri ve kabul ölçütleri için.
 
 ### Yapılandırma seçimi {#configuration-selection}
 
-Önbelleği ısıtırken `--configuration` parametresini geçmeden, Tuist kullanılacak derleme yapılandırmasını aşağıdaki sırayla seçer:
+Önbelleği ısıtırken `--configuration`, Tuist kullanılacak derleme yapılandırmasını aşağıdaki sırada seçer:
 
-1. Manifest dosyanızdaki `Project.Options.generationOptions` içinde ayarlanmış [`defaultConfiguration`](https://projectdescription.tuist.dev/documentation/projectdescription/tuist/generationoptions/defaultconfiguration) (varsa).
-2. Aksi takdirde, adı alfabetik olarak sıralanan `debug` varyantının ilk derleme yapılandırması.
+1. The [`defaultConfiguration`](https://projectdescription.tuist.dev/documentation/projectdescription/tuist/generationoptions/defaultconfiguration) ayarlanan `Project.Options.generationOptions`, varsa.
+2. Aksi takdirde, varyantının ilk derleme yapılandırması `debug`, ada göre alfabetik olarak sıralanır.
 
-Belirli bir yapılandırma için önbelleği ısıtmak amacıyla bunu açıkça belirtin:
+Belirli bir yapılandırma için önbelleği ısıtmak üzere, açıkça iletin:
 
 ```bash
 tuist cache --configuration Release
@@ -79,7 +89,7 @@ tuist cache --configuration Release
 
 ## Kullanım {#usage}
 
-Varsayılan olarak, Tuist komutları proje oluşturmayı gerektirdiğinde, bağımlılıkları varsa önbellekten alınan ikili eşdeğerleriyle otomatik olarak değiştirir. Ayrıca, odaklanılacak hedeflerin bir listesini belirtirseniz, Tuist bağımlı hedefleri de varsa önbelleğe alınmış ikili dosyalarıyla değiştirir. Farklı bir yaklaşımı tercih edenler için, belirli bir bayrak kullanarak bu davranışı tamamen devre dışı bırakma seçeneği vardır:
+Varsayılan olarak, Tuist komutları proje oluşturmayı gerektirdiğinde, varsa bağımlılıkları otomatik olarak önbellekteki ikili eşdeğerleriyle değiştirir. Ayrıca, odaklanılacak hedeflerin bir listesini belirtirseniz, Tuist ayrıca bağımlı hedefleri de varsa önbelleğe alınmış ikili dosyalarıyla değiştirir. Farklı bir yaklaşımı tercih edenler için, belirli bir bayrak kullanarak bu davranışı tamamen devre dışı bırakma seçeneği vardır:
 
 ::: code-group
 ```bash [Project generation]
@@ -96,18 +106,18 @@ tuist test
 :::
 
 > [!WARNING]
-> İkili önbellekleme, uygulamayı simülatörde veya cihazda çalıştırmak ya da testleri yürütmek gibi geliştirme iş akışları için tasarlanmış bir özelliktir. Sürüm derlemeleri için intended değildir. Uygulamayı arşivlerken, `--cache-profile none` kullanarak kaynaklarla birlikte bir proje oluşturun.
+> İkili önbellekleme, uygulamayı bir simülatörde veya cihazda çalıştırma ya da testleri çalıştırma gibi geliştirme iş akışları için tasarlanmış bir özelliktir. Yayın derlemeleri için tasarlanmamıştır. Uygulamayı arşivlerken, kaynaklarla birlikte bir proje oluşturmak için `--cache-profile none`.
 
 ## Önbellek profilleri {#cache-profiles}
 
-Tuist, projeler oluşturulurken hedeflerin önbelleğe alınmış ikili dosyalarla ne kadar agresif bir şekilde değiştirileceğini kontrol etmek için önbellek profillerini destekler.
+Tuist, proje oluştururken hedeflerin önbelleğe alınmış ikili dosyalarla ne kadar agresif bir şekilde değiştirileceğini kontrol etmek için önbellek profillerini destekler.
 
-- Yerleşikler:
-  - `only-external`: yalnızca harici bağımlılıkları değiştir (sistem varsayılanı)
-  - `all-possible`: mümkün olduğunca çok hedefi değiştir (dahili hedefler dahil)
-  - `none`: önbelleğe alınmış ikili dosyalarla asla değiştirme
+- Yerleşik profiller:
+  - `only-external`: yalnızca harici bağımlılıkları değiştirir (sistem varsayılanı)
+  - `all-possible`: mümkün olduğunca çok hedefi değiştirir (dahili hedefler dahil)
+  - `none`: asla önbelleğe alınmış ikili dosyalarla değiştirmez
 
-`tuist generate` üzerinde `--cache-profile` ile bir profil seçin:
+Bir profili `--cache-profile` seçin `tuist generate`:
 
 ```bash
 # Built-in profiles
@@ -127,146 +137,146 @@ tuist generate --cache-profile none
 ```
 
 > [!NOTE]
-> **Kullanımdan kaldırılmış bayrak**
+> **Kullanımdan kaldırılan bayrak**
 >
-> `--no-binary-cache` bayrağı kullanımdan kaldırıldı. Bunun yerine `--cache-profile none` kullanın. Kullanımdan kaldırılmış bayrak, geriye dönük uyumluluk için hala çalışır.
+> The `--no-binary-cache` bayrak kullanımdan kaldırıldı. Şunun yerine `--cache-profile none` kullanın. Kullanımdan kaldırılan bayrak, geriye dönük uyumluluk için hâlâ çalışmaktadır.
 
-Etkili davranış çözümlenirken öncelik (yüksekten düşüğe):
+Etkin davranış çözümlenirken öncelik sırası (yüksekten düşüğe):
 
 1. `--cache-profile none`
-2. Hedef odağı (`generate` komutuna hedefleri geçirme) → `all-possible` profili
+2. Hedef odağı (hedefleri şuraya iletme: `generate`) → profil `all-possible`
 3. `--cache-profile <value>`
 4. Yapılandırma varsayılanı (ayarlanmışsa)
 5. Sistem varsayılanı (`only-external`)
 
 ## Desteklenen ürünler {#supported-products}
 
-Yalnızca aşağıdaki hedef ürünler Tuist tarafından önbelleklenebilir:
+Tuist tarafından yalnızca aşağıdaki hedef ürünler önbelleğe alınabilir:
 
-- Çatılar (statik ve dinamik), [XCTest](https://developer.apple.com/documentation/xctest) veya Swift Testing'e bağımlı test destek çatıları dahil
-- Kütüphaneler (statik ve dinamik), XCTest veya Swift Testing'e bağımlı test destek kütüphaneleri dahil
+- Çatılar (statik ve dinamik), şuna bağlı test destek çatıları dahil: [XCTest](https://developer.apple.com/documentation/xctest) veya Swift Testing
+- Kütüphaneler (statik ve dinamik), XCTest veya Swift Testing'e bağlı test destek kütüphaneleri dahil
 - Paketler
 - Swift Makroları
 
-Test paketleri modül önbelleğinin dışında tutulur. Bu, `unitTests` ve `uiTests` hedeflerinin ikili dosya olarak önbelleğe alınmadığı anlamına gelir; ancak testlerin bağımlı olduğu normal çatı ve kütüphane hedefleri, XCTest veya Swift Testing ile bağlantı kurduklarında bile önbelleğe alınabilir.
+Test paketleri modül önbelleğinin dışında kalmaya devam eder. Bu, `unitTests` ve `uiTests` hedefleri ikili dosyalar olarak önbelleğe alınmaz, ancak testlerin bağımlı olduğu normal çatı ve kütüphane hedefleri, XCTest veya Swift Testing'e bağlansalar bile önbelleğe alınabilir.
 
-Önbelleğe alınmış kütüphane `.xcframework` dosyaları, oluşturulan projelerin bunları içe aktarmak için ihtiyaç duyduğu meta verileri korur; kaynak hedef genel başlıklar tanımladığında Swift modülleri ve genel C/Objective-C başlıkları da buna dahildir.
+Önbelleğe alınan kütüphane `.xcframework`ler, oluşturulan projelerin bunları içe aktarmak için ihtiyaç duyduğu meta verileri korur; buna, kaynak hedef ortak üstbilgileri bildiriyorsa Swift modülleri ve ortak C/Objective-C üstbilgileri de dahildir.
 
 > [!NOTE]
 > **Yukarı akış bağımlılıkları**
 >
-> Bir hedef önbellenemez olduğunda, yukarı akış hedefleri de önbellenemez hale gelir. Örneğin, A'nın B'ye bağımlı olduğu `A > B` bağımlılık grafiğiniz varsa ve B önbellenemezse, A da önbellenemez olacaktır.
+> Bir hedef önbelleğe alınamaz olduğunda, yukarı akış hedeflerini de önbelleğe alınamaz hâle getirir. Örneğin, bağımlılık grafiğiniz `A > B`, A'nın B'ye bağımlı olduğu durumda, B önbelleğe alınamazsa A da önbelleğe alınamaz olur.
 
 ## Analitik {#analytics}
 
-Sık önbellek isabetsizliği yaşayan modülleri bulmak için projenizin kontrol panelinde **Modül Önbelleği → Modüller** bölümünü açın. İyileştirmek istediğiniz ortamı (örneğin **CI**) ve bir tarih aralığını seçin. Genel bakış, önbellek isabetlerini, isabetsizlikleri ve isabetsizliği olan modülleri gösterir; bir modülü açtığınızda geçmişini ve her gözleme atanan nedeni görürsünüz.
+Açın **Modül Önbelleği → Modüller** sık ıskalaması olan modülleri bulmak için proje panonuzda. İyileştirmek istediğiniz ortamı seçin, örneğin **CI**, ve bir tarih aralığı. Genel bakış, önbellek isabetlerini, ıskalamaları ve ıskalaması olan modülleri gösterir; bir modülü açmak, geçmişini ve her gözleme atanan nedeni gösterir.
 
-**Isabetsizlikler** açılır menüsü, tek bir neden için bir sayı ve açıklama seçer. Grafik, dört nedenin dağılımını gösterir. Bir modülün sayfasında, tekil olayları incelemek için geçmişteki **Neden** filtresini kullanın. Tanımını görmek için bir neden etiketinin üzerine gelin veya klavyeyle odaklanın.
+The **Iskalamalar** açılır menüsü, bir neden için bir sayı ve açıklama seçer. Grafik, dört nedenin dağılımını gösterir. Bir modülün sayfasında, geçmişin **Neden** filtresini kullanarak tekil oluşumları inceleyin. Tanımı için bir neden rozetinin üzerine gelin veya klavyeyle odaklayın.
 
-### Isabetsizlik nedenleri {#miss-reasons}
+### Iskalaması nedenleri {#miss-reasons}
 
-| Neden | Anlamı |
+| Neden | Ne anlama gelir |
 | --- | --- |
-| **Değişti** | Modülün kendi karşılaştırılan girdileri değişti. Bunlar dosya karma değerlerini, derleme ayarlarını, çözümlenen yapılandırmayı ve derleyici tanımlayıcısını içerir. Kaynak düzenlemesi yalnızca olası nedenlerden biridir. |
-| **Yukarı akış** | Modülün kendi karşılaştırılan girdileri aynı kaldı, ancak bağımlılığının veya harici paketinin karma değeri değişti. Modülün kaynak dosyaları dokunulmamış olabilir. |
-| **Soğuk** | Karşılaştırılacak önceki bir modül gözlemi yok veya bildirilen girdiler isabetsizliği açıklamıyor ve önceki uzaktan erişilebilirliğe dair yeterli kanıt bulunmuyor. Soğuk olması, modülün hiç önbelleğe alınmadığını kanıtlamaz. |
-| **Tahliye edildi** | Tam önbellek anahtarı daha önce aynı projede, aynı kaydedilmiş önbellek uç noktasında uzaktan bir isabet almıştı, ancak şimdi isabetsizlik yaşıyor. |
+| **Değişti** | Modülün kendi karşılaştırılan girdileri değişti. Bunlara dosya karmaları, derleme ayarları, çözümlenmiş yapılandırma ve derleyici tanımlayıcısı dahildir. Kaynak düzenlemesi yalnızca olası nedenlerden biridir. |
+| **Yukarı Akış** | Modülün kendi karşılaştırılan girdileri aynı kalırken, bağımlılığının veya harici paketinin karması değişti. Modülün kaynak dosyalarına dokunulmamış olabilir. |
+| **Soğuk** | Karşılaştırılacak daha önceki bir modül gözlemi yok veya bildirilen girdiler ıskalamayı açıklamıyor ve daha önceki uzak kullanılabilirliğe dair uygun bir kanıt yok. Soğuk, modülün hiçbir zaman önbelleğe alınmadığını kanıtlamaz. |
+| **Tahliye Edildi** | Tam önbellek anahtarı daha önce aynı projede aynı kayıtlı önbellek uç noktasında bir uzak isabetine sahipti, ancak şimdi ıskalıyor. |
 
-**Tahliye edildi** olarak etiketlenen isabetsizliklerde, yapıt daha önce uzak önbellekten indirilmişti ancak bu sefer yeniden kullanılamadı. Muhtemel neden tahliyedir, ancak erişim veya indirme hataları da isabetsizliği açıklayabilir. Tuist bu etiketi yalnızca önceki bir uzak isabet bulduğunda atar; önceki isabetsizlikler ve yerel isabetler yeterli değildir.
+Şu şekilde etiketlenen ıskalamalar için **Tahliye Edildi**, artefakt daha önce uzak önbellekten indirilmiş ancak bu kez yeniden kullanılamamıştır. Tahliye muhtemel nedendir, ancak erişim veya indirme hataları da ıskalamayı açıklayabilir. Tuist bu etiketi yalnızca daha önceki bir uzak isabeti bulduğunda atar; önceki ıskalamalar ve yerel isabetler yeterli değildir.
 
 Örneğin:
 
 | Senaryo | Sınıflandırma |
 | --- | --- |
-| Bir modül, önceki gözlem veya nitelikli uzak isabet olmaksızın isabetsizlik yaşıyor | Soğuk |
-| A değişiyor; B, A'ya bağımlı ve C, B'ye bağımlı; üç anahtar da değişiyor | A Değişti; B ve C Yukarı akış |
-| Derleyici sürümü, kaynaklar ve ayarlar değişmeden ısınma sonrası değişir | Etkilenen isabetsizlikler, her iki gözlem de derleyici girdilerini bildirdiğinde Değişti olarak sınıflandırılır |
-| Tam bir anahtar uzaktan indirildi, ardından yapıtı tahliye edildikten sonra isabetsizlik yaşandı | Önceki isabet kanıt olarak nitelendiğinde Tahliye edildi |
-| Bir anahtar tekrar tekrar isabetsizlik yaşıyor ve hiçbir zaman başarıyla ısıtılmadı | Soğuk kalabilir |
+| Daha önceki bir gözlem veya uygun bir uzak isabeti olmadan ıskalayan bir modül | Soğuk |
+| A değişir; B, A'ya ve C, B'ye bağımlıdır; üç anahtar da değişir | A Değişti; B ve C Yukarı Akış |
+| Kaynaklar ve ayarlar değişmeden, ısıtma işleminden sonra derleyici sürümü değişir | Her iki gözlem de derleyici girdilerini bildirdiğinde, etkilenen ıskalamalar Değişti olarak işaretlenir |
+| Tam bir anahtar uzaktan indirilir, ardından artefaktı tahliye edildikten sonra ıskalar | Tahliye Edildi, daha önceki isabet bir kanıt olarak nitelendirildiğinde |
+| Bir anahtar tekrar tekrar ıskalar ve hiçbir zaman başarılı bir şekilde ısıtılmaz | Soğuk olarak kalabilir |
 
-Nedenler gözlemleri tanımlar; bunlar bir anahtara bağlı kalıcı etiketler değildir. Örneğin, bir derleyici yükseltmesinden sonraki ilk isabetsizlik Değişti olabilir, ancak bu yeni anahtar için sonraki bir isabetsizlik, uzaktan erişilebilir olarak hiç gözlemlenmediyse Soğuk olabilir.
+Nedenler gözlemleri tanımlar; bir anahtara eklenmiş kalıcı etiketler değildir. Örneğin, bir derleyici yükseltmesinden sonraki ilk ıskalama Değişti olabilirken, o yeni anahtar için daha sonraki bir ıskalama, uzakta kullanılabilir olarak hiç gözlemlenmemişse Soğuk olabilir.
 
 ### Önbellek isabet oranını iyileştirme {#improving-cache-hit-rate}
 
-1. **Tutarlı bir temel seçin.** CI ve temsilci bir tarih aralığı ile başlayın. Modülleri isabetsizliklere göre sıralayın, ardından isabet oranlarını, bağımlıları ve derleme maliyetlerini değerlendirin. Sıkça isabetsizlik yaşayan, maliyetli bir bağımlılığı düzeltmek, küçük bir modülün isabet oranını iyileştirmekten daha fazla zaman kazandırabilir. Bir değişiklik yaptıktan sonra aynı ortamı ve benzer iş yüklerini karşılaştırın.
-2. **Değişti isabetsizliklerini inceleyin.** İlgili çalıştırmaları açın ve tam anahtarlarını ile bildirilen girdilerini karşılaştırın. Isıtma ve tüketen işleri hedeflenen Xcode/derleyici sürümü, yapılandırma ve hedef destinasyonları üzerinde hizalayın. Kasıtlı değişikliklerden sonra yeniden ısıtın. Kararsız oluşturulan dosyalar veya ortama bağımlı ayarlar aksi takdirde kararlı olan modülleri geçersiz kılıyorsa, bu girdileri inceleyin. İkili uyumluluğu etkileyen girdileri karma değerinde tutun.
-3. **Yukarı akış isabetsizliklerini değişen bağımlılığa kadar takip edin.** Doğrudan değişikliği bulmak için geçmişini inceleyin. Ortaya çıkan anahtarları ısıtmak yeniden kullanımı restore edebilir. Sık sık değişen bir uygulama birçok maliyetli bağımlıyı geçersiz kılıyorsa, [Verimlilik](#efficiency) bölümünde açıklandığı gibi daha küçük modüller veya kararlı arayüzler düşünün.
-4. **Soğuk isabetsizlikler için ısıtma kapsamını kontrol edin.** Isıtmanın gerekli modülleri seçtiğini, tüketen işin yapılandırmasını ve ortamını kullandığını ve yapıtları başarıyla yüklediğini doğrulayın. Gerçek CI işleri tarafından kullanılan tam anahtarları kontrol edin. Isıtma ve tüketim farklı anahtarlar istiyorsa, önbelleğin tahliye edildiğini varsaymadan önce karma girdilerini inceleyin. Modülün kaynakları değişmemiş olsa bile, önceki başarılı bir yükleme olmadan tekrarlanan isabetsizlikler mümkündür.
-5. **Tahliye edildi isabetsizlikleri için kanıtları kullanın.** Tüketen çalıştırmanın anahtarını ve uç noktasını onaylayın, ardından tüketen çalıştırmanın önbellek uyarılarını ve ısıtma işinin yükleme sonucunu inceleyin. Uygun olduğunda saklama veya tahliyeyi kontrol edin. Gerekli yapıtları yeniden ısıtın ve sonraki bir isabeti doğrulayın. Hala isabetsizlik yaşıyorlarsa, ilgili çalıştırma bağlantılarını ve günlükleri destek ekibiyle paylaşın.
+1. **Tutarlı bir temel seçin.** CI ve temsili bir tarih aralığı ile başlayın. Modülleri ıskalamalara göre sıralayın, ardından isabet oranlarını, bağımlıları ve derleme maliyetlerini göz önünde bulundurun. Sıkça ıskalanan, maliyetli bir bağımlılığı düzeltmek, küçük bir modülün isabet oranını iyileştirmekten daha fazla zaman kazandırabilir. Bir değişiklik yaptıktan sonra aynı ortamı ve benzer iş yüklerini karşılaştırın.
+2. **Değişti ıskalamalarını araştırın.** İlgili çalıştırmaları açın ve tam anahtarlarını ve bildirilen girdilerini karşılaştırın. Isıtma ve tüketme işlerini hedeflenen Xcode/derleyici sürümü, yapılandırma ve hedefler üzerinde hizalayın. Kasıtlı değişikliklerden sonra tekrar ısıtın. Değişken oluşturulan dosyalar veya ortama bağlı ayarlar aksi takdirde kararlı olan modülleri geçersiz kılıyorsa, bu girdileri araştırın. İkili uyumluluğu etkileyen girdileri karmada tutun.
+3. **Yukarı Akış ıskalamalarını değişen bağımlılığa kadar takip edin.** Doğrudan değişikliği bulmak için geçmişini inceleyin. Ortaya çıkan anahtarları ısıtmak yeniden kullanımı geri kazandırabilir. Sık sık değişen bir uygulama birçok maliyetli bağımlıyı geçersiz kılıyorsa, aşağıda açıklandığı gibi daha küçük modüller veya kararlı arayüzler değerlendirin [Verimlilik](#efficiency).
+4. **Soğuk ıskalamaları için ısıtma kapsamını kontrol edin.** Isıtmanın gerekli modülleri seçtiğini, tüketen işin yapılandırmasını ve ortamını kullandığını ve artefaktları başarıyla yüklediğini doğrulayın. Gerçek CI işleri tarafından kullanılan tam anahtarları kontrol edin. Isıtma ve tüketme farklı anahtarlar talep ediyorsa, önbelleğin tahliye edildiğini varsaymadan önce karma girdilerini inceleyin. Modülün kaynakları değişmemiş olsa bile, daha önce başarılı bir yükleme olmadan tekrarlanan ıskalamalar mümkündür.
+5. **Tahliye Edildi ıskalamaları için kanıtı kullanın.** Tüketen çalıştırmanın anahtarını ve uç noktasını doğrulayın, ardından tüketen çalıştırmanın önbellek uyarılarını ve ısıtma işinin yükleme sonucunu inceleyin. Uygun olduğunda saklama veya tahliyeyi kontrol edin. Gerekli artefaktları yeniden ısıtın ve sonraki bir isabeti doğrulayın. Hala ıskalıyorlarsa, ilgili çalıştırma bağlantılarını ve günlüklerini destek ekibiyle paylaşın.
 
-Karma karşılaştırması için, ısıtmak ve tüketmek niyetinde olduğunuz yapılandırmayı kullanarak bunu her ilgili ortamda çalıştırın:
+Bir karma karşılaştırması için, ısıtmak ve tüketmek niyetinde olduğunuz yapılandırmayı kullanarak bunu her ilgili ortamda çalıştırın:
 
 ```bash
 tuist hash cache --configuration Debug --verbose
 ```
 
-Modülün tam karma değerini ve bileşen bloğunu karşılaştırın. Komutu aynı değişmemiş makinede tekrarlamak normalde aynı sonucu vermelidir; bir uyumsuzluğu araştırmak için gerçek ısıtma ve tüketme ortamlarını karşılaştırın. Her iki komutun da önbelleğe isabet etmesi gerekmez. Daha fazla kontrol için <.localized_link href="/guides/features/projects/hashing#debugging">karma teşhislerine</.localized_link> bakın.
+Modülün tam karmasını ve bileşen bloğunu karşılaştırın. Komutu aynı değişmemiş makinede tekrarlamak normalde aynı sonucu vermelidir; bir uyumsuzluğu araştırmak için gerçek ısıtma ve tüketme ortamlarını karşılaştırın. Her iki komutun da önbelleği isabet etmesi gerekmez. Bakınız <.localized_link href="/guides/features/projects/hashing#debugging">hash tanılama</.localized_link> daha fazla kontrol için.
 
 ## Verimlilik {#efficiency}
 
-İkili önbellekleme ile elde edilebilecek verimlilik düzeyi büyük ölçüde graf yapısına bağlıdır. En iyi sonuçları elde etmek için şunları öneririz:
+İkili önbelleğe alma ile sağlanabilecek verimlilik düzeyi büyük ölçüde grafik yapısına bağlıdır. En iyi sonuçları elde etmek için şunları öneririz:
 
-1. Çok iç içe geçmiş bağımlılık grafiklerinden kaçının. Graf ne kadar sığ olursa, o kadar iyidir.
-2. Bağımlılıkları uygulama hedefleri yerine protokol/arayüz hedefleriyle tanımlayın ve uygulamaları en üst düzey hedeflerden bağımlılık enjeksiyonu ile sağlayın.
+1. Çok iç içe geçmiş bağımlılık grafiklerinden kaçının. Grafik ne kadar sığsa, o kadar iyidir.
+2. Bağımlılıkları uygulama hedefleri yerine protokol/arayüz hedefleriyle tanımlayın ve uygulamaları en üst hedeflerden bağımlılık enjeksiyonu ile sağlayın.
 3. Sık değiştirilen hedefleri, değişme olasılığı daha düşük olan daha küçük hedeflere bölün.
 
-Yukarıdaki öneriler, projelerinizi yalnızca ikili önbelleklemeden değil, aynı zamanda Xcode'un yeteneklerinden de maksimum fayda sağlayacak şekilde yapılandırmanın bir yolu olarak önerdiğimiz <.localized_link href="/guides/features/projects/tma-architecture">Modüler Mimari</.localized_link>'nin bir parçasıdır.
+Yukarıdaki öneriler <.localized_link href="/guides/features/projects/tma-architecture">Modüler Mimari</.localized_link>, yalnızca ikili önbelleğe almanın değil, aynı zamanda Xcode'un yeteneklerinin de faydalarını en üst düzeye çıkarmak için projelerinizi yapılandırmanın bir yolu olarak önerdiğimiz
 
 ## Önerilen kurulum {#recommended-setup}
 
-Önbelleği ısıtmak için **ana dalda her commit'te çalışan** bir CI işine sahip olmanızı öneririz. Bu, önbelleğin her zaman `main` içindeki değişiklikler için ikilileri içerdiğini garanti eder, böylece yerel ve CI dalları bunlar üzerine artımlı olarak inşa edilir.
+Şu işlemleri yapan bir CI işi bulundurmanızı öneririz: **ana dalda her commit'te çalışır** ve önbelleği ısıtır. Bu, önbelleğin her zaman `main`  değişikliklerine ait ikili dosyaları içerdiğini garanti eder, böylece yerel ve CI dalları bunların üzerine artımlı olarak derleme yapar.
 
 > [!TIP]
 > **Önbellek ısıtmayı izole tutun**
 >
-> `tuist cache` komutunu, oluşturulan çalışma alanına bağımlı sonraki adımlar olmadan ayrı bir CI adımında çalıştırın. `tuist cache` önbellek oluşturma amacıyla çalışma alanını değiştirdiğinden, çalışma alanına ihtiyaç duyan herhangi bir CI adımı önce taze, kullanılabilir bir çalışma alanı almak için `tuist generate` çalıştırmalıdır.
+> Çalıştırın `tuist cache` komutunu, oluşturulan çalışma alanına bağlı sonraki adımlar olmadan özel bir CI adımında çalıştırın. Çünkü `tuist cache` çalışma alanını önbellek oluşturma amacıyla değiştirdiğinden, çalışma alanına ihtiyaç duyan tüm CI adımları `tuist generate` temiz ve kullanılabilir bir çalışma alanı elde etmek için önce çalışmalıdır.
 
 > [!TIP]
-> **Önbellek ısıtma ikilileri kullanır**
+> **Önbellek ısıtma ikili dosyaları kullanır**
 >
-> `tuist cache` komutu ayrıca ısıtmayı hızlandırmak için ikili önbelleği kullanır.
+> The `tuist cache` komutu ayrıca ısıtmayı hızlandırmak için ikili önbelleği kullanır.
 
-Aşağıda yaygın iş akışlarına bazı örnekler verilmiştir:
+Aşağıda yaygın iş akışlarından bazı örnekler verilmiştir:
 
 ### Bir geliştirici yeni bir özellik üzerinde çalışmaya başlar {#a-developer-starts-to-work-on-a-new-feature}
 
-1. `main` üzerinden yeni bir dal oluştururlar.
-2. `tuist generate` çalıştırırlar.
-3. Tuist, `main` üzerindeki en son ikilileri çeker ve projeyi bunlarla oluşturur.
+1. Şuradan yeni bir dal oluşturur: `main`.
+2. Şunu çalıştırır: `tuist generate`.
+3. Tuist en son ikili dosyaları `main` şuradan çeker ve bunlarla projeyi oluşturur.
 
-### Bir geliştirici değişiklikleri yukarı akışa iter {#a-developer-pushes-changes-upstream}
+### Bir geliştirici değişiklikleri uzak depoya iter {#a-developer-pushes-changes-upstream}
 
-1. CI hattı projeyi derlemek veya test etmek için `xcodebuild build` veya `tuist test` çalıştıracaktır.
-2. İş akışı, `main` üzerindeki en son ikilileri çeker ve projeyi bunlarla oluşturur.
-3. Ardından projeyi artımlı olarak derler veya test eder.
+1. CI hattı `xcodebuild build` veya `tuist test` komutlarını projeyi derlemek veya test etmek için çalıştırır.
+2. İş akışı en son ikili dosyaları `main` şuradan çeker ve bunlarla projeyi oluşturur.
+3. Ardından projeyi artımlı olarak derleyecek veya test edecektir.
 
 ## Yapılandırma {#configuration}
 
-### Önbellek eşzamanlılık limiti {#cache-concurrency-limit}
+### Önbellek eşzamanlılık sınırı {#cache-concurrency-limit}
 
-Hem indirmeleri hem de yüklemeleri sınırlamak için `TUIST_CACHE_CONCURRENCY_LIMIT` değerini pozitif bir tamsayıya ayarlayın. Örneğin, ısıtma işlerinde küçük, kendi barındırılan bir önbellekteki yükü azaltın:
+Ayarla `TUIST_CACHE_CONCURRENCY_LIMIT` pozitif bir tam sayı olarak ayarlayarak hem indirmeleri hem de yüklemeleri sınırlayın. Örneğin, ısınma işlemlerinde küçük, kendi sunucunuzda barındırılan bir önbellek üzerindeki yükü azaltmak için:
 
 ```bash
 TUIST_CACHE_CONCURRENCY_LIMIT=2 tuist cache
 ```
 
-Ayarlanmadığında, REAPI yüklemeleri sekiz aktarım görevi kullanır. İndirmeler, herhangi bir blob ByteStream gerektirdiğinde sekiz ve yalnızca toplu planlar için 32 kullanır. Eski HTTP önbellek yolu varsayılan olarak 100'dür; bu varsayılan REAPI için geçerli değildir. Geçersiz değerler, daha önce belgelenen `none` dahil, limitleri kaldırmak yerine varsayılanları korur. Varsayılanları geri yüklemek için `unset TUIST_CACHE_CONCURRENCY_LIMIT` kullanın.
+Ayarlanmadığında, REAPI yüklemeleri sekiz aktarım görevi kullanır. İndirmeler, herhangi bir blob ByteStream gerektirdiğinde sekiz, yalnızca toplu iş planlarında ise 32 kullanır. Eski HTTP önbellek yolu 100 varsayılanını kullanır; bu varsayılan REAPI için geçerli değildir. Daha önce belgelenmiş olanlar da dahil olmak üzere geçersiz değerler `none`, sınırları kaldırmak yerine varsayılanları korur. Varsayılanları geri yüklemek için `unset TUIST_CACHE_CONCURRENCY_LIMIT` kullanarak varsayılanları geri yükleyin.
 
-Limitler her aktarım işlemi için geçerlidir, işlemler veya CI işleri genelinde değil. Limiti iki olan üç eşzamanlı ısıtma işlemi, aynı önbelleğe karşı altı aktif yüklemeye sahip olabilir. Tüketici işleri, varsayılan indirme paralelliğini korumak için değişkeni ayarlanmamış bırakabilir.
+Sınırlar işlemler veya CI işleri arasında genel olarak değil, aktarım işlemi başına uygulanır. İki sınırı olan üç eşzamanlı ısınma işlemi, aynı önbelleğe karşı altı yükleme aktif hale getirebilir. Tüketici işleri, varsayılan indirme paralelliğini korumak için değişkeni ayarlanmamış olarak bırakabilir.
 
-### Önbellek ısıtma geçici dizini {#cache-warm-scratch-directory}
+### Önbellek ısınma geçici dizini {#cache-warm-scratch-directory}
 
-Varsayılan olarak, `tuist cache` derleme ara dosyaları ve birleştirilmiş önbellek yapıtları için geçici bir geçici dizin oluşturur ve önbellek ısıtma tamamlandığında bunu kaldırır. Bu dosyaları yönettiğiniz bir dizin altında tutmak için `TUIST_CACHE_WARM_SCRATCH_DIRECTORY` değerini ayarlayın.
+Varsayılan olarak, `tuist cache` derleme ara dosyaları ve birleştirilmiş önbellek yapımları için geçici bir çalışma dizini oluşturur ve önbellek ısınma işlemi bittiğinde bu dizini kaldırır. Bu dosyaları sizin yönettiğiniz bir dizin altında tutmak için `TUIST_CACHE_WARM_SCRATCH_DIRECTORY`.
 
-Yol mutlak veya geçerli çalışma dizinine göre göreceli olabilir. Tuist, dizin mevcut olmadığında onu oluşturur. Zaten mevcutsa, boş bir dizin olmalıdır.
+Yol mutlak veya geçerli çalışma dizinine göreli olabilir. Tuist, dizin mevcut değilse onu oluşturur. Zaten mevcutsa, boş bir dizin olmalıdır.
 
-Bu ortam değişkeni ayarlandığında, Tuist komut tamamlandıktan sonra dizini ve içeriğini yerinde bırakır. Arayan, sonraki önbellek ısıtmadan önce temizlemekle sorumludur. Değişken ayarlanmadığında, Tuist geçici bir dizin kullanmaya ve kaldırmaya devam eder.
+Bu ortam değişkeni ayarlandığında, Tuist komut tamamlandıktan sonra dizini ve içeriğini olduğu gibi bırakır. Çağıran, bir sonraki önbellek ısınma işleminden önce dizini temizlemekten sorumludur. Değişken ayarlanmadığında, Tuist geçici bir dizini kullanmaya ve kaldırmaya devam eder.
 
-Tuist, yabancı bir derleme hedefinin ısıtılması gerektiğinde arayan tarafından sahip olunan geçici dizini reddeder. Yabancı derleme betikleri kendi çıktı konumlarını kontrol eder, bu nedenle Tuist bu çıktıların geçici dizin içinde kalacağını garanti edemez.
+Yabancı bir derleme hedefinin ısınması gerektiğinde, Tuist çağıran tarafından sahiplenilen bir geçici dizini reddeder. Yabancı derleme komut dosyaları kendi çıktı konumlarını kontrol ettiğinden, Tuist bu çıktıların geçici dizin içinde kalmasını garanti edemez.
 
 ### Kod kapsamı {#code-coverage}
 
-Modül önbelleğinden gelen bir hedef önceden derlenmiş bir ikilidir ve bir test çalıştırması kodunu yalnızca o ikili kapsam sayaçlarıyla derlendiğinde ölçer. Bu bölüm önbelleğin kapsamı nasıl ele aldığını açıklar; ucuca kapsam kurulumu için bkz. <.localized_link href="/guides/features/test-code-coverage/generated-xcode-project">Kod Kapsamı</.localized_link>. Projeniz için kapsamı `Tuist.swift` içinde açın:
+Modül önbelleğinden gelen bir hedef önceden derlenmiş bir ikili dosyadır ve bir test çalıştırması, kodunu yalnızca bu ikili dosya kapsam sayaçlarıyla derlenmişse ölçer. Bu bölüm, önbelleğin kapsamı nasıl işlediğini açıklar; kapsamı uçtan uca kurmak için bkz. <.localized_link href="/guides/features/test-code-coverage/generated-xcode-project">Kod Kapsamı</.localized_link>. Projeniz için kapsamı şurada açın: `Tuist.swift`:
 
 ```swift
 import ProjectDescription
@@ -280,42 +290,42 @@ let tuist = Tuist(
 )
 ```
 
-`enabled` ile, her komut ve her ortam projenizin kendi hedefleri için önbelleğin enstrümanlı bir varyantını okur, böylece CI'daki tek bir ısıtma hem CI hem de yerel makineler için hizmet verir:
+Şununla `enabled`, her komut ve her ortam, projenizin kendi hedefleri için önbelleğin enstrümante edilmiş bir varyantını okur, böylece CI üzerindeki tek bir ısınma işlemi hem CI hem de yerel makineler için hizmet verir:
 
 | Komut | Projenizin hedefleri | Harici paketler |
 | --- | --- | --- |
-| `tuist cache` (Debug yapılandırması) | Enstrümanlı ikilileri ısıtır | Düz ikilileri ısıtır |
-| `tuist cache` (Release yapılandırması) | Düz ikilileri ısıtır | Düz ikilileri ısıtır |
-| `tuist hash cache` | Enstrümanlı anahtarları yazdırır | Düz anahtarları yazdırır |
-| `tuist generate` | Enstrümanlı ikilileri okur | Düz ikilileri okur |
-| `tuist test` | Enstrümanlı ikilileri okur | Düz ikilileri okur |
+| `tuist cache` (Debug yapılandırması) | Enstrümante edilmiş ikili dosyaları ısıtır | Düz ikili dosyaları ısıtır |
+| `tuist cache` (Release yapılandırması) | Düz ikili dosyaları ısıtır | Düz ikili dosyaları ısıtır |
+| `tuist hash cache` | Enstrümante edilmiş anahtarları yazdırır | Düz anahtarları yazdırır |
+| `tuist generate` | Enstrümante edilmiş ikili dosyaları okur | Düz ikili dosyaları okur |
+| `tuist test` | Enstrümante edilmiş ikili dosyaları okur | Düz ikili dosyaları okur |
 
-Seçenek, Xcode'un Debug olarak kabul ettiği her yapılandırma için geçerlidir. Release derlemeleri asla enstrümanlanmaz. Tuist ayrıca bu yapılandırmalarda profil çalışma zamanını bağlar (`CLANG_COVERAGE_MAPPING_LINKER_ARGS`), böylece kapsam toplanmayan derlemeler yine de enstrümanlı ikilileri bağlar ve otomatik olarak oluşturduğu şemaların test eyleminde ve `coverage` ayarlanmamış bıraktığınız tanımladığınız şemaların test eyleminde kapsamı açar.
+Seçenek, Xcode'un Debug olarak değerlendirdiği her yapılandırmaya uygulanır. Release derlemeleri hiçbir zaman enstrümante edilmez. Tuist ayrıca bu yapılandırmalarda profil çalışma zamanını da bağlar (`CLANG_COVERAGE_MAPPING_LINKER_ARGS`), bu nedenle kapsam toplamayan derlemeler yine de enstrümante edilmiş ikili dosyaları bağlar ve otomatik olarak oluşturduğu şemaların test eyleminde ve sizin tanımladığınız şemaların test eyleminde kapsamı açar; `coverage` ayarlanmamış bırakılır.
 
-Tanımladığınız bir şema, kapsamı kendisi ayarlamadığı sürece seçeneği izler: `.options(coverage: false)` onu kapalı tutar ve `.options(coverage: true)` seçeneğin ne dediğine bakmaksızın açık tutar. Test planları kapsamı kendileri belirler ve `-enableCodeCoverage` Xcode'da olduğu gibi bir çalıştırmayı yine de geçersiz kılar. Enstrümanlı ikilileri okuyan ancak kapsam toplamayan bir çalıştırma normal şekilde derler ve test eder. Bir çalıştırma kapsam topladığında ancak projenizin hedefleri önbellekten düz ikililer olarak geldiğinde, Tuist kapsamlarının ölçülmediğine dair uyarı verir.
+Tanımladığınız bir şema, kendisi kapsam ayarlamadığı sürece seçeneği takip eder: `.options(coverage: false)` onu kapalı tutar ve `.options(coverage: true)` seçenek ne derse desin onu açık tutar. Test planları kapsama kendileri karar verir ve `-enableCodeCoverage` Xcode'daki gibi bir çalıştırmayı yine de geçersiz kılar. Kapsam toplamadan enstrümante edilmiş ikili dosyaları okuyan bir çalıştırma normal şekilde derlenir ve test edilir. Bir çalıştırma kapsam topladığında ancak projenizin hedefleri önbellekten düz ikili dosyalar olarak geldiğinde, Tuist kapsamlarının ölçülmediğine dair bir uyarı verir.
 
-`TUIST_COVERAGE_ENABLED` ortam değişkeni (`1` veya `0`), `coverage: .coverage(enabled:)` üzerinde önceliklidir. Bunu tek bir komut için değil, tüm bir ortam için (örneğin bir CI iş akışı için) ayarlayın, böylece önbelleği ısıtan komutlar ile onu okuyan komutlar uyumlu olsun.
+The `TUIST_COVERAGE_ENABLED` ortam değişkeni (`1` veya `0`) öncelik kazanır `coverage: .coverage(enabled:)`. Önbelleği hazırlayan komutlar ve onu okuyan komutlar aynı fikirde olsun diye, onu tek bir komut için değil, CI iş akışı gibi tüm bir ortam için ayarlayın.
 
-`prefixMapping` (bkz. <.localized_link href="/guides/features/cache/xcode-cache#coverage-with-prefix-mapping">Xcode önbelleği</.localized_link>) kendi geçersiz kılmasına sahiptir: `TUIST_COVERAGE_PREFIX_MAPPING` ortam değişkeni (`1` veya `0`), `coverage: .coverage(prefixMapping:)` üzerinde önceliklidir.
+`prefixMapping` (bkz. <.localized_link href="/guides/features/cache/xcode-cache#coverage-with-prefix-mapping">Xcode önbelleği</.localized_link>) kendi geçersiz kılma seçeneğine sahiptir: `TUIST_COVERAGE_PREFIX_MAPPING` ortam değişkeni (`1` veya `0`) öncelik kazanır `coverage: .coverage(prefixMapping:)`.
 
-Kapalıya geçersiz kılmak düz varyantı okur; kapsam açıkken ısıtılan bir önbellek bunu doldurmaz, bu nedenle bu hedefler kaynaktan derlenir. Bir Release ısıtma her zaman düz ikilileri ısıtır.
+Geçersiz kılmayı kapalı konuma getirmek, kapsama açıkken hazırlanan bir önbelleğin doldurmadığı düz varyantı okur, bu yüzden bu hedefler kaynaktan derlenir. Release hazırlığı her zaman düz ikili dosyaları hazırlar.
 
-> [!IMPORTANT] KEEP THE VALUES THE SAME EVERYWHERE
-> `enabled` ve `prefixMapping`, projenizin hedeflerinin derleme ayarlarını ve önbellek anahtarlarını ve test hedeflerinin seçici test hash'lerini değiştirir. Önbelleği paylaşan her makinede bunları aynı değere ayarlayın ve ortamdan türetmeyin (örneğin `Environment.isCI` üzerinden): CI ve yerel makineler arasında farklılık gösteren bir değer onlara farklı anahtarlar verir. Aynı durum ortam değişkenleri için de geçerlidir: `TUIST_COVERAGE_ENABLED=0` ile yapılan bir çalıştırma, kapsamı açık olan çalıştırmaların ikililerini veya seçici test sonuçlarını yeniden kullanmaz.
+> [!ÖNEMLİ] DEĞERLERİ HER YERDE AYNI TUTUN
+> `enabled` ve `prefixMapping` projenizin hedeflerinin derleme ayarlarını ve önbellek anahtarlarını ve test hedeflerinin seçici test karmalarını değiştirin. Önbelleği paylaşan her makinede aynı değere ayarlayın ve bunları ortamdan türetmeyin (örneğin şuradan: `Environment.isCI`): CI ve yerel makineler arasındaki farklı bir değer onlara farklı anahtarlar verir. Ortam değişkenleri için de aynı durum geçerlidir: şununla yapılan bir çalıştırma `TUIST_COVERAGE_ENABLED=0` , kapsama açık olan çalıştırmaların ikili dosyalarını veya seçici test sonuçlarını yeniden kullanmaz.
 
-Şunları göz önünde bulundurun:
+Şunları unutmayın:
 
-- Enstrümanlı ikililer daha büyüktür: statik arşivler ve dinamik kütüphaneler için yaklaşık %20–30. Debug derlemeleri aynı hızda çalışır.
-- Xcode'un kapsam raporu, bu seçenek açık veya kapalı olsun, önbellekten gelen kodu asla göstermez. Tuist'in kapsam yüklemesi bunu ölçer. Xcode'da bir hedefin kapsamını görmek için, kaynaktan derlenmesi amacıyla `tuist generate <target>` ile ona odaklanın.
+- Enstrümantasyonlu ikili dosyalar daha büyüktür: statik arşivler ve dinamik kütüphaneler için yaklaşık %20-30. Debug derlemeleri aynı hızda çalışır.
+- Xcode'un kapsama raporu, bu seçenekle veya seçenek olmadan önbellekten gelen kodu asla göstermez. Tuist'in kapsama yüklemesi bunu ölçer. Xcode'da bir hedefin kapsamını görmek için, onu şununla odaklayın: `tuist generate <target>` , böylece kaynaktan derlenir.
 
-## Sorun giderme {#troubleshooting}
+## Sorun Giderme {#troubleshooting}
 
-### Hedeflerim için ikilileri kullanmıyor {#it-doesnt-use-binaries-for-my-targets}
+### Hedeflerim için ikili dosyaları kullanmıyor {#it-doesnt-use-binaries-for-my-targets}
 
-Ortamlar ve çalıştırmalar arasında <.localized_link href="/guides/features/projects/hashing#debugging">hash'lerin deterministik</.localized_link> olduğundan emin olun. Bu, projenin ortama referansları varsa, örneğin mutlak yollar aracılığıyla, gerçekleşebilir. İki ardışık `tuist generate` çağrısı tarafından veya ortamlar ya da çalıştırmalar arasında oluşturulan projeleri karşılaştırmak için `diff` komutunu kullanabilirsiniz.
+Şundan emin olun: <.localized_link href="/guides/features/projects/hashing#debugging">karmaları deterministiktir</.localized_link> ortamlar ve çalıştırmalar arasında. Bu durum, proje ortama referanslar içeriyorsa, örneğin mutlak yollar aracılığıyla ortaya çıkabilir. Şunu kullanabilirsiniz: `diff` komutunu, şunun ardışık iki çağrısı tarafından oluşturulan projeleri karşılaştırmak için `tuist generate` veya ortamlar ya da çalıştırmalar arasında karşılaştırabilirsiniz.
 
-Ayrıca hedefin doğrudan veya dolaylı olarak bir <.localized_link href="/guides/features/cache/module-cache#supported-products">önbelleklenemez hedefe</.localized_link> bağımlı olmadığından emin olun.
+Ayrıca hedefin doğrudan veya dolaylı olarak şuna bağımlı olmadığından emin olun: <.localized_link href="/guides/features/cache/module-cache#supported-products">önbelleğe alınamayan bir hedef</.localized_link>.
 
 ### Eksik semboller {#missing-symbols}
 
-Kaynaklar kullanılırken, Xcode'un derleme sistemi Derived Data aracılığıyla açıkça bildirilmeyen bağımlılıkları çözebilir. Ancak, ikili önbelleğe güvendiğinizde bağımlılıkların açıkça bildirilmesi gerekir; aksi takdirde semboller bulunamadığında derleme hataları görmeniz muhtemeldir. Bunu hata ayıklamak için, <.localized_link href="/guides/features/projects/inspect/implicit-dependencies">`tuist inspect dependencies --only implicit`</.localized_link> komutunu kullanmanızı ve örtük bağlantıda gerilemeleri önlemek için bunu CI'da kurmanızı öneririz.
+Kaynaklar kullanılırken Xcode'un derleme sistemi Derived Data aracılığıyla açıkça bildirilmemiş bağımlılıkları çözebilir. Ancak ikili önbelleğe güvenildiğinde bağımlılıklar açıkça bildirilmelidir; aksi takdirde semboller bulunamadığında derleme hataları alınması muhtemeldir. Bu durumu hata ayıklamak için şunu kullanmanızı öneririz: <.localized_link href="/guides/features/projects/inspect/implicit-dependencies">`tuist inspect dependencies --only implicit`</.localized_link> komutunu ve örtük bağlantıdaki gerilemeleri önlemek için onu CI'da ayarlamanızı öneririz.

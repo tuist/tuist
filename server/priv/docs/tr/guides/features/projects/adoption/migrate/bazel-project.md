@@ -1,23 +1,23 @@
 ---
 {
-  "title": "Bazel projesini geçiş yap",
-  "titleTemplate": ":title · Geçiş · Benimseme · Projeler · Özellikler · Kılavuzlar · Tuist",
-  "description": "Projelerinizi Bazel'den Tuist'e nasıl geçireceğinizi öğrenin."
+  "title": "Bazel projesini taşıma",
+  "titleTemplate": ":title · Taşıma · Benimseme · Projeler · Özellikler · Kılavuzlar · Tuist",
+  "description": "Projelerinizi Bazel'den Tuist'e nasıl taşıyacağınızı öğrenin."
 }
 ---
-# Bir Bazel projesini taşıma {#migrate-a-bazel-project}
+# Bazel projesini taşıma {#migrate-a-bazel-project}
 
-[Bazel](https://bazel.build), Google'ın 2015 yılında açık kaynaklı hale getirdiği bir derleme sistemidir. Her ölçekteki yazılımı hızlı ve güvenilir bir şekilde derlemenize ve test etmenize olanak tanıyan güçlü bir araçtır. [Spotify](https://engineering.atspotify.com/2023/10/switching-build-systems-seamlessly/), [Tinder](https://medium.com/tinder/bazel-hermetic-toolchain-and-tooling-migration-c244dc0d3ae) veya [Lyft](https://semaphoreci.com/blog/keith-smiley-bazel) gibi bazı büyük kuruluşlar bunu kullanır; ancak, bunu tanıtmak ve sürdürmek için başlangıç (yani teknolojiyi öğrenme) ve devam eden (yani Xcode güncellemelerini takip etme) yatırım gerektirir. Bu yaklaşımı çapraz bir konu olarak ele alan bazı kuruluşlar için işe yarasa da, ürün geliştirmeye odaklanmak isteyen diğerleri için en uygun çözüm olmayabilir. Örneğin, iOS platform ekibi Bazel'i tanıtan ancak çabayı yöneten mühendisler şirketten ayrıldıktan sonra onu bırakmak zorunda kalan kuruluşlar gördük. Apple'ın Xcode ile derleme sistemi arasındaki sıkı bağımlılığa ilişkin tutumu, Bazel projelerinin zaman içinde bakımını zorlaştıran bir başka faktördür.
+[Bazel](https://bazel.build) 2015 yılında Google tarafından açık kaynak hale getirilen bir derleme sistemidir. Herhangi bir boyuttaki yazılımı hızlı ve güvenilir bir şekilde derlemenize ve test etmenize olanak tanıyan güçlü bir araçtır. Spotify gibi bazı büyük kuruluşlar [Spotify](https://engineering.atspotify.com/2023/10/switching-build-systems-seamlessly/), [Tinder](https://medium.com/tinder/bazel-hermetic-toolchain-and-tooling-migration-c244dc0d3ae), veya [Lyft](https://semaphoreci.com/blog/keith-smiley-bazel) bunu kullanıyor; ancak, bu sistemi kuruma kazandırmak ve sürdürmek için başlangıçta (yani teknolojiyi öğrenmek) ve devamında (yani Xcode güncellemelerine ayak uydurmak) yatırım yapılması gerekiyor. Bu durum, bunu kurum genelini ilgilendiren bir konu olarak ele alan bazı kuruluşlar için işe yarasa da, ürün geliştirmeye odaklanmak isteyen diğerleri için en iyi seçim olmayabilir. Örneğin, iOS platform ekibinin Bazel'i getirdiği ve bu çabaya öncülük eden mühendisler şirketten ayrıldıktan sonra Bazel'den vazgeçmek zorunda kalan kuruluşlar gördük. Apple'ın Xcode ile derleme sistemi arasındaki güçlü bağ konusundaki tutumu, Bazel projelerini uzun vadede sürdürmeyi zorlaştıran bir diğer faktördür.
 
 > [!TIP]
-> **Tuist'in benzersizliği inceliğinde yatar**
+> **Tuist'i farklı kılan şey inceliğidir**
 >
-> Tuist, Xcode ve Xcode projeleriyle savaşmak yerine onları benimser. Aynı kavramlar (örneğin hedefler, şemalar, derleme ayarları), tanıdık bir dil (yani Swift) ve projelerin bakımını ve ölçeklendirmesini herkesin işi haline getiren, sadece iOS platform ekibinin değil, basit ve keyifli bir deneyim sunar.
+> Xcode ve Xcode projeleriyle savaşmak yerine Tuist, onları benimser. Aynı kavramlar (örneğin hedefler, şemalar, derleme ayarları), tanıdık bir dil (yani Swift) ve projeleri sürdürmeyi ve ölçeklendirmeyi yalnızca iOS platform ekibinin değil, herkesin işi haline getiren basit ve keyifli bir deneyim sunar.
 
 
 ## Kurallar {#rules}
 
-Bazel, yazılımın nasıl derleneceğini ve test edileceğini tanımlamak için kuralları kullanır. Kurallar, Python benzeri bir dil olan [Starlark](https://github.com/bazelbuild/starlark) ile yazılır. Tuist, yapılandırma dili olarak Swift'i kullanır ve bu, geliştiricilere Xcode'un otomatik tamamlama, tür denetimi ve doğrulama özelliklerini kullanma kolaylığı sağlar. Örneğin, aşağıdaki kural Bazel'de bir Swift kitaplığının nasıl derleneceğini açıklar:
+Bazel, yazılımın nasıl derleneceğini ve test edileceğini tanımlamak için kuralları kullanır. Kurallar [Starlark](https://github.com/bazelbuild/starlark)adlı Python benzeri bir dilde yazılır. Tuist, yapılandırma dili olarak Swift kullanır ve bu da geliştiricilere Xcode'un otomatik tamamlama, tür denetimi ve doğrulama özelliklerini kullanma kolaylığı sağlar. Örneğin, aşağıdaki kural Bazel'de bir Swift kütüphanesinin nasıl derleneceğini açıklar:
 
 ::: code-group
 ```txt [BUILD (Bazel)]
@@ -45,7 +45,7 @@ let project = Project(
 <!-- -->
 :::
 
-İşte Bazel ve Tuist'te birim testlerinin nasıl tanımlandığını karşılaştıran bir başka örnek:
+İşte Bazel ve Tuist'te birim testlerinin nasıl tanımlanacağını karşılaştıran başka bir örnek:
 
 ::: code-group
 ```txt [BUILD (Bazel)]
@@ -81,7 +81,7 @@ let project = Project(
 
 ## Swift Package Manager bağımlılıkları {#swift-package-manager-dependencies}
 
-Bazel'de, Swift Paketlerini bağımlılık olarak kullanmak için [`rules_swift_package_manager`](https://github.com/cgrindel/rules_swift_package_manager) [Gazelle](https://github.com/bazelbuild/bazel-gazelle/blob/master/extend.md) eklentisini kullanabilirsiniz. Eklenti, bağımlılıklar için tek gerçeklik kaynağı olarak bir `Package.swift` dosyası gerektirir. Tuist'in arayüzü bu anlamda Bazel'e benzer. Paketin bağımlılıklarını çözmek ve çekmek için `tuist install` komutunu kullanabilirsiniz. Çözümleme tamamlandıktan sonra, projeyi `tuist generate` komutuyla oluşturabilirsiniz.
+Bazel'de, bağımlılıklar olarak Swift Paketlerini kullanmak için [`rules_swift_package_manager`](https://github.com/cgrindel/rules_swift_package_manager) [Gazelle](https://github.com/bazelbuild/bazel-gazelle/blob/master/extend.md) eklentisini kullanabilirsiniz. Eklenti, bağımlılıklar için tek gerçek kaynağı olarak bir `Package.swift` dosyası gerektirir. Tuist'in arayüzü bu anlamda Bazel'inkine benzer. Paketin bağımlılıklarını çözümlemek ve çekmek için `tuist install` komutunu kullanabilirsiniz. Çözümleme tamamlandıktan sonra, `tuist generate` komutuyla projeyi oluşturabilirsiniz.
 
 ```bash
 tuist install # Fetch dependencies defined in Tuist/Package.swift
@@ -90,4 +90,4 @@ tuist generate # Generate an Xcode project
 
 ## Proje oluşturma {#project-generation}
 
-Topluluk, Bazel ile tanımlanmış projelerden Xcode projeleri oluşturmak için [rules_xcodeproj](https://github.com/MobileNativeFoundation/rules_xcodeproj) adlı bir dizi kural sağlar. `BUILD` dosyanıza bazı yapılandırmalar eklemeniz gereken Bazel'in aksine, Tuist hiçbir yapılandırma gerektirmez. Projenizin kök dizininde `tuist generate` komutunu çalıştırabilirsiniz ve Tuist sizin için bir Xcode projesi oluşturacaktır.
+Topluluk, bir dizi kural sunar, [rules_xcodeproj](https://github.com/MobileNativeFoundation/rules_xcodeproj), Bazel'de tanımlanan projelerden Xcode projeleri oluşturmak için. `BUILD` dosyanıza bazı yapılandırmalar eklemeniz gereken Bazel'in aksine, Tuist hiçbir yapılandırma gerektirmez. Projenizin kök dizininde `tuist generate` komutunu çalıştırabilirsiniz ve Tuist sizin için bir Xcode projesi oluşturur.

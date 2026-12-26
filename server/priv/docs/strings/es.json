@@ -1,64 +1,239 @@
 {
   "navigation": {
     "groups": {
-      "builds": { "text": "Compilaciones" },
-      "tests": { "text": "Tests" },
-      "compute": { "text": "Cómputo" },
-      "bundles": { "text": "Paquetes" },
-      "other-features": { "text": "Otras funcionalidades" }
+      "builds": {
+        "text": "Compilaciones"
+      },
+      "tests": {
+        "text": "Tests"
+      },
+      "compute": {
+        "text": "Cómputo"
+      },
+      "bundles": {
+        "text": "Paquetes"
+      },
+      "other-features": {
+        "text": "Otras funcionalidades"
+      }
     },
     "items": {
-      "agentic-coding": { "text": "Programación con agentes de IA" },
-      "amp": { "text": "Amp" },
-      "api": { "text": "API" },
-      "bazel": { "text": "Bazel" },
-      "bazel-cache": { "text": "Caché de Bazel" },
-      "bitrise": { "text": "Bitrise" },
-      "build-and-publish": { "text": "Compilar y publicar" },
-      "buildkite": { "text": "Buildkite" },
-      "cache-volumes": { "text": "Volúmenes de caché" },
-      "calendar": { "text": "Calendario" },
-      "channels": { "text": "Canales" },
-      "claude": { "text": "Claude" },
-      "compatibility": { "text": "Compatibilidad" },
-      "coverage": { "text": "Cobertura" },
-      "data-retention": { "text": "Retención de datos" },
-      "docker": { "text": "Docker" },
-      "elixir": { "text": "Elixir" },
-      "elixir-cache": { "text": "Caché de Elixir" },
-      "entire": { "text": "Entire" },
-      "github-actions": { "text": "GitHub Actions" },
-      "gitlab-ci": { "text": "GitLab CI" },
-      "gradle": { "text": "Gradle" },
-      "grafana": { "text": "Grafana" },
-      "images": { "text": "Imágenes" },
-      "implicit-dependencies": { "text": "Dependencias implícitas" },
-      "iphone-app": { "text": "App para iPhone" },
-      "macos-app": { "text": "App para macOS" },
-      "new-project": { "text": "Nuevo proyecto" },
-      "once": { "text": "Struo" },
-      "once-cache": { "text": "Caché de Struo" },
-      "once-project": { "text": "Proyecto de Struo" },
-      "once-remote-execution": { "text": "Ejecución remota de Struo" },
-      "origin": { "text": "Origin" },
-      "profiles": { "text": "Perfiles" },
-      "project-description": { "text": "Descripción del proyecto" },
-      "release": { "text": "Versión" },
-      "release-calendar": { "text": "Calendario de versiones" },
-      "release-channels": { "text": "Canales de lanzamiento" },
-      "run-previews": { "text": "Ejecutar previsualizaciones" },
-      "rust": { "text": "Rust" },
-      "rust-cache": { "text": "Caché de Rust" },
-      "rust-project": { "text": "Proyecto de Rust" },
-      "sandboxes": { "text": "Sandboxes" },
-      "scim-provisioning": { "text": "Aprovisionamiento SCIM" },
-      "server-api": { "text": "API del servidor" },
-      "single-sign-on": { "text": "Inicio de sesión único" },
-      "supported-types": { "text": "Tipos admitidos" },
-      "webhooks": { "text": "Webhooks" },
-      "xcodegen-project": { "text": "Proyecto de XcodeGen" },
-      "xcodeproj-integration": { "text": "Integración con Xcodeproj" },
-      "ufeatures-architecture": { "text": "Arquitectura uFeatures" }
+      "agent-frameworks": {
+        "text": "Frameworks de agentes"
+      },
+      "agent-platforms": {
+        "text": "Plataformas de agentes"
+      },
+      "agentic-coding": {
+        "text": "Programación con agentes"
+      },
+      "amp": {
+        "text": "Amp"
+      },
+      "android-emulators": {
+        "text": "Emuladores de Android"
+      },
+      "api": {
+        "text": "API"
+      },
+      "automations": {
+        "text": "Automatizaciones"
+      },
+      "bazel": {
+        "text": "Bazel"
+      },
+      "bazel-cache": {
+        "text": "Caché de Bazel"
+      },
+      "bitrise": {
+        "text": "Bitrise"
+      },
+      "build-and-publish": {
+        "text": "Compilar y publicar"
+      },
+      "buildkite": {
+        "text": "Buildkite"
+      },
+      "cache-volumes": {
+        "text": "Volúmenes de caché"
+      },
+      "calendar": {
+        "text": "Calendario"
+      },
+      "channels": {
+        "text": "Canales"
+      },
+      "claude": {
+        "text": "Claude"
+      },
+      "cloud-simulators": {
+        "text": "Simuladores en la nube"
+      },
+      "compatibility": {
+        "text": "Compatibilidad"
+      },
+      "coverage": {
+        "text": "Cobertura"
+      },
+      "custom-images": {
+        "text": "Imágenes personalizadas"
+      },
+      "data-retention": {
+        "text": "Retención de datos"
+      },
+      "devin": {
+        "text": "Devin"
+      },
+      "docker": {
+        "text": "Docker"
+      },
+      "e2e": {
+        "text": "e2e"
+      },
+      "elixir": {
+        "text": "Elixir"
+      },
+      "elixir-cache": {
+        "text": "Caché de Elixir"
+      },
+      "entire": {
+        "text": "Completo"
+      },
+      "gemini": {
+        "text": "Gemini"
+      },
+      "github-actions": {
+        "text": "GitHub Actions"
+      },
+      "gitlab-ci": {
+        "text": "GitLab CI"
+      },
+      "gradle": {
+        "text": "Gradle"
+      },
+      "grafana": {
+        "text": "Grafana"
+      },
+      "images": {
+        "text": "Imágenes"
+      },
+      "implicit-dependencies": {
+        "text": "Dependencias implícitas"
+      },
+      "iphone-app": {
+        "text": "App para iPhone"
+      },
+      "macos-app": {
+        "text": "App para macOS"
+      },
+      "mastra": {
+        "text": "Mastra"
+      },
+      "new-project": {
+        "text": "Nuevo proyecto"
+      },
+      "once": {
+        "text": "Struo"
+      },
+      "once-cache": {
+        "text": "Caché de Struo"
+      },
+      "once-project": {
+        "text": "Proyecto de Struo"
+      },
+      "once-remote-execution": {
+        "text": "Ejecución remota de Struo"
+      },
+      "opencode": {
+        "text": "OpenCode"
+      },
+      "orca": {
+        "text": "Orca"
+      },
+      "origin": {
+        "text": "Origen"
+      },
+      "pi": {
+        "text": "Pi"
+      },
+      "pi-roam": {
+        "text": "Pi Roam"
+      },
+      "profiles": {
+        "text": "Perfiles"
+      },
+      "project-description": {
+        "text": "Descripción del proyecto"
+      },
+      "release": {
+        "text": "Release"
+      },
+      "release-calendar": {
+        "text": "Calendario de releases"
+      },
+      "release-channels": {
+        "text": "Canales de release"
+      },
+      "rex": {
+        "text": "Rex"
+      },
+      "run-previews": {
+        "text": "Previsualizaciones de ejecución"
+      },
+      "rust": {
+        "text": "Rust"
+      },
+      "rust-cache": {
+        "text": "Caché de Rust"
+      },
+      "rust-project": {
+        "text": "Proyecto de Rust"
+      },
+      "sandboxes": {
+        "text": "Sandboxes"
+      },
+      "scim-provisioning": {
+        "text": "Aprovisionamiento SCIM"
+      },
+      "server-api": {
+        "text": "API del servidor"
+      },
+      "single-sign-on": {
+        "text": "Inicio de sesión único"
+      },
+      "smolagents": {
+        "text": "smolagents"
+      },
+      "supported-types": {
+        "text": "Tipos admitidos"
+      },
+      "t3-code": {
+        "text": "Código T3"
+      },
+      "testing": {
+        "text": "Testing"
+      },
+      "vercel-ai-sdk": {
+        "text": "Vercel AI SDK"
+      },
+      "openai-agents-sdk": {
+        "text": "OpenAI Agents SDK"
+      },
+      "langchain-deep-agents": {
+        "text": "LangChain Deep Agents"
+      },
+      "webhooks": {
+        "text": "Webhooks"
+      },
+      "xcodegen-project": {
+        "text": "Proyecto de XcodeGen"
+      },
+      "xcodeproj-integration": {
+        "text": "Integración con Xcodeproj"
+      },
+      "ufeatures-architecture": {
+        "text": "Arquitectura de uFeatures"
+      }
     }
   },
   "aside": {
@@ -67,7 +242,7 @@
         "text": "Idiomas 🌍"
       },
       "description": {
-        "text": "Puedes ayudar a Tuist a admitir más idiomas o mejorar las guías lingüísticas de esta página."
+        "text": "Puedes ayudar a Tuist a admitir más idiomas o mejorar la guía de idioma de esta página."
       },
       "cta": {
         "text": "Contribuir"
@@ -78,8 +253,8 @@
     "placeholder": "Buscar",
     "translations": {
       "button": {
-        "button-text": "Buscar en la documentación",
-        "button-aria-label": "Buscar en la documentación"
+        "button-text": "Buscar documentación",
+        "button-aria-label": "Buscar documentación"
       },
       "modal": {
         "search-box": {
@@ -92,9 +267,9 @@
           "recent-searches-title": "Historial de búsqueda",
           "no-recent-searches-text": "Sin historial de búsqueda",
           "save-recent-search-button-title": "Guardar en el historial de búsqueda",
-          "remove-recent-search-button-title": "Eliminar del historial de búsqueda",
+          "remove-recent-search-button-title": "Quitar del historial de búsqueda",
           "favorite-searches-title": "Favoritos",
-          "remove-favorite-search-button-title": "Eliminar de favoritos"
+          "remove-favorite-search-button-title": "Quitar de favoritos"
         },
         "error-screen": {
           "title-text": "No se han podido recuperar los resultados",
@@ -108,8 +283,8 @@
         },
         "no-results-screen": {
           "no-results-text": "No se han encontrado resultados relevantes",
-          "suggested-query-text": "Prueba a buscar",
-          "report-missing-results-text": "¿Crees que esta consulta debería tener resultados?",
+          "suggested-query-text": "Puedes intentar buscar",
+          "report-missing-results-text": "¿Crees que esta búsqueda debería tener resultados?",
           "report-missing-results-link-text": "Haz clic para enviar comentarios"
         }
       }
@@ -123,7 +298,7 @@
       "text": "CLI"
     },
     "server": {
-      "text": "Servidor"
+      "text": "Server"
     },
     "tutorials": {
       "text": "Tutoriales"
@@ -191,7 +366,7 @@
           }
         },
         "libraries": {
-          "text": "Librerías"
+          "text": "Bibliotecas"
         },
         "migrations": {
           "text": "Migraciones",
@@ -221,7 +396,7 @@
               "text": "CLI"
             },
             "server": {
-              "text": "Servidor"
+              "text": "Server"
             },
             "handbook": {
               "text": "Manual"
@@ -244,16 +419,16 @@
           "text": "Depuración"
         },
         "translate": {
-          "text": "Idiomas"
+          "text": "Lenguajes"
         },
         "releases": {
-          "text": "Versiones"
+          "text": "Lanzamientos"
         },
         "cli": {
           "text": "CLI",
           "items": {
             "logging": {
-              "text": "Registros"
+              "text": "Logging"
             }
           }
         }
@@ -370,7 +545,7 @@
           }
         },
         "develop": {
-          "text": "Desarrollar",
+          "text": "Desarrollo",
           "items": {
             "generated-projects": {
               "text": "Proyectos generados",
@@ -382,7 +557,7 @@
                       "text": "Crear un nuevo proyecto"
                     },
                     "swift-package": {
-                      "text": "Probar con un paquete Swift"
+                      "text": "Probar con un Swift Package"
                     },
                     "migrate": {
                       "text": "Migrar",
@@ -391,7 +566,7 @@
                           "text": "Un proyecto de Xcode"
                         },
                         "swift-package": {
-                          "text": "Un paquete Swift"
+                          "text": "Un paquete de Swift"
                         },
                         "xcodegen-project": {
                           "text": "Un proyecto de XcodeGen"
@@ -442,7 +617,7 @@
                   }
                 },
                 "the-cost-of-convenience": {
-                  "text": "El coste de la comodidad"
+                  "text": "El coste de la conveniencia"
                 },
                 "tma-architecture": {
                   "text": "Arquitectura modular"
@@ -451,7 +626,7 @@
                   "text": "Etiquetas de metadatos"
                 },
                 "best-practices": {
-                  "text": "Mejores prácticas"
+                  "text": "Prácticas recomendadas"
                 }
               }
             },
@@ -490,7 +665,7 @@
                   "text": "Integración basada en XcodeProj"
                 },
                 "swift-package": {
-                  "text": "Paquete Swift"
+                  "text": "Paquete de Swift"
                 },
                 "continuous-integration": {
                   "text": "Integración continua"
@@ -506,7 +681,7 @@
               }
             },
             "test-sharding": {
-              "text": "Fragmentación",
+              "text": "Sharding",
               "items": {
                 "generated-xcode-project": {
                   "text": "Proyecto de Xcode generado"
@@ -514,15 +689,18 @@
               }
             },
             "snapshots": {
-              "text": "Instantáneas",
+              "text": "Snapshots",
               "items": {
                 "generated-xcode-project": {
                   "text": "Proyecto de Xcode generado"
                 }
               }
             },
+            "remote-builds": {
+              "text": "Remoto"
+            },
             "insights": {
-              "text": "Análisis",
+              "text": "Insights",
               "items": {
                 "generated-xcode-project": {
                   "text": "Proyecto de Xcode generado"
@@ -530,7 +708,7 @@
               }
             },
             "test-insights": {
-              "text": "Análisis",
+              "text": "Insights",
               "items": {
                 "flaky-tests": {
                   "text": "Inestabilidad",
@@ -543,7 +721,7 @@
               }
             },
             "bundle-insights": {
-              "text": "Análisis",
+              "text": "Insights",
               "items": {
                 "apple": {
                   "text": "Apple"
@@ -564,7 +742,7 @@
           }
         },
         "agentic-coding": {
-          "text": "Programación con agentes de IA",
+          "text": "Programación con agentes",
           "items": {
             "mcp": {
               "text": "MCP"
@@ -590,7 +768,7 @@
               "text": "Slack"
             },
             "git-forges": {
-              "text": "Forjas Git",
+              "text": "Forjas de Git",
               "items": {
                 "github": {
                   "text": "GitHub"
@@ -600,7 +778,7 @@
           }
         },
         "server": {
-          "text": "Servidor",
+          "text": "Server",
           "items": {
             "accounts-and-projects": {
               "text": "Cuentas y proyectos"
@@ -615,7 +793,7 @@
               "text": "Autoalojamiento",
               "items": {
                 "server": {
-                  "text": "Servidor"
+                  "text": "Server"
                 },
                 "cache": {
                   "text": "Caché"
@@ -631,7 +809,7 @@
           "text": "Compartir",
           "items": {
             "previews": {
-              "text": "Previsualizaciones"
+              "text": "Previews"
             }
           }
         }

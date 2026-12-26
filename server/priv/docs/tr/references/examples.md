@@ -7,4 +7,4 @@
 ---
 # Örnekler
 
-Bu bölümde, kabul testlerini çalıştırmak için [örnek](https://github.com/tuist/tuist/tree/main/examples/xcode) olarak kullandığımız <.localized_link href="/guides/features/projects">oluşturulmuş projelerin</.localized_link> örneklerini bulacaksınız. Yeni bir oluşturulmuş proje yaratırken veya mevcut bir Xcode projesini Tuist tarafından oluşturulacak şekilde taşıırken bu örnekleri faydalı bulabilirsiniz.
+Bu bölümde <.localized_link href="/guides/features/projects">oluşturulan projelerin</.localized_link> örneklerini bulabilirsiniz; bunları [örnekler](https://github.com/tuist/tuist/tree/main/examples/xcode) olarak kullanarak kabul testlerini çalıştırıyoruz. Yeni bir oluşturulan proje oluştururken veya mevcut bir Xcode projesini Tuist tarafından oluşturulacak şekilde dönüştürürken bunlardan faydalanabilirsiniz.

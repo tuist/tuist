@@ -1,13 +1,13 @@
 ---
 {
   "title": "Docker",
-  "titleTemplate": ":title · Çalıştırıcılar · Özellikler · Kılavuzlar · Tuist",
-  "description": "Tuist Çalıştırıcılarda Docker kullanın: kapsayıcıları oluşturun ve çalıştırın, kapsayıcı işleri, hizmet kapsayıcıları ve özel kayıt defterlerini yönetin."
+  "titleTemplate": ":title · Runners · Features · Guides · Tuist",
+  "description": "Tuist Runners üzerinde Docker kullanın: konteynerleri oluşturun ve çalıştırın, konteyner işleri, hizmet konteynerleri, özel kayıt defterleri ve görüntüleri işler arasında tutan görüntü önbelleği."
 }
 ---
 # Docker {#docker}
 
-Linux runner'lar Docker kullanıma hazır olarak gelir. Her iş, sanal makinesi içinde kendi Docker daemon'una sahiptir ve `docker` CLI, Buildx ile Compose önceden yüklenmiştir. Bir kurulum eylemine ihtiyacınız yoktur ve `sudo` kullanmanız gerekmez.
+Linux çalıştırıcıları kullanıma hazır Docker ile gelir. Her iş, işin sanal makinesi içinde kendi Docker daemon'unu çalıştırır ve `docker` CLI, Buildx ile Compose önceden yüklü gelir. Herhangi bir kurulum adımına ihtiyacınız yoktur ve `sudo` kullanmanız gerekmez.
 
 ```yaml
 jobs:
@@ -22,11 +22,11 @@ jobs:
 > [!NOTE]
 > **Yalnızca Linux**
 >
-> macOS runner'lar bir Docker daemon sağlamaz. Buna ihtiyaç duyan işler için bir Linux <.localized_link href="/guides/features/runners/profiles">profilini</.localized_link> kullanın.
+> macOS çalıştırıcıları bir Docker daemon'u sağlamaz. Docker daemon'u gerektiren işler için bir Linux <.localized_link href="/guides/features/runners/profiles">profili</.localized_link> kullanın.
 
-## Bir kapsayıcıda iş çalıştırma {#running-a-job-in-a-container}
+## Bir işi konteyner içinde çalıştırma {#running-a-job-in-a-container}
 
-İşinizin çalışması gereken imaja `container` yönlendirin. Tuist bu imajı çeker ve her adımı bunun içinde çalıştırır:
+`container` parametresini işinizin çalışması gereken imaja yönlendirin. Tuist bu imajı çeker ve her adımı onun içinde çalıştırır:
 
 ```yaml
 jobs:
@@ -42,9 +42,9 @@ jobs:
       - run: ./gradlew test
 ```
 
-## Hizmet kapsayıcıları {#service-containers}
+## Hizmet konteynerleri {#service-containers}
 
-`services`, GitHub tarafından barındırılan runner'lardaki gibi çalışır. Hizmetlere, eşlenen portlarında `localhost` üzerinden erişilebilir:
+`services`, GitHub tarafından barındırılan çalıştırıcılardakiyle aynı şekilde çalışır. Hizmetlere, eşleştirilmiş portları üzerinden `localhost` adresinden erişilebilir:
 
 ```yaml
 jobs:
@@ -64,7 +64,7 @@ jobs:
 
 ## Özel kayıt defterleri {#private-registries}
 
-Çekme veya gönderme işleminden önce, kayıt defterinin kendi giriş eylemiyle veya `docker login` ile kimlik doğrulaması yapın:
+Çekme veya gönderme işleminden önce kayıt defterinin kendi oturum açma eylemiyle veya `docker login` ile kimlik doğrulaması yapın:
 
 ```yaml
       - uses: docker/login-action@v3
@@ -75,23 +75,99 @@ jobs:
       - run: docker pull ghcr.io/my-org/android-ci:latest
 ```
 
-İş düzeyinde bir `container` için, yukarıdaki örnekte olduğu gibi aynı kimlik bilgilerini bunun yerine `credentials` anahtarı aracılığıyla iletin.
+İş düzeyindeki bir `container` için, yukarıdaki örnekteki gibi aynı kimlik bilgilerini bunun yerine `credentials` anahtarı üzerinden iletin.
 
-## İmaj çekme işlemleri {#image-pulls}
+## Görüntü önbelleği {#image-cache}
 
-Docker Hub çekme işlemleri, Tuist'in işlettiği bir geçişli önbellek üzerinden sunulur; bu sayede işler Docker Hub'ın anonim hız sınırını tüketmez. Diğer kayıt defterlerindeki imajlar doğrudan çekilir.
+GitHub Actions'ta her depo, işler arasında bir Docker görüntü önbelleği tutar. Bir
+iş, deponun önceki işlerinin
+çektiği ve oluşturduğu görüntüler ve derleme önbelleğiyle başlar, böylece iş konteynerleri, hizmet konteynerleri, `docker pull` ve
+`docker build` onları indirmek veya yeniden oluşturmak yerine katmanları yeniden kullanır.
 
-Her iş boş bir imaj deposuyla başlar, bu nedenle iş akışınızın kullandığı bir imaj işler arasında yeniden kullanılmak yerine iş başına bir kez çekilir. Bir iş büyük bir özel imaj çekiyorsa, imajı küçük tutun veya önbelleğe alınmış bir Buildx derleyicisiyle iş akışı içinde oluşturun:
+Önbellek, bir depo Docker kullanan bir işe sahip olduğunda bağlanır. O ilk iş
+boş başlar ve ondan sonraki işler önbelleği alır. Fork pull request'leri asla
+almaz.
+
+### Önbelleği hangi işler kaydeder {#which-jobs-save-the-cache}
+
+Yalnızca deponun
+varsayılan dalındaki başarılı push, schedule ve manual-dispatch işleri değişikliklerini görüntü önbelleğine kaydeder. Pull request işleri ve diğer dallardaki işler dahil diğer tüm işler kaydedilmiş önbellekten başlar ancak
+değişiklikleri atılır. Bu,
+değişiklikleri atılır. Bu, ... için olandan daha dardır
+<.localized_link href="/guides/features/runners/cache-volumes#saving-changes">önbellek birimleri</.localized_link>:
+ için daha dardır; görüntü önbelleğini kaydeden bir iş, onu yazan Docker arka plan programını kontrol eder, bu nedenle
+yalnızca varsayılan dal işlerinin, sonraki her işin çalıştırdığını değiştirmesine güvenilir.
+
+Runner profili hangi dalların kaydedeceğini sınırlar ve **Varsayılan
+dal**, seçeneğini kapatırsa hiçbir iş görüntü önbelleğini kaydetmez. İki varsayılan dal işi
+aynı anda bittiğinde, görüntüleri kaydedilmiş önbellekte birleştirilir.
+
+### Neler aktarılır {#what-carries-over}
+
+Görüntü katmanları ve derleme önbelleği aktarılır; etiketler aktarılmaz. Her işin sonunda,
+Tuist, önbelleğe alınan görüntülerin kayıt defteri etiketlerini ve tüm konteynerleri, birimleri ve
+ağları kaldırır. Bir görüntüyü kullanan sonraki bir iş, etiketin neye işaret ettiğini o işin kimlik bilgileriyle hala kayıt defterine sorar ve
+yalnızca daha önce sahip olmadığı katmanları indirir. Önceki bir işin oluşturduğu bir görüntüyü kullanmak için onu yeniden oluşturun:
+önbellek sayesinde, değişmeyen adımlar
+derleme önbelleğinden gelir.
+
+### Sınırlar {#limits}
+
+- Her deponun kaydedilmiş önbelleği yaklaşık **26 GB**, ile sınırlıdır; bunun
+  derleme önbelleği en fazla yaklaşık **10 GB**. kullanır. Önbellek dolduğunda, en uzun süredir kullanılmayan
+  görüntüler önce kaldırılır.
+- Hiçbir işin **14 gün** içinde çekmediği, çalıştırmadığı veya oluşturmadığı görüntüler kaldırılır.
+- Hiçbir işin ... süredir kullanmadığı bir önbellek **7 gün** süresi dolar ve bir sonraki iş başlar
+  boş.
+- Bir iş, daha yeni bir kopya henüz kendi
+  runner'ına ulaşmadığında biraz daha eski bir kopyadan başlayabilir.
+
+İmaj önbellekleri faturalandırılan önbellek depolama alanına dahil edilmez. Şu şekilde görünürler **İmaj
+önbellek** altındaki **Runners → Volumes**, buradaki **Görüntüler** sekmesi önbellekte
+nelerin tutulduğunu listeler ve yöneticiler bunları silebilir. Önbelleği kapatmak için çalıştırıcı
+profilini altındaki **Runners → Profiles** ve kapatın **Görüntü önbelleği**.
+
+### Görüntü oluşturma {#building-images}
+
+Derlemelerin görüntü önbelleğini kullanması için varsayılan `docker` sürücüsüyle derleyin. Çalıştırın
+`docker build` doğrudan veya `docker/build-push-action` kullanmadan
+`docker/setup-buildx-action` veya `driver: docker` ile:
 
 ```yaml
-      - uses: docker/setup-buildx-action@v3
       - uses: docker/build-push-action@v6
         with:
           context: .
           tags: my-app:latest
-          load: true
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
 ```
 
-Yerel işlerde veya kapsayıcı işlerinde kalıcı bağımlılık dizinleri için <.localized_link href="/guides/features/runners/cache-volumes">önbellek birimleri kılavuzuna</.localized_link> bakın.
+Görüntü işin görüntü deposuna kaydedildiğinden `load: true` gerektirmez. Yapmayın
+`cache-from: type=gha` veya `cache-to: type=gha` ayarlamayın: `docker` sürücüsü
+bunları desteklemez ve görüntü önbelleği katmanları zaten saklar.
+
+`docker/setup-buildx-action` varsayılan olarak bir `docker-container` oluşturucusu oluşturur.
+Bu oluşturucu önbelleğini her iş için yeni bir ada sahip bir konteynerde tutar, bu nedenle
+her seferinde boş başlar ve görüntü önbelleğini kullanmaz. Yalnızca
+`docker` sürücüsünün eksik kaldığı çoklu platform derlemeleri gibi ihtiyaçlarınız varsa kullanın ve bir kayıt defteriyle veya
+bir kayıt defteriyle veya `gha` önbelleğiyle eşleştirin.
+
+Bir derleme içindeki bağımlılık indirmeleri ve derleyici önbellekleri için BuildKit önbellek
+bağlamalarını kullanın. İçerikleri, bir adımın girdisi
+değişse bile derleme önbelleğinde korunur, bu nedenle bir bağımlılığı değiştirmek diğerlerinin yeniden indirilmesine yol açmaz:
+
+```dockerfile
+# syntax=docker/dockerfile:1
+FROM node:22
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN --mount=type=cache,target=/root/.npm npm ci
+COPY . .
+RUN npm run build
+```
+
+Önbellek bağlamaları 10 GB'lık derleme önbelleği limitine dahildir.
+
+## İmaj çekme işlemleri {#image-pulls}
+
+Docker Hub çekme işlemleri, Tuist tarafından işletilen bir pull-through önbelleği üzerinden sunulur, böylece işler Docker Hub'ın anonim hız sınırını tüketmez. Diğer kayıt defterlerinden gelen imajlar doğrudan çekilir.
+
+Yerel işlerdeki veya konteyner işlerindeki kalıcı bağımlılık dizinleri için <.localized_link href="/guides/features/runners/cache-volumes">önbellek birimleri kılavuzuna</.localized_link> bakın.

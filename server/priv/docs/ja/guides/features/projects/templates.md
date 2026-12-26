@@ -2,25 +2,25 @@
 {
   "title": "テンプレート",
   "titleTemplate": ":title · プロジェクト · 機能 · ガイド · Tuist",
-  "description": "Tuist でテンプレートを作成・利用し、プロジェクトでコードを生成する方法を学びます。"
+  "description": "Tuistでテンプレートを作成・使用して、プロジェクトのコードを生成する方法について学びます。"
 }
 ---
 # テンプレート {#templates}
 
-確立されたアーキテクチャを持つプロジェクトでは、開発者はプロジェクトと整合性のある新しいコンポーネントや機能をブートストラップしたい場合があります。`tuist scaffold` を使用すると、テンプレートからファイルを生成できます。独自のテンプレートを定義することも、Tuist に付属するテンプレートを使用することもできます。スキャフォールディングが役立つシナリオの例をいくつか挙げます。
+アーキテクチャが確立されたプロジェクトでは、開発者はプロジェクトと一貫性を持つ新しいコンポーネントや機能を素早く作成したいと思うでしょう。`tuist scaffold` を使用すると、テンプレートからファイルを生成できます。独自のテンプレートを定義することも、Tuistに同梱されているテンプレートを使用することもできます。スキャフォールディングが役立つシナリオのいくつかを以下に示します。
 
-- 特定のアーキテクチャに従う新しい機能を作成します: `tuist scaffold viper --name MyFeature`。
-- 新しいプロジェクトを作成します: `tuist scaffold feature-project --name Home`
+- 指定されたアーキテクチャに従う新しい機能を作成する: `tuist scaffold viper --name MyFeature`.
+- 新しいプロジェクトを作成する: `tuist scaffold feature-project --name Home`
 
 > [!NOTE]
-> **意見の強制なし**
+> **特定の構成を強制しない**
 >
-> Tuist はテンプレートの内容やその用途について特定の意見を押し付けません。必要なことは、特定のディレクトリに配置することだけです。
+> Tuistはテンプレートの内容や用途について特定の構成を強制しません。テンプレートは特定のディレクトリに配置されていることだけが要件です。
 
 
 ## テンプレートの定義 {#defining-a-template}
 
-テンプレートを定義するには、<.localized_link href="/guides/features/projects/editing">`tuist edit`</.localized_link> を実行し、`Tuist/Templates` の下にテンプレートを表す `name_of_template` という名前のディレクトリを作成します。テンプレートには、テンプレートを記述するマニフェストファイル `name_of_template.swift` が必要です。したがって、`framework` という名前のテンプレートを作成する場合、`Tuist/Templates` に `framework` という新しいディレクトリを作成し、`framework.swift` という名前のマニフェストファイルを用意します。このファイルは次のようになります。
+テンプレートを定義するには、<.localized_link href="/guides/features/projects/editing">`tuist edit`</.localized_link> を実行し、`Tuist/Templates` 配下にテンプレートを表す `name_of_template` という名前のディレクトリを作成します。テンプレートには、テンプレートを記述するマニフェストファイル `name_of_template.swift` が必要です。たとえば、`framework` という名前のテンプレートを作成する場合、`Tuist/Templates` に新しい `framework` ディレクトリを作成し、以下のような `framework.swift` という名前のマニフェストファイルを配置します。
 
 
 ```swift
@@ -60,16 +60,17 @@ tuist scaffold name_of_template --name Name --platform macos
 ```
 
 > [!NOTE]
-> platform はオプションの引数であるため、`--platform macos` 引数を指定せずにコマンドを実行することもできます。
+> platformはオプションの引数であるため、`--platform macos`引数を指定せずにコマンドを実行することもできます。
 
 
-`.string` と `.files` で十分な柔軟性が得られない場合は、`.file` ケースを通じて [Stencil](https://stencil.fuller.li/en/latest/) テンプレート言語を活用できます。さらに、ここで定義されている追加のフィルターも使用できます。
+`.string` と `.files` で十分な柔軟性が得られない場合は、 [Stencil](https://stencil.fuller.li/en/latest/) テンプレート言語を `.file` ケース経由で利用できます。それに加えて、こちらで定義されている追加のフィルタを使用することもできます。
 
-文字列補間を使用すると、上記の `\(nameAttribute)` は `{{ name }}` に解決されます。テンプレート定義で Stencil フィルターを使用したい場合は、その補間を手動で使用し、任意のフィルターを追加できます。たとえば、name 属性の小文字値を取得するために、`\(nameAttribute)` の代わりに `{ { name | lowercase } }` を使用できます。
+文字列補間を使用すると、上記の `\(nameAttribute)` は `{{ name }}` に解決されます。テンプレート定義で Stencil フィルタを使用する場合は、この補間を手動で行い、任意のフィルタを追加できます。たとえば、name属性の値を小文字化するには、`\(nameAttribute)` の代わりに `{ { name | lowercase } }` を使用します。
 
-`.directory` を使用して、フォルダー全体を指定したパスにコピーすることもできます。
+また、`.directory` を使用すると、フォルダ全体を指定されたパスにコピーできます。
 
 > [!TIP]
 > **プロジェクト記述ヘルパー**
 >
-> テンプレートは <.localized_link href="/guides/features/projects/code-sharing">プロジェクト記述ヘルパー</.localized_link> の使用をサポートしており、テンプレート間でコードを再利用できます。
+> テンプレートでは、<.localized_link href="/guides/features/projects/code-sharing">プロジェクト記述ヘルパー</.localized_link>を使用して、テンプレート間でコードを再利用できます。
+

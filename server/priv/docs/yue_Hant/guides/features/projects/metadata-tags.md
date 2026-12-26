@@ -2,27 +2,27 @@
 {
   "title": "元數據標籤",
   "titleTemplate": ":title · 專案 · 功能 · 指南 · Tuist",
-  "description": "了解如何使用目標元數據標籤來組織並專注於專案的特定部分"
+  "description": "了解如何使用目標元數據標籤嚟整理同專注於專案嘅特定部分"
 }
 ---
 # 元數據標籤 {#metadata-tags}
 
-隨著專案規模和複雜度增加，一次性處理整個代碼庫會變得不夠高效。Tuist 提供 **元數據標籤**，讓你可以將 target 組織成邏輯群組，並在開發期間專注於專案的特定部分。
+隨住專案規模同複雜度增加，一次過處理成個 codebase 會變得冇效率。Tuist 提供 **元數據標籤** 嚟將目標分組為邏輯群組，並喺開發期間專注於專案嘅特定部分。
 
-## 甚麼是元數據標籤？ {#what-are-metadata-tags}
+## 咩係元數據標籤？ {#what-are-metadata-tags}
 
-元數據標籤是可以附加到專案中 target 的字串標籤。它們作為標記，讓你可以：
+元數據標籤係你可以附加到專案目標嘅字串標籤。佢哋作為標記，允許你：
 
-- **將相關 target 分組** - 為屬於同一功能、團隊或架構層級的 target 加上標籤
-- **聚焦工作區** - 生成只包含具有特定標籤之 target 的專案
-- **優化工作流程** - 專注於特定功能，無需載入代碼庫中不相關的部分
-- **選擇要保留為原始碼的 target** - 在快取時選擇你想保留為原始碼的 target 群組
+- **將相關目標分組** - 標記屬於同一功能、團隊或架構層嘅目標
+- **聚焦你嘅工作區** - 生成只包含具有特定標籤嘅目標嘅專案
+- **優化你嘅工作流程** - 處理特定功能而唔使載入 codebase 中唔相關嘅部分
+- **選擇保留為原始碼嘅目標** - 選擇喺快取時你想保留為原始碼嘅目標群組
 
-標籤使用 target 上的 `metadata` 屬性定義，並儲存為字串陣列。
+標籤係使用目標上嘅 `metadata` 屬性嚟定義，並儲存為字串陣列。
 
 ## 定義元數據標籤 {#defining-metadata-tags}
 
-你可以在專案清單中為任何 target 加入標籤：
+你可以將標籤新增到專案 manifest 入面嘅任何目標：
 
 ```swift
 import ProjectDescription
@@ -61,13 +61,13 @@ let project = Project(
 )
 ```
 
-## 聚焦於已加標籤的 target {#focusing-on-tagged-targets}
+## 聚焦已加標籤嘅目標 {#focusing-on-tagged-targets}
 
-為 target 加上標籤後，你可以使用 `tuist generate` 指令來建立一個聚焦專案，只包含特定的 target：
+一旦你為目標加上標籤，就可以使用 `tuist generate` 指令嚟建立一個聚焦專案，只包含特定目標：
 
 ### 按標籤聚焦
 
-使用 `tag:` 前綴來生成包含所有符合特定標籤之 target 的專案：
+使用 `tag:` 前綴嚟生成包含所有符合特定標籤嘅目標嘅專案：
 
 ```bash
 # Generate project with all authentication-related targets
@@ -79,27 +79,27 @@ tuist generate tag:team:identity
 
 ### 按名稱聚焦
 
-你也可以按名稱聚焦於特定 target：
+你亦可以按名稱聚焦特定目標：
 
 ```bash
 # Generate project with the Authentication target
 tuist generate Authentication
 ```
 
-### 聚焦如何運作
+### 聚焦嘅運作方式
 
-當你聚焦於 target 時：
+當你聚焦目標時：
 
-1. **包含的 target** - 符合你查詢條件的 target 會被包含在生成的專案中
-2. **依賴項** - 聚焦 target 的所有依賴項會自動被包含
-3. **測試 target** - 聚焦 target 對應的測試 target 會被包含
-4. **排除** - 所有其他 target 會從工作區中排除
+1. **包含嘅目標** - 符合你查詢嘅目標會包含喺生成嘅專案中
+2. **相依性** - 聚焦目標嘅所有相依性會自動包含
+3. **測試目標** - 聚焦目標嘅測試目標會包含喺內
+4. **排除** - 所有其他目標會從工作區中排除
 
-這意味著你會獲得一個更小、更易管理的工作區，只包含開發功能所需的內容。
+呢個意思係你會得到一個更小、更易管理嘅工作區，只包含你處理功能所需嘅內容。
 
-## 標籤命名規範 {#tag-naming-conventions}
+## 標籤命名慣例 {#tag-naming-conventions}
 
-雖然你可以使用任何字串作為標籤，但遵循一致的命名規範有助於保持標籤整齊有序：
+雖然你可以使用任何字串作為標籤，但遵循一致嘅命名慣例有助保持標籤整齊：
 
 ```swift
 // Organize by feature
@@ -118,21 +118,21 @@ metadata: .metadata(tags: ["platform:ios", "platform:macos"])
 metadata: .metadata(tags: ["feature:auth", "team:identity", "layer:ui"])
 ```
 
-使用如 `feature:`、`team:` 或 `layer:` 等前綴，可以更容易理解每個標籤的用途並避免命名衝突。
+使用 `feature:` 等前綴, `team:` 或 `layer:` 令每個標籤嘅用途更易理解，並避免命名衝突。
 
 ## 系統標籤 {#system-tags}
 
-Tuist 使用 `tuist:` 前綴來標示系統管理的標籤。這些標籤由 Tuist 自動應用，並可在快取設定檔中使用，以針對特定類型的生成內容。
+Tuist 使用 `tuist:` 前綴嚟標記系統管理嘅標籤。呢啲標籤會由 Tuist 自動套用，並且可以用喺快取設定入面，嚟針對特定類型嘅生成內容。
 
-### 可用的系統標籤
+### 可用嘅系統標籤
 
 | 標籤 | 描述 |
 | --- | --- |
-| `tuist:synthesized` | 應用於 Tuist 為靜態程式庫和靜態框架中的資源處理所建立的合成 bundle target。這些 bundle 出於歷史原因存在，以提供資源存取 API。 |
+| `tuist:synthesized` | 套用喺 Tuist 為靜態函式庫同靜態框架嘅資源處理而建立嘅合成 bundle target 上。呢啲 bundle 基於歷史原因而存在，用嚟提供資源存取 API。 |
 
-### 在快取設定檔中使用系統標籤
+### 喺快取設定中使用系統標籤
 
-你可以在快取設定檔中使用系統標籤來包含或排除合成的 target：
+你可以喺快取設定入面使用系統標籤，嚟包含或排除合成 target：
 
 ```swift
 import ProjectDescription
@@ -154,15 +154,15 @@ let tuist = Tuist(
 )
 ```
 
-> [!TIP]
-> **合成 bundle 繼承父級標籤**
+> [提示]
+> **合成 bundle 會繼承父項標籤**
 >
-> 合成 bundle target 除了接收 `tuist:synthesized` 標籤外，還會繼承其父級 target 的所有標籤。這意味著如果你為靜態程式庫加上 `feature:auth` 標籤，其合成的資源 bundle 將同時擁有 `feature:auth` 和 `tuist:synthesized` 標籤。
+> 合成 bundle target 除咗會獲得 `tuist:synthesized` 標籤外，仲會繼承佢父項 target 嘅所有標籤。呢個意思係，如果你用 `feature:auth` 標記一個靜態函式庫，佢嘅合成資源 bundle 就會同時擁有 `feature:auth` 同 `tuist:synthesized` 標籤。
 
 
-## 搭配專案描述輔助工具使用標籤 {#using-tags-with-helpers}
+## 喺專案描述 helper 中使用標籤 {#using-tags-with-helpers}
 
-你可以利用 <.localized_link href="/guides/features/projects/code-sharing">專案描述輔助工具</.localized_link> 來標準化標籤在專案中的應用方式：
+你可以利用 <.localized_link href="/guides/features/projects/code-sharing">專案描述 helper</.localized_link> 嚟標準化標籤喺你專案中嘅套用方式：
 
 ```swift
 // Tuist/ProjectDescriptionHelpers/Project+Templates.swift
@@ -190,7 +190,7 @@ extension Target {
 }
 ```
 
-然後在你的清單中使用它：
+然後喺你嘅 manifest 入面使用佢：
 
 ```swift
 import ProjectDescription
@@ -205,28 +205,28 @@ let project = Project(
 )
 ```
 
-## 使用元數據標籤的好處 {#benefits}
+## 使用元數據標籤嘅好處 {#benefits}
 
 ### 提升開發體驗
 
-透過聚焦於專案的特定部分，你可以：
+透過專注喺專案嘅特定部分，你可以：
 
-- **縮小 Xcode 專案規模** - 處理較小的專案，開啟和瀏覽速度更快
-- **加快建置速度** - 只建置目前工作所需的內容
-- **提升專注度** - 避免無關程式碼的干擾
-- **最佳化索引** - Xcode 索引的程式碼較少，使自動完成功能更快
+- **縮減 Xcode 專案大小** - 處理較細嘅專案，開啟同瀏覽速度更快
+- **加快編譯速度** - 只編譯你目前工作所需嘅內容
+- **提升專注度** - 避免被無關嘅程式碼分心
+- **最佳化索引** - Xcode 索引嘅程式碼更少，令自動完成功能更快
 
-### 更好的專案組織
+### 更佳嘅專案組織
 
-標籤提供了一種靈活的方式來組織你的程式碼庫：
+標籤提供咗一種靈活嘅方式嚟組織你嘅程式碼庫：
 
-- **多個維度** - 按功能、團隊、層級、平台或其他任何維度為 target 加上標籤
-- **無需結構變更** - 在不更改目錄佈局的情況下添加組織結構
+- **多個維度** - 按功能、團隊、層級、平台或任何其他維度嚟標記 target
+- **無需更改結構** - 新增組織結構而無需更改目錄佈局
 - **跨領域關注點** - 單一 target 可以屬於多個邏輯群組
 
 ### 與快取整合
 
-元數據標籤可與 <.localized_link href="/guides/features/cache">Tuist 的快取功能</.localized_link> 無縫協作：
+元數據標籤可以同 <.localized_link href="/guides/features/cache">Tuist 嘅快取功能</.localized_link>無縫整合:
 
 ```bash
 # Cache all targets
@@ -236,16 +236,16 @@ tuist cache
 tuist generate tag:feature:payment
 ```
 
-## 最佳實踐 {#best-practices}
+## 最佳做法 {#best-practices}
 
-1. **從簡單開始** - 從單一的標籤維度（例如功能）開始，並按需擴展
-2. **保持一致** - 在所有清單中使用相同的命名規範
-3. **記錄你的標籤** - 在專案文件中維護可用標籤及其含義的列表
-4. **使用輔助工具** - 利用專案描述輔助工具來標準化標籤應用
-5. **定期檢視** - 隨著專案演進，檢視並更新你的標籤策略
+1. **由簡單開始** - 從單一標記維度（例如功能）開始，然後按需擴展
+2. **保持一致** - 喺所有 manifest 入面使用相同嘅命名慣例
+3. **記錄你嘅標籤** - 喺專案文件入面，保留一份可用標籤同其意義嘅清單
+4. **使用輔助工具** - 利用專案描述輔助工具標準化標籤套用方式
+5. **定期檢討** - 隨住專案發展，定期檢討並更新標籤策略
 
 ## 相關功能 {#related-features}
 
-- <.localized_link href="/guides/features/projects/code-sharing">程式碼共享</.localized_link> - 使用專案描述輔助工具來標準化標籤用法
-- <.localized_link href="/guides/features/cache">快取</.localized_link> - 將標籤與快取結合，以獲得最佳建置效能
-- <.localized_link href="/guides/features/selective-testing">選擇性測試</.localized_link> - 僅針對已變更的 target 執行測試
+- <.localized_link href="/guides/features/projects/code-sharing">程式碼共用</.localized_link> - 使用專案描述輔助工具標準化標籤用法
+- <.localized_link href="/guides/features/cache">快取</.localized_link> - 結合標籤與快取功能，達致最佳建置效能
+- <.localized_link href="/guides/features/selective-testing">選擇性測試</.localized_link> - 僅針對變更嘅 target 執行測試

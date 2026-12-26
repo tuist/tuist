@@ -2,39 +2,39 @@
 {
   "title": "Anlık Görüntüler",
   "titleTemplate": ":title · Özellikler · Kılavuzlar · Tuist",
-  "description": "Xcode ve Gradle projelerinde görsel gerilemeleri yakalayın: Tuist, anlık görüntü resimlerinizi depolar, her çekme isteğini temel çizgisiyle karşılaştırır ve değişiklikleri panodan veya çekme isteğinden onaylamanıza ya da reddetmenize olanak tanır."
+  "description": "Xcode ve Gradle projelerinde görsel gerilemeleri yakalayın: Tuist anlık görüntü resimlerinizi saklar, her pull request'i taban çizgisiyle karşılaştırır ve değişiklikleri panodan veya pull request'ten onaylamanıza ya da reddetmenize olanak tanır."
 }
 ---
-# Snapshotlar {#snapshots}
+# Anlık Görüntüler {#snapshots}
 
-> [!IMPORTANT]
-> **Davet usulü**
+> [ÖNEMLİ]
+> **Yalnızca davetliler**
 >
-> Snapshotlar şu anda davet usulüdür. Hesabınız için erişim istemek üzere [bize ulaşın](mailto:contact@tuist.dev) veya [topluluk Slack kanalında](https://slack.tuist.dev) bize yazın.
+> Anlık Görüntüler şu anda yalnızca davetlilere açıktır. [İletişime geçin](mailto:contact@tuist.dev) veya [Discord topluluğu](https://discord.gg/VDX5Tq8x99) üzerinden hesabınız için erişim talep edin.
 
-Snapshot testleri, kullanıcı arayüzünüzü görsellere dönüştürür ve görsel gerilemeleri yakalamak için bunları referans görsellerle karşılaştırır. Bu referans görselleri deponuza eklemek yerine, her test çalıştırmasında oluşturulan görselleri Tuist'e yüklersiniz. Tuist bunları bir **baz çizgi** ile karşılaştırır, panoda nelerin değiştiğini gösterir ve biri değişiklikleri onaylayana kadar çalıştırmayı başarısız sayar.
+Anlık görüntü testleri kullanıcı arayüzünüzü resimlere dönüştürür ve görsel gerilemeleri yakalamak için bunları referans resimlerle karşılaştırır. Bu referans resimleri deponuza commit etmek yerine, her test çalıştırmasının oluşturduğu resimleri Tuist'e yüklersiniz. Tuist bunları bir **taban çizgisiyle**, karşılaştırır, panoda neyin değiştiğini gösterir ve biri değişiklikleri onaylayana kadar çalıştırmayı başarısız sayar.
 
-- Git'te referans görsel olmadığından kopyalar küçük kalır ve kimse PNG dosyalarında çakışma çözmez.
-- İnceleyenler değişiklikleri kodun yanında görür: yan yana, fark olarak veya silme ya da soğan zarı katmanlı görünümle.
-- Değişiklikler panoda veya çekme isteğinde onaylanır ya da reddedilir ve dal birleştirildiğinde onay yeni baz çizgi haline gelir.
+- Git'te referans resim olmadığından checkout'lar küçük kalır ve kimse PNG dosyalarında çakışmaları çözmez.
+- İnceleyiciler değişiklikleri kodun yanında görür: yan yana, diff olarak veya wipe ya da onion skin kaplaması ile.
+- Değişiklikler panoda veya pull request üzerinde onaylanır ya da reddedilir ve onay, dal birleştirildiğinde yeni taban çizgisi haline gelir.
 
 ## Nasıl çalışır {#how-it-works}
 
-1. Testleriniz görseller oluşturur; örneğin her SwiftUI veya Compose önizlemesi için.
-2. Tuist CLI veya Gradle eklentisi bunları geçerli commit'in **snapshot derlemesi** olarak yükler.
-3. Tuist baz çizgiyi seçer: dalınızın başladığı commit'teki varsayılan dalınızın derlemesini.
-4. Her görsel baz çizgisiyle karşılaştırılır ve değiştirilmiş, eklenmiş, kaldırılmış veya değişmemiş olarak işaretlenir.
-5. Derleme bir karara varır:
+1. Testleriniz, örneğin her SwiftUI veya Compose önizlemesinin resmini oluşturur.
+2. Tuist CLI veya Gradle eklentisi bunları bir **anlık görüntü derlemesi** olarak yükler.
+3. Tuist taban çizgisini seçer: dalınızın ayrıldığı commit'teki varsayılan dal derlemesi.
+4. Her resim taban çizgisiyle karşılaştırılır ve değiştirildi, eklendi, kaldırıldı veya değiştirilmedi olarak işaretlenir.
+5. Derleme bir sonuca varır:
 
-| Karar | Çalıştırma | Ne zaman |
+| Sonuç | Çalıştırma | Ne zaman |
 | --- | --- | --- |
-| Baz çizgi | Geçer | Derleme varsayılan daldan geldiği için sonraki derlemeler bununla karşılaştırılır. |
-| Geçti | Geçer | Hiçbir görsel değişmedi veya kaldırılmadı. Yeni görsellerin incelenmesine gerek yok. |
-| İnceleme gerekli | Başarısız | Görseller değişti veya kaldırıldı ve henüz kimse incelemedi. |
-| Onaylandı | Geçer | Birisi değişiklikleri onayladı. |
-| Reddedildi | Başarısız | Birisi değişiklikleri reddetti. |
+| Taban çizgisi | Başarılı | Derleme varsayılan daldan yapıldığı için sonraki derlemeler onunla karşılaştırılır. İlgili sayfa, bu commit'in bir öncekine göre neleri değiştirdiğini gösterir. |
+| Başarılı | Başarılı | Hiçbir resim değişmedi veya kaldırılmadı. Yeni resimler inceleme gerektirmez. |
+| İnceleme gerekli | Başarısız | Resimler değişti veya kaldırıldı ve henüz kimse incelemedi. |
+| Onaylandı | Başarılı | Birisi değişiklikleri onayladı. |
+| Reddedildi | Başarısız | Biri değişiklikleri reddetti. |
 
-Derlemeler bir **küme** içinde karşılaştırılır; örneğin `ios-iphone` veya `android-phone`. Farklı boyutlarda oluşturulan görsellerin birbirleriyle asla karşılaştırılmaması için cihaz yapılandırması başına bir küme kullanın.
+Derlemeler bir **küme**, `ios-iphone` veya `android-phone` gibi. Her cihaz yapılandırması için bir küme kullanın, böylece farklı boyutlarda oluşturulan görseller asla birbirleriyle karşılaştırılmaz.
 
 ## Kurulum {#set-up}
 
@@ -43,39 +43,44 @@ Projeniz için entegrasyonu seçin:
 <.home_cards>
   <.home_card
     title="Xcode"
-    details="tuist xcodebuild test ile bir Xcode projesinin her SwiftUI önizlemesinin snapshot'ını alın."
+    details="Snapshot every SwiftUI preview of an Xcode project with tuist xcodebuild test."
     link="/guides/features/snapshots/xcode"
 />
   <.home_card
-    title="Oluşturulan projeler"
-    details="tuist test ile Tuist tarafından oluşturulan bir projenin her SwiftUI önizlemesinin snapshot'ını alın."
+    title="Generated projects"
+    details="Snapshot every SwiftUI preview of a Tuist generated project with tuist test."
     link="/guides/features/snapshots/generated-xcode-project"
 />
   <.home_card
     title="Gradle"
-    details="Tuist Gradle eklentisiyle her Compose önizlemesinin snapshot'ını alın veya Paparazzi ve Roborazzi'nin kaydettiklerini yükleyin."
+    details="Snapshot every Compose preview, or upload what Paparazzi and Roborazzi record, with the Tuist Gradle plugin."
     link="/guides/features/snapshots/gradle"
 />
 </.home_cards>
 
+> [!İPUCU]
+> **Tuist Runners ile en hızlı**
+>
+> <.localized_link href="/guides/features/runners">Tuist Runners</.localized_link> üzerinde, anlık görüntü dosyaları runner'ların kendi depolama alanında saklanır; böylece yüklemeler ve temel indirmeleri varsayılan depolama alanını beklemez. 5.000 görüntüden oluşan ilk temel, 46 saniye yerine yaklaşık 13 saniye sürer.
+
 ## Değişiklikleri panoda inceleyin {#dashboard}
 
-Her snapshot derlemesi, projenizin panosunda **Testler → Snapshots** altında bir sayfaya sahiptir. Derlemenin kararını, dalını, commit'ini, çekme isteğini ve baz çizgisini gösterir; görselleri duruma ve gruba göre listeler. Derlemeyi incelemek için **Değişiklikleri onayla** veya **Değişiklikleri reddet** seçeneklerini kullanın. Bir incelemeyi daha sonra değiştirebilirsiniz.
+Her snapshot derlemesinin **Testler → Snapshots** projenizin panosunda bir sayfası vardır. Derlemenin sonucunu, dalını, commit'ini, pull request'ini ve temelini gösterir ve görselleri duruma ile gruba göre listeler. İncelemek için **Değişiklikleri onayla** veya **Değişiklikleri reddet** seçeneklerini kullanarak derlemeyi inceleyin. İncelemeyi daha sonra değiştirebilirsiniz.
 
-![Baz çizgisiyle yan yana duran değiştirilmiş bir görsel içeren, inceleme gerektiren bir snapshot derlemesi](/images/guides/features/snapshots/review.png)
+![İnceleme bekleyen bir snapshot derlemesi, değiştirilen bir görselin temeliyle yan yana gösterimi](/images/guides/features/snapshots/review.png)
 
-**Yan yana**, değişen pikselleri vurgulayan **Fark**, baz çizgi ile yeni görsel arasında kaydırma yapan **Silme** ve birini diğerine karıştıran **Soğan zarı** arasında geçiş yapın. Her görsel tam ekran açılabilir.
+Şunlar arasında geçiş yapın **Yan yana**, **Fark**, değişen pikselleri vurgular, **Kaydır**, temel ile yeni görsel arasında kayar ve **Soğan**, birini diğerine soldurur. Her görsel tam ekran açılabilir.
 
-![Baz çizgi ile yeni görsel arasında kaydırma yapan silme modu](/images/guides/features/snapshots/wipe.png)
+![Temel ile yeni görsel arasında kayan kaydırma modu](/images/guides/features/snapshots/wipe.png)
 
-## Çekme isteğinde değişiklikleri inceleyin {#pull-request}
+## Değişiklikleri pull request üzerinde inceleyin {#pull-request}
 
-<.localized_link href="/guides/integrations/gitforge/github">GitHub uygulaması</.localized_link> yüklüyken, bir çekme isteğinin her snapshot derlemesi `tuist/snapshots (<set>)` adlı bir denetim alır. Değişikliklerin incelenmesi gerekirken veya bir inceleme tarafından reddedildikten sonra, denetim başarısız olur ve gerekiyorsa birleştirmeyi engeller:
+<.localized_link href="/guides/integrations/gitforge/github">GitHub uygulaması</.localized_link> yüklüyken, bir pull request'in her snapshot derlemesi `tuist/snapshots (<set>)` adında bir kontrol alır. Değişikliklerin incelenmesi gerekirken veya bir inceleyici bunları reddettikten sonra, kontrol başarısız olur ve zorunluysa birleştirmeyi engeller:
 
-![Değişiklikler reddedildiği için snapshots denetiminin başarısız olduğu çekme isteğinin birleştirme kutusu](/images/guides/features/snapshots/github-pr-checks.png)
+![Değişiklikler reddedildiği için snapshot kontrolünün başarısız olduğu pull request birleştirme kutusu](/images/guides/features/snapshots/github-pr-checks.png)
 
-Denetim, kümenin değiştirilen, eklenen ve kaldırılan görsellerini sayar ve panodaki derlemeye bağlantı verir. GitHub'dan ayrılmadan denetimin sayfasından değişiklikleri onaylayın veya reddedin. Denetim, inceleyen kişinin adıyla güncellenir ve reddedilen bir derleme daha sonra onaylanabilir.
+Kontrol, kümenin değiştirilen, eklenen ve kaldırılan görsellerini sayar ve panodaki derlemeye bağlanır. GitHub'dan ayrılmadan kontrolün sayfasından değişiklikleri onaylayın veya reddedin. Kontrol, inceleyicinin adıyla güncellenir ve reddedilen bir derleme daha sonra hala onaylanabilir.
 
-![Değişiklikler reddedildikten sonra GitHub'daki snapshots denetimi, bunları onaylamak için düğmeyle birlikte](/images/guides/features/snapshots/github-check-run.png)
+![Değişiklikler reddedildikten sonra GitHub'daki snapshot kontrolü, onaylama düğmesiyle birlikte](/images/guides/features/snapshots/github-check-run.png)
 
-Onaylama testlerinizi yeniden çalıştırmaz: denetimi geçer kılar. Aynı dalın sonraki derlemeleri, tam olarak aynı değişikliklere sahip oldukları sürece onayı korur; bu nedenle CI'yı yeniden çalıştırmak veya incelenen görsellere dokunmayan bir commit göndermek de geçer sonuç verir. Görsellere yönelik başka herhangi bir değişiklik yeni bir inceleme gerektirir. Dal birleştirildiğinde, varsayılan dalın derlemesi yeni baz çizgi haline gelir.
+Onaylamak testlerinizi yeniden çalıştırmaz: sadece kontrolü geçer. Aynı dalın sonraki derlemeleri, tam olarak aynı değişikliklere sahip oldukları sürece onayı korur; bu nedenle CI'ı yeniden çalıştırmak veya incelenen görsellere dokunmayan bir commit göndermek de kontrolü geçer. Görsellerde yapılacak başka herhangi bir değişiklik yeni bir inceleme gerektirir. Dal birleştirildiğinde, varsayılan dalın derlemesi yeni temel haline gelir.

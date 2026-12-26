@@ -1,47 +1,47 @@
 ---
 {
-  "title": "ტესტების დაშლა",
-  "titleTemplate": ":title · ფუნქციები · სახელმძღვანელოები · Tuist",
-  "description": "გაანაწილეთ ტესტები რამდენიმე CI გამშვებზე, რათა ააჩქაროთ თქვენი ტესტების ნაკრები Tuist Test Sharding-ით."
+  "title": "ტესტების შარდირება",
+  "titleTemplate": ":title · ფუნქციები · გზამკვლევები · Tuist",
+  "description": "განანაწილეთ ტესტები რამდენიმე CI რანერზე Tuist Test Sharding-ის საშუალებით, რათა დააჩქაროთ თქვენი ტესტების ნაკრები."
 }
 ---
-# ტესტების დაშლა {#test-sharding}
+# ტესტების შარდირება {#test-sharding}
 
-თანამედროვე CI ჰოსტები გთავაზობენ მრავალბირთვიან გარემოებს, რომლებიც საშუალებას აძლევს ტესტების ნაწილობრივ პარალელიზაციას. თუმცა, არსებობს სცენარები, როდესაც ერთი ჰოსტის შესაძლებლობები არ არის საკმარისი — მაგალითად, როდესაც შეზღუდული ხართ ერთდროულად გაშვებადი სიმულატორების რაოდენობით, ან როდესაც თქვენი ტესტების ნაკრები უბრალოდ აღემატება ერთი მანქანის შესაძლებლობებს.
+თანამედროვე CI ჰოსტები გთავაზობთ მრავალბირთულიან გარემოს, რომელიც ტესტების გარკვეული დოზით პარალელიზების საშუალებას იძლევა. თუმცა, არსებობს სცენარები, როდესაც ერთი ჰოსტის შესაძლებლობებს უნდა გასცდეთ - მაგალითად, როდესაც შეზღუდული ხართ ერთდროულად გაშვებადი სიმულატორების რაოდენობით, ან როდესაც თქვენი ტესტების ნაკრები უბრალოდ აღემატება ერთი მანქანის შესაძლებლობებს.
 
-ასეთ შემთხვევებში გჭირდებათ სისტემა, რომელიც ტესტებს განაწილებს რამდენიმე CI გამშვებზე (runner) და აერთიანებს შედეგებს ერთიან ხედვაში. სწორედ ამას აკეთებს ტესტების დაშლა.
+ამ შემთხვევებში, საჭიროა სისტემა, რომელიც გაანაწილებს ტესტებს რამდენიმე CI რანერზე და შეაჯამებს შედეგებს ერთიან ხედში. სწორედ ამას აკეთებს ტესტების შარდირება.
 
-Tuist იყენებს ტესტების შესრულების ისტორიულ მონაცემებს, რათა ინტელექტუალურად გაანაწილოს დატვირთვა შარდებს შორის [bin-packing algorithm](https://en.wikipedia.org/wiki/Bin_packing_problem)-ის გამოყენებით, ისე, რომ თითოეული გამშვები დაასრულოს მუშაობა დაახლოებით ერთსა და იმავე დროს. ყველა შარდის შედეგები ავტომატურად აგრეგირდება <.localized_link href="/guides/features/test-insights">Test Insights</.localized_link>-ში, რაც გაძლევთ თქვენი ტესტების ნაკრების ერთიან ხედვას ყველა შარდის მიხედვით. დაშლა ამცირებს რეალურ დროს, მაგრამ შეიძლება გაზარდოს მანქანური დრო; [Slow tests](https://tuist.dev/solutions/slow-tests) და [CI costs](https://tuist.dev/solutions/ci-costs) ხსნიან, როგორ შეაფასოთ ეს ორი ფაქტორი.
+Tuist იყენებს ტესტების შესრულების ისტორიულ მონაცემებს, რათა ჭკვიანურად გაანაწილოს დატვირთვა შარდებს შორის, გამოიყენებს [bin-packing ალგორითმს](https://en.wikipedia.org/wiki/Bin_packing_problem), რათა თითოეული რანერი დაახლოებით ერთსა და იმავე დროს დაასრულოს. ყველა შარდიდან მიღებული შედეგები ავტომატურად თავმოყრილია <.localized_link href="/guides/features/test-insights">Test Insights-ში</.localized_link>, რაც ტესტების ნაკრების ერთიან ხედს გაძლევთ ყველა შარდის მასშტაბით. შარდირება ამცირებს რეალურ დროს, მაგრამ შეიძლება გაზარდოს მანქანის დრო; [ნელი ტესტები](https://tuist.dev/solutions/slow-tests) და [CI ხარჯები](https://tuist.dev/solutions/ci-costs) ხსნიან, როგორ შევაწონოთ ეს ორი.
 
 <.home_cards>
   <.home_card
     title="Xcode"
-    details="დაყავით Xcode ტესტები პარალელურ CI გამშვებზე."
+    details="Shard Xcode tests across parallel CI runners."
     link="/guides/features/test-sharding/xcode"
 />
   <.home_card
-    title="გენერირებული პროექტები"
-    details="დაყავით Tuist-ის მიერ გენერირებული პროექტების ტესტები პარალელურ CI გამშვებზე."
+    title="Generated projects"
+    details="Shard tests in Tuist generated projects across parallel CI runners."
     link="/guides/features/test-sharding/generated-xcode-project"
 />
   <.home_card
     title="Gradle"
-    details="დაყავით Gradle ტესტები პარალელურ CI გამშვებზე."
+    details="Shard Gradle tests across parallel CI runners."
     link="/guides/features/test-sharding/gradle"
 />
   <.home_card
     title="Elixir"
-    details="დაყავით თქვენი Elixir პროექტის ტესტები პარალელურ CI გამშვებზე."
+    details="Shard the tests of your Elixir project across parallel CI runners."
     link="/guides/features/test-sharding/elixir"
 />
   <.home_card
     title="Rust"
-    details="განაწილეთ Cargo ტესტის სამიზნეები პარალელურ CI მუშაკებზე."
+    details="Distribute Cargo test targets across parallel CI workers."
     link="/guides/features/test-sharding/rust"
 />
   <.home_card
     title="Struo"
-    details="განაწილეთ აღმოჩენილი Struo ტესტების პაკეტები CI მუშაკებზე ჰოსტინგის გეგმით და გაერთიანებული შედეგებით."
+    details="Distribute discovered Struo test batches across CI workers with a hosted plan and combined results."
     link="/guides/features/test-sharding/struo"
 />
 </.home_cards>

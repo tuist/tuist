@@ -2,18 +2,18 @@
 {
   "title": "CLI",
   "titleTemplate": ":title · Tuist",
-  "description": "Tuist CLI, komutları ve iş akışınıza göre nasıl yapılandırılacağı."
+  "description": "Tuist CLI, komutları ve iş akışınız için nasıl yapılandırılacağı."
 }
 ---
 # CLI {#cli}
 
-Tuist CLI, Tuist ile etkileşim kurmanın yollarından biridir ve <.localized_link href="/guides/features/projects">oluşturulmuş projeler</.localized_link> kullanıyorsanız en yaygın olanıdır. Proje oluşturma, ikili dosyaları önbelleğe alma, testleri çalıştırma, önizlemeleri paylaşma ve daha fazlası için komutlar sağlar.
+Tuist CLI, Tuist ile etkileşime geçmek için kullanılan arayüzlerden biridir ve eğer kullanıyorsanız en yaygın olanıdır <.localized_link href="/guides/features/projects">oluşturulan projeler</.localized_link>. Projeleri oluşturma, ikili dosyaları önbelleğe alma, testleri çalıştırma, önizlemeleri paylaşma ve daha fazlası için komutlar sağlar.
 
 ## Başlarken {#getting-started}
 
-Tuist'i henüz yüklemediyseniz başlamak için <.localized_link href="/guides/install-tuist">kurulum kılavuzunu</.localized_link> takip edin.
+Henüz Tuist'i yüklemediyseniz,  <.localized_link href="/guides/install-tuist">kurulum kılavuzu</.localized_link> rehberini izleyerek başlayabilirsiniz.
 
-Kurulum tamamlandıktan sonra, kullanılabilir komutların listesini görmek için terminalinizde `tuist` çalıştırabilirsiniz:
+Yükledikten sonra,  `tuist` komutunu terminalinizde çalıştırarak mevcut komutların listesini görebilirsiniz:
 
 ```bash
 tuist --help
@@ -21,8 +21,8 @@ tuist --help
 
 ## Yapılandırma {#configuration}
 
-CLI davranışı bir `tuist.toml` dosyası aracılığıyla yapılandırılabilir. Tüm mevcut seçenekler için <.localized_link href="/references/tuist-toml">tuist.toml referansına</.localized_link> bakın.
+CLI davranışı bir  `tuist.toml` dosyası üzerinden yapılandırılabilir. Mevcut tüm seçenekler için  <.localized_link href="/references/tuist-toml">tuist.toml referansı</.localized_link> bölümüne bakın.
 
 ## Sorun Giderme {#troubleshooting}
 
-Sorunlarla karşılaşırsanız, oturum günlükleri ve ağ kayıtları dahil olmak üzere sorunları teşhis etmeye yönelik araçlar için <.localized_link href="/cli/debugging">hata ayıklama kılavuzuna</.localized_link> bakın.
+Sorun yaşarsanız,  <.localized_link href="/cli/debugging">hata ayıklama kılavuzu</.localized_link> oturum günlükleri ve ağ kayıtları da dahil olmak üzere sorunları teşhis etmeye yönelik araçlara göz atabilirsiniz.

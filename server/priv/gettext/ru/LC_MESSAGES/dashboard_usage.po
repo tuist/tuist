@@ -1,478 +1,433 @@
-## This file is a PO Template file.
-##
-## "msgid"s here are often extracted from source code.
-## Add new messages manually only if they're dynamic
-## messages that can't be statically extracted.
-##
-## Run "mix gettext.extract" to bring this file up to
-## date. Leave "msgstr"s empty as changing them here has no
-## effect: edit them in PO (.po) files instead.
+#  This file is a PO Template file.
 #
+#  "msgid"s here are often extracted from source code.
+#  Add new messages manually only if they're dynamic
+#  messages that can't be statically extracted.
+#
+#  Run "mix gettext.extract" to bring this file up to
+#  date. Leave "msgstr"s empty as changing them here has no
+#  effect: edit them in PO (.po) files instead.
 msgid ""
-msgstr "Language: ru\nMIME-Version: 1.0\nContent-Type: text/plain; charset=UTF-8\nContent-Transfer-Encoding: 8bit\nPlural-Forms: nplurals=3; plural=(n%10==1 && n%100 != 11 ? 0 : n%10>=2 && n%10<=4 && (n%100<10||n%100>=20) ? 1 : 2);\n"
+msgstr ""
+"Language: ru\n"
+"Plural-Forms: nplurals=3; plural=(n%10==1 && n%100 != 11 ? 0 : n%10>=2 && n%10<=4 && (n%100<10||n%100>=20) ? 1 : 2);\n"
 
-#: lib/tuist_web/live/usage_live.ex:494
-#: lib/tuist_web/live/usage_live.html.heex:450
-#: lib/tuist_web/live/usage_live.html.heex:504
-#: lib/tuist_web/live/usage_live.html.heex:555
+#: lib/tuist_web/live/usage_live.ex:583 lib/tuist_web/live/usage_live.html.heex:455 lib/tuist_web/live/usage_live.html.heex:509 lib/tuist_web/live/usage_live.html.heex:560
 #, elixir-autogen, elixir-format
 msgid "Requests"
 msgstr "Запросы"
 
-#: lib/tuist_web/live/usage_live.ex:28
+#: lib/tuist_web/live/usage_live.ex:30
 #, elixir-autogen, elixir-format
 msgid "The page you are looking for doesn't exist or has been moved."
-msgstr "Страница, которую вы ищете, не существует или была перемещена."
+msgstr "Запрашиваемая страница не существует или была перемещена."
 
-#: lib/tuist_web/live/usage_live.ex:46
-#: lib/tuist_web/live/usage_live.html.heex:4
-#: lib/tuist_web/live/usage_live.html.heex:341
-#: lib/tuist_web/live/usage_live.html.heex:465
-#: lib/tuist_web/live/usage_live.html.heex:496
-#: lib/tuist_web/live/usage_live.html.heex:635
+#: lib/tuist_web/live/usage_live.ex:48 lib/tuist_web/live/usage_live.html.heex:4 lib/tuist_web/live/usage_live.html.heex:346 lib/tuist_web/live/usage_live.html.heex:470 lib/tuist_web/live/usage_live.html.heex:501 lib/tuist_web/live/usage_live.html.heex:640
 #, elixir-autogen, elixir-format
 msgid "Usage"
 msgstr "Использование"
 
-#: lib/tuist_web/live/usage_live.ex:487
-#: lib/tuist_web/live/usage_live.html.heex:435
-#: lib/tuist_web/live/usage_live.html.heex:500
-#: lib/tuist_web/live/usage_live.html.heex:515
+#: lib/tuist_web/live/usage_live.ex:576 lib/tuist_web/live/usage_live.html.heex:440 lib/tuist_web/live/usage_live.html.heex:505 lib/tuist_web/live/usage_live.html.heex:520
 #, elixir-autogen, elixir-format
 msgid "Egress"
 msgstr "Исходящий трафик"
 
-#: lib/tuist_web/live/usage_live.ex:285
-#: lib/tuist_web/live/usage_live.ex:286
+#: lib/tuist_web/live/usage_live.ex:328 lib/tuist_web/live/usage_live.ex:329
 #, elixir-autogen, elixir-format
 msgid "Unknown"
 msgstr "Неизвестно"
 
-#: lib/tuist_web/live/usage_live.html.heex:85
+#: lib/tuist_web/live/usage_live.html.heex:81 lib/tuist_web/live/usage_live.html.heex:774 lib/tuist_web/live/usage_live.html.heex:925
 #, elixir-autogen, elixir-format
 msgid "At the standard rate, before the free tier"
-msgstr "По стандартной ставке, до исчерпания бесплатного лимита"
+msgstr "По стандартному тарифу, до бесплатного лимита"
 
-#: lib/tuist_web/live/usage_live.html.heex:90
-#: lib/tuist_web/live/usage_live.html.heex:233
-#: lib/tuist_web/live/usage_live.html.heex:775
+#: lib/tuist_web/live/usage_live.html.heex:86 lib/tuist_web/live/usage_live.html.heex:230 lib/tuist_web/live/usage_live.html.heex:780 lib/tuist_web/live/usage_live.html.heex:931
 #, elixir-autogen, elixir-format
 msgid "Billed"
-msgstr "Оплачено"
+msgstr "Начислено"
 
-#: lib/tuist_web/live/usage_live.html.heex:71
+#: lib/tuist_web/live/usage_live.html.heex:67
 #, elixir-autogen, elixir-format
 msgid "Runner minutes"
-msgstr "Минуты выполнения на раннере"
+msgstr "Минуты раннера"
 
-#: lib/tuist_web/live/usage_live.html.heex:33
+#: lib/tuist_web/live/usage_live.html.heex:31
 #, elixir-autogen, elixir-format
 msgid "Runner usage"
 msgstr "Использование раннеров"
 
-#: lib/tuist_web/live/usage_live.html.heex:84
-#: lib/tuist_web/live/usage_live.html.heex:227
-#: lib/tuist_web/live/usage_live.html.heex:764
+#: lib/tuist_web/live/usage_live.html.heex:80 lib/tuist_web/live/usage_live.html.heex:224 lib/tuist_web/live/usage_live.html.heex:772 lib/tuist_web/live/usage_live.html.heex:923
 #, elixir-autogen, elixir-format
 msgid "Usage value"
-msgstr "Значение использования"
+msgstr "Объем использования"
 
-#: lib/tuist_web/live/usage_live.ex:398
-#: lib/tuist_web/live/usage_live.html.heex:261
+#: lib/tuist_web/live/usage_live.ex:487 lib/tuist_web/live/usage_live.html.heex:266
 #, elixir-autogen, elixir-format
 msgid "Linux"
 msgstr "Linux"
 
-#: lib/tuist_web/live/usage_live.ex:397
+#: lib/tuist_web/live/usage_live.ex:486
 #, elixir-autogen, elixir-format
 msgid "macOS"
 msgstr "macOS"
 
-#: lib/tuist_web/live/usage_live.html.heex:144
+#: lib/tuist_web/live/usage_live.html.heex:148
 #, elixir-autogen, elixir-format
 msgid "%{count} minutes included"
-msgstr "Включено %{count} мин."
+msgstr "Включено %{count} минут"
 
-#: lib/tuist_web/live/usage_live.html.heex:131
+#: lib/tuist_web/live/usage_live.html.heex:135 lib/tuist_web/live/usage_live.html.heex:819 lib/tuist_web/live/usage_live.html.heex:973
 #, elixir-autogen, elixir-format
 msgid "%{count} minutes run"
-msgstr "Запущено %{count} мин."
+msgstr "Выполнено %{count} минут"
 
-#: lib/tuist_web/live/usage_live.ex:710
-#: lib/tuist_web/live/usage_live.html.heex:151
-#: lib/tuist_web/live/usage_live.html.heex:275
-#: lib/tuist_web/live/usage_live.html.heex:831
+#: lib/tuist_web/live/usage_live.ex:835 lib/tuist_web/live/usage_live.html.heex:155 lib/tuist_web/live/usage_live.html.heex:280 lib/tuist_web/live/usage_live.html.heex:870 lib/tuist_web/live/usage_live.html.heex:989
 #, elixir-autogen, elixir-format
 msgid "Billed this period"
-msgstr "Оплачено за период"
+msgstr "Начислено за этот период"
 
-#: lib/tuist_web/live/usage_live.html.heex:164
+#: lib/tuist_web/live/usage_live.ex:385
 #, elixir-autogen, elixir-format
 msgid "Balance"
 msgstr "Баланс"
 
-#: lib/tuist_web/live/usage_live.html.heex:168
+#: lib/tuist_web/live/usage_live.ex:389
 #, elixir-autogen, elixir-format
 msgid "Covers this period"
-msgstr "Охватывает этот период"
+msgstr "Покрывает этот период"
 
-#: lib/tuist_web/live/usage_live.html.heex:177
-#, elixir-autogen, elixir-format
-msgid "Drawn down when the period is invoiced, so this is what your balance would cover today."
-msgstr "Списывается при выставлении счета за период, поэтому именно эту сумму покрывает ваш текущий баланс."
-
-#: lib/tuist_web/live/usage_live.html.heex:172
+#: lib/tuist_web/live/usage_live.ex:393
 #, elixir-autogen, elixir-format
 msgid "Left to pay"
 msgstr "Осталось оплатить"
 
-#: lib/tuist_web/live/usage_live.html.heex:160
+#: lib/tuist_web/live/usage_live.ex:381
 #, elixir-autogen, elixir-format
 msgid "Prepaid credit"
-msgstr "Предоплаченный кредит"
+msgstr "Предоплаченные средства"
 
 #: lib/tuist_web/live/usage_live.html.heex:16
 #, elixir-autogen, elixir-format
 msgid "Billing period:"
 msgstr "Расчетный период:"
 
-#: lib/tuist_web/live/usage_live.ex:373
+#: lib/tuist_web/live/usage_live.ex:462
 #, elixir-autogen, elixir-format
 msgid "Last period came to %{count} minutes."
-msgstr "За последний период израсходовано %{count} мин."
+msgstr "В прошлом периоде потрачено %{count} минут."
 
-#: lib/tuist_web/live/usage_live.ex:393
-#: lib/tuist_web/live/usage_live.ex:654
+#: lib/tuist_web/live/usage_live.ex:482 lib/tuist_web/live/usage_live.ex:779
 #, elixir-autogen, elixir-format
 msgid "Last period came to %{count}."
-msgstr "За последний период израсходовано %{count}."
+msgstr "В прошлом периоде потрачено %{count}."
 
-#: lib/tuist_web/live/usage_live.ex:385
+#: lib/tuist_web/live/usage_live.ex:474
 #, elixir-autogen, elixir-format
 msgid "Nothing ran last period."
-msgstr "В прошлом периоде ничего не выполнялось."
+msgstr "В прошлом периоде не было запусков."
 
-#: lib/tuist_web/live/usage_live.ex:379
+#: lib/tuist_web/live/usage_live.ex:468
 #, elixir-autogen, elixir-format
 msgid "On track for about %{count} minutes this period."
-msgstr "Прогноз на этот период: около %{count} минут."
+msgstr "В этом периоде ожидается около %{count} мин."
 
-#: lib/tuist_web/live/usage_live.ex:254
-#: lib/tuist_web/live/usage_live.ex:539
+#: lib/tuist_web/live/usage_live.ex:297 lib/tuist_web/live/usage_live.ex:628
 #, elixir-autogen, elixir-format
 msgid "Projected"
 msgstr "Прогноз"
 
-#: lib/tuist_web/live/usage_live.ex:406
+#: lib/tuist_web/live/usage_live.ex:495
 #, elixir-autogen, elixir-format
 msgid "Current period %{from} – %{to}"
-msgstr "Текущий период %{from} – %{to}"
+msgstr "Текущий период: %{from} – %{to}"
 
-#: lib/tuist_web/live/usage_live.html.heex:139
-#: lib/tuist_web/live/usage_live.html.heex:382
+#: lib/tuist_web/live/usage_live.html.heex:143 lib/tuist_web/live/usage_live.html.heex:387 lib/tuist_web/live/usage_live.html.heex:862 lib/tuist_web/live/usage_live.html.heex:981
 #, elixir-autogen, elixir-format
 msgid "Covered by your trial"
-msgstr "Входит в пробный период"
+msgstr "Покрывается пробным периодом"
 
-#: lib/tuist_web/live/usage_live.ex:707
-#: lib/tuist_web/live/usage_live.html.heex:91
+#: lib/tuist_web/live/usage_live.ex:832 lib/tuist_web/live/usage_live.html.heex:87 lib/tuist_web/live/usage_live.html.heex:781 lib/tuist_web/live/usage_live.html.heex:932
 #, elixir-autogen, elixir-format
 msgid "What you'll owe for this period"
-msgstr "Сумма к оплате за этот период"
+msgstr "К оплате за этот период"
 
-#: lib/tuist_web/live/usage_live.html.heex:698
+#: lib/tuist_web/live/usage_live.html.heex:703
 #, elixir-autogen, elixir-format
 msgid "%{count} failed"
-msgstr "%{count} сбоев"
+msgstr "%{count} не пройдено"
 
-#: lib/tuist_web/live/usage_live.html.heex:627
+#: lib/tuist_web/live/usage_live.html.heex:632
 #, elixir-autogen, elixir-format
 msgid "%{count} free each period"
-msgstr "%{count} бесплатных за период"
+msgstr "%{count} бесплатно каждый период"
 
-#: lib/tuist_web/live/usage_live.html.heex:577
-#: lib/tuist_web/live/usage_live.html.heex:677
+#: lib/tuist_web/live/usage_live.html.heex:582 lib/tuist_web/live/usage_live.html.heex:682
 #, elixir-autogen, elixir-format
 msgid "%{count} included"
 msgstr "%{count} включено"
 
-#: lib/tuist_web/live/usage_live.html.heex:669
+#: lib/tuist_web/live/usage_live.html.heex:674
 #, elixir-autogen, elixir-format
 msgid "%{count} passing"
-msgstr "%{count} успешно выполнено"
+msgstr "%{count} пройдено"
 
-#: lib/tuist_web/live/usage_live.html.heex:561
+#: lib/tuist_web/live/usage_live.html.heex:566
 #, elixir-autogen, elixir-format
 msgid "%{count} requests"
 msgstr "%{count} запросов"
 
-#: lib/tuist_web/live/usage_live.html.heex:714
+#: lib/tuist_web/live/usage_live.html.heex:719
 #, elixir-autogen, elixir-format
 msgid "%{count} run on Tuist Runners"
 msgstr "%{count} запущено на Tuist Runners"
 
-#: lib/tuist_web/live/usage_live.html.heex:706
+#: lib/tuist_web/live/usage_live.html.heex:711
 #, elixir-autogen, elixir-format
 msgid "%{count} skipped"
 msgstr "%{count} пропущено"
 
-#: lib/tuist_web/live/usage_live.html.heex:537
+#: lib/tuist_web/live/usage_live.html.heex:542
 #, elixir-autogen, elixir-format
 msgid "%{size} included"
-msgstr "включено %{size}"
+msgstr "Включено %{size}"
 
-#: lib/tuist_web/live/usage_live.html.heex:615
+#: lib/tuist_web/live/usage_live.html.heex:620
 #, elixir-autogen, elixir-format
 msgid "Billing period %{from} to %{to}. Passing test cases are billed. Builds, failed and skipped test cases, and tests run on Tuist Runners are free."
-msgstr "Расчетный период с %{from} по %{to}. Оплачиваются успешно выполненные тесты. Сборки, упавшие и пропущенные тесты, а также тесты, запущенные на Tuist Runners, бесплатны."
+msgstr "Расчетный период с %{from} по %{to}. Оплачиваются успешно пройденные тест-кейсы. Сборки, упавшие и пропущенные тест-кейсы, а также тесты, запущенные на Tuist Runners, бесплатны."
 
-#: lib/tuist_web/live/usage_live.html.heex:413
+#: lib/tuist_web/live/usage_live.html.heex:418
 #, elixir-autogen, elixir-format
 msgid "Cache usage"
 msgstr "Использование кэша"
 
-#: lib/tuist_web/live/usage_live.ex:709
+#: lib/tuist_web/live/usage_live.ex:834
 #, elixir-autogen, elixir-format
 msgid "Estimated for this period"
 msgstr "Оценка за этот период"
 
-#: lib/tuist_web/live/usage_live.html.heex:702
-#: lib/tuist_web/live/usage_live.html.heex:710
-#: lib/tuist_web/live/usage_live.html.heex:718
+#: lib/tuist_web/live/usage_live.html.heex:707 lib/tuist_web/live/usage_live.html.heex:715 lib/tuist_web/live/usage_live.html.heex:723
 #, elixir-autogen, elixir-format
 msgid "Free"
 msgstr "Бесплатно"
 
-#: lib/tuist_web/live/usage_live.html.heex:693
+#: lib/tuist_web/live/usage_live.html.heex:698
 #, elixir-autogen, elixir-format
 msgid "Not billed"
-msgstr "Не тарифицируется"
+msgstr "Не оплачивается"
 
-#: lib/tuist_web/live/usage_live.ex:732
+#: lib/tuist_web/live/usage_live.ex:857
 #, elixir-autogen, elixir-format
 msgid "On track for about %{count} passing test cases this period."
-msgstr "Прогнозируется около %{count} успешных тестов за этот период."
+msgstr "Ожидается около %{count} успешно пройденных тест-кейсов за этот период."
 
-#: lib/tuist_web/live/usage_live.ex:724
+#: lib/tuist_web/live/usage_live.ex:849
 #, elixir-autogen, elixir-format
 msgid "On track for about %{count} requests this period."
-msgstr "Прогнозируется около %{count} запросов за этот период."
+msgstr "Ожидается около %{count} запросов за этот период."
 
-#: lib/tuist_web/live/usage_live.ex:718
+#: lib/tuist_web/live/usage_live.ex:843
 #, elixir-autogen, elixir-format
 msgid "On track for about %{size} this period."
-msgstr "Прогнозируется около %{size} за этот период."
+msgstr "Ожидается около %{size} за этот период."
 
-#: lib/tuist_web/live/usage_live.html.heex:625
-#: lib/tuist_web/live/usage_live.html.heex:663
+#: lib/tuist_web/live/usage_live.html.heex:630 lib/tuist_web/live/usage_live.html.heex:668
 #, elixir-autogen, elixir-format
 msgid "Passing test cases"
-msgstr "Успешные тесты"
+msgstr "Успешно пройденные тест-кейсы"
 
-#: lib/tuist_web/live/usage_live.html.heex:603
+#: lib/tuist_web/live/usage_live.html.heex:608
 #, elixir-autogen, elixir-format
 msgid "Test insights usage"
 msgstr "Использование аналитики тестов"
 
-#: lib/tuist_web/live/usage_live.ex:705
+#: lib/tuist_web/live/usage_live.ex:830
 #, elixir-autogen, elixir-format
 msgid "What this period comes to. There is no subscription to bill it to."
-msgstr "Сколько потрачено за этот период. Подписки для списания нет."
+msgstr "Итоги за этот период. Нет подписки для выставления счета."
 
-#: lib/tuist_web/live/usage_live.ex:697
+#: lib/tuist_web/live/usage_live.ex:822
 #, elixir-autogen, elixir-format
 msgid "per %{count}"
 msgstr "за %{count}"
 
-#: lib/tuist_web/live/usage_live.ex:694
+#: lib/tuist_web/live/usage_live.ex:819
 #, elixir-autogen, elixir-format
 msgid "per GB"
 msgstr "за ГБ"
 
-#: lib/tuist_web/live/usage_live.ex:699
+#: lib/tuist_web/live/usage_live.ex:824
 #, elixir-autogen, elixir-format
 msgid "per million"
 msgstr "за миллион"
 
-#: lib/tuist_web/live/usage_live.html.heex:188
+#: lib/tuist_web/live/usage_live.html.heex:171
 #, elixir-autogen, elixir-format
 msgid "No runner usage in this period"
-msgstr "В этом периоде не было использования раннеров"
+msgstr "Нет использования раннеров в этом периоде"
 
-#: lib/tuist_web/live/usage_live.html.heex:727
+#: lib/tuist_web/live/usage_live.html.heex:732
 #, elixir-autogen, elixir-format
 msgid "No test runs in this period"
-msgstr "В этом периоде не было запусков тестов"
+msgstr "Нет запусков тестов в этом периоде"
 
-#: lib/tuist_web/live/usage_live.html.heex:521
+#: lib/tuist_web/live/usage_live.html.heex:526
 #, elixir-autogen, elixir-format
 msgid "%{size} of egress"
 msgstr "%{size} исходящего трафика"
 
-#: lib/tuist_web/live/usage_live.html.heex:425
+#: lib/tuist_web/live/usage_live.html.heex:430
 #, elixir-autogen, elixir-format
 msgid "Billing period %{from} to %{to}. Egress and requests from every cache share one allowance, and traffic from Tuist Runners counts at half. Uploads and storage are free."
-msgstr "Расчетный период с %{from} по %{to}. Исходящий трафик и запросы для всех кэшей учитываются в рамках единого лимита, а трафик от Tuist Runners учитывается с коэффициентом 0,5. Загрузка данных и хранение бесплатны."
+msgstr "Расчетный период с %{from} по %{to}. Исходящий трафик и запросы из каждого кэша используют общий лимит, а трафик от Tuist Runners учитывается как половина. Загрузка и хранение бесплатны."
 
-#: lib/tuist_web/live/usage_live.html.heex:437
+#: lib/tuist_web/live/usage_live.html.heex:442
 #, elixir-autogen, elixir-format
 msgid "Data downloaded from your caches. %{size} free each period."
-msgstr "Данные, скачанные из ваших кэшей. %{size} бесплатно каждый период."
+msgstr "Данные, скачанные из ваших кэшей. %{size} бесплатно в каждом периоде."
 
-#: lib/tuist_web/live/usage_live.html.heex:452
+#: lib/tuist_web/live/usage_live.html.heex:457
 #, elixir-autogen, elixir-format
 msgid "Downloads served from your caches. %{count} free each period."
-msgstr "Загрузки из ваших кэшей. %{count} бесплатно каждый период."
+msgstr "Загрузки, отданные из ваших кэшей. %{count} бесплатно в каждом периоде."
 
-#: lib/tuist_web/live/usage_live.html.heex:596
+#: lib/tuist_web/live/usage_live.html.heex:601
 #, elixir-autogen, elixir-format
 msgid "No cache usage in this period"
 msgstr "Нет использования кэша в этом периоде"
 
-#: lib/tuist_web/live/usage_live.html.heex:532
-#: lib/tuist_web/live/usage_live.html.heex:572
+#: lib/tuist_web/live/usage_live.html.heex:537 lib/tuist_web/live/usage_live.html.heex:577
 #, elixir-autogen, elixir-format
 msgid "Tuist Runners discount"
-msgstr "Скидка на Tuist Runners"
+msgstr "Скидка Tuist Runners"
 
-#: lib/tuist_web/live/usage_live.ex:701
+#: lib/tuist_web/live/usage_live.ex:826
 #, elixir-autogen, elixir-format
 msgid "Unknown project"
 msgstr "Неизвестный проект"
 
-#: lib/tuist_web/live/usage_live.html.heex:61
+#: lib/tuist_web/live/usage_live.html.heex:57
 #, elixir-autogen, elixir-format
 msgid "Billing period %{from} to %{to}. Minutes are measured on each platform's baseline machine, macOS 8 vCPU / 24 GB and Linux 2 vCPU / 8 GB; a larger machine uses more than one minute per minute it runs."
-msgstr "Биллинговый период с %{from} по %{to}. Минуты рассчитываются на базовых машинах каждой платформы: macOS 8 vCPU / 24 ГБ и Linux 2 vCPU / 8 ГБ; более мощная машина расходует больше одной минуты за каждую минуту работы."
+msgstr "Период биллинга с %{from} по %{to}. Минуты рассчитываются на базовой машине каждой платформы: macOS 8 vCPU / 24 ГБ и Linux 2 vCPU / 8 ГБ; более производительная машина расходует более одной минуты за каждую минуту своей работы."
 
-#: lib/tuist_web/live/usage_live.html.heex:73
+#: lib/tuist_web/live/usage_live.html.heex:69
 #, elixir-autogen, elixir-format
 msgid "%{macos} free macOS and %{linux} free Linux minutes each month"
-msgstr "%{macos} бесплатных минут macOS и %{linux} бесплатных минут Linux каждый месяц"
+msgstr "%{macos} бесплатных минут для macOS и %{linux} бесплатных минут для Linux каждый месяц"
 
-#: lib/tuist_web/live/usage_live.ex:270
+#: lib/tuist_web/live/usage_live.ex:313
 #, elixir-autogen, elixir-format
 msgid "Platform"
 msgstr "Платформа"
 
-#: lib/tuist_web/live/usage_live.ex:269
+#: lib/tuist_web/live/usage_live.ex:312
 #, elixir-autogen, elixir-format
 msgid "Repository"
 msgstr "Репозиторий"
 
-#: lib/tuist_web/live/usage_live.html.heex:46
+#: lib/tuist_web/live/usage_live.html.heex:44
 #, elixir-autogen, elixir-format
 msgid "Group by:"
-msgstr "Группировать по:"
+msgstr "Группировка:"
 
-#: lib/tuist_web/live/usage_live.html.heex:843
+#: lib/tuist_web/live/usage_live.html.heex:882
 #, elixir-autogen, elixir-format
 msgid "No sandboxes ran in this period"
-msgstr "За этот период не было запусков песочниц"
+msgstr "За этот период не было запущено ни одной песочницы"
 
-#: lib/tuist_web/live/usage_live.html.heex:734
+#: lib/tuist_web/live/usage_live.html.heex:739
 #, elixir-autogen, elixir-format
 msgid "Sandbox usage"
 msgstr "Использование песочниц"
 
-#: lib/tuist_web/live/usage_live.html.heex:756
-#, elixir-autogen, elixir-format
-msgid "vCPU-hours"
-msgstr "vCPU-часы"
-
-#: lib/tuist_web/live/usage_live.html.heex:827
+#: lib/tuist_web/live/usage_live.html.heex:857
 #, elixir-autogen, elixir-format
 msgid "Covered during early access"
-msgstr "Включено в ранний доступ"
+msgstr "Покрывается в период раннего доступа"
 
-#: lib/tuist_web/live/usage_live.ex:643
+#: lib/tuist_web/live/usage_live.ex:768
 #, elixir-autogen, elixir-format
 msgid "Last period came to %{count} vCPU-hours."
-msgstr "За прошлый период использовано %{count} vCPU-часов."
+msgstr "Прошлый период составил %{count} vCPU-часов."
 
-#: lib/tuist_web/live/usage_live.ex:649
+#: lib/tuist_web/live/usage_live.ex:774
 #, elixir-autogen, elixir-format
 msgid "On track for about %{count} vCPU-hours this period."
-msgstr "По текущим оценкам, за этот период будет использовано около %{count} vCPU-часов."
+msgstr "Прогноз на текущий период: около %{count} vCPU-часов."
 
-#: lib/tuist_web/live/usage_live.ex:615
-#: lib/tuist_web/live/usage_live.html.heex:805
+#: lib/tuist_web/live/usage_live.ex:704
 #, elixir-autogen, elixir-format
 msgid "Sandboxes"
 msgstr "Песочницы"
 
-#: lib/tuist_web/live/usage_live.html.heex:777
-#, elixir-autogen, elixir-format
-msgid "Sandboxes are not billed while they are in early access"
-msgstr "Среды выполнения не тарифицируются в период раннего доступа"
-
-#: lib/tuist_web/live/usage_live.ex:635
+#: lib/tuist_web/live/usage_live.ex:745
 #, elixir-autogen, elixir-format
 msgid "per vCPU-hour"
 msgstr "за vCPU-час"
 
-#: lib/tuist_web/live/usage_live.html.heex:333
+#: lib/tuist_web/live/usage_live.html.heex:338
 #, elixir-autogen, elixir-format
 msgid "%{amount} free each period"
 msgstr "%{amount} бесплатно каждый период"
 
-#: lib/tuist_web/live/usage_live.html.heex:387
+#: lib/tuist_web/live/usage_live.html.heex:392
 #, elixir-autogen, elixir-format
 msgid "%{amount} included"
 msgstr "%{amount} включено"
 
-#: lib/tuist_web/live/usage_live.html.heex:375
+#: lib/tuist_web/live/usage_live.html.heex:380
 #, elixir-autogen, elixir-format
 msgid "%{amount} stored"
-msgstr "%{amount} хранится"
+msgstr "%{amount} сохранено"
 
-#: lib/tuist_web/live/usage_live.ex:593
+#: lib/tuist_web/live/usage_live.ex:682
 #, elixir-autogen, elixir-format
 msgid "%{count} GB-months"
-msgstr "%{count} ГБ·мес."
+msgstr "%{count} ГБ-месяцев"
 
-#: lib/tuist_web/live/usage_live.html.heex:326
+#: lib/tuist_web/live/usage_live.html.heex:331
 #, elixir-autogen, elixir-format
 msgid "Across every billed cache volume"
-msgstr "По всем тарифицируемым томам кэша"
+msgstr "По всем оплачиваемым томам кэша"
 
-#: lib/tuist_web/live/usage_live.ex:601
+#: lib/tuist_web/live/usage_live.ex:690
 #, elixir-autogen, elixir-format
 msgid "At what is saved now, this period comes to about %{amount}."
-msgstr "При текущей экономии за этот период набегает около %{amount}."
+msgstr "С учетом текущего объема сохраненных данных, за этот период наберется около %{amount}."
 
-#: lib/tuist_web/live/usage_live.html.heex:315
+#: lib/tuist_web/live/usage_live.html.heex:320
 #, elixir-autogen, elixir-format
 msgid "Billing period %{from} to %{to}. What each cache volume keeps saved between jobs, counted once however many machines hold a copy, for as long as it is kept. Docker and checkout caches are free."
-msgstr "Расчётный период с %{from} по %{to}. Объём данных, который каждый том кэша сохраняет между заданиями. Каждый уникальный объект учитывается один раз, независимо от количества машин, на которых хранится его копия, пока он не будет удалён. Кэши Docker и checkout бесплатны."
+msgstr "Расчетный период с %{from} по %{to}. Показывает, сколько данных каждый том кэша хранит между заданиями. Данные считаются один раз, независимо от количества машин с копией, пока они хранятся. Кэши Docker и checkout бесплатны."
 
-#: lib/tuist_web/live/usage_live.html.heex:295
+#: lib/tuist_web/live/usage_live.html.heex:300
 #, elixir-autogen, elixir-format
 msgid "Cache volume storage"
 msgstr "Хранилище томов кэша"
 
-#: lib/tuist_web/live/usage_live.html.heex:307
+#: lib/tuist_web/live/usage_live.html.heex:312
 #, elixir-autogen, elixir-format
 msgid "Cache volume storage is kept for the last 90 days. Pick a more recent billing period to see it."
-msgstr "Данные хранилища томов кэша сохраняются за последние 90 дней. Выберите более поздний расчётный период, чтобы увидеть их."
+msgstr "Данные хранилища томов кэша хранятся за последние 90 дней. Выберите более свежий расчетный период, чтобы их просмотреть."
 
-#: lib/tuist_web/live/usage_live.html.heex:406
+#: lib/tuist_web/live/usage_live.html.heex:411
 #, elixir-autogen, elixir-format
 msgid "No cache volume storage in this period"
-msgstr "В этом периоде нет данных о хранилище томов кэша"
+msgstr "За этот период нет данных хранилища томов кэша"
 
-#: lib/tuist_web/live/usage_live.html.heex:325
+#: lib/tuist_web/live/usage_live.html.heex:330
 #, elixir-autogen, elixir-format
 msgid "Saved now"
 msgstr "Сохранено сейчас"
 
-#: lib/tuist_web/live/usage_live.html.heex:331
-#: lib/tuist_web/live/usage_live.html.heex:369
+#: lib/tuist_web/live/usage_live.html.heex:336 lib/tuist_web/live/usage_live.html.heex:374
 #, elixir-autogen, elixir-format
 msgid "Storage"
 msgstr "Хранилище"
 
-#: lib/tuist_web/live/usage_live.ex:589
+#: lib/tuist_web/live/usage_live.ex:678
 #, elixir-autogen, elixir-format
 msgid "per GB-month"
 msgstr "за ГБ-месяц"
@@ -480,74 +435,134 @@ msgstr "за ГБ-месяц"
 #: lib/tuist_web/live/usage_live.html.heex:6
 #, elixir-autogen, elixir-format
 msgid "Compute, cache, and test usage for this account."
-msgstr "Использование вычислительных ресурсов, кэша и тестов для этого аккаунта."
+msgstr "Использование вычислительных ресурсов, кэша и тестов для этой учетной записи."
 
-#: lib/tuist_web/live/usage_live.html.heex:195
+#: lib/tuist_web/live/usage_live.html.heex:192
 #, elixir-autogen, elixir-format
 msgid "Remote execution"
-msgstr "Удалённое выполнение"
+msgstr "Удаленное выполнение"
 
-#: lib/tuist_web/live/usage_live.html.heex:219
+#: lib/tuist_web/live/usage_live.html.heex:216
 #, elixir-autogen, elixir-format
 msgid "%{count} actions ran remotely this period"
-msgstr "%{count} действий выполнено удалённо за этот период"
+msgstr "В этом периоде удаленно выполнено %{count} действий"
 
-#: lib/tuist_web/live/usage_live.html.heex:266
+#: lib/tuist_web/live/usage_live.html.heex:271
 #, elixir-autogen, elixir-format
 msgid "%{count} minutes on %{vcpus} vCPU / %{memory} GB"
-msgstr "%{count} минут на %{vcpus} виртуальных ядрах / %{memory} ГБ памяти"
+msgstr "%{count} мин на %{vcpus} vCPU / %{memory} ГБ"
 
-#: lib/tuist_web/live/usage_live.html.heex:228
+#: lib/tuist_web/live/usage_live.html.heex:225
 #, elixir-autogen, elixir-format
 msgid "At the Linux compute rates"
-msgstr "По тарифам Linux-вычислений"
+msgstr "По тарифам на вычислительные ресурсы Linux"
 
-#: lib/tuist_web/live/usage_live.html.heex:217
+#: lib/tuist_web/live/usage_live.html.heex:214
 #, elixir-autogen, elixir-format
 msgid "Execution minutes"
 msgstr "Минуты выполнения"
 
-#: lib/tuist_web/live/usage_live.html.heex:287
+#: lib/tuist_web/live/usage_live.html.heex:292
 #, elixir-autogen, elixir-format
 msgid "No remote execution in this period"
-msgstr "За этот период не было удалённого выполнения"
+msgstr "В этом периоде не было удаленного выполнения"
 
-#: lib/tuist_web/live/usage_live.html.heex:234
+#: lib/tuist_web/live/usage_live.html.heex:231
 #, elixir-autogen, elixir-format
 msgid "Amount billed for this period"
 msgstr "Сумма к оплате за этот период"
 
-#: lib/tuist_web/live/usage_live.html.heex:207
+#: lib/tuist_web/live/usage_live.html.heex:204
 #, elixir-autogen, elixir-format
 msgid "Billing period %{from} to %{to}. Minutes include input fetch, execution, and output upload at Linux compute rates. Queueing and VM boot are free."
-msgstr "Период выставления счёта: с %{from} по %{to}. В минуты входят загрузка входных данных, выполнение и выгрузка результатов по тарифам Linux-вычислений. Ожидание в очереди и запуск ВМ бесплатны."
+msgstr "Расчетный период с %{from} по %{to}. В минуты входят загрузка входных данных, выполнение и выгрузка результатов по тарифам на вычислительные ресурсы Linux. Ожидание в очереди и загрузка ВМ бесплатны."
 
-#: lib/tuist_web/live/usage_live.html.heex:819
+#: lib/tuist_web/live/usage_live.html.heex:835
 #, elixir-autogen, elixir-format
 msgid "%{count} GiB-hours of memory at %{rate}"
 msgstr "%{count} ГиБ-часов памяти по тарифу %{rate}"
 
-#: lib/tuist_web/live/usage_live.html.heex:811
+#: lib/tuist_web/live/usage_live.html.heex:827
 #, elixir-autogen, elixir-format
 msgid "%{count} vCPU-hours"
 msgstr "%{count} vCPU-часов"
 
-#: lib/tuist_web/live/usage_live.html.heex:766
-#, elixir-autogen, elixir-format
-msgid "At %{rate} and %{memory_rate}"
-msgstr "По тарифам %{rate} и %{memory_rate}"
-
-#: lib/tuist_web/live/usage_live.html.heex:758
-#, elixir-autogen, elixir-format
-msgid "CPU sandboxes were billed for this period."
-msgstr "За этот период выставлен счёт за песочницы с использованием ЦП."
-
-#: lib/tuist_web/live/usage_live.ex:640
+#: lib/tuist_web/live/usage_live.ex:750
 #, elixir-autogen, elixir-format
 msgid "per GiB-hour"
 msgstr "за ГиБ-час"
 
-#: lib/tuist_web/live/usage_live.html.heex:746
+#: lib/tuist_web/live/usage_live.html.heex:752
 #, elixir-autogen, elixir-format
-msgid "Billing period %{from} to %{to}. Running sandboxes are billed for CPU and memory at Linux runner rates, with a Linux sandbox's CPU counted as at least its guarantee. Paused sandboxes aren't billed."
-msgstr "Период выставления счёта: с %{from} по %{to}. За работающие песочницы взимается плата за ЦП и память по тарифам Linux-раннеров, при этом использование ЦП Linux-песочницей учитывается не ниже гарантированного уровня. За приостановленные песочницы плата не взимается."
+msgid "Billing period %{from} to %{to}. Running Macs are billed by the minute at the macOS runner rate, whatever their shape. Running Linux sandboxes are billed for CPU and memory at Linux runner rates, with CPU counted as at least their guarantee. Sandboxes share your free runner minutes, and paused sandboxes aren't billed."
+msgstr "Период биллинга: с %{from} по %{to}. Работающие Mac тарифицируются поминутно по ставке раннера macOS независимо от конфигурации. Работающие Linux-песочницы тарифицируются за процессорное время и память по ставкам Linux-раннеров, при этом процессорное время учитывается не менее гарантированного минимума. Песочницы используют ваши бесплатные минуты раннеров, а приостановленные песочницы не тарифицируются."
+
+#: lib/tuist_web/live/usage_live.html.heex:866 lib/tuist_web/live/usage_live.html.heex:985
+#, elixir-autogen, elixir-format
+msgid "Free runner minutes"
+msgstr "Бесплатные минуты раннеров"
+
+#: lib/tuist_web/live/usage_live.html.heex:762
+#, elixir-autogen, elixir-format
+msgid "Mac minutes"
+msgstr "Минуты Mac"
+
+#: lib/tuist_web/live/usage_live.html.heex:763
+#, elixir-autogen, elixir-format
+msgid "Minutes Macs ran this period"
+msgstr "Минуты работы Mac в этом периоде"
+
+#: lib/tuist_web/live/usage_live.ex:761
+#, elixir-autogen, elixir-format
+msgid "per minute, any shape"
+msgstr "за минуту, любая конфигурация"
+
+#: lib/tuist_web/live/usage_live.ex:398
+#, elixir-autogen, elixir-format
+msgid "Covers runner, remote execution, and sandbox usage. Drawn down when the period is invoiced, so this is what your balance would cover today."
+msgstr "Покрывает использование раннеров, удаленное выполнение и песочницы. Списывается при выставлении счета за период, поэтому это сумма, которую ваш баланс покроет сегодня."
+
+#: lib/tuist_web/live/usage_live.html.heex:848
+#, elixir-autogen, elixir-format
+msgid "%{count} GiB-months of persistent sandbox storage beyond the free 10 GiB"
+msgstr "%{count} ГиБ-месяцев постоянного хранилища песочниц сверх бесплатных 10 ГиБ"
+
+#: lib/tuist_web/live/usage_live.ex:727
+#, elixir-autogen, elixir-format
+msgid "per minute"
+msgstr "за минуту"
+
+#: lib/tuist_web/live/usage_live.ex:722
+#, elixir-autogen, elixir-format
+msgid "Android emulators"
+msgstr "Эмуляторы Android"
+
+#: lib/tuist_web/live/usage_live.html.heex:902
+#, elixir-autogen, elixir-format
+msgid "Billing period %{from} to %{to}. Each iOS simulator and Android emulator is billed for every minute it runs, at %{rate}. They share your free runner minutes, and are billed on the macOS and Linux runner meters."
+msgstr "Расчетный период с %{from} по %{to}. Каждая минута работы симулятора iOS и эмулятора Android оплачивается по тарифу %{rate}. Они используют ваши бесплатные минуты раннеров и списываются со счетчиков раннеров macOS и Linux."
+
+#: lib/tuist_web/live/usage_live.html.heex:915
+#, elixir-autogen, elixir-format
+msgid "Minutes simulators and emulators ran this period"
+msgstr "Минуты работы симуляторов и эмуляторов за этот период"
+
+#: lib/tuist_web/live/usage_live.html.heex:1001
+#, elixir-autogen, elixir-format
+msgid "No simulators ran in this period"
+msgstr "За этот период симуляторы не запускались"
+
+#: lib/tuist_web/live/usage_live.html.heex:913
+#, elixir-autogen, elixir-format
+msgid "Simulator minutes"
+msgstr "Минуты работы симуляторов"
+
+#: lib/tuist_web/live/usage_live.html.heex:889
+#, elixir-autogen, elixir-format
+msgid "Simulator usage"
+msgstr "Использование симуляторов"
+
+#: lib/tuist_web/live/usage_live.ex:721
+#, elixir-autogen, elixir-format
+msgid "iOS simulators"
+msgstr "Симуляторы iOS"

@@ -1,30 +1,30 @@
 ---
 {
-  "title": "スキル",
+  "title": "Skills",
   "titleTemplate": ":title · エージェントコーディング · 機能 · ガイド · Tuist",
-  "description": "プロジェクトの移行など、一般的なTuistタスクを実行するためにコーディングエージェントが使用できる事前定義済みスキル。"
+  "description": "プロジェクト移行などの一般的なTuistタスクをコードエージェントが実行できるようにするための、事前構築されたスキルです。"
 }
 ---
 
-# スキル
+# Skills
 
-スキルは、複雑で多段階のTuistタスクを実行するための事前構築された指示セットです。移行やセットアップのプロセスを手動でエージェントにガイドさせる代わりに、スキルをインストールしてエージェントに処理を任せます。
+Skillsは、複雑で多段階のTuistタスクを実行するための事前構築された指示セットです。移行やセットアッププロセスを手動でエージェントに指示する代わりに、スキルをインストールしてエージェントに処理を任せることができます。
 
-コーディングエージェントがプラグインをサポートしている場合、<.localized_link href="/guides/features/agentic-coding/plugins">Tuistプラグイン</.localized_link>によって、これらのスキルとホストされているModel Context Protocolサーバーが一緒にインストールされます。
+コードエージェントがプラグインをサポートしている場合、 <.localized_link href="/guides/features/agentic-coding/plugins">Tuistプラグイン</.localized_link> を使用して、これらのスキルとホストされたModel Context Protocolサーバーを一緒にインストールできます。
 
 ## 利用可能なスキル
 
 | スキル | 説明 |
 | --- | --- |
-| `migrate` | 既存のXcodeプロジェクトを、ビルドおよび実行の検証、外部依存関係のマッピング、移行チェックリスト付きのTuist生成ワークスペースに移行します。 |
-| `generated-projects` | Tuist生成ワークスペースでの日常作業をガイドします：生成、ビルド/テストコマンド、およびビルド対象フォルダ。 |
-| `fix-flaky-tests` | Tuistテストインサイトから失敗パターンを分析し、根本原因を特定して targeted な修正を適用することで、不安定なテストを修正します。 |
-| `debug-generated-project` | シナリオを再現し、必要に応じてソースからTuistをビルドし、バグ、設定ミス、またはチームの入力が必要なものかどうかをトリアージすることで、Tuist生成プロジェクトの問題をデバッグします。 |
-| `compare-gradle-builds` | 2つのGradleビルド実行を比較して、所要時間の回帰、キャッシュの変更、タスク結果の違いを特定します。ビルドID、ダッシュボードURL、またはブランチ名で呼び出すことができます。 |
+| `migrate` | 既存のXcodeプロジェクトを、ビルドと実行の検証、外部依存関係のマッピング、および移行チェックリストを備えたTuist生成のワークスペースに移行します。 |
+| `generated-projects` | Tuist生成のワークスペースでの日常業務をガイドします: 生成、ビルド/テストコマンド、ビルド可能なフォルダ。 |
+| `fix-flaky-tests` | Tuistのテストインサイトから失敗パターンを分析し、根本原因を特定して、ターゲットを絞った修正を適用することで、不安定なテストを修正します。 |
+| `debug-generated-project` | シナリオを再現し、必要に応じてTuistをソースからビルドして、バグ、設定ミス、またはチームの入力が必要なものであるかをトリアージすることで、Tuist生成のプロジェクトの問題をデバッグします。 |
+| `compare-gradle-builds` | 2つのGradleビルド実行を比較して、実行時間の後退、キャッシュの変更、およびタスク結果の違いを特定します。ビルドID、ダッシュボードURL、またはブランチ名で呼び出すことができます。 |
 
 ## インストール {#installation}
 
-Tuistスキルをインストールする推奨方法は、[`skills`](https://github.com/vercel-labs/skills) CLIを使用することです。これにより、コーディングエージェントが自動的に検出され、`SKILL.md`ファイルが適切な場所に配置されます。
+Tuistスキルをインストールする推奨方法は、 [`skills`](https://github.com/vercel-labs/skills) CLIを使用することです。コードエージェントを自動的に検出し、 `SKILL.md` ファイルを適切な場所に配置します。
 
 ### すべてのスキルをインストール
 
@@ -32,7 +32,7 @@ Tuistスキルをインストールする推奨方法は、[`skills`](https://gi
 npx skills add tuist/agent-skills
 ```
 
-インタラクティブなプロンプトで、どのスキルとエージェントをインストールするかを選択できます。
+対話型プロンプトを使用して、インストールするスキルとエージェントを選択できます。
 
 ### 特定のスキルをインストール
 
@@ -48,7 +48,7 @@ npx skills add tuist/agent-skills -a claude-code
 
 ### グローバルにインストール
 
-すべてのプロジェクトで利用できるように、ホームディレクトリにスキルをインストールするには`-g`フラグを追加します：
+追加するには、 `-g` フラグを使用して、スキルをホームディレクトリにインストールし、すべてのプロジェクトで利用できるようにします。
 
 ```bash
 npx skills add tuist/agent-skills -g
@@ -60,7 +60,7 @@ npx skills add tuist/agent-skills -g
 npx skills update
 ```
 
-### 非インタラクティブ（CI）
+### 非対話型 (CI)
 
 ```bash
 npx skills add tuist/agent-skills --all -y
@@ -68,7 +68,7 @@ npx skills add tuist/agent-skills --all -y
 
 ### 手動インストール {#manual}
 
-`skills` CLIを使用しない場合は、`SKILL.md`ファイルを直接ダウンロードできます。必要なスキルの変数を設定し、エージェント用の`curl`コマンドを実行します：
+CLIを使用しない場合は、 `skills` CLIを `SKILL.md` ファイルとして直接ダウンロードできます。必要なスキルの変数を設定し、 `curl` コマンドをエージェント用に実行します。
 
 ```bash
 SKILL_NAME=tuist-migrate          # or tuist-generated-projects

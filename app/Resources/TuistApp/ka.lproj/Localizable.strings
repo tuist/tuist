@@ -2,7 +2,7 @@
 "%@ simulator" = "%@ სიმულატორი";
 
 /* TuistAuthentication/AuthenticationService.swift */
-"Access token or refresh token missing from response" = "პასუხში არ არის წვდომის ან განახლების ტოკენი";
+"Access token or refresh token missing from response" = "წვდომის ან განახლების ტოკენი პასუხში ვერ მოიძებნა";
 
 /* TuistPreviews/PreviewsView/PreviewsView.swift */
 "All" = "ყველა";
@@ -14,39 +14,39 @@
 "Android Device" = "Android მოწყობილობა";
 
 /* TuistMenuBar/Views/AndroidDeviceRow/AndroidDeviceRow.swift */
-"Android Emulator" = "Android ემულატორი";
+"Android Emulator" = "Android Emulator";
 
 /* TuistMenuBar/Views/DevicesView/DevicesView.swift */
-"Android Emulators" = "Android ემულატორები";
+"Android Emulators" = "Android Emulator-ები";
 
 /* TuistPreviews/PreviewView/PreviewViewHeader.swift, TuistPreviews/PreviewsView/PreviewRowView.swift */
-"App" = "აპლიკაცია";
+"App" = "აპი";
 
 /* TuistProfile/ProfileView.swift */
 "App version" = "აპის ვერსია";
 
 /* TuistAuthentication/AuthenticationService.swift */
-"Apple Sign In failed" = "Apple-ით შესვლა ვერ მოხერხდა";
+"Apple Sign In failed" = "Apple-ით ავტორიზაცია ვერ მოხერხდა";
 
 /* TuistPreviews/PreviewsView/PreviewsView.swift */
 "Apps in" = "აპები";
 
 /* TuistPreviews/PreviewView/PreviewView.swift */
-"Are you sure you want to delete this preview? This action cannot be undone." = "ნამდვილად გსურთ ამ პრევიუს წაშლა? ეს ქმედება შეუქცევადია.";
+"Are you sure you want to delete this preview? This action cannot be undone." = "დარწმუნებული ხართ, რომ გსურთ ამ პრევიუს წაშლა? ეს ქმედება შეუქცევადია.";
 
 /* TuistProfile/ProfileView.swift */
-"Are you sure you want to delete your account? This action cannot be undone." = "ნამდვილად გსურთ თქვენი ანგარიშის წაშლა? ეს ქმედება შეუქცევადია.";
+"Are you sure you want to delete your account? This action cannot be undone." = "დარწმუნებული ხართ, რომ გსურთ თქვენი ანგარიშის წაშლა? ეს ქმედება შეუქცევადია.";
 
 /* TuistAuthentication/AuthenticationService.swift */
 "Authorization code not found" = "ავტორიზაციის კოდი ვერ მოიძებნა";
 
 /* TuistPreviews/PreviewView/PreviewView.swift */
-"Branch" = "ბრენჩი";
+"Branch" = "ბრანჩი";
 
 /* TuistPreviews/PreviewView/PreviewView.swift */
-"Bundle identifier" = "ბანდლის იდენტიფიკატორი";
+"Bundle identifier" = "Bundle identifier";
 
-/* TuistMenuBar/Views/MenuBarLoginView.swift, TuistOnboarding/SelfHostedServerAlert.swift, TuistPreviews/PreviewView/PreviewView.swift, TuistProfile/AISubscriptionsSection.swift, TuistProfile/ProfileView.swift */
+/* TuistMenuBar/Services/PreviewLaunchConfirmationService.swift, TuistMenuBar/Views/MenuBarLoginView.swift, TuistOnboarding/SelfHostedServerAlert.swift, TuistPreviews/PreviewView/PreviewView.swift, TuistProfile/AISubscriptionsSection.swift, TuistProfile/ProfileView.swift */
 "Cancel" = "გაუქმება";
 
 /* TuistMenuBar/Views/MenuBarView/MenuBarView.swift */
@@ -56,7 +56,7 @@
 "Commit SHA" = "Commit SHA";
 
 /* TuistMenuBar/Views/DevicesView/DevicesView.swift */
-"Connected" = "დაკავშირებულია";
+"Connected" = "დაკავშირებული";
 
 /* TuistMenuBar/Views/AndroidDeviceRow/AndroidDeviceRow.swift, TuistMenuBar/Views/SimulatorRow/SimulatorRow.swift */
 "Copy identifier" = "იდენტიფიკატორის კოპირება";
@@ -68,19 +68,19 @@
 "Could not find APK file in the downloaded archive" = "ჩამოტვირთულ არქივში APK ფაილი ვერ მოიძებნა";
 
 /* TuistMenuBar/Services/DeviceService.swift */
-"Could not find app bundle in the downloaded archive" = "ჩამოტვირთულ არქივში აპლიკაციის ბანდი ვერ მოიძებნა";
+"Could not find app bundle in the downloaded archive" = "ჩამოტვირთულ არქივში app bundle ვერ მოიძებნა";
 
 /* TuistMenuBar/Views/DevicesView/DevicesViewModel.swift */
-"Couldn't install the app for %@ as it doesn't include any valid app builds." = "%@-ისთვის აპის ინსტალაცია ვერ მოხერხდა, რადგან ის არ შეიცავს ვალიდურ აპის ბილდებს.";
+"Couldn't install the app for %@ as it doesn't include any valid app builds." = "ვერ მოხერხდა %@-ისთვის აპის ინსტალაცია, რადგან ის არ შეიცავს არცერთ ვალიდურ აპის ბილდს.";
 
 /* TuistMenuBar/Views/DevicesView/DevicesViewModel.swift */
-"Couldn't install the app for %@. The %@'s platform is %@ and the app includes only the following platforms: %@" = "%@-ისთვის აპის ინსტალაცია ვერ მოხერხდა. %@-ის პლატფორმაა %@, ხოლო აპი მხოლოდ შემდეგ პლატფორმებს შეიცავს: %@";
+"Couldn't install the app for %@. The %@'s platform is %@ and the app includes only the following platforms: %@" = "ვერ მოხერხდა %@-ისთვის აპის ინსტალაცია. %@-ის პლატფორმაა %@, ხოლო აპი შეიცავს მხოლოდ შემდეგ პლატფორმებს: %@";
 
 /* TuistPreviews/PreviewView/PreviewView.swift */
-"Created at" = "შეიქმნა";
+"Created at" = "შექმნის თარიღი";
 
 /* TuistPreviews/PreviewView/PreviewView.swift */
-"Created by" = "შექმნა";
+"Created by" = "შემქმნელი";
 
 /* TuistPreviews/PreviewView/PreviewView.swift, TuistProfile/ProfileView.swift */
 "Delete" = "წაშლა";
@@ -89,13 +89,13 @@
 "Delete Account" = "ანგარიშის წაშლა";
 
 /* TuistPreviews/PreviewView/PreviewView.swift */
-"Delete Preview" = "Preview-ის წაშლა";
+"Delete Preview" = "პრევიუს წაშლა";
 
 /* TuistProfile/ProfileView.swift */
 "Delete account" = "ანგარიშის წაშლა";
 
 /* TuistPreviews/PreviewView/PreviewView.swift */
-"Delete preview" = "წინასწარი ნახვის წაშლა";
+"Delete preview" = "პრევიუს წაშლა";
 
 /* TuistPreviews/PreviewView/PreviewView.swift */
 "Details" = "დეტალები";
@@ -110,7 +110,7 @@
 "Email" = "ელფოსტა";
 
 /* TuistAuthentication/AppServerEnvironmentService.swift */
-"Enter a valid HTTPS server URL without credentials, a query, or a fragment." = "შეიყვანეთ მოქმედი HTTPS სერვერის URL, რწმუნებების, შეკითხვის ან ფრაგმენტის გარეშე.";
+"Enter a valid HTTPS server URL without credentials, a query, or a fragment." = "შეიყვანეთ HTTPS სერვერის ვალიდური URL მანდილების, query-ს ან ფრაგმენტის გარეშე.";
 
 /* TuistErrorHandling/ErrorHandling.swift */
 "Error" = "შეცდომა";
@@ -122,19 +122,22 @@
 "Get help" = "დახმარების მიღება";
 
 /* TuistMenuBar/Views/AppPreviews/AppPreviewsEmptyStateView.swift */
-"Install latest previews with one click." = "ბოლო პრევიუების ინსტალაცია ერთი დაწკაპუნებით.";
+"Install latest previews with one click." = "უახლესი Previews-ის ერთი დაჭერით დაინსტალირება.";
+
+/* TuistMenuBar/Services/DeviceService.swift */
+"Installation cancelled" = "ინსტალაცია გაუქმდა";
 
 /* TuistMenuBar/Services/DeviceService.swift */
 "Installation failed" = "ინსტალაცია ვერ მოხერხდა";
 
 /* TuistMenuBar/Services/DeviceService.swift */
-"Installed %@" = "ინსტალირებულია %@";
+"Installed %@" = "დაინსტალირებულია %@";
 
 /* TuistMenuBar/Services/DeviceService.swift */
-"Installed %@@%@" = "ინსტალირებულია %@@%@";
+"Installed %@@%@" = "დაინსტალირებულია %@@%@";
 
 /* TuistMenuBar/Services/DeviceService.swift */
-"Installing preview" = "პრევიუს ინსტალაცია";
+"Installing preview" = "მიმდინარეობს Previews-ის ინსტალაცია";
 
 /* TuistAuthentication/AuthenticationService.swift */
 "Invalid callback URL received" = "მიღებულია არასწორი callback URL";
@@ -146,31 +149,31 @@
 "Launch" = "გაშვება";
 
 /* TuistMenuBar/Services/DeviceService.swift */
-"Launching preview" = "პრივიუს გაშვება";
+"Launching preview" = "მიმდინარეობს Previews-ის გაშვება";
 
 /* TuistMenuBar/Views/MenuBarView/MenuBarView.swift */
 "Log out" = "გასვლა";
 
 /* TuistMenuBar/Views/MenuBarView/MenuHeader.swift */
-"Logged out" = "გამოსული ხართ";
+"Logged out" = "გასული ხართ";
 
 /* TuistAuthentication/AuthenticationService.swift */
-"Missing Apple credentials from authorization" = "ავტორიზაციიდან Apple-ის კრედენციალები აკლია";
+"Missing Apple credentials from authorization" = "ავტორიზაციისას Apple-ის მომხმარებლის მონაცემები არ არის მოწოდებული";
 
 /* TuistMenuBar/Views/AppPreviews/AppPreviewsEmptyStateView.swift */
-"No Previews" = "პრივიუები არ არის";
+"No Previews" = "Previews არ არის";
 
 /* TuistPreviews/PreviewsView/PreviewsView.swift */
-"No Tuist projects found" = "Tuist პროექტები ვერ მოიძებნა";
+"No Tuist projects found" = "Tuist-ის პროექტები ვერ მოიძებნა";
 
 /* TuistPreviews/PreviewsView/PreviewsView.swift */
-"No previews found" = "პრივიუები ვერ მოიძებნა";
+"No previews found" = "Previews ვერ მოიძებნა";
 
 /* TuistPreviews/PreviewsView/PreviewsView.swift */
-"No previews match your filters" = "ფილტრებს არ შეესაბამება წინასწარი ნახვები";
+"No previews match your filters" = "თქვენს ფილტრებს არცერთი Previews არ ემთხვევა";
 
 /* TuistErrorHandling/ErrorHandling.swift */
-"Ok" = "კარგი";
+"Ok" = "OK";
 
 /* TuistMenuBar/Views/DevicesView/DevicesView.swift */
 "Other devices" = "სხვა მოწყობილობები";
@@ -179,10 +182,10 @@
 "Pin" = "მიმაგრება";
 
 /* TuistApp/TuistApp.swift, TuistPreviews/PreviewsView/PreviewsView.swift */
-"Previews" = "წინასწარი ნახვები";
+"Previews" = "Previews";
 
 /* TuistPreviews/PreviewsView/PreviewsView.swift */
-"Previews: %lld" = "წინასწარი ნახვები: %lld";
+"Previews: %lld" = "Previews: %lld";
 
 /* TuistProfile/ProfileView.swift */
 "Privacy Policy" = "კონფიდენციალურობის პოლიტიკა";
@@ -191,10 +194,10 @@
 "Profile" = "პროფილი";
 
 /* TuistPreviews/PreviewsView/PreviewsView.swift */
-"Pull down to refresh your previews." = "გადმოწიეთ ქვემოთ წინასწარ ნახვების განახლებისთვის.";
+"Pull down to refresh your previews." = "ჩამოწიეთ Previews-ის განსაახლებლად.";
 
 /* TuistPreviews/PreviewsView/PreviewsView.swift */
-"Pull down to refresh your projects." = "გადმოწიეთ ქვემოთ პროექტების განახლებისთვის.";
+"Pull down to refresh your projects." = "ჩამოწიეთ პროექტების განსაახლებლად.";
 
 /* TuistMenuBar/Views/MenuBarView/MenuBarView.swift */
 "Quit Tuist" = "Tuist-ის დახურვა";
@@ -203,19 +206,22 @@
 "Ready" = "მზადაა";
 
 /* TuistPreviews/PreviewView/PreviewView.swift */
-"Release notes" = "გამოშვების შენიშვნები";
+"Release notes" = "რელიზის შენიშვნები";
 
-/* TuistNoora/NooraButton.swift, TuistPreviews/PreviewRunButton.swift */
+/* TuistMenuBar/Services/PreviewLaunchConfirmationService.swift, TuistNoora/NooraButton.swift, TuistPreviews/PreviewRunButton.swift */
 "Run" = "გაშვება";
 
+/* TuistMenuBar/Services/PreviewLaunchConfirmationService.swift */
+"Run a preview from %@?" = "გავუშვათ პრევიუ %@-დან?";
+
 /* TuistPreviews/PreviewsView/PreviewsView.swift */
-"Search" = "ძებნა";
+"Search" = "ძიება";
 
 /* TuistOnboarding/SelfHostedServerAlert.swift */
-"Self-hosted" = "თვითმასპინძელი";
+"Self-hosted" = "საკუთარი ჰოსტინგი";
 
 /* TuistMenuBar/Views/MenuBarLoginView.swift, TuistOnboarding/LogInView.swift */
-"Self-hosted server" = "საკუთარ სერვერზე განთავსებული";
+"Self-hosted server" = "საკუთარი ჰოსტინგის სერვერი";
 
 /* TuistErrorHandling/ErrorHandling.swift */
 "Share logs" = "ლოგების გაზიარება";
@@ -224,10 +230,10 @@
 "Sign in" = "შესვლა";
 
 /* TuistOnboarding/LogInView.swift */
-"Sign in to access your projects and\ncollaborate with your team" = "შედით, რათა მიიღოთ წვდომა თქვენს პროექტებზე და\nითანამშრომლოთ გუნდთან";
+"Sign in to access your projects and\ncollaborate with your team" = "შედით თქვენს პროექტებზე წვდომისთვის და\nგუნდთან ერთად სამუშაოდ";
 
 /* TuistMenuBar/Views/MenuBarLoginView.swift */
-"Sign in to run previews" = "შედით პრივიუსების გასაშვებად";
+"Sign in to run previews" = "შედით Previews-ის გასაშვებად";
 
 /* TuistOnboarding/LogInView.swift, TuistOnboarding/SocialButton.swift */
 "Sign in with Apple" = "Apple-ით შესვლა";
@@ -257,31 +263,31 @@
 "The app preview %@ was not found." = "აპის პრევიუ %@ ვერ მოიძებნა.";
 
 /* TuistMenuBar/Views/AppPreviews/AppPreviewsViewModel.swift */
-"The latest preview for %@ was not found. Has any preview been published?" = "%@-ის ბოლო პრევიუ ვერ მოიძებნა. გამოქვეყნებულია თუ არა რაიმე პრევიუ?";
+"The latest preview for %@ was not found. Has any preview been published?" = "%@-ის უახლესი პრევიუ ვერ მოიძებნა. გამოქვეყნებულა თუ არა რომელიმე პრევიუ?";
 
 /* TuistMenuBar/Services/DeviceService.swift */
-"The preview %@ does not have a package name set." = "პრევიუს %@ არ აქვს მითითებული პაკეტის სახელი.";
+"The preview %@ does not have a package name set." = "პრევიუს %@ პაკეტის სახელი არ აქვს მითითებული.";
 
 /* TuistMenuBar/Views/DevicesView/DevicesViewModel.swift */
-"The preview deeplink %@ is invalid." = "წინასწარი ნახვის ღრმა ბმული %@ არასწორია.";
+"The preview deeplink %@ is invalid." = "პრევიუს დიპლინკი %@ არასწორია.";
 
 /* TuistMenuBar/Views/AppPreviews/AppPreviewsViewModel.swift */
-"The server returned a preview page that did not advance. Update your server or try again." = "სერვერმა დააბრუნა წინასწარი ნახვის გვერდი, რომელიც არ განახლდა. განაახლეთ თქვენი სერვერი ან სცადეთ ხელახლა.";
+"The server returned a preview page that did not advance. Update your server or try again." = "სერვერმა დააბრუნა პრევიუს გვერდი, რომელიც არ განახლდა. განაახლეთ თქვენი სერვერი ან სცადეთ ხელახლა.";
 
 /* TuistPreviews/PreviewsView/PreviewsViewModel.swift */
-"This server does not support filtering previews by track. Update your self-hosted Tuist server, or select All tracks." = "ამ სერვერს არ აქვს წინასწარი ნახვების ტრეკის მიხედვით ფილტრაციის მხარდაჭერა. განაახლეთ თქვენი Tuist-ის საკუთარი სერვერი ან აირჩიეთ ყველა ტრეკი.";
+"This server does not support filtering previews by track. Update your self-hosted Tuist server, or select All tracks." = "ეს სერვერი არ უჭერს მხარს პრევიუების ტრეკების მიხედვით ფილტრაციას. განაახლეთ თქვენი საკუთარი Tuist სერვერი ან აირჩიეთ ყველა ტრეკი.";
 
 /* TuistPreviews/PreviewsView/PreviewsViewModel.swift */
-"This server does not support searching previews. Update your self-hosted Tuist server, or clear the search." = "ამ სერვერს არ აქვს წინასწარი ნახვების ძებნის მხარდაჭერა. განაახლეთ თქვენი Tuist-ის საკუთარი სერვერი ან გაასუფთავეთ ძებნა.";
+"This server does not support searching previews. Update your self-hosted Tuist server, or clear the search." = "ეს სერვერი არ უჭერს მხარს პრევიუების ძიებას. განაახლეთ თქვენი საკუთარი Tuist სერვერი ან გაასუფთავეთ ძიება.";
 
 /* TuistAuthentication/AppServerEnvironmentService.swift */
-"This server doesn't support signing in from the Tuist app. Ask your administrator to update it." = "ამ სერვერს არ აქვს Tuist აპლიკაციიდან შესვლის მხარდაჭერა. სთხოვეთ თქვენს ადმინისტრატორს განაახლოს ის.";
+"This server doesn't support signing in from the Tuist app. Ask your administrator to update it." = "ეს სერვერი არ უჭერს მხარს Tuist აპლიკაციიდან შესვლას. სთხოვეთ თქვენს ადმინისტრატორს განაახლოს ის.";
 
 /* TuistMenuBar/Views/DevicesView/DevicesViewModel.swift */
-"To run a preview, you must have a simulator selected." = "წინასწარი ნახვის გასაშვებად, უნდა იყოს შერჩეული სიმულატორი.";
+"To run a preview, you must have a simulator selected." = "პრევიუს გასაშვებად, აუცილებელია გქონდეთ არჩეული სიმულატორი.";
 
 /* TuistAuthentication/AuthenticationService.swift */
-"Token exchange failed with status code: %lld" = "ტოკენის გაცვლა ვერ მოხდა სტატუსის კოდით: %lld";
+"Token exchange failed with status code: %lld" = "ტოკენის გაცვლა ვერ მოხერხდა სტატუსის კოდით: %lld";
 
 /* TuistPreviews/PreviewView/PreviewView.swift */
 "Track" = "ტრეკი";
@@ -290,22 +296,22 @@
 "Tracks" = "ტრეკები";
 
 /* TuistPreviews/PreviewsView/PreviewsView.swift */
-"Try a different search or select another track." = "სცადეთ სხვა საძიებო მოთხოვნა ან აირჩიეთ სხვა ტრეკი.";
+"Try a different search or select another track." = "სცადეთ სხვა ძიება ან აირჩიეთ სხვა ტრეკი.";
 
 /* TuistProfile/AISubscriptionsSection.swift */
-"Tuist will delete the saved %@ credentials." = "Tuist წაშლის შენახულ %@ მონაცემებს.";
+"Tuist will delete the saved %@ credentials." = "Tuist წაშლის შენახულ %@ ავტორიზაციის მონაცემებს.";
 
 /* TuistPreviews/PreviewView/PreviewViewCreatedByBadge.swift */
 "Unknown" = "უცნობი";
 
 /* TuistMenuBar/Views/AndroidDeviceRow/AndroidDeviceRow.swift, TuistMenuBar/Views/SimulatorRow/SimulatorRow.swift */
-"Unpin" = "გამოყავით პინიდან";
+"Unpin" = "მიმაგრების მოხსნა";
 
 /* TuistPreviews/PreviewsView/PreviewsView.swift */
-"Update your self-hosted Tuist server to select a track." = "ტრეკის არჩევისთვის განაახლეთ თქვენი self-hosted Tuist სერვერი.";
+"Update your self-hosted Tuist server to select a track." = "განაახლეთ თქვენი საკუთარი Tuist სერვერი ტრეკის ასარჩევად.";
 
 /* TuistMenuBar/Views/MenuBarLoginView.swift, TuistOnboarding/SelfHostedServerAlert.swift */
-"Use the root address of your Tuist server" = "გამოიყენეთ თქვენი Tuist სერვერის ფესვური მისამართი";
+"Use the root address of your Tuist server" = "გამოიყენეთ თქვენი Tuist სერვერის მთავარი მისამართი";
 
 /* TuistMenuBar/Views/MenuBarLoginView.swift, TuistOnboarding/LogInView.swift */
 "Welcome to Tuist" = "მოგესალმებით Tuist-ში";
@@ -317,38 +323,41 @@
 "Account" = "ანგარიში";
 "Accounts" = "ანგარიშები";
 "Close" = "დახურვა";
-"Design preview · Sample accounts" = "დიზაინის გადახედვა · საცდელი ანგარიშები";
-"Design preview · Sample builds" = "დიზაინის გადახედვა · საცდელი ბილდები";
-"Design preview · Sample data" = "დიზაინის გადახედვა · საცდელი მონაცემები";
-"Done" = "მზადაა";
-"Inviting %@ shares all existing messages, tool results, and future replies. This preview sends no invitations or notifications." = "%@-ის მიწვევა იზიარებს ყველა არსებულ შეტყობინებას, ხელსაწყოს შედეგებს და მომავალ პასუხებს. ეს წინასწარი ნახვა არ აგზავნის მიწვევებს ან შეტყობინებებს.";
-"Latest builds" = "უახლესი ბილდები";
-"Layout preview" = "განლაგების წინასწარი ნახვა";
-"No account is signed in. These screens use sample data." = "არცერთი ანგარიში არ არის შესული. ეს ეკრანები იყენებენ სანიმუშო მონაცემებს.";
-"Previous builds" = "წინა ბილდები";
-"Search projects" = "პროექტების ძებნა";
-"Select project" = "აირჩიეთ პროექტი";
-"Sign out of Tuist?" = "გამოსვლა Tuist-დან?";
-"Switch account" = "ანგარიშის შეცვლა";
-"Tool actions" = "ინსტრუმენტის მოქმედებები";
+"Design preview · Sample accounts" = "დიზაინის პრევიუ · სატესტო ანგარიშები";
+"Design preview · Sample builds" = "დიზაინის პრევიუ · სატესტო აგებები";
+"Design preview · Sample data" = "დიზაინის პრევიუ · სატესტო მონაცემები";
+"Done" = "დასრულება";
+"Inviting %@ shares all existing messages, tool results, and future replies. This preview sends no invitations or notifications." = "%@-ის მოწვევა აზიარებს ყველა არსებულ შეტყობინებას, ინსტრუმენტის შედეგებსა და მომავალ პასუხებს. ეს პრევიუ არ აგზავნის მოწვევებს ან შეტყობინებებს.";
+"Latest builds" = "უახლესი აგებები";
+"Layout preview" = "განლაგების პრევიუ";
+"No account is signed in. These screens use sample data." = "არცერთი ანგარიში არ არის შესული. ეს ეკრანები სატესტო მონაცემებს იყენებს.";
+"Previous builds" = "წინა აგებები";
+"Search projects" = "პროექტების ძიება";
+"Select project" = "პროექტის არჩევა";
+"Sign out of Tuist?" = "გავიდეთ Tuist-დან?";
+"Switch account" = "ანგარიშის გადართვა";
+"Tool actions" = "ხელსაწყოს მოქმედებები";
 "Organization" = "ორგანიზაცია";
 
 /* TuistApp/TuistApp.swift */
-"OK" = "კარგი";
-"Unable to open link" = "ბმულის გახსნა ვერ ხერხდება";
-"This link belongs to a different Tuist server. Sign in to that server and open the link again." = "ეს ბმული ეკუთვნის სხვა Tuist სერვერს. შედით ამ სერვერზე და კიდევ ერთხელ გახსენით ბმული.";
-"This link belongs to a different organization. Switch organizations and open the link again." = "ეს ბმული ეკუთვნის სხვა ორგანიზაციას. შეცვალეთ ორგანიზაცია და კიდევ ერთხელ გახსენით ბმული.";
-"This navigation link is invalid or unsupported." = "ეს ნავიგაციის ბმული არასწორია ან მხარდაუჭერელი.";
+"OK" = "OK";
+"Unable to open link" = "ბმულის გახსნა ვერ მოხერხდა";
+"This link belongs to a different Tuist server. Sign in to that server and open the link again." = "ეს ბმული ეკუთვნის სხვა Tuist სერვერს. შედით ამ სერვერზე და გახსენით ბმული ხელახლა.";
+"This link belongs to a different organization. Switch organizations and open the link again." = "ეს ბმული ეკუთვნის სხვა ორგანიზაციას. გადაერთეთ სხვა ორგანიზაციაზე და გახსენით ბმული ხელახლა.";
+"This navigation link is invalid or unsupported." = "ეს ნავიგაციის ბმული არასწორია ან არ არის მხარდაჭერილი.";
+
+/* TuistMenuBar/Services/PreviewLaunchConfirmationService.swift */
+"This link will download and run “%@” from %@. Only continue if you trust %@ and expected to open this preview." = "ეს ბმული ჩამოტვირთავს და გაუშვებს “%@”-ს %@-დან. გააგრძელეთ მხოლოდ მაშინ, თუ ენდობით %@-ს და მოელოდით ამ პრევიუს გახსნას.";
 
 /* TuistPreviews/PreviewView/PreviewView.swift */
-"Open on web" = "გახსენით ვებზე";
+"Open on web" = "ვებგვერდზე გახსნა";
 "Profiles" = "პროფილები";
 "Add profile" = "პროფილის დამატება";
 "Switch profile" = "პროფილის გადართვა";
-"Switch profile?" = "გადაირთოთ პროფილი?";
-"Open screens will be closed." = "გახსნილი ეკრანები დაიხურება.";
-"View profile" = "ნახეთ პროფილი";
-"Your saved profiles could not be updated. Please try again." = "შენახული პროფილების განახლება ვერ მოხერხდა. გთხოვთ, სცადოთ ხელახლა.";
+"Switch profile?" = "პროფილის გადართვა?";
+"Open screens will be closed." = "ღია ეკრანები დაიხურება.";
+"View profile" = "პროფილის ნახვა";
+"Your saved profiles could not be updated. Please try again." = "თქვენი შენახული პროფილების განახლება ვერ მოხერხდა. გთხოვთ, სცადოთ ხელახლა.";
 
 "This Mac" = "ეს Mac";
-"None of this preview's macOS builds can run on this Mac's processor." = "ამ ნაწილობრივი აგების macOS ვერსიები არ შეუძლიათ ამ Mac-ის პროცესორზე გაშვება.";
+"None of this preview's macOS builds can run on this Mac's processor." = "ამ პრევიუს macOS-ის ვერცერთი ბილდი ვერ გაეშვება ამ Mac-ის პროცესორზე.";

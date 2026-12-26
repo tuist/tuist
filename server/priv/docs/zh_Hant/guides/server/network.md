@@ -1,38 +1,38 @@
 ---
 {
   "title": "網路",
-  "titleTemplate": ":title | Server | Guides | Tuist",
+  "titleTemplate": ":title | 伺服器 | 指南 | Tuist",
   "description": "Tuist 的網路設定，包含出站 IP 位址。"
 }
 ---
 # 網路 {#network}
 
-本頁說明將 Tuist 與你的基礎設施整合時，可能需要的網路相關設定。
+本頁涵蓋將 Tuist 與你的基礎架構整合時可能需要的網路相關設定。
 
 ## 出站 IP 位址 {#outbound-ip-addresses}
 
-如果你的基礎設施依 IP 位址限制入站流量，你可能需要將 Tuist 使用的 IP 範圍加入允許清單。當 Tuist 需要與位於防火牆或 VPN 後方的服務（例如自託管的 Git 提供者或成品儲存空間）通訊，或是你的 GitHub 組織使用 [IP 允許清單](https://docs.github.com/en/organizations/keeping-your-organization-secure/managing-security-settings-for-your-organization/managing-allowed-ip-addresses-for-your-organization) 時，這種情況很常見。
+如果你的基礎架構透過 IP 位址限制傳入流量，你可能需要將 Tuist 使用的 IP 範圍加入白名單。當 Tuist 需要與防火牆或 VPN 後方的服務（例如自架 Git 提供者或構件儲存空間）通訊，或是你的 GitHub 組織使用 [IP 白名單](https://docs.github.com/en/organizations/keeping-your-organization-secure/managing-security-settings-for-your-organization/managing-allowed-ip-addresses-for-your-organization).
 
-請將 Tuist 整合的伺服器位址，以及工作流程在各平台所使用的執行器位址加入允許清單。
+請將 Tuist 整合的伺服器位址，以及你的工作流程所使用的各平台 Runner 位址加入白名單。
 
 ### 伺服器 IP 位址 {#server-ip-addresses}
 
-請將以下兩個位址加入允許清單，以便 Tuist 服務與整合進行連線：
+請將以下兩個位址加入白名單，以允許來自 Tuist 服務與整合的連線：
 
 | IP 位址 | CIDR 表示法 |
 |---|---|
 | 116.202.0.10 | `116.202.0.10/32` |
 | 116.202.4.195 | `116.202.4.195/32` |
 
-Tuist 僅透過 HTTPS 連線到你的基礎設施，因此你只需允許來自這些位址的 HTTPS 流量（TCP 埠 443，或你的 HTTPS 端點監聽的埠）。Tuist 不需要 SSH 存取權限。
+Tuist 僅透過 HTTPS 連線到你的基礎架構，因此你只需要允許來自這些位址的 HTTPS 流量（TCP 連接埠 443，或你的 HTTPS 端點監聽的連接埠）。Tuist 不需要 SSH 存取權限。
 
 ### Tuist Runners {#tuist-runners}
 
-在 <.localized_link href="/guides/features/runners">Tuist Runners</.localized_link> 上執行的工作會使用下列出站位址。如果工作需要存取依 IP 位址限制流量的基礎設施（例如從具有 IP 允許清單的 GitHub 組織簽出儲存庫），請將工作流程所執行的每個平台的位址或範圍加入允許清單。
+在 <.localized_link href="/guides/features/runners">Tuist Runners</.localized_link> 上執行的工作會使用以下出站位址。如果工作需要連線到透過 IP 位址限制流量的基礎架構（例如從具有 IP 白名單的 GitHub 組織簽出儲存庫），請將你的工作流程所執行的每個平台的位址或範圍加入白名單。
 
 #### macOS {#tuist-runners-macos}
 
-請將以下範圍加入允許清單，以供 macOS 執行器工作使用：
+請將以下 macOS Runner 工作的範圍加入白名單：
 
 | IP 版本 | CIDR 表示法 |
 |---|---|
@@ -41,7 +41,7 @@ Tuist 僅透過 HTTPS 連線到你的基礎設施，因此你只需允許來自�
 
 #### Linux {#tuist-runners-linux}
 
-請將整個範圍加入允許清單，以供 Linux 執行器工作使用：
+請將 Linux Runner 工作的整個範圍加入白名單：
 
 | IP 版本 | CIDR 表示法 |
 |---|---|

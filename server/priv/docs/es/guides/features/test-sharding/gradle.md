@@ -1,29 +1,29 @@
 ---
 {
-  "title": "Sharding de tests de Gradle",
-  "titleTemplate": ":title · Sharding de tests · Funcionalidades · Guías · Tuist",
-  "description": "Distribuye los tests de Gradle entre varios runners de CI con el sharding de tests de Tuist."
+  "title": "Test Sharding de Gradle",
+  "titleTemplate": ":title · Test Sharding · Funcionalidades · Guías · Tuist",
+  "description": "Distribuye tests de Gradle en múltiples runners de CI con Tuist Test Sharding."
 }
 ---
-# Fragmentación de tests en Gradle {#gradle-test-sharding}
+# Test sharding de Gradle {#gradle-test-sharding}
 
-El plugin de Gradle para Tuist incluye soporte nativo para la fragmentación de tests. Planifica las suites de test que Tuist registró en ejecuciones anteriores de CI de las tareas de test de tus proyectos y utiliza el servidor de Tuist para crear planes de fragmentos equilibrados basados en datos históricos de tiempos.
+El plugin de Gradle de Tuist incluye soporte integrado para test sharding. Planifica los test suites que Tuist registró en ejecuciones de CI anteriores de las tareas de test de tus proyectos y usa el servidor de Tuist para crear planes de shards equilibrados basados en datos de tiempo históricos.
 
 > [!IMPORTANT]
 > **Requisitos**
 >
-> - <.localized_link href="/guides/features/test-insights/gradle">Análisis de tests</.localized_link> debe estar configurado
+> - <.localized_link href="/guides/features/test-insights/gradle">Test insights</.localized_link> deben estar configurados
 
 ## Cómo funciona {#how-it-works}
 
-La fragmentación de tests sigue un flujo de trabajo de dos fases:
+El test sharding sigue un flujo de trabajo de dos fases:
 
-1. **Fase de compilación:** Tuist crea un **plan de fragmentos** en el servidor a partir de las suites de test registradas para tus proyectos. El servidor utiliza datos históricos de tiempos de test de los últimos 30 días para distribuir los tests entre los fragmentos, de modo que cada uno tarde aproximadamente lo mismo. La fase de compilación genera una **matriz de fragmentos** que tu sistema de CI utiliza para lanzar runners paralelos.
-2. **Fase de test:** Cada runner de CI recibe un **índice de fragmento** y ejecuta solo los tests asignados a ese fragmento. El último fragmento también ejecuta todas las suites de test que no estén asignadas a otro fragmento.
+1. **Fase de compilación:** Tuist crea un **plan de shards** en el servidor a partir de los test suites registrados para tus proyectos. El servidor usa datos históricos de tiempo de test de los últimos 30 días para distribuir los tests entre los shards de modo que cada shard tome aproximadamente la misma cantidad de tiempo. La fase de compilación genera una **matriz de shards** que tu sistema de CI usa para generar runners en paralelo.
+2. **Fase de test:** Cada runner de CI recibe un **índice de shard** y ejecuta solo los tests asignados a ese shard. El último shard también ejecuta todos los test suites que no están asignados a otro shard.
 
 ## Fase de compilación {#build-phase}
 
-Prepara los fragmentos de test utilizando la tarea `tuistPrepareTestShards`:
+Prepara los shards de test usando la tarea `tuistPrepareTestShards`:
 
 ```sh
 ./gradlew tuistPrepareTestShards \
@@ -31,24 +31,24 @@ Prepara los fragmentos de test utilizando la tarea `tuistPrepareTestShards`:
 ```
 
 Esta tarea:
-1. Encuentra los proyectos que tienen la tarea de test a fragmentar, sin compilarlos
-2. Crea un plan de fragmentos en el servidor de Tuist a partir de las suites de test y los tiempos registrados para esos proyectos en los últimos 30 días
-3. Genera una matriz de fragmentos para tu sistema de CI
+1. Encuentra los proyectos que tienen la tarea de test para dividir en shards, sin compilarlos
+2. Crea un plan de shards en el servidor de Tuist a partir de los test suites y tiempos registrados para esos proyectos en los últimos 30 días
+3. Genera una matriz de shards para tu sistema de CI
 
-Cuando aún no hay suites de test registradas, por ejemplo en la primera ejecución, el plan tiene un único fragmento que ejecuta todos los tests.
+Cuando aún no se ha registrado ningún test suite, por ejemplo en la primera ejecución, el plan tiene un único shard que ejecuta todos los tests.
 
 ### Opciones de compilación {#build-options}
 
-Configura la fragmentación mediante propiedades del proyecto Gradle:
+Configura el sharding mediante propiedades del proyecto de Gradle:
 
 | Propiedad | Descripción |
 |----------|-------------|
-| `-PtuistShardMax=<N>` | Número máximo de fragmentos (predeterminado: 2) |
-| `-PtuistShardMin=<N>` | Número mínimo de fragmentos |
-| `-PtuistShardMaxDuration=<MS>` | Duración máxima objetivo por fragmento en milisegundos |
-| `-PtuistShardTestTask=<NAME>` | Tarea de test cuyos tests se fragmentan, por ejemplo `testDebugUnitTest`. Por defecto, incluye todas las tareas de test de la compilación |
+| `-PtuistShardMax=<N>` | Número máximo de shards (predeterminado: 2) |
+| `-PtuistShardMin=<N>` | Número mínimo de shards |
+| `-PtuistShardMaxDuration=<MS>` | Duración máxima objetivo por shard en milisegundos |
+| `-PtuistShardTestTask=<NAME>` | Tarea de test cuyos tests se dividen en shards, por ejemplo `testDebugUnitTest`. Por defecto, todas las tareas de test en la compilación |
 
-Los proyectos Android con múltiples variantes de compilación tienen una tarea de test unitario por variante. Establece `-PtuistShardTestTask` en la variante que ejecutan tus fragmentos para que solo se planifiquen los proyectos que la tengan:
+Los proyectos de Android con múltiples variantes de compilación tienen una tarea de test unitario por variante. Establece `-PtuistShardTestTask` en la variante que ejecutan tus shards para que solo se planifiquen los proyectos que la tengan:
 
 ```sh
 ./gradlew tuistPrepareTestShards \
@@ -56,29 +56,29 @@ Los proyectos Android con múltiples variantes de compilación tienen una tarea 
   -PtuistShardTestTask=testDebugUnitTest
 ```
 
-La referencia del fragmento se deriva automáticamente de las variables de entorno de CI (`GITHUB_RUN_ID`, `CI_PIPELINE_ID`, etc.) o se puede establecer explícitamente mediante la variable de entorno `TUIST_SHARD_REFERENCE`.
+La referencia del shard se deriva automáticamente de las variables de entorno de CI (`GITHUB_RUN_ID`, `CI_PIPELINE_ID`, etc.) o puede establecerse explícitamente mediante la variable de entorno `TUIST_SHARD_REFERENCE`.
 
 ## Fase de test {#test-phase}
 
-Cada runner de fragmento ejecuta sus tests asignados utilizando la tarea estándar `test`. Cuando `TUIST_SHARD_INDEX` está establecida, el plugin obtiene automáticamente la asignación de fragmentos del servidor y filtra la ejecución de tests para incluir solo las suites asignadas. Las tareas de test en proyectos sin suites asignadas al fragmento se omiten.
+Cada runner de shard ejecuta los tests asignados usando la tarea estándar `test`. Cuando se establece `TUIST_SHARD_INDEX`, el plugin obtiene automáticamente la asignación de shards del servidor y filtra la ejecución de tests para incluir solo los test suites asignados. Las tareas de test en proyectos sin suites asignadas al shard se omiten.
 
-El último fragmento ejecuta todas las tareas de test y excluye las suites asignadas a los otros fragmentos, de modo que las suites que aún no tienen ejecuciones registradas, como las recién añadidas, siguen ejecutándose.
+El último shard ejecuta todas las tareas de test y excluye los suites asignados a los otros shards, de modo que los suites que aún no tienen ejecuciones registradas, como los recién añadidos, se ejecutan de todos modos.
 
 ```sh
 TUIST_SHARD_INDEX=0 ./gradlew test
 ```
 
-Si estableces `-PtuistShardTestTask` en la fase de compilación, ejecuta esa misma tarea en cada fragmento, por ejemplo `./gradlew testDebugUnitTest`.
+Si estableces `-PtuistShardTestTask` en la fase de compilación, ejecuta esa misma tarea en cada shard, por ejemplo `./gradlew testDebugUnitTest`.
 
 ## Integración continua {#continuous-integration}
 
 <!-- @snippet: ./_ci-providers -->
 
-Cada trabajo de compilación y fragmento necesita autenticarse antes de ejecutar Gradle. Instala la CLI de Tuist y ejecuta `tuist auth login` con la identidad OIDC de tu proveedor de CI, o expón un token de cuenta como `TUIST_TOKEN`. Consulta <.localized_link href="/guides/server/authentication#gradle-plugin-authentication">Autenticación del plugin de Gradle</.localized_link>. Los ejemplos siguientes omiten ese paso.
+Cada trabajo de compilación y shard necesita autenticarse. En GitHub Actions y CircleCI, y en Bitrise con una <.localized_link href="/guides/server/authentication#bitrise">política de confianza</.localized_link>, el plugin inicia sesión con la identidad OIDC del trabajo una vez habilitada, por ejemplo, con `permissions: id-token: write` en GitHub Actions. De lo contrario, expón un token de cuenta como `TUIST_TOKEN`. Consulta la <.localized_link href="/guides/server/authentication#gradle-plugin-authentication">autenticación del plugin de Gradle</.localized_link>. Los siguientes ejemplos omiten ese paso.
 
 ### GitHub Actions {#github-actions}
 
-Utiliza una estrategia de matriz para ejecutar los fragmentos en paralelo:
+Usa una estrategia de matriz para ejecutar shards en paralelo:
 
 ```yaml
 name: Tests
@@ -122,7 +122,7 @@ jobs:
 
 ### GitLab CI {#gitlab-ci}
 
-Tuist genera un `.tuist-shard-child-pipeline.yml` que activas como un [pipeline hijo](https://docs.gitlab.com/ci/pipelines/downstream_pipelines/#parent-child-pipelines). Define un trabajo plantilla `.tuist-shard` que extiendan los trabajos de fragmento generados:
+Tuist genera un `.tuist-shard-child-pipeline.yml` que puedes desencadenar como un [pipeline hijo](https://docs.gitlab.com/ci/pipelines/downstream_pipelines/#parent-child-pipelines). Define un trabajo de plantilla `.tuist-shard` que extienden los trabajos de shard generados:
 
 ```yaml
 # .gitlab-ci.yml
@@ -227,7 +227,7 @@ workflows:
 
 ### Buildkite {#buildkite}
 
-Tuist genera un `.tuist-shard-pipeline.yml` con un paso por fragmento. Súbelo con `buildkite-agent pipeline upload`:
+Tuist genera un `.tuist-shard-pipeline.yml` con un paso por shard. Súbelo con `buildkite-agent pipeline upload`:
 
 ```yaml
 # pipeline.yml
@@ -238,7 +238,7 @@ steps:
       buildkite-agent pipeline upload .tuist-shard-pipeline.yml
 ```
 
-Cada paso generado tiene `TUIST_SHARD_INDEX` configurada en su entorno. Añade el comando de test a cada paso de fragmento usando un script compartido:
+Cada paso generado tiene `TUIST_SHARD_INDEX` configurado en su entorno. Añade el comando de test a cada paso de shard usando un script compartido:
 
 ```bash
 # .buildkite/shard-step.sh
@@ -248,7 +248,7 @@ Cada paso generado tiene `TUIST_SHARD_INDEX` configurada en su entorno. Añade e
 
 ### Codemagic {#codemagic}
 
-Codemagic no admite trabajos de matriz dinámicos, así que define un flujo de trabajo separado por fragmento. Tuist escribe `TUIST_SHARD_MATRIX` y `TUIST_SHARD_COUNT` en el archivo `CM_ENV` para usarlos dentro de cada flujo de trabajo:
+Codemagic no admite trabajos de matriz dinámicos, así que define un workflow separado por shard. Tuist escribe `TUIST_SHARD_MATRIX` y `TUIST_SHARD_COUNT` en el archivo `CM_ENV` para usarlos dentro de cada workflow:
 
 ```yaml
 # codemagic.yaml
@@ -310,7 +310,7 @@ workflows:
 
 ### Bitrise {#bitrise}
 
-En Bitrise, Tuist escribe `.tuist-shard-matrix.json` en `BITRISE_DEPLOY_DIR`, poniéndolo a disposición como artefacto de compilación para las etapas posteriores del pipeline. Usa Bitrise Pipelines con flujos de trabajo paralelos predefinidos:
+En Bitrise, Tuist escribe `.tuist-shard-matrix.json` en `BITRISE_DEPLOY_DIR`, poniéndolo a disposición como un artefacto de compilación para las etapas posteriores del pipeline. Usa Bitrise Pipelines con workflows paralelos predefinidos:
 
 ```yaml
 # bitrise.yml
@@ -369,4 +369,5 @@ workflows:
 ```
 
 > [!TIP]
-> Bitrise no admite la creación dinámica de trabajos paralelos en tiempo de ejecución. Define un número fijo de flujos de trabajo de fragmentos en tus etapas de pipeline; los flujos de trabajo dentro de una etapa se ejecutan en paralelo automáticamente.
+> Bitrise no admite la creación dinámica de trabajos en paralelo en tiempo de ejecución. Define un número fijo de workflows de shard en las etapas de tu pipeline; los workflows dentro de una misma etapa se ejecutan en paralelo automáticamente.
+

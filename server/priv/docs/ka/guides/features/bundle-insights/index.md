@@ -1,24 +1,26 @@
 ---
 {
-  "title": "ბანდლის ინსაიტები",
+  "title": "ბანდლის ინსაითები",
   "titleTemplate": ":title · ფუნქციები · სახელმძღვანელოები · Tuist",
-  "description": "აკონტროლეთ iOS და Android ბანდლის ზომა, აღმოაჩინეთ რეგრესიები გამოშვებამდე და შეინარჩუნეთ თქვენი აპლიკაცია მსუბუქი Tuist Bundle Insights-ის მეშვეობით."
+  "description": "თვალყური ადევნეთ iOS და Android ბანდლების ზომას, აღმოაჩინეთ რეგრესიები რელიზამდე და შეინარჩუნეთ თქვენი აპლიკაცია მსუბუქი Tuist Bundle Insights-ის საშუალებით."
 }
 ---
-# ბანდლის ანალიტიკა {#bundle-insights}
+# ბანდლის ინსაითები {#bundle-insights}
 
-როგორც კი აპლიკაციას ახალ ფუნქციებს დაამატებთ, ბანდლის ზომა იზრდება. ზრდის ნაწილი გარდაუვალია, მაგრამ დიდი ნაწილი — არა: დუბლირებული რესურსები, გამოუყენებელი სიმბოლოები და პლატფორმისთვის სპეციფიკური ზედმეტობები ჯამში მნიშვნელოვან ხარჯს ქმნიან. Tuist Bundle Insights მხარს უჭერს როგორც **Apple**-ის, ასევე **Android**-ის ბანდლებს, გაძლევთ ინსტრუმენტებსა და ანალიტიკას, რომ აპლიკაციის ზომა მცირე დარჩეს, და თვალყურს ადევნებს ტრენდს დროთა განმავლობაში.
+აპლიკაციაში ახალი ფუნქციების დამატებასთან ერთად, ბანდლი იზრდება. ამ ზრდის ნაწილი გარდაუვალია, მაგრამ დიდი ნაწილი - არა: გაორმაგებული რესურსები, გამოუყენებელი სიმბოლოები და პლატფორმისთვის სპეციფიკური ზედმეტი წონა იკრიბება. Tuist Bundle Insights-ს აქვს მხარდაჭერა როგორც **Apple-ის** და **Android-ის** ბანდლებისთვის. ის მოგაწვდით ინსტრუმენტებსა და ანალიტიკას, რათა თქვენი აპლიკაციის ზომა მცირე დარჩეს, და აკვირდება ამ ტრენდს დროთა განმავლობაში.
+
+გამოიყენეთ <.localized_link href="/guides/features/automations#project-regressions">ავტომატიზაციები</.localized_link> გუნდის შესატყობინებლად, როდესაც რელიზის ტოტზე ინსტალაციის ან გადმოწერის ზომა იზრდება.
 
 <.home_cards>
   <.home_card
     title="Apple"
-    details="iOS-ის, macOS-ის, watchOS-ისა და tvOS-ის აპლიკაციების .ipa, .xcarchive და .app ბანდლების ანალიზი."
+    details="Analyze .ipa, .xcarchive, and .app bundles for iOS, macOS, watchOS, and tvOS apps."
     link="/guides/features/bundle-insights/apple"
     supported_for="apple"
 />
   <.home_card
     title="Android"
-    details="Android-ის აპლიკაციების .aab და .apk ბანდლების ანალიზი."
+    details="Analyze .aab and .apk bundles for Android apps."
     link="/guides/features/bundle-insights/android"
     supported_for="android"
 />

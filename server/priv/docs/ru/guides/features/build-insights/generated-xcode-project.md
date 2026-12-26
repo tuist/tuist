@@ -2,17 +2,17 @@
 {
   "title": "Сгенерированный проект Xcode",
   "titleTemplate": ":title · Аналитика сборок · Возможности · Руководства · Tuist",
-  "description": "Отслеживайте аналитику сборок для проекта Xcode, сгенерированного Tuist, на панели управления Tuist."
+  "description": "Отслеживайте аналитику сборок проекта Xcode, сгенерированного с помощью Tuist, в панели управления Tuist."
 }
 ---
 # Сгенерированный проект Xcode {#generated-xcode-project-build-insights}
 
 > [!NOTE]
-> Автосгенерированные схемы автоматически включают пост-действие `tuist inspect build`.
+> Автосгенерированные схемы автоматически включают `tuist inspect build` post-action.
 >
 > Если вы не хотите отслеживать аналитику сборок в сгенерированных схемах, отключите её с помощью [buildInsightsDisabled](https://projectdescription.tuist.dev/documentation/projectdescription/tuist).
 
-Если вы используете сгенерированные проекты с пользовательскими схемами, вам нужно добавить пост-действие самостоятельно. Для [Mise](https://mise.jdx.dev/):
+Если вы используете сгенерированные проекты с пользовательскими схемами, вам нужно добавить post-action самостоятельно. Для [Mise](https://mise.jdx.dev/):
 
 ```swift
 let project = Project(
@@ -43,7 +43,7 @@ let project = Project(
 )
 ```
 
-Если вы не используете Mise, вам нужно убедиться, что `tuist` доступен в окружении схемы, так как пост-действия Xcode не наследуют `PATH` вашего шелла. Для установок через [Homebrew](https://brew.sh/):
+Если вы не используете Mise, вам нужно убедиться, что `tuist` доступен в окружении схемы, так как post-actions в Xcode не наследуют переменные окружения вашей оболочки `PATH`. Для [Homebrew](https://brew.sh/) установок:
 
 ```swift
 buildAction: .buildAction(

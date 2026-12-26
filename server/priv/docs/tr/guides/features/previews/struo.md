@@ -1,28 +1,32 @@
 ---
 {
-  "title": "Struo ön izlemeleri",
-  "titleTemplate": ":title · Ön İzlemeler · Tuist",
-  "description": "Android, Apple simülatörü ve macOS uygulama ön izlemelerini Struo'nun yerel Tuist sağlayıcısı aracılığıyla yayınlayın."
+  "title": "Struo önizlemeleri",
+  "titleTemplate": ":title · Önizlemeler · Tuist",
+  "description": "Struo'nun yerel Tuist sağlayıcısı aracılığıyla Android, Apple simülatörü ve macOS uygulama önizlemeleri yayınlayın."
 }
 ---
 # Struo önizlemeleri {#struo-previews}
 
 <a id="once-previews"></a>
 
-[Struo](https://struo.run/docs/guide/infrastructure/tuist#publish-application-previews), uygulama yapıtlarını Tuist’e yayınlayabilir; böylece ekip arkadaşlarınız yerel olarak yeniden derlemeden bir derlemeyi deneyebilir. [Struo 1.0.0](https://github.com/tuist/struo/releases/tag/1.0.0) veya sonraki bir sürümü ve yapıt alıcısına sahip bir Tuist sunucusu kullanın.
+[Struo](https://struo.run/docs/guide/infrastructure/tuist?utm_source=tuist.dev&utm_medium=referral&utm_campaign=cross-site&utm_content=docs-previews#publish-application-previews) uygulama derlemelerini Tuist'e yayınlayabilir, böylece ekip arkadaşları bir derlemeyi yerel olarak yeniden derlemeden deneyebilir. Kullanın [Struo 4.4.0](https://github.com/tuist/struo/releases/tag/4.4.0) veya daha yeni bir sürümü ve artefakt alıcısına sahip bir Tuist sunucusu.
 
-## Hedefi yapılandırma
+## Hedefi yapılandırın
 
-<.localized_link href="/guides/get-started/struo-project">Struo ile başlayın</.localized_link> kılavuzunu tamamlayın, ardından çalışma alanının `struo.toml` dosyasına yapıt bağlamasını ekleyin. Önbellekleme için zaten yapılandırılmışsa sağlayıcıyı yeniden kullanın:
+<.localized_link href="/guides/get-started/struo-project">Struo ile başlayın</.localized_link> kılavuzunu tamamlayın, ardından çalışma alanının `struo.star` dosyasına artifact bağlamasını ekleyin. Sağlayıcı zaten önbelleğe alma için yapılandırılmışsa onu yeniden kullanın ve mevcut `use_infrastructure` çağrınıza `artifacts` seçeneğini ekleyin; çünkü Struo yalnızca bir tane kabul eder:
 
-```toml
-[infrastructures.tuist]
-kind = "tuist"
-account = "acme"
-project = "app"
+```python
+infrastructure(
+    name = "tuist",
+    kind = "tuist",
+    account = "acme",
+    project = "app",
+)
 
-[infrastructure.artifacts]
-name = "tuist"
+use_infrastructure(
+    cache = {"provider": "tuist"},
+    artifacts = {"provider": "tuist"},
+)
 ```
 
 ```bash
@@ -30,17 +34,22 @@ struo auth login --provider tuist
 struo artifact publish MyApplication --track review
 ```
 
-Alıcı, bilinmeyen arayüzler dahil olmak üzere tam küme, üye bildirimlerini ve yükleri saklar. Desteklenen yerel arayüzler, projenin varsayılan görünürlük, erişim ve dağıtım ayarları kullanılarak önizlemelere eşzamansız olarak yansıtılır. Genel yapıt içerikleri, herkese açık projelerde bile özel kalır. Bir makbuz, önizleme işlemenin tamamlandığını değil, yalnızca yapıtın depolandığını onaylar; URL’si projenin önizleme listesini açar.
+Alıcı, bilinmeyen arayüzler de dahil olmak üzere tam kümeyi, üye bildirimlerini ve yükleri saklar. Desteklenen yerel arayüzler, projenin varsayılan görünürlüğü, erişimi ve dağıtımı kullanılarak önizlemelere eşzamansız olarak yansıtılır. Genel artefakt içerikleri, herkese açık projelerde bile gizli kalır. Bir makbuz, önizleme işlemenin tamamlandığını değil, artefakt depolamasını onaylar; URL'si projenin önizlemeler listesini açar.
 
 ## Uygun uygulamalar
 
-Apple yansıtması, macOS’ta dışa aktarılan ad-hoc imzalı macOS ve simülatör uygulamaları için `dev.struo.apple-install.v2` meta verilerini kabul eder. Fiziksel cihaz uygulamaları uygun değildir. Android yansıtması, doğrulanmış imzaya sahip `dev.struo.android-install.v1` meta verilerini kabul eder. Struo, otomatik yayınlamayı yalnızca hata ayıklama imzalı, enstrümantasyon içermeyen APK’lar için onaylar. Bilinmeyen arayüzler, önizleme oluşturmadan yapıt olarak indirilebilir durumda kalır. Android kurulum bağlantıları, yükler içerik özetleri altında depolansa bile `.apk` dosya adını korur.
+Apple yansıması, macOS'te dışa aktarılan geçici imzalı macOS ve simülatör uygulamaları için `dev.struo.apple-install.v2` meta verilerini kabul eder. Fiziksel cihaz uygulamaları uygun değildir. Android yansıması, doğrulanmış bir imzaya sahip `dev.struo.android-install.v1` meta verilerini kabul eder. Struo, otomatik yayınlamayı yalnızca hata ayıklama imzalı, enstrümantasyon içermeyen APK'lar için onaylar. Bilinmeyen arayüzler, önizleme oluşturmadan artefakt olarak indirilebilir kalır. Android kurulum bağlantıları, yükler içerik özetleri altında saklansa bile bir `.apk` dosya adını korur.
 
-## Derlemeler sonrası yayınlamaya katılma
+## Derlemelerden sonra yayınlamayı etkinleştirin
 
-```toml
-[infrastructure]
-publish_on_build = ["MyApplication"]
+Uygulamaları aynı `use_infrastructure` çağrısında listeleyin:
+
+```python
+use_infrastructure(
+    cache = {"provider": "tuist"},
+    artifacts = {"provider": "tuist"},
+    publish_on_build = ["MyApplication"],
+)
 ```
 
 ```bash
@@ -48,16 +57,16 @@ struo artifact publish MyApplication --allow-on-build
 struo build MyApplication
 ```
 
-İstenen tüm derlemelerin başarılı olması gerekir. Otomatik yayınlama ayrıca tüm kapamanın üretici onayını ve bu makine, çalışma alanı, tam uç nokta, hedef ve kararlı Tuist proje hedefi için yerel yetkilendirmeyi gerektirir. Politika veya yetkilendirme olmadığında yapıt yayınlama ağ isteği oluşmaz. Normal Struo derlemeleri, örtülü yayınlama yan etkilerinden arındırılmıştır.
+Tüm istenen derlemeler başarılı olmalıdır. Otomatik yayınlama ayrıca tüm kapanış için üretici onayı ve bu makine, çalışma alanı, tam uç nokta, hedef ve kararlı Tuist projesi hedefi için yerel yetkilendirme gerektirir. İlke veya yetkilendirme olmadan herhangi bir artefakt yayınlama ağ isteği yapılmaz. Sıradan Struo derlemeleri, örtülü yayınlama yan etkilerinden arınmış kalır.
 
-Aynı saklanan yayınlamanın tekrarlanması, uzak makbuzu doğrular ve başka bir yüklemeyi önler. Bu, `tuist share` içindeki yinelenen derleme davranışından farklıdır.
+Aynı saklanan yayınlamanın yeniden oynatılması uzak makbuzu doğrular ve başka bir yüklemeyi önler. Bu, `tuist share` komutunun yinelenen derleme davranışından farklıdır..
 
 ## Saklama
 
-Yapıt yayınlamaları, barındırılan Tuist’te 30 gün sonra sona erer. Kendi kendine barındırılan örnekler `TUIST_APP_PREVIEW_RETENTION_DAYS` kullanır; bu değişken atanmamış bırakılırsa bu aile için süre sonu devre dışı kalır. Süresi dolmuş kayıtlar silinmiş işaret olarak kalır ve aynı niyetin tekrarlanmasıyla yeniden etkinleştirilemez. Mevcut `tuist share` imzalama, görünürlük ve dağıtım iş akışları değişmeden kalır.
+Artefakt yayınlamaları barındırılan Tuist'te 30 gün sonra sona erer. Kendi kendine barındırılan örnekler `TUIST_APP_PREVIEW_RETENTION_DAYS` değişkenini kullanır; ayarlanmadan bırakılması bu aile için sona ermeyi devre dışı bırakır. Süresi dolmuş kayıtlar mezar taşı olarak kalır ve aynı niyetin yeniden oynatılmasıyla yeniden etkinleştirilemez. Mevcut `tuist share` imzalama, görünürlük ve dağıtım iş akışları değişmeden kalır.
 
-Yayınlanan derlemeleri çalıştırmak, erişim, izler ve README rozetleri için <.localized_link href="/guides/features/previews#run-a-preview">Bir önizlemeyi çalıştırma</.localized_link> bölümüne bakın.
+Bakınız <.localized_link href="/guides/features/previews#run-a-preview">Önizleme çalıştırma</.localized_link> yayımlanan derlemeleri çalıştırma, erişim, izler ve README rozetleri için.
 
 ## Apple önizlemeleri
 
-Uygun Apple simülatör ve macOS önizlemeleri için <.localized_link href="/guides/features/previews/run/macos">Tuist macOS yardımcı uygulama talimatlarına</.localized_link> bakın. Fiziksel cihaz uygulamaları Struo yayınlaması için uygun olmaya devam etmez.
+Uygun Apple simülatörü ve macOS önizlemeleri için, bkz. <.localized_link href="/guides/features/previews/run/macos">Tuist macOS yardımcı uygulaması talimatları</.localized_link>. Fiziksel cihaz uygulamaları Struo ile yayınlanmaya uygun değildir.

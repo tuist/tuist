@@ -2,30 +2,30 @@
 {
   "title": "動態設定",
   "titleTemplate": ":title · 專案 · 功能 · 指南 · Tuist",
-  "description": "了解如何使用環境變數來動態設定你的專案。"
+  "description": "了解如何使用環境變數動態設定你的專案。"
 }
 ---
-# 動態配置 {#dynamic-configuration}
+# 動態設定 {#dynamic-configuration}
 
-有些情況下，你可能需要在生成時動態配置項目。例如，你可能想根據項目生成的環境來更改應用名稱、捆綁標識符或部署目標。Tuist 通過環境變量支持此功能，這些變量可以從清單文件中訪問。
+喺某啲情況下，你可能需要喺生成專案時進行動態設定。例如，你可能想根據生成專案嘅環境，更改應用程式名稱、Bundle Identifier 或部署目標。Tuist 透過環境變數支援呢個功能，你可以喺 manifest 檔案入面讀取呢啲變數。
 
-## 通過環境變量進行配置 {#configuration-through-environment-variables}
+## 透過環境變數進行設定 {#configuration-through-environment-variables}
 
-Tuist 允許通過環境變量傳遞配置，這些變量可以從清單文件中訪問。例如：
+Tuist 允許透過環境變數傳遞設定，呢啲變數可以喺 manifest 檔案入面讀取。例如：
 
 ```bash
 TUIST_APP_NAME=MyApp tuist generate
 ```
 
-如果你想傳遞多個環境變量，只需用空格分隔它們。例如：
+如果你想傳遞多個環境變數，只需要用空格分隔佢哋。例如：
 
 ```bash
 TUIST_APP_NAME=MyApp TUIST_APP_LOCALE=pl tuist generate
 ```
 
-## 從清單中讀取環境變量 {#reading-the-environment-variables-from-manifests}
+## 從 manifest 讀取環境變數 {#reading-the-environment-variables-from-manifests}
 
-可以使用 [`Environment`](https://projectdescription.tuist.dev/documentation/projectdescription/environment) 類型來訪問變量。任何遵循 `TUIST_XXX` 約定並在環境中定義或在運行命令時傳遞給 Tuist 的變量，都可以使用 `Environment` 類型訪問。訪問器使用去掉 `TUIST_` 前綴後的駝峰式變量名，因此 `TUIST_APP_NAME` 會讀作 `Environment.appName`，而 `TUIST_ENABLE_ANALYTICS` 會讀作 `Environment.enableAnalytics`。要檢查清單是否在 CI 上評估，請使用 `Environment.isCI` 布爾值。以下示例讀取 `TUIST_APP_NAME`：
+變數可以透過  [`Environment`](https://projectdescription.tuist.dev/documentation/projectdescription/environment)  類型讀取。任何遵循 `TUIST_XXX` 慣例嘅變數，無論係喺環境入面定義定係喺執行指令時傳遞畀 Tuist，都可以透過 `Environment` 類型讀取。存取器會使用駝峰命名嘅變數名稱，並移除 `TUIST_` 前綴，所以 `TUIST_APP_NAME` 會讀取為 `Environment.appName`，而 `TUIST_ENABLE_ANALYTICS` 則讀取為 `Environment.enableAnalytics`。要檢查 manifest 係咪喺 CI 上評估，可以使用 `Environment.isCI` 布林值。以下例子讀取 `TUIST_APP_NAME`:
 
 ```swift
 func appName() -> String {
@@ -37,13 +37,13 @@ func appName() -> String {
 }
 ```
 
-訪問變量會返回一個 `Environment.Value?` 類型的實例，它可以是以下任何值：
+讀取變數會返回 `Environment.Value?` 類型嘅實例，佢可以係以下任何值：
 
 | 情況 | 描述 |
 | --- | --- |
-| `.string(String)` | 當變量代表字符串時使用。 |
+| `.string(String)` | 當變數代表字串時使用。 |
 
-你也可以使用下面定義的任何一種輔助方法來檢索字符串或布爾型 `Environment` 變量，這些方法需要傳遞一個默認值，以確保用戶每次都能獲得一致的結果。這避免了定義上面提到的 appName() 函數的需要。
+你亦可以使用以下定義嘅其中一個輔助方法，嚟提取字串或布林值 `Environment` 變數，呢啲方法需要傳入預設值，以確保用戶每次都能獲得一致嘅結果。咁樣就唔使再定義上面提到嘅 appName() 函數。
 
 ::: code-group
 
@@ -57,11 +57,11 @@ Environment.enableAnalytics.getBoolean(default: false)
 <!-- -->
 :::
 
-## 將額外的環境變量轉發到清單 {#forwarding-additional-environment-variables-to-manifests}
+## 將額外環境變數轉發至 manifest {#forwarding-additional-environment-variables-to-manifests}
 
-默認情況下，只有以 `TUIST_` 為前綴的變量，以及 `CI` 和 `DEVELOPER_DIR`，會被轉發到評估 `Project.swift`、`Workspace.swift`、`Package.swift` 和項目描述助手的子進程。這保持了生成的確定性，並防止無關的 shell 或 CI 變量使清單緩存失效。
+預設情況下，只有以 `TUIST_` 為前綴嘅變數，加上 `CI` 同 `DEVELOPER_DIR`，先會被轉發至評估 `Project.swift` 嘅子程序, `Workspace.swift`, `Package.swift` 同專案描述輔助函數嘅子程序。呢樣可以保持生成嘅確定性，並防止無關嘅 shell 或 CI 變數令 manifest 快取失效。
 
-當清單需要讀取不受你控制的變量時（例如，已經讀取 `OPENSWIFTUI_LIBRARY_TYPE` 的第三方 `Package.swift`），請在 `Tuist.swift` 中通過生成選項上的 `manifestEnvironment` 聲明它們。每個條目要么是字面名稱，要么是以 `*` 結尾的名稱用於前綴匹配：
+當 manifest 需要讀取你無法控制嘅變數時（例如，已經讀取咗 `OPENSWIFTUI_LIBRARY_TYPE` 嘅第三方 `Package.swift`），你可以喺生成選項嘅 `manifestEnvironment` 入面，透過 `Tuist.swift` 宣告呢啲變數。每個項目都可以係字面名稱，或者係以 `*` 結尾嘅名稱以進行前綴配對：
 
 ```swift
 import ProjectDescription
@@ -78,4 +78,4 @@ let tuist = Tuist(
 )
 ```
 
-列出的變量會參與清單緩存哈希值的計算，因此它們值的變化會按預期使緩存失效。未列出的變量在清單評估過程中保持隱藏。
+列出嘅變數會參與 manifest 快取嘅雜湊計算，因此佢哋嘅值發生變化時，會如預期咁令快取失效。冇列出嘅變數喺 manifest 評估時會保持隱藏。

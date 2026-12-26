@@ -1,27 +1,27 @@
 ---
 {
-  "title": "Xcode ბილდის ანალიტიკა",
-  "titleTemplate": ":title · ბილდის ანალიტიკა · ფუნქციები · სახელმძღვანელოები · Tuist",
-  "description": "თვალყური ადევნეთ Xcode ბილდის ანალიტიკას Tuist-ის დაფაზე, რათა მონიტორინგი გაუწიოთ ლოკალური და CI ბილდების შესრულებას."
+  "title": "Xcode Build Insights",
+  "titleTemplate": ":title · Build Insights · ფუნქციები · გიდები · Tuist",
+  "description": "თვალყური ადევნეთ Xcode-ის ბილდის ანალიტიკას Tuist-ის დეშბორდში ლოკალური და CI ბილდების წარმადობის მონიტორინგისთვის."
 }
 ---
-# Xcode-ის ბილდის ანალიტიკა {#xcode-build-insights}
+# Xcode-ის ბილდის ინსაითები {#xcode-build-insights}
 
-დიდ პროექტებზე მუშაობა არ უნდა მოითხოვდეს ერთი და იმავე კოდის ხელახლა კომპილაციას. Tuist Build Insights საშუალებას გაძლევთ თვალყური ადევნოთ ბილდის ანალიტიკას, რათა გამოავლინოთ ტენდენციები სანამ ლოკალური და CI ბილდის დროები „ბოთლის ყელად“ გადაიქცევა.
+დიდ პროექტებზე მუშაობა არ უნდა მოითხოვდეს ერთი და იმავე კოდის ხელახლა კომპილირებას. Tuist Build Insights საშუალებას გაძლევთ თვალყური ადევნოთ ბილდის ანალიტიკას, რათა გამოავლინოთ ტენდენციები მანამ, სანამ ლოკალური და CI ბილდების დრო შეფერხების მიზეზი გახდება.
 
-ბილდის ანალიტიკა ეფუძნება `tuist inspect build` ბრძანებას, რომელიც ჩვეულებრივ ემატება თქვენი სქემის post-action-ს.
+ბილდის ინსაითები იმართება `tuist inspect build` ბრძანებით, რომელიც ჩვეულებრივ ემატება თქვენი სქემის post-action-ს.
 
-ლოკალური ბილდის დროების თვალყურის დევნის დასაწყებად, შეგიძლიათ გამოიყენოთ `tuist inspect build` ბრძანება მისი თქვენი სქემის post-action-ში დამატებით:
+ლოკალური ბილდის დროის თვალთვალის დასაწყებად, შეგიძლიათ გამოიყენოთ `tuist inspect build` ბრძანება, რომელიც უნდა დაამატოთ თქვენი სქემის post-action-ში:
 
-![Post-action ბილდების ინსპექტირებისთვის](/images/guides/features/build-insights/inspect-build-scheme-post-action.png)
-
-> [!NOTE]
-> "Provide build settings from" ველი მიანიჭეთ შესრულებად ფაილს ან თქვენს ძირითად ბილდის სამიზნეს (target), რათა აღიბეჭდოს ბილდის კონფიგურაცია.
+![Post-action ბილდების შესამოწმებლად](/images/guides/features/build-insights/inspect-build-scheme-post-action.png)
 
 > [!NOTE]
-> post-scheme action არ სრულდება, როცა ბილდი ვერხერხდება.
+> ბილდის კონფიგურაციის დასაფიქსირებლად, ველში "Provide build settings from" მიუთითეთ ეგზექეთლი ან თქვენი მთავარი ბილდის target-ი.
+
+> [!NOTE]
+> post-scheme action არ სრულდება, თუ ბილდი წარუმატებლად დასრულდა.
 >
-> ამ შემთხვევაში მისი შესრულება შეგიძლიათ `runPostActionsOnFailure`-ის `YES`-ზე დაყენებით სქემის `.xcscheme` ფაილის `<BuildAction>` ელემენტზე:
+> ამ შემთხვევაში მისი შესრულება შეგიძლიათ `runPostActionsOnFailure` -ზე `YES` ელემენტზე `<BuildAction>` სქემის `.xcscheme` ფაილში:
 >
 > ```diff
 > <BuildAction
@@ -30,7 +30,7 @@
 > +  runPostActionsOnFailure="YES">
 > ```
 
-[Mise](https://mise.jdx.dev/)-ისთვის, გაააქტიურეთ `tuist` post-action გარემოში:
+თვის [Mise](https://mise.jdx.dev/)-ისთვის, გაააქტიურეთ `tuist` post-action გარემოში:
 
 ```sh
 # -C ensures that Mise loads the configuration from the Mise configuration
@@ -39,23 +39,23 @@ $HOME/.local/bin/mise x -C $SRCROOT -- tuist inspect build
 ```
 
 > [!TIP]
-> **Mise-ის გზის ამოცნობა**
+> **Mise-ის ბილიკების რეზოლუცია**
 >
-> თქვენი გარემოს `PATH` არ გადაეცემა სქემის post action-ს, ამიტომ გამოიყენეთ Mise-ის აბსოლუტური გზა. ეს დამოკიდებულია იმაზე, თუ როგორ დააინსტალირეთ Mise. ბილდის პარამეტრები უნდა გადაეცემოდეს სამიზნიდან (target), რათა `mise` შეძლოს `$SRCROOT`-დან გაშვება.
+> თქვენი გარემოს `PATH` არ გადაეცემა სქემის post action-ს, ამიტომ გამოიყენეთ Mise-ის აბსოლუტური ბილიკი. ეს დამოკიდებულია იმაზე, თუ როგორ დააყენეთ Mise. ბილდის პარამეტრები უნდა გადაეცეს target-ს, რათა `mise` შეძლოს გაშვება `$SRCROOT`.
 
-[Homebrew](https://brew.sh/)-ისთვის, დაამატეთ Homebrew-ის გზები post-action გარემოში:
+თვის [Homebrew](https://brew.sh/)-ისთვის, დაამატეთ Homebrew-ის ბილიკები post-action გარემოში:
 
 ```sh
 export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 tuist inspect build
 ```
 
-შესვლის შემდეგ, ლოკალური ბილდები იწერება და ხელმისაწვდომია Tuist-ის დაფაზე (dashboard):
+ავტორიზაციის შემდეგ, ლოკალური ბილდები აღირიცხება და ხელმისაწვდომი ხდება Tuist-ის დეშბორდიდან:
 
 > [!TIP]
-> დაფაზე სწრაფი წვდომისთვის, გაუშვით `tuist project show --web` CLI-დან.
+> დეშბორდთან სწრაფად წვდომისთვის, გაუშვით `tuist project show --web` CLI-დან.
 
-![დაფა ბილდის ანალიტიკით](/images/guides/features/build-insights/builds-dashboard.png)
+![დეშბორდი ბილდის ინსაითებით](/images/guides/features/build-insights/builds-dashboard.png)
 
 <!-- @snippet: ./_xcode-ci -->
 

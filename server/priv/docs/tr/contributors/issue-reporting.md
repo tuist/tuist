@@ -2,50 +2,51 @@
 {
   "title": "Sorun bildirimi",
   "titleTemplate": ":title · Katkıda Bulunanlar · Tuist",
-  "description": "Hataları bildirerek Tuist'e nasıl katkıda bulunacağınızı öğrenin"
+  "description": "Hataları bildirerek Tuist'e nasıl katkıda bulunabileceğinizi öğrenin"
 }
 ---
 # Sorun bildirimi {#issue-reporting}
 
-Tuist kullanıcısı olarak hatalarla veya beklenmeyen davranışlarla karşılaşabilirsiniz. Böyle bir durumda, bunları düzeltebilmemiz için bildirmenizi öneririz.
+Tuist kullanıcısı olarak hatalarla veya beklenmeyen davranışlarla karşılaşabilirsiniz.
+Bu durumlarla karşılaşırsanız, düzeltebilmemiz için bize bildirmenizi öneririz.
 
-## GitHub sorunları bilet platformumuzdur {#github-issues-is-our-ticketing-platform}
+## GitHub Issues, bilet takip platformumuzdur {#github-issues-is-our-ticketing-platform}
 
-Sorunlar Slack veya diğer platformlarda değil, GitHub'da [GitHub issues](https://github.com/tuist/tuist/issues) olarak bildirilmelidir. GitHub, sorunları izlemek ve yönetmek için daha iyidir, kod tabanına daha yakındır ve sorunun ilerleyişini takip etmemize olanak tanır. Ayrıca, sorunun ayrıntılı bir şekilde açıklanmasını teşvik eder; bu da bildirimi yapan kişiyi sorun hakkında düşünmeye ve daha fazla bağlam sağlamaya zorlar.
+Sorunlar GitHub üzerinde [GitHub Issues](https://github.com/tuist/tuist/issues) Slack veya diğer platformlarda değil. GitHub, sorunları izlemek ve yönetmek için daha elverişlidir, kod tabanına daha yakındır ve sorunun durumunu takip etmemize olanak tanır. Ayrıca, sorunun detaylı bir şekilde açıklanmasını teşvik ederek raporlayan kişiyi sorun üzerinde düşünmeye ve daha fazla bağlam sunmaya yönlendirir.
 
 ## Bağlam çok önemlidir {#context-is-crucial}
 
-Yeterli bağlam içermeyen bir sorun eksik kabul edilir ve yazardan ek bağlam istenir. Sağlanmazsa sorun kapatılır. Şöyle düşünün: Ne kadar çok bağlam sağlarsanız, sorunu anlamamız ve düzeltmemiz o kadar kolay olur. Sorununuzun çözülmesini istiyorsanız mümkün olduğunca fazla bağlam sağlayın. Aşağıdaki soruları yanıtlamaya çalışın:
+Yeterli bağlam içermeyen bir sorun eksik kabul edilir ve yazardan ek bağlam istenir. Sağlanmazsa sorun kapatılır. Şöyle düşünün: ne kadar çok bağlam sağlarsanız, sorunu anlamamız ve düzeltmemiz o kadar kolay olur. Sorununuzun düzeltilmesini istiyorsanız mümkün olduğunca çok bağlam sağlayın. Aşağıdaki soruları yanıtlamayı deneyin:
 
 - Ne yapmaya çalışıyordunuz?
-- Grafınız nasıl görünüyor?
-- Tuist'in hangi sürümünü kullanıyorsunuz?
+- Grafiğiniz nasıl görünüyor?
+- Hangi Tuist sürümünü kullanıyorsunuz?
 - Bu durum sizi engelliyor mu?
 
-Ayrıca minimal bir **reproducible project** sağlamanızı talep ediyoruz.
+Ayrıca minimal bir  **yeniden üretilebilir proje**.
 
-## Tekrarlanabilir proje {#reproducible-project}
+## Yeniden üretilebilir proje {#reproducible-project}
 
-### Tekrarlanabilir proje nedir? {#what-is-a-reproducible-project}
+### Yeniden üretilebilir proje nedir? {#what-is-a-reproducible-project}
 
-Tekrarlanabilir proje, bir sorunu göstermek için küçük bir Tuist projesidir; genellikle bu sorun Tuist'teki bir hatadan kaynaklanır. Tekrarlanabilir projeniz, hatayı açıkça göstermek için gereken en temel özellikleri içermelidir.
+Yeniden üretilebilir proje, bir sorunu göstermek için kullanılan küçük bir Tuist projesidir - genellikle bu sorun Tuist'teki bir hatadan kaynaklanır. Yeniden üretilebilir projeniz, hatayı net bir şekilde göstermek için gereken asgari özellikleri içermelidir.
 
-### Neden tekrarlanabilir bir test senaryosu oluşturmalısınız? {#why-should-you-create-a-reproducible-test-case}
+### Neden yeniden üretilebilir bir test senaryosu oluşturmalısınız? {#why-should-you-create-a-reproducible-test-case}
 
-Tekrarlanabilir bir proje, sorunun nedenini izole etmemizi sağlar; bu da onu düzeltmeye yönelik ilk adımdır! Herhangi bir hata raporunun en önemli kısmı, hatayı yeniden oluşturmak için gereken tam adımları açıklamaktır.
+Yeniden üretilebilir bir proje, bir sorunun nedenini yalıtmamıza olanak tanır; bu da düzeltmeye giden yoldaki ilk adımdır! Herhangi bir hata raporunun en önemli kısmı, hatayı yeniden üretmek için gereken kesin adımları açıklamaktır.
 
-Tekrarlanabilir bir proje, hataya neden olan belirli bir ortamı paylaşmanın harika bir yoludur. Tekrarlanabilir projeniz, size yardımcı olmak isteyen insanlara yardım etmenin en iyi yoludur.
+Yeniden üretilebilir proje, hataya neden olan belirli bir ortamı paylaşmak için harika bir yoldur. Yeniden üretilebilir projeniz, size yardım etmek isteyen insanlara yardım etmenin en iyi yoludur.
 
-### Tekrarlanabilir bir proje oluşturma adımları {#steps-to-create-a-reproducible-project}
+### Yeniden üretilebilir bir proje oluşturma adımları {#steps-to-create-a-reproducible-project}
 
 - Yeni bir git deposu oluşturun.
-- Depo dizininde `tuist init` kullanarak bir proje başlatın.
-- Gördüğünüz hatayı yeniden oluşturmak için gereken kodu ekleyin.
-- Kodu yayınlayın (bunu yapmak için GitHub hesabınız iyi bir yerdir) ve ardından bir sorun oluştururken ona bağlantı verin.
+- kullanarak bir proje başlatın `tuist init` depo dizininde.
+- Karşılaştığınız hatayı yeniden oluşturmak için gereken kodu ekleyin.
+- Kodu yayınlayın (bunun için GitHub hesabınız iyi bir yerdir) ve ardından bir sorun oluştururken ona bağlantı verin.
 
-### Tekrarlanabilir projelerin faydaları {#benefits-of-reproducible-projects}
+### Yeniden üretilebilir projelerin faydaları {#benefits-of-reproducible-projects}
 
-- **Daha küçük kapsama alanı:** Hata dışındaki her şeyi kaldırarak, hatayı bulmak için derinlemesine araştırma yapmanıza gerek kalmaz.
-- **Gizli kodu yayınlama gereği yok:** Ana sitenizi (birçok nedenle) yayınlayamayabilirsiniz. Küçük bir bölümünü tekrarlanabilir bir test senaryosu olarak yeniden oluşturmak, herhangi bir gizli kodu ifşa etmeden bir sorunu herkese açık şekilde göstermenize olanak tanır.
-- **Hatanın kanıtı:** Bazen bir hata, makinenizdeki ayarların belirli bir kombinasyonundan kaynaklanır. Tekrarlanabilir bir test senaryosu, katkıda bulunanların derlemenizi indirip kendi makinelerinde de test etmelerine olanak tanır. Bu, sorunun nedenini doğrulamaya ve daraltmaya yardımcı olur.
-- **Hatanızı düzeltme konusunda yardım alın:** Başka biri sorununuzu yeniden oluşturabiliyorsa, sorunu çözme şansları genellikle yüksektir. Bir hatayı öncelikle yeniden oluşturamadan düzeltmek neredeyse imkansızdır.
+- **Daha dar kapsam:** Hata dışındaki her şeyi kaldırarak, hatayı bulmak için detaylarda arama yapmanıza gerek kalmaz.
+- **Gizli kodu yayınlamaya gerek yok:** Ana sitenizi yayınlayamayabilirsiniz (çeşitli nedenlerle). Küçük bir bölümünü yeniden üretilebilir bir test senaryosu olarak yeniden oluşturmak, gizli kodların herhangi birini açığa çıkarmadan bir sorunu herkese açık olarak göstermenize olanak tanır.
+- **Hatanın kanıtı:** Bazen bir hata, makinenizdeki bazı ayarların birleşiminden kaynaklanır. Yeniden üretilebilir bir test senaryosu, katkıda bulunanların derlemenizi indirip kendi makinelerinde de test etmelerine olanak tanır. Bu, bir sorunun nedenini doğrulamaya ve daraltmaya yardımcı olur.
+- **Hatanızı düzeltmek için yardım alın:** Başka biri sorunuzu yeniden üretebilirse, sorunu çözme olasılıkları oldukça yüksektir. Bir hatayı, önce onu yeniden üretemeden düzeltmek neredeyse imkansızdır.

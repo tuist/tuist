@@ -1,54 +1,54 @@
 ---
 {
   "title": "Yayın kanalları",
-  "titleTemplate": ":title | Kendi Sunucunuzda Barındırma | Server | Kılavuzlar | Tuist",
-  "description": "Tuist'in sunucu ve Kura Docker imajlarını canary, sürüm adayı ve kararlı kanallar üzerinden nasıl dağıttığını ve dağıtımınızı güvenebileceğiniz bir sürüm hattına nasıl sabitleyeceğinizi öğrenin."
+  "titleTemplate": ":title | Kendi Sunucunuzda | Server | Kılavuzlar | Tuist",
+  "description": "Tuist'ın sunucu ve Kura Docker imajlarını canary, aday sürüm ve kararlı kanalları arasında nasıl yayınladığı ve dağıtımınızı güvenebileceğiniz bir sürüme nasıl sabitleyeceğiniz."
 }
 ---
 
 # Yayın kanalları {#release-channels}
 
-Tuist sunucusu ve Kura önbellek sunucusu, farklı kararlılık garantileri sunan üç GHCR imaj kanalı üzerinden yayınlanır. Önerilen kurulum **stable** kanalındadır ve haftada bir kez güncellenir: her özellik `main` ana dalına birleştirildiğinde ilerlemez, bu nedenle yükseltme artık ilgisiz değişiklik yığınlarını kabul etmek anlamına gelmez. Erken benimseyenler hâlâ **canary** üzerinde commit başına derlemeler çalıştırabilir ve **release candidate** kanalı, yaklaşan bir sürüm satırının kararlı hale gelmeden önce test edilmesine olanak tanır.
+Tuist sunucusu ve Kura önbellek sunucusu, farklı kararlılık garantilerine sahip üç GHCR imaj kanalı üzerinden yayınlanır. Önerilen kurulum **kararlı** kanalıdır ve haftada bir kez güncellenir: `main` dalına her özellik birleştirildiğinde ilerlemez, bu nedenle yükseltmek artık birbiriyle ilgisi olmayan değişiklikleri topluca kabul etmek anlamına gelmez. Erken benimseyenler yine de **canary**, üzerinden commit bazlı derlemeleri çalıştırabilir ve **aday sürüm** kanalı ile kararlı hale gelmeden önce yaklaşan bir sürümü test edebilir.
 
-Sunucu ve Kura aynı haftalık trenle hareket eder ve ikisi de <.localized_link href="/cli/release/channels">Tuist CLI'nin yayın takvimi</.localized_link> ile tam senkronize şekilde çalışır.
+Sunucu ve Kura aynı haftalık döngüyü takip eder ve her ikisi de <.localized_link href="/cli/release/channels">Tuist CLI'nın yayın takvimiyle</.localized_link> tam uyumlu olarak ilerler..
 
-## Mevcut sürümler {#live-release-status}
+## Güncel sürümler {#live-release-status}
 
-Her bileşenin mevcut sürümleri aşağıda gösterilmektedir. Yaklaşan zaman aralıkları ve yamalar ile geri taşımalar dahil son sürümler için <.localized_link href="/guides/server/self-host/release/calendar">yayın takvimine</.localized_link> bakın.
+Her bileşenin güncel sürümleri aşağıda gösterilmiştir. Yaklaşan yayın pencereleri ve yamalar ile geri taşımalar dahil olmak üzere son sürümler için <.localized_link href="/guides/server/self-host/release/calendar">yayın takvimine</.localized_link> bakın.
 
 <.release_status status={@release_status} components="server,kura" calendar_path="/guides/server/self-host/release/calendar" locale={@locale} />
 
 ## Kanallar {#the-channels}
 
-| Kanal | Sürüm biçimi | Sıklık | `:latest` ilerler mi? |
+| Kanal | Sürüm formatı | Periyot | `:latest`'i günceller? |
 | --- | --- | --- | --- |
-| Canary | `X.Y.0-canary.N` (örn. `1.351.0-canary.5`) | `main` ana dalına yapılan her commit | Hayır, açıkça seçilmelidir |
-| Release candidate | `X.Y.0-rc.N` (örn. `1.351.0-rc.1`) | Her Pazartesi `main` ana dalından kesilir, ~1 hafta bekletilir | Hayır, açıkça seçilmelidir |
-| Stable | `X.Y.Z` (örn. `1.350.2`, `1.351.0`) | Temiz bir bekleme sürecinin ardından her Pazartesi terfi ettirilir | **Evet** |
+| Canary | `X.Y.0-canary.N` (örn. `1.351.0-canary.5`) | `main`'e yapılan her commit | Hayır, açıkça seçilmelidir |
+| Aday sürüm | `X.Y.0-rc.N` (örn. `1.351.0-rc.1`) | Her Pazartesi `main`'den kesilir, test edilir ~1 hafta | Hayır, açıkça seçilmelidir |
+| Kararlı | `X.Y.Z` (örn. `1.350.2`, `1.351.0`) | Temiz bir test döneminin ardından her Pazartesi terfi ettirilir | **Evet** |
 
-Canary ve release candidate derlemeleri GitHub ön sürümleri olarak yayınlanır. `:latest` çözümlerken ön sürümleri dışlayan herhangi bir araç bunları atlayacaktır, bu nedenle yalnızca açıkça talep ettiğinizde bu sürümlere ulaşırsınız.
+Canary ve aday sürüm derlemeleri GitHub ön sürümleri olarak yayınlanır. `:latest` çözümlenirken ön sürümleri hariç tutan araçlar bunları atlayacaktır, bu nedenle bunlardan birine yalnızca açıkça talep ettiğinizde geçersiniz.
 
 ### Canary {#canary}
 
-`main` ana dalına yapılan her commit bir canary imajı yayınlar. Canary her zaman **sonraki yayınlanmamış minör** sürümü temsil eder: bir sürüm satırı kesildiğinde, `main` sonraki minör sürüme ilerler (örneğin, `1.350.0-canary.42` değerinden `1.351.0-canary.1` değerine). Canary, üretimi yansıtan ve regresyonlar konusunda en erken sinyali veren veya bildirdiğiniz bir düzeltmenin kararlı sürüme ulaşmadan önce beklendiği gibi davrandığını doğrulamanızı sağlayan bir staging ortamı için doğru kanaldır.
+`main`'e yapılan her commit bir canary imajı yayınlar. Canary her zaman **bir sonraki yayınlanmamış alt sürümü**: temsil eder; bir sürüm için dal kesildiğinde `main` bir sonraki alt sürüme ilerler (örneğin, `1.350.0-canary.42`'den `1.351.0-canary.1`'e). Canary, üretim ortamını yansıtan ve gerilemeler hakkında mümkün olan en erken sinyali veren bir staging ortamı için veya bildirdiğiniz bir düzeltmenin kararlı sürüme ulaşmadan önce beklendiği gibi davranıp davranmadığını doğrulamak için doğru kanaldır.
 
 ```
 ghcr.io/tuist/tuist:1.351.0-canary.5
 ghcr.io/tuist/kura:0.55.0-canary.5
 ```
 
-### Release candidate {#release-candidate}
+### Aday sürüm {#release-candidate}
 
-Bir minör sürüm yayına hazır olduğunda, satırı korumalı bir `releases/server-<major>.<minor>.x` (veya `releases/kura-<major>.<minor>.x`) dalında dondurulur ve `X.Y.0-rc.1` olarak yayınlanır. Satır özellik açısından dondurulmuştur; yalnızca kritik düzeltmeler ve regresyonlar üzerine cherry-pick ile eklenir ve kabul edilen her düzeltme release candidate sürümünü yinelemeli olarak artırır (`-rc.2`, `-rc.3` vb.). Bekleme süresi temiz bir şekilde tamamlandıktan sonra, satır ertesi Pazartesi stable olarak terfi ettirilir.
+Bir alt sürüm yayınlanmaya hazır olduğunda, sürüm hattı korumalı bir `releases/server-<major>.<minor>.x` (veya `releases/kura-<major>.<minor>.x`) dalına dondurulur ve `X.Y.0-rc.1` olarak yayınlanır. Hat özellik açısından dondurulmuştur; yalnızca kritik düzeltmeler ve gerilemeler bu dala seçilerek eklenir ve kabul edilen her düzeltme aday sürümü yineleştirir (`-rc.2`, `-rc.3` ve benzeri). Test dönemi temiz bir şekilde sona erdikten sonra, hat ertesi Pazartesi günü kararlı sürüme terfi ettirilir.
 
 ```
 ghcr.io/tuist/tuist:1.351.0-rc.1
 ghcr.io/tuist/kura:0.55.0-rc.1
 ```
 
-### Stable {#stable}
+### Kararlı {#stable}
 
-Stable önerilen kanaldır ve tüm belgeler bu kanala yönlendirir. Kararlı bir minör sürüm (`X.Y.0`), yalnızca bir release candidate temiz bir bekleme sürecinden geçtiğinde yayınlanır ve yeni özellikler `main` ana dalına birleştirildiğinde **ilerlemez**. Kararlı bir satırdaki yamalar (`X.Y.1`, `X.Y.2` vb.) yalnızca geri taşınan düzeltmeleri içerir, asla yeni özellikleri içermez. `:latest` yalnızca stable terfisi sırasında ilerler.
+Kararlı, önerilen kanaldır ve tüm belgelerin işaret ettiği sürümdür. Kararlı bir alt sürüm (`X.Y.0`), yalnızca bir aday sürüm temiz bir şekilde test edildikten sonra yayınlanır ve **değil** `main`'e yeni özellikler birleştirildiğinde ilerlemez. Yamalar (`X.Y.1`, `X.Y.2` ve benzeri) yalnızca geriye aktarılan düzeltmeleri içerir, asla yeni özellik içermez. `:latest` yalnızca kararlı bir sürüm terfisi olduğunda ilerler.
 
 ```
 ghcr.io/tuist/tuist:1.351.0
@@ -57,18 +57,18 @@ ghcr.io/tuist/tuist:latest
 ghcr.io/tuist/kura:latest
 ```
 
-## Pazartesi treni {#the-monday-train}
+## Pazartesi döngüsü {#the-monday-train}
 
-Her Pazartesi UTC 06:00'da, üç bileşenin yayın trenleri tam senkronize şekilde çalışır:
+Her Pazartesi saat 06:00 UTC'de, üç bileşenin yayın döngüsü eş zamanlı olarak tetiklenir:
 
-1. **UTC 06:00** — terfi işleri çalışır. Her biri, henüz stable olmayan en yeni release candidate satırını (genellikle önceki Pazartesi kesilen satır) terfi ettirir ve böyle bir satır yoksa hiçbir işlem yapmaz.
-2. **Her terfi tamamlandıktan sonra** — release candidate işi `main` ana dalından sonraki satırı keser, bu nedenle yeni kesilen bir satır aynı çalışmada asla terfi ettirilmez.
+1. **06:00 UTC** - terfi işleri çalışır. Her biri, henüz kararlı olmayan en yeni sürüm adayı hattını (normalde bir önceki Pazartesi kesilen hattı) terfi ettirir ve eğer böyle bir hat yoksa hiçbir şey yapmaz.
+2. **Her terfi tamamlandıktan sonra** - sürüm adayı işi `main`'den bir sonraki hattı keser, bu nedenle yeni kesilen bir hat hiçbir zaman aynı çalışmada terfi ettirilmez.
 
-Başarısız bir terfi, kesme işlemini geri tutar: yalnızca en son stable sürümün üzerindeki en yüksek release candidate satırı seçilir, bu nedenle başarısızlık üzerine sonraki satırı kesmek, yayınlanmayan satırı mahsur bırakır. Ertesi Pazartesi geri tutulan satır otomatik olarak yeniden denenir.
+Başarısız bir terfi, kesimi bekletir: yalnızca en son kararlı sürümün üzerindeki en yüksek sürüm adayı hattı seçilir, bu nedenle bir başarısızlığın üzerine bir sonraki hattı kesmek, yayınlanamayan hattı sahipsiz bırakır. Takip eden Pazartesi, bekletilen hat otomatik olarak yeniden denenir.
 
-## Kanal sabitleme {#pinning-a-channel}
+## Bir kanalı sabitleme {#pinning-a-channel}
 
-Dağıtım manifestinizde, Helm değerlerinde veya Docker Compose dosyanızda istediğiniz belirli etiketi sabitleyin. Örnek olarak, Helm şemasını kullanırken:
+Dağıtım manifestinizde, Helm değerlerinde veya Docker Compose dosyanızda istediğiniz belirli etiketi sabitleyin. Örnek, Helm chart kullanarak:
 
 ```yaml
 server:
@@ -84,20 +84,20 @@ kuraRuntime:
     tag: "0.54.0"           # Same three channels apply to Kura
 ```
 
-Hem `ghcr.io/tuist/tuist` hem de `ghcr.io/tuist/kura` üzerindeki `:latest`, en yeni stable sürümü takip eder ve yalnızca Pazartesi terfisi sırasında ilerler. `:latest` sabitlemek, etiketi güncellemek zorunda kalmadan haftalık stable ritmini sağlar; belirli bir sürümü sabitlemek ise yükseltme zamanı üzerinde tam kontrol sunar.
+`ghcr.io/tuist/tuist` ve `ghcr.io/tuist/kura` üzerindeki `:latest`, en yeni kararlı sürümü takip eder ve yalnızca Pazartesi terfisinde ilerler. `:latest`'i sabitlemek, etiketi güncellemenize gerek kalmadan haftalık kararlı döngüyü sağlar; belirli bir sürümü sabitlemek ise yükseltme zamanı üzerinde tam kontrol sahibi olmanızı sağlar.
 
 ## Önerilen strateji {#recommended-strategy}
 
-Kanallar, "en yeni düzeltmeleri alma" ile "en yeni özellikleri alma" süreçlerini ayırmanızı sağlar. Güvenli ve düşük çaba gerektiren varsayılan yaklaşım şudur:
+Kanallar, "en yeni düzeltmeleri alma" ile "en yeni özellikleri alma" süreçlerini birbirinden ayırabilmeniz için vardır. Güvenli ve zahmetsiz bir varsayılan yaklaşım şudur:
 
-1. **Üretimi kararlı bir minör satıra sabitleyin**, örneğin `ghcr.io/tuist/tuist:1.351`. Bu satır yalnızca geri taşınan düzeltmeleri alır, asla yeni özellikleri almaz, bu nedenle günlük yükseltmeler düşük riskli kalır. Sonraki minör sürümü benimsemeye hazır olduğunuzda sabitlemeyi güncelleyin.
-2. **Staging ortamını canary veya belirli bir release candidate etiketi üzerinde çalıştırın.** Staging, aksi takdirde kullanıcılarınıza ulaşacak regresyonları yakalar ve staging `main` ana dalına ne kadar yakın takip ederse, onları o kadar erken bulursunuz. Mevcut release candidate satırı üzerindeki bir staging ortamı iyi bir orta yoldur: gelecek Pazartesi stable hale gelecek olan baytları tam olarak test eder.
-3. **Gerçekten yayınlananlar için [Sunucu değişiklik günlüğünü](/changelog) takip edin.** Her stable terfi, içine alınan pull request listesiyle birlikte burada duyurulur.
+1. **Üretim ortamını kararlı bir alt sürüm hattına sabitleyin**, örneğin `ghcr.io/tuist/tuist:1.351`. Bu hat yalnızca geriye aktarılan düzeltmeleri alır, asla yeni özellikler almaz, böylece günlük yükseltmeler düşük riskli kalır. Bir sonraki alt sürümü benimsemeye hazır olduğunuzda sabitlemeyi güncelleyin.
+2. **Bir hazırlık ortamını canary veya belirli bir sürüm adayı etiketi üzerinde çalıştırın.** Hazırlık ortamı, aksi takdirde kullanıcılarınıza ulaşacak olan gerilemeleri yakalar ve hazırlık ortamı `main`'e ne kadar yakınsa, bunları o kadar erken bulursunuz. Mevcut sürüm adayı hattındaki bir hazırlık ortamı iyi bir orta yoldur: önümüzdeki Pazartesi kararlı hale gelecek tam byte miktarını test eder.
+3. **Takip edin [Sunucu değişiklik günlüğü](/changelog) gerçekte yayınlananlar için.** Her kararlı terfi, içine giren pull request'lerin listesiyle birlikte burada duyurulur.
 
-Yeni özelliklerin stable hale geldikçe üretime otomatik olarak yayılmasını tercih ediyorsanız, üretimi `:latest` üzerinde tutun. Etiketin her Pazartesi sabahı haftalık olarak ilerlediğini unutmayın, bu nedenle dağıtım pencerenizi buna göre planlayın.
+Yeni özelliklerin kararlı hale geldikçe üretime otomatik olarak yansımasını tercih ediyorsanız, üretimi `:latest` üzerinde tutun. Ancak etiketin her hafta Pazartesi sabahı ilerlediğini unutmayın, bu nedenle dağıtım pencerenizi buna göre planlayın.
 
-## Geri taşımalar {#backports}
+## Geriye aktarmalar {#backports}
 
-Her zaman iki stable sunucu (ve Kura) satırı aktif olarak bakımı yapılır: mevcut satır, geri taşıma pull requestleri olarak regresyon ve güvenlik düzeltmelerini alır; önceki satır ise yalnızca kritik ve güvenlik düzeltmelerini alır. Daha eski satırlara geri taşıma yapılmaz; düzeltmeleri almak için bakımı yapılan bir satıra yükseltin. Yeni bir satır stable olarak terfi ettirildiğinde, o anki mevcut satır "önceki" haline gelir ve "önceki" olan satır geri taşıma almayı durdurur.
+Herhangi bir zamanda iki kararlı sunucu (ve Kura) hattı aktif olarak sürdürülür: mevcut hat, gerilemeleri ve güvenlik düzeltmelerini geriye aktarma pull request'leri olarak alır ve önceki hat yalnızca kritik ve güvenlik düzeltmelerini alır. Daha eski hatlara geriye aktarma yapılmaz; düzeltmeleri almak için sürdürülen bir hatta yükseltin. Yeni bir hat kararlı sürüme terfi ettiğinde, mevcut olan hat "önceki" haline gelir ve "önceki" olan hat geriye aktarma almayı durdurur.
 
-Geri taşımalar, talep üzerine `X.Y.(Z+1)` yama sürümleri olarak kesilir. Asla `:latest` öğesini hareket ettirmezler.
+Geriye aktarmalar, talep üzerine `X.Y.(Z+1)` yama sürümleri olarak kesilir. `:latest`'i asla ilerletmezler..

@@ -1,53 +1,53 @@
 ---
 {
-  "title": "Struo ビルドインサイト",
+  "title": "Struoのビルドインサイト",
   "titleTemplate": ":title · ビルドインサイト · 機能 · ガイド · Tuist",
-  "description": "Tuist ダッシュボードで Struo の実行をリアルタイムに追跡し、アクション、所要時間、失敗、キャッシュの判断を検証します。"
+  "description": "Struoの実行をリアルタイムで追跡し、Tuistダッシュボードでアクション、所要時間、失敗、キャッシュの判断を確認できます。"
 }
 ---
-# Struo ビルドインサイト {#struo-build-insights}
+# Struoのビルドインサイト {#struo-build-insights}
 
 <a id="once-build-insights"></a>
 
-Struo は実行中に Tuist へランをストリーミングするため、最終的な CI ログを待たずに進捗を確認できます。ランの開始時に出力されるダッシュボードのリンクを開き、グラフ、アクションの状態、キャッシュの判定を確認してください。
+Struoは実行中にランをTuistへストリーミングするため、最終的なCIログを待たずに進行状況を追跡できます。実行開始時に出力されるダッシュボードのリンクを開き、グラフ、アクションのステータス、キャッシュの判断を確認してください。
 
 > [!IMPORTANT]
-> **要件**
+> **前提条件**
 >
-> - <.localized_link href="/guides/get-started/struo-project">Struo の利用を開始する</.localized_link> を完了し、Struo を実行するマシンを認証してください。
+> - 完了 <.localized_link href="/guides/get-started/struo-project">Struoの始め方</.localized_link> し、Struoを実行するマシンを認証します。
 
-## ビルドをレポートする {#report-your-builds}
+## ビルドのレポート {#report-your-builds}
 
-Struo コマンドを引き続き使用してください:
+Struoのコマンドを引き続き使用してください:
 
 ```bash
 struo build MyApplication
 ```
 
-ライブレポートはベストエフォートです。レポート用エンドポイントが利用できない場合やセッションの有効期限が切れていても、ビルドは失敗しません。セッションの有効期限が切れた場合は、`struo auth login --provider tuist` で再度サインインしてください。
+ライブレポートはベストエフォートです。レポートエンドポイントが利用できない場合やセッションが期限切れになった場合でも、ビルドは失敗しません。再度サインインするには `struo auth login --provider tuist` セッションが期限切れになった場合。
 
-## ダッシュボードに表示される情報 {#what-the-dashboard-shows}
+## ダッシュボードの表示内容 {#what-the-dashboard-shows}
 
-**Builds** と **Build Runs** を使用して、時間、ブランチ、ローカル環境または CI 環境にわたるランを比較します。各ランには次の情報が含まれます:
+次の画面を **「ビルド」** と **「ビルドラン」** を使用して、時間、ブランチ、ローカルまたはCI環境をまたいでランを比較します。各ランには以下の情報が含まれる場合があります:
 
-- リクエストされたコマンド、ステータス、開始時刻、および所要時間。
-- Struo のバージョンと報告されたホスト情報。
-- アクションとその依存関係、ステータス、所要時間、およびキャッシュ結果。
-- 報告されたアクションのエラー。
-- クライアントによって報告された場合の Git ブランチ、コミット、および CI コンテキスト。
+- リクエストされたコマンド、ステータス、開始時間、および所要時間。
+- Struoのバージョンとレポートされたホスト情報。
+- アクションとその依存関係、ステータス、所要時間、およびキャッシュの結果。
+- レポートされたアクションのエラー。
+- クライアントによってレポートされた場合の、Gitブランチ、コミット、およびCIコンテキスト。
 
-アクションを検索・フィルタリングして、失敗した処理や低速な処理を見つけます。報告されたアクション名とソースファイルにより、作業をコードに紐付けることができます。古いクライアントでは詳細が少なくなる場合があります。キャッシュ済みまたはスキップされたアクションは実行された作業ではなく、タイミング情報の欠落は所要時間がゼロの実行を意味しません。
+アクションを検索およびフィルタリングして、失敗した処理や遅い処理を見つけます。レポートされたアクション名とソースファイルは、処理をコードに紐付けるのに役立ちます。古いクライアントでは提供される詳細が少なくなる場合があります。キャッシュまたはスキップされたアクションは実行された処理ではなく、タイミング情報が欠落しているからといってゼロ時間の実行を意味するわけではありません。
 
-Tuist は現在、Struo の生アクションログストリームを取り込んでいません。完全なプロセス出力を得るために CI ログを保持してください。ランのサマリーや構造化されたエラーは、それらのログの代わりにはなりません。
+Tuistは現在、Struoの生のアクションログストリームを取り込んでいません。完全なプロセス出力についてはCIログを保持してください。ランのサマリーと構造化されたエラーは、それらのログの代わりにはなりません。
 
-**Cache** ビューは、アクションの判定とコンテンツオブジェクトの転送を分離して表示します。キャッシュ動作の解釈については <.localized_link href="/guides/features/cache/struo">Struo キャッシュ</.localized_link> を参照してください。
+次の **「キャッシュ」** 」ビューは、アクションの判断とコンテンツオブジェクトの転送を分離します。詳細については <.localized_link href="/guides/features/cache/struo">「Struoキャッシュ」</.localized_link> 」を参照して、キャッシュアクティビティを解釈してください。
 
-## テスト {#tests}
+## 「テスト」 {#tests}
 
-テストコマンドも Struo ランを生成します。報告されたスイートとケースは **Tests** に表示され、ホスト型シャードは統合されたテスト実行も公開します。<.localized_link href="/guides/features/test-insights/struo">Struo テストインサイト</.localized_link> を参照してください。
+テストコマンドもStruoランを生成します。レポートされたスイートとケースは **「テスト」**; 」に表示されます。ホストされたシャードは、結合されたテストランもパブリッシュします。詳細については <.localized_link href="/guides/features/test-insights/struo">「Struoテストインサイト」</.localized_link>.
 
-## コーディングエージェントと Grafana {#coding-agents-and-grafana}
+## コーディングエージェントとGrafana {#coding-agents-and-grafana}
 
-<.localized_link href="/guides/features/agentic-coding/mcp#struo-runs">Model Context Protocol ツール</.localized_link> により、エージェントは Struo ラン一覧を取得し、ランのアクション合計とキャッシュ合計を読み取ることができます。同じ読み取りは HTTP API からも利用可能です。
+次の <.localized_link href="/guides/features/agentic-coding/mcp#struo-runs">「Model Context Protocolツール」</.localized_link> 」を使用すると、エージェントがStruoランを一覧表示し、ランのアクションとキャッシュの合計を読み取ることができます。同じ読み取りはHTTP API経由でも利用できます。
 
-確定済みの Struo ビルド健全性メトリクスには <.localized_link href="/guides/integrations/grafana">Grafana 統合</.localized_link> を使用してください。Struo は現在、経過したキャッシュ時間の節約分を報告しないため、その測定値はゼロではなく利用不可として扱われます。
+次の <.localized_link href="/guides/integrations/grafana">Grafana統合</.localized_link> 確定されたStruoのビルドヘルスメトリクス用です。Struoは現在、キャッシュによる時間短縮量を報告しないため、その計測値はゼロではなく利用不可となります。

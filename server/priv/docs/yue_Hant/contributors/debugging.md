@@ -2,18 +2,18 @@
 {
   "title": "除錯",
   "titleTemplate": ":title · 貢獻者 · Tuist",
-  "description": "使用編碼代理程式同本地執行來除錯 Tuist 嘅問題。"
+  "description": "使用編碼代理同本地執行嚟排查 Tuist 嘅問題。"
 }
 ---
 # 除錯 {#debugging}
 
-開源係一個實際優勢：代碼公開，你可以喺本地運行，亦都可以用編碼代理更快咁解答問題，同埋除錯代碼庫入面潛在嘅 bug。
+開源係一個實際優勢：源碼公開，你可以喺本地運行，仲可以用編碼代理更快咁解答問題，同埋排查代碼庫入面潛在嘅錯誤。
 
-如果你喺除錯期間發現文件遺漏或者不完整，請更新 `server/priv/docs/en` 底下嘅英文文件，並開啟一個 PR。
+如果你喺除錯時發現文檔有遺漏或唔完整，請更新位於 `server/priv/docs/en` 並提交 PR。
 
-## 喺 CI 上擷取執行緒傾印 {#thread-dump-ci}
+## 喺 CI 擷取 thread dump {#thread-dump-ci}
 
-當 CLI 間歇性卡住嗰陣，你可以喺唔停止程序嘅情況下擷取執行緒傾印。啟用信號處理程式，並向正在運行嘅 `tuist` 程序發送 `SIGUSR1`。
+當 CLI 間歇性卡住時，你可以喺唔停止程序嘅情況下擷取 thread dump。啟用 signal handler 並傳送 `SIGUSR1` 至運行中嘅 `tuist` 程序。
 
 ```bash
 export TUIST_THREAD_DUMP_SIGNAL=1
@@ -25,24 +25,24 @@ kill -USR1 "$TUIST_PID"
 wait "$TUIST_PID"
 ```
 
-如果無設定 `TUIST_THREAD_DUMP_SAMPLE`，處理程式會打印當前執行緒堆疊。輸出會寫入 stderr，所以會顯示喺 CI 日誌入面。
+如果 `TUIST_THREAD_DUMP_SAMPLE` 未設定，handler 會印出當前嘅 thread stack。輸出會寫入 stderr，因此會顯示喺 CI log 入面。
 
 ## 使用編碼代理 {#use-coding-agents}
 
-編碼代理有助於：
+編碼代理適用於：
 
-- 掃描代碼庫，搵出某個行為係喺邊度實現。
+- 掃描代碼庫，搵出某個行為嘅實作位置。
 - 喺本地重現問題並快速迭代。
 - 追蹤輸入點樣流經 Tuist，以搵出根本原因。
 
-分享你能做到最細嘅重現案例，並指引代理針對特定組件（CLI、伺服器、快取、文件或手冊）。範圍越集中，除錯過程就越快同準確。
+分享你能做到最細嘅重現步驟，並引導代理針對特定組件（CLI、伺服器、快取、文檔或手冊）。範圍越集中，除錯過程就越快越準確。
 
-### 經常需要嘅提示 (FNP) {#frequently-needed-prompts}
+### 常用提示詞 (FNP) {#frequently-needed-prompts}
 
-#### 意外嘅項目生成 {#unexpected-project-generation}
+#### 未預期中嘅專案生成 {#unexpected-project-generation}
 
-項目生成產生咗我預期之外嘅結果。針對位於 `/path/to/project` 嘅項目運行 Tuist CLI，以了解發生呢種情況嘅原因。追蹤生成器管道，並指出負責該輸出嘅代碼路徑。
+項目生成產生咗我預期之外嘅結果。請對位於 `/path/to/project` 嘅項目運行 Tuist CLI，以了解點解會發生此事。追蹤 generator pipeline 並指出負責該輸出嘅 code path。
 
-#### 已生成項目中可重現嘅 bug {#reproducible-bug-in-generated-projects}
+#### 生成專案中可重現嘅錯誤 {#reproducible-bug-in-generated-projects}
 
-這似乎係已生成項目中嘅一個 bug。喺 `examples/` 底下建立一個可重現嘅項目，參考現有示例。添加一個失敗嘅驗收測試，透過 `xcodebuild` 只選擇該測試來運行它，修復問題，重新運行測試以確認通過，然後開啟一個 PR。
+呢個睇落似係生成項目中嘅 bug。請喺 `examples/`下建立一個可重現嘅項目，以現有示例作參考。加入一個會失敗嘅 acceptance test，並透過 `xcodebuild` 運行，只選擇該測試，修復問題，重新運行測試以確認通過，並提交 PR。
