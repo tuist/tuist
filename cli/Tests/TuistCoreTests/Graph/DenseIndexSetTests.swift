@@ -35,6 +35,26 @@ struct DenseIndexSetTests {
         #expect(Array(set).isEmpty)
     }
 
+    @Test func negativeIndices_areIgnoredByContainsAndRemove() {
+        var set = DenseIndexSet()
+        #expect(!set.contains(-1))
+        #expect(!set.contains(-64))
+        #expect(!set.contains(.min))
+
+        set.remove(-1)
+        set.remove(-64)
+        set.remove(.min)
+        #expect(set.isEmpty)
+
+        set.insert(0)
+        set.insert(64)
+        #expect(!set.contains(-1))
+        #expect(!set.contains(.min))
+        set.remove(-1)
+        set.remove(.min)
+        #expect(Array(set) == [0, 64])
+    }
+
     @Test func formUnion_mergesSetsOfDifferentLengths() {
         var short = DenseIndexSet()
         [1, 62].forEach { short.insert($0) }
