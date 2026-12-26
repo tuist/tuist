@@ -295,8 +295,8 @@ struct StaticProductsGraphLinter: StaticProductsGraphLinting {
         let products: [Product?]
         let isStaticProduct: [Bool]
         let canLinkStaticProducts: [Bool]
-        let descriptions: [String]
-        private let debugDescriptions: [String]
+        private(set) lazy var descriptions = dependencies.map(\.description)
+        private lazy var debugDescriptions = descriptions.map(\.debugDescription)
         private var hasDirectSwiftMacroExecutables: [Bool?]
 
         var count: Int { dependencies.count }
@@ -313,12 +313,7 @@ struct StaticProductsGraphLinter: StaticProductsGraphLinting {
             }
 
             roots = graphDependencies.keys.map { id(of: $0) }
-            let edges = graphDependencies.map { dependency, children in (id(of: dependency), Array(children)) }
-            for (_, children) in edges {
-                for child in children {
-                    _ = id(of: child)
-                }
-            }
+            let edges = graphDependencies.map { dependency, children in (id(of: dependency), children.map { id(of: $0) }) }
 
             let targets = dependencies.map { dependency -> GraphTarget? in
                 guard case let .target(name, path, _) = dependency else { return nil }
@@ -328,14 +323,13 @@ struct StaticProductsGraphLinter: StaticProductsGraphLinting {
 
             var children = [[Int]](repeating: [], count: dependencies.count)
             for (node, nodeChildren) in edges {
-                children[node] = nodeChildren.compactMap { child in
-                    let childID = ids[child]!
-                    return StaticProductsGraphLinter.canVisit(
+                children[node] = nodeChildren.filter { childID in
+                    StaticProductsGraphLinter.canVisit(
                         from: dependencies[node],
                         fromProduct: products[node],
-                        to: child,
+                        to: dependencies[childID],
                         toProduct: products[childID]
-                    ) ? childID : nil
+                    )
                 }
             }
 
@@ -344,8 +338,6 @@ struct StaticProductsGraphLinter: StaticProductsGraphLinting {
             self.products = products
             isStaticProduct = zip(dependencies, targets).map { StaticProductsGraphLinter.isStaticProduct($0, target: $1) }
             canLinkStaticProducts = targets.map { $0?.target.canLinkStaticProducts() ?? false }
-            descriptions = dependencies.map(\.description)
-            debugDescriptions = descriptions.map(\.debugDescription)
             hasDirectSwiftMacroExecutables = Array(repeating: nil, count: dependencies.count)
         }
 
