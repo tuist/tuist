@@ -1,5 +1,5 @@
-### Kapı çalışmadığında {#when-the-gate-does-not-run}
+### Gate çalışmadığında {#when-the-gate-does-not-run}
 
-- İlk geçiş zaten başarısız oldu. Önce bu testleri düzeltin.
-- Projenin varsayılan dalı yok veya CI üzerinde henüz hiçbir şey çalıştırılmadı.
-- Projenin test vakalarının %30'undan fazlası yeni görünüyor. Bu kadar çok testi yeniden çalıştırmak, harcanan zamana değmez. Bunu, Tuist'e rapor vermeye yeni başlayan bir projede veya birçok testi aynı anda taşıyan bir yeniden adlandırmadan sonra bekleyin.
+- İlk tur zaten başarısız oldu. Önce bu testleri düzeltin.
+- Projenin varsayılan bir dalı yok ya da CI'da henüz hiçbir şey çalıştırılmamış.
+- Projenin test senaryolarının %30'undan fazlası yeni görünüyor. Bu kadarını yeniden çalıştırmak harcanacak zamana değmez. Bu durumu, Tuist'e yeni rapor vermeye başlayan bir projede veya çok sayıda testi aynı anda taşıyan bir yeniden adlandırma işleminden sonra görebilirsiniz.

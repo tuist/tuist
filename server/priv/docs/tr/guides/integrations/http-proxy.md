@@ -1,26 +1,26 @@
 ---
 {
-  "title": "HTTP vekil sunucusu",
+  "title": "HTTP proxy",
   "titleTemplate": ":title | Entegrasyonlar | Kılavuzlar | Tuist",
-  "description": "HTTPS_PROXY veya HTTP_PROXY ayarlandığında Tuist'in HTTP trafiğini kurumsal bir vekil sunucu üzerinden nasıl yönlendirdiğini öğrenin."
+  "description": "HTTPS_PROXY veya HTTP_PROXY ayarlandığında Tuist'in HTTP trafiğini kurumsal bir proxy üzerinden nasıl yönlendirdiğini öğrenin."
 }
 ---
 # HTTP proxy {#http-proxy}
 
-Ortamda `HTTPS_PROXY` veya `HTTP_PROXY` ayarlandığında, Tuist yönettiği HTTP bağlantılarını otomatik olarak bu proxy üzerinden yönlendirir. Bu durum, ek yapılandırma gerektirmeden hem Tuist CLI hem de Tuist Gradle eklentisi için geçerlidir.
+Ortamda `HTTPS_PROXY` veya `HTTP_PROXY` ayarlandığında, Tuist yönettiği HTTP bağlantılarını otomatik olarak bu proxy üzerinden yönlendirir. Bu durum, herhangi bir ek yapılandırma gerektirmeden hem Tuist CLI hem de Tuist Gradle eklentisi için geçerlidir.
 
-Davranış, `curl`, `git` ve çoğu geliştirici aracının kullandığı gelenekle eşleşir; bu nedenle bu değişkenleri diğer araçlar için zaten ayarlayan herhangi bir ortam, Tuist ile kutudan çıkar çıkmaz çalışır.
+Bu davranış `curl`, `git`
 
-## Proxy üzerinden geçenler {#what-is-proxied}
+##  ve çoğu geliştirici aracıyla aynı kuralı izler, bu nedenle bu değişkenleri diğer araçlar için zaten ayarlayan herhangi bir ortam Tuist ile sorunsuz çalışır. {#what-is-proxied}
 
-Yalnızca Tuist’in sahibi olduğu HTTP istemcileri proxy üzerinden yönlendirilir:
+Proxy üzerinden yönlendirilenler
 
-- önbellek, önizlemeler, analitik ve kayıt defteri uç noktaları,
-- ve Gradle eklentisinin Tuist hizmetlerine yaptığı çağrılar (uzak derleme önbelleği, derleme içgörüler, test içgörüler, test karantinası, test parçalama).
+- Yalnızca Tuist'in sahip olduğu HTTP istemcileri proxy üzerinden yönlendirilir:
+- önbellek, önizlemeler, analitik ve Registry uç noktaları,
 
-## Değişken arama sırası {#variable-lookup-order}
+##  ve Gradle eklentisinin Tuist hizmetlerine (uzak derleme önbelleği, derleme içgörüleri, test içgörüleri, test karantinası, test parçalama) yaptığı çağrılar. {#variable-lookup-order}
 
-Tuist, aşağıdaki sırayla ilk boş olmayan değeri okur:
+Değişken arama sırası
 
 1. `HTTPS_PROXY`
 2. `https_proxy`

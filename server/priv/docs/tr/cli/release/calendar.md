@@ -1,17 +1,17 @@
 ---
 {
-  "title": "Yayın takvimi",
+  "title": "Sürüm takvimi",
   "titleTemplate": ":title · CLI · Tuist",
-  "description": "Güncel Tuist CLI sürümleri, son yayın geçmişi ve yaklaşan kararlı yayın pencereleri."
+  "description": "Güncel Tuist CLI sürümleri, yakın tarihli sürüm geçmişi ve yaklaşan kararlı sürüm pencereleri."
 }
 ---
 
-# Sürüm takvimi {#release-calendar}
+# Yayın takvimi {#release-calendar}
 
-Güncel CLI sürümlerini, son sürümleri ve yaklaşan sürüm pencerelerini takip edin. Kanal garantileri, sürüm sabitleme ve geriye dönük uyumlama politikası için <.localized_link href="/cli/release/channels">Sürüm kanalları</.localized_link> sayfasına bakın.
+Güncel CLI sürümlerini, son sürümleri ve yaklaşan sürüm pencerelerini takip edin. Kanal garantileri, sürüm sabitleme ve geriye taşıma politikası için bkz. <.localized_link href="/cli/release/channels">Sürüm kanalları</.localized_link>.
 
-Kararlı sürüme yükseltme Pazartesi günleri saat 06:00 UTC'de planlanır. Başarılı bir planlı yükseltmeden sonra, bir sonraki aday sürüm `main` dalından oluşturulur ve sonraki canary sürümler bir sonraki minör sürüme taşınır. Hatalar süreci geciktirebilir ve bakım yapanlar program dışı yayın yapabilir. Gelecekteki pencereler bir plandır, taahhüt edilen yayın zamanları değildir.
+Kararlı sürüme yükseltme, Pazartesi günleri saat 06:00 UTC'de planlanmıştır. Başarılı bir zamanlanmış yükseltmenin ardından, bir sonraki sürüm adayı şuradan oluşturulur: `main`,
 
-Yama sürümleri ve geriye dönük uyarlamalar haftalık bir programa göre değil, talep üzerine yayınlanır. Aşağıdaki geçmiş, yayınlanan sürümleri notlarına ve gerçek yayın tarihlerine bağlar.
+ ve sonraki canary sürümleri bir sonraki minör sürüme geçer. Hatalar yayın sürecini geciktirebilir ve bakımcılar zamanlama dışında yayın yapabilir. Gelecekteki pencereler birer plandır, taahhüt edilmiş yayın zamanları değildir.
 
 <.release_status status={@release_status} components="cli" />

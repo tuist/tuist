@@ -1,4 +1,4 @@
-Идентификатор реестра всегда имеет вид `{organization}.{repository}`. Например, чтобы использовать реестр для пакета `swift-composable-architecture`, выполните следующие действия:
+Идентификатор реестра всегда имеет вид `{organization}.{repository}`. Например, чтобы использовать реестр для `swift-composable-architecture` пакета, выполните следующие действия:
 
 ```diff
 dependencies: [

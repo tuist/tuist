@@ -1,24 +1,24 @@
 ---
 {
-  "title": "產生的 Xcode 專案",
+  "title": "生成的 Xcode 專案",
   "titleTemplate": ":title · 快照 · 功能 · 指南 · Tuist",
-  "description": "為 Tuist 產生之專案的每個 SwiftUI 預覽建立快照，並在 Tuist 中檢視變更。"
+  "description": "為 Tuist 生成的專案中的每個 SwiftUI 預覽建立快照，並在 Tuist 中檢視變更。"
 }
 ---
-# 產生的 Xcode 專案快照 {#generated-xcode-project-snapshots}
+# 生成的 Xcode 專案快照 {#generated-xcode-project-snapshots}
 
 > [!IMPORTANT]
-> **必要條件**
+> **前提條件**
 >
-> - 你的帳號已啟用快照功能。目前僅限邀請制：[聯絡我們](mailto:contact@tuist.dev)或在[社群 Slack](https://slack.tuist.dev)中聯繫我們以請求存取權限。
-> - 一個<.localized_link href="/guides/get-started/generated-xcode-project">已連線至 Tuist</.localized_link>的專案。
-> - 需要 iOS 17 或 macOS 14 才能渲染預覽。
+> - 為你的帳號啟用快照功能。目前僅限邀請使用： [聯絡我們](mailto:contact@tuist.dev)  或在  [Discord 社群](https://discord.gg/VDX5Tq8x99)  中請求存取權限。
+> - 已<.localized_link href="/guides/get-started/generated-xcode-project">連線至 Tuist</.localized_link>的專案.
+> - iOS 17 或 macOS 14 以算繪預覽。
 
-[tuist/snapshots](https://github.com/tuist/snapshots) 程式庫會將你應用程式中的每個 SwiftUI 預覽渲染為圖片，因此你無需手動撰寫快照測試。`tuist test` 會在執行後上傳圖片，而 Tuist 會將它們與<.localized_link href="/guides/features/snapshots#how-it-works">基準線</.localized_link>進行比較。
+這個 [tuist/snapshots](https://github.com/tuist/snapshots)  函式庫會將你 App 中的每個 SwiftUI 預覽算繪為圖片，因此你無需手動編寫快照測試。`tuist test` 會在執行後上傳這些圖片，而 Tuist 會將它們與<.localized_link href="/guides/features/snapshots#how-it-works">基準</.localized_link>進行比較。.
 
 ## 設定 {#set-up}
 
-將套件加入 `Tuist/Package.swift`：
+將套件加入 `Tuist/Package.swift`:
 
 ```swift
 let package = Package(
@@ -29,7 +29,7 @@ let package = Package(
 )
 ```
 
-接著新增一個相依於你的應用程式與 `TuistSnapshotsTesting` 的單元測試目標，以及一個執行該目標的配置方案。該配置方案會命名快照集合：
+接著新增一個相依於你的 App 和 `TuistSnapshotsTesting` 的單元測試 target，以及一個執行它的 scheme。該 scheme 會命名快照集：
 
 ```swift
 import ProjectDescription
@@ -61,7 +61,7 @@ let project = Project(
 )
 ```
 
-在目標中加入測試類別。每個預覽都會成為獨立的測試：
+將測試類別加入 target。每個預覽都會成為獨立的測試：
 
 ```swift
 import TuistSnapshotsTesting
@@ -69,19 +69,19 @@ import TuistSnapshotsTesting
 final class PreviewSnapshotTests: PreviewSnapshotTestCase {}
 ```
 
-執行 `tuist install` 以取得套件。
+執行 `tuist install` 來取得套件。
 
 ## 執行 {#run}
 
-使用 `tuist test` 執行配置方案，並務必在同一個模擬器上執行，因為不同裝置會渲染出不同尺寸的圖片：
+使用 `tuist test` 執行 scheme，並始終在同一個模擬器上執行，因為不同的裝置會算繪出不同尺寸的圖片：
 
 ```bash
 tuist test AppSnapshots --device "iPhone 17"
 ```
 
-在 CI 中，測試所渲染的圖片會在執行後上傳；若圖片發生變更且無人核准，指令將會失敗。本機執行不會上傳任何內容，因為這會上傳未提交的變更。
+在 CI 中，測試算繪的圖片會在執行後上傳，如果圖片發生變更且沒有人核准變更，指令就會失敗。本機執行不會上傳任何內容，因為這會上傳未提交的變更。
 
 > [!TIP]
-> 透過<.localized_link href="/guides/features/selective-testing">選擇性測試</.localized_link>，快照測試目標僅在其圖片通過或已獲核准時才會被略過，因此重新執行不會略過無人審查變更的目標。當一次執行略過某些目標時，其未渲染的圖片會被計為略過，而非移除。
+> 透過<.localized_link href="/guides/features/selective-testing">選擇性測試</.localized_link>，快照測試 target 只有在其圖片通過或被核准後才會被跳過，因此重新執行不會跳過沒有人檢視過變更的 target。當執行跳過 target 時，它未算繪的圖片會被計為已跳過，而不是已移除。
 
 <!-- @snippet: ./_previews-library -->

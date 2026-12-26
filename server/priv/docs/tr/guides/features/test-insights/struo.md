@@ -1,63 +1,57 @@
 ---
 {
-  "title": "Struo Test İçgörüler",
-  "titleTemplate": ":title · Test İçgörüler · Özellikler · Kılavuzlar · Tuist",
-  "description": "Tuist panosunda Struo test paketlerini, bireysel sonuçları, hataları ve süreleri inceleyin."
+  "title": "Struo Test İçgörüleri",
+  "titleTemplate": ":title · Test İçgörüleri · Özellikler · Kılavuzlar · Tuist",
+  "description": "Tuist panosunda Struo test setlerini, tekil sonuçları, hataları ve süreleri inceleyin."
 }
 ---
 # Struo test içgörüleri {#struo-test-insights}
 
 <a id="once-test-insights"></a>
 
-Struo, test sonuçlarını Tuist'e bildirir; böylece yerel ve CI çalıştırmaları boyunca test paketinizi takip edebilir, hataları inceleyebilir ve tek tek işçilerden rapor toplamadan yavaş testleri bulabilirsiniz.
+Struo, test sonuçlarını Tuist'e raporlayarak test setinizi yerel ve CI çalıştırmalarında takip etmenizi, hataları araştırmanızı ve tek tek çalışanlardan rapor toplamanıza gerek kalmadan yavaş testleri bulmanızı sağlar.
 
-> [!IMPORTANT]
+> [ÖNEMLİ]
 > **Gereksinimler**
 >
-> - <.localized_link href="/guides/get-started/struo-project">Struo ile başlayın</.localized_link> kılavuzunu tamamlayın.
-> - Yapılandırılmış sonuçlar bildiren test hedeflerini kullanın. Kullanılabilir ayrıntı düzeyi, hedef türüne ve test çalıştırıcısına bağlıdır.
+> - <.localized_link href="/guides/get-started/struo-project">Struo ile Başlayın</.localized_link> rehberini tamamlayın.
+> - Yapılandırılmış sonuçları raporlayan test hedeflerini kullanın. Kullanılabilir ayrıntılar hedef türüne ve test çalıştırıcısına bağlıdır.
 
-## Test çalıştırmalarınızı bildirin {#report-your-test-runs}
+## Test çalıştırmalarınızı raporlayın {#report-your-test-runs}
 
-Tüm paketi çalıştırın veya bir hedef seçin:
+Tüm seti çalıştırın veya bir hedef seçin:
 
 ```bash
 struo test
 struo test MyTests
 ```
 
-Struo, yerel test olaylarını akış olarak iletir ve tamamlanan sonuçları Tuist'in ortak test modeline yayınlar. **Tests** ve **Test Runs** çalıştırmaları gösterir; tekil test durumlarının da ortak test geçmişi bulunur. Bir <.localized_link href="/guides/features/test-sharding/struo">barındırılan parçalı çalışma</.localized_link>, tanılama olay akışını yeniden saymak yerine her işçi için bir raporu birleştirilmiş bir çalıştırmaya yayınlar.
+Struo, yerel test olaylarını akış olarak aktarır ve tamamlanan sonuçları Tuist'in paylaşımlı test modeline yayınlar. **Testler** ve **Test Çalıştırmaları** çalıştırmaları gösterir; tekil senaryoların da paylaşımlı bir test geçmişi vardır. Bir <.localized_link href="/guides/features/test-sharding/struo">barındırılan parçalı çalıştırma</.localized_link>, tanılama olay akışını yeniden saymak yerine çalışan başına bir raporu birleştirilmiş bir çalıştırmaya yayınlar.
 
-## Neler izlenir {#what-is-tracked}
+## Neler takip edilir {#what-is-tracked}
 
-- Bildirilen test hedefleri, paketleri ve tekil test durumları.
+- Raporlanan test hedefleri, setleri ve tekil senaryolar.
 - Çalıştırıcı tarafından sağlandığında süreleriyle birlikte geçen, başarısız olan ve atlanan sonuçlar.
 - Barındırılan parçalı raporlarda çalıştırıcı tarafından sağlanan hata mesajları.
-- Bir test başarısız olduktan sonra geçtiğinde sıralı yeniden deneme girişimleri ve kararsız sonuçlar.
+- Bir test başarısız olduğunda ve daha sonra geçtiğinde sıralı yeniden deneme girişimleri ve kararsız sonuçlar.
 - Struo tarafından sağlanan dal, commit ve CI bağlamı.
 
-Test kimliği yerel hedef, paket ve durum adlarını kullanır. Parçalama toplu iş kimlikleri zamanlama birimleridir, test adları değildir.
+Test kimliği yerel hedefi, seti ve senaryo adını kullanır. Parçalama toplu iş kimlikleri test adları değil, zamanlama birimleridir.
 
-Normal `struo test` bildirimleri sonuçları ve yeniden deneme girişimlerini korur ancak şu anda ortak test geçmişinde hata mesajlarını içermez. Barındırılan parçalı raporlar hata mesajları içerebilir, ancak hiçbir bildirim yolu kaynak konumlarını sağlamaz. Tuist'te mevcut olmayan tanılama bilgileri için CI günlüklerinizi saklayın.
+Sıradan `struo test` raporlaması sonuçları ve yeniden deneme girişlerini korur, ancak şu anda paylaşımlı test geçmişinde hata mesajları içermez. Barındırılan parçalı raporlar hata mesajları içerebilir, ancak hiçbir raporlama yolu kaynak konumlarını sağlamaz. Tuist'te bulunmayan tanılama bilgileri için CI günlüklerinizi saklayın.
 
-Her test hedefi aynı ayrıntı düzeyini sağlamaz. Bazı çalıştırıcılar tekil durumları bildirirken diğerleri yalnızca özetler sunar; kesin dosya veya durum yürütmesi ayrı bir yetenektir. Durum bazlı analitiklere veya ince taneli zamanlamaya güvenmeden önce [Struo'nun test ekosistemi kapsamı](https://struo.run/docs/guide/graph/testing#understand-current-ecosystem-coverage) bölümüne bakın.
+Her test hedefi aynı ayrıntıyı sağlamaz. Bazı çalıştırıcılar tekil senaryoları, diğerleri yalnızca özetleri raporlar; tam dosya veya senaryo yürütme ayrı bir yetenektir. Şu kaynağa bakın: [Struo'nun test ekosistemi kapsamı](https://struo.run/docs/guide/graph/testing?utm_source=tuist.dev&utm_medium=referral&utm_campaign=cross-site&utm_content=docs-test-insights#understand-current-ecosystem-coverage) senaryo bazlı analizlere veya ayrıntılı zamanlamaya güvenmeden önce.
 
 ## Kararsız testler {#flaky-tests}
 
-Tuist, tutarsız sonuçları belirlemek için bildirilen girişimleri ve CI geçmişini kullanır. Bir girişimi bildirmek, yeniden denemeleri etkinleştirmekle aynı şey değildir: yeniden denemeleri destekleyen çalıştırıcıda yapılandırın. Algılama ve mevcut karantina sınırı için <.localized_link href="/guides/features/test-insights/flaky-tests/struo">Struo kararsız testler</.localized_link> bölümüne bakın.
+Tuist, tutarsız sonuçları belirlemek için raporlanan girişimleri ve CI geçmişini kullanır. Bir girişimi raporlamak, yeniden denemeleri etkinleştirmekle aynı şey değildir: yeniden denemeleri destekleyen çalıştırıcıda yapılandırın. Algılama ve mevcut karantina sınırı için <.localized_link href="/guides/features/test-insights/flaky-tests/struo">Struo kararsız testleri</.localized_link> sayfasına bakın.
 
 ## Seçim ve kod kapsamı {#selection-and-code-coverage}
 
-Struo, yerel grafiğinden `--changed-path` ile testleri muhafazakar bir şekilde seçebilir. Bu, Struo'nun kendi seçimidir; Tuist'in barındırdığı kapsama dayalı test seçimi değildir:
+Struo, `--changed-path` ile yerel grafiğinden testleri muhafazakar bir yaklaşımla seçer. `coverage_per_test = True` olan test hedefleri, kapsamlarını `struo test --all --coverage-report` ile yükleyebilir ve `--coverage-selection` ile grafiğin seçimini bir değişikliğin etkileyebileceği testlerle daraltabilir. <.localized_link href="/guides/features/test-code-coverage/struo">Struo kod kapsamı</.localized_link> ve <.localized_link href="/guides/features/selective-testing/struo">Struo için seçici test</.localized_link> kılavuzlarına göz atabilirsiniz. Standart bir test raporu veya shard planı Kod Kapsamı panosunu doldurmaz.
 
-```bash
-struo test --changed-path src/library.rs
-```
+## Sorun Giderme {#troubleshooting}
 
-Yerel Struo bildirimi şu anda kod kapsamını Tuist'e yüklemez. Başarılı bir test raporu veya parça planı Kod Kapsamı panosunu doldurmaz.
-
-## Sorun giderme {#troubleshooting}
-
-Bir çalıştırma eksikse, etkili önbellek sağlayıcısının Tuist projenizi adlandırdığını kontrol edin ve `struo auth login --provider tuist` ile tekrar kimlik doğrulaması yapın. Canlı bildirim elinden geleni yapar; bildirim hizmeti kullanılamadığında aksi takdirde başarılı olan bir test komutunu başarısızlığa dönüştürmez.
+Bir çalıştırma eksikse, etkin önbellek sağlayıcısının Tuist projenizi adlandırdığını kontrol edin ve `struo auth login --provider tuist` ile yeniden kimlik doğrulaması yapın. Canlı raporlama en iyi çaba gösterilir ve raporlama hizmeti kullanılamadığında başka türlü başarılı olacak bir test komutunu başarısızlığa dönüştürmez.
 
 Çalıştırma özetleri ve yapılandırılmış test hataları tam süreç günlükleri değildir. Bu sunucu şu anda Struo'nun ham eylem günlük akışını almaz; yapılandırılmış sonuçlara dahil olmayan çıktılar için CI günlüklerinizi saklayın.

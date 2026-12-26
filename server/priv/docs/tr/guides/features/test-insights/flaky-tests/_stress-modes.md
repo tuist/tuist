@@ -1,8 +1,8 @@
 ### Etkinleştirme {#enabling-stress-testing}
 
-Kontrol varsayılan olarak kapalıdır. Bir mod belirleyin:
+Kontrol mekanizması varsayılan olarak devre dışıdır. Bir mod belirleyin:
 
-- **`report`**: her kararsız test senaryosu için uyarı verir. Çalıştırma yine kendi sonucuyla sonlanır.
-- **`enforce`**: kararsız bir test senaryosu çalıştırmayı başarısız kılar; çıkış kodu başarısız bir testle aynı olur.
+- **`report`**: Her kararsız test senaryosu için uyarı verir. Çalıştırma yine de kendi sonucuna göre tamamlanır.
+- **`enforce`**: Kararsız bir test senaryosu çalıştırmayı başarısız kılar ve başarısız bir testle aynı çıkış kodunu döndürür.
 
-`enforce` hangi durumları engellerdi görmek için birkaç hafta `report` ile başlayın.
+`enforce` modunun neleri engelleyeceğini görmek için birkaç hafta boyunca `report` moduyla başlayın.

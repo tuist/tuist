@@ -1,30 +1,30 @@
 ---
 {
-  "title": "已生成嘅 Xcode 專案",
+  "title": "生成的 Xcode 專案",
   "titleTemplate": ":title · 選擇性測試 · 功能 · 指南 · Tuist",
-  "description": "使用 Tuist 選擇性測試，只運行受你最新改動影響嘅 Xcode 同已生成專案測試，令持續整合喺幾秒內提供回饋。"
+  "description": "使用 Tuist 選擇性測試，只執行受你最新變更影響的 Xcode 及生成專案測試，讓持續整合能在數秒內提供回饋。"
 }
 ---
 # 生成的 Xcode 專案 {#generated-xcode-project}
 
-隨著專案增長，每次推送都執行所有測試會變得難以擴展。Tuist 的選擇性測試只會執行自上次成功測試執行以來目標發生變更的測試，這基於 Tuist 的 <.localized_link href="/guides/features/projects/hashing">雜湊演算法</.localized_link>。
+隨着專案規模擴大，每次推送都執行所有測試會變得難以擴展。Tuist 的選擇性測試只會執行自上次成功測試執行以來目標有變更的測試，這建基於 Tuist 的 <.localized_link href="/guides/features/projects/hashing">雜湊演算法</.localized_link>.
 
-若要在你的 <.localized_link href="/guides/features/projects">生成專案</.localized_link> 中選擇性地執行測試，請使用 `tuist test` 指令。該指令會以與 <.localized_link href="/guides/features/cache/module-cache">模組快取</.localized_link> 相同的方式為你的專案建立 <.localized_link href="/guides/features/projects/hashing">雜湊</.localized_link>，並在成功後持久化這些雜湊，以確定未來執行中哪些內容已變更。在未來的執行中，`tuist test` 會透明地使用這些雜湊來篩選測試，並只執行自上次成功測試執行以來已變更的測試。
+要使用你<.localized_link href="/guides/features/projects">生成嘅項目</.localized_link>進行選擇性測試，請使用 `tuist test` 指令。呢個指令會以<.localized_link href="/guides/features/projects/hashing">計算雜湊值</.localized_link>嘅方式處理你嘅項目，同<.localized_link href="/guides/features/cache/module-cache">模組快取</.localized_link>嘅做法一樣，成功後會儲存呢啲雜湊值，以便喺日後嘅執行中判斷有咩變更。喺日後嘅執行中，`tuist test` 會透明地運用呢啲雜湊值嚟篩選測試，並只執行自上次成功測試執行以嚟有變更嘅部分。
 
-`tuist test` 直接與 <.localized_link href="/guides/features/cache/module-cache">模組快取</.localized_link> 整合，利用本地或遠端儲存中的二進位檔案來縮短執行測試套件時的建置時間。將選擇性測試與模組快取結合，可以大幅減少在 CI 上執行測試所需的時間。
+`tuist test` 直接與<.localized_link href="/guides/features/cache/module-cache">模組快取</.localized_link>整合，盡量使用本地或遠端儲存中的二進制檔案，以改善執行測試套件時的建置時間。選擇性測試與模組快取的結合，能大幅縮短在 CI 上執行測試所需的時間。
 
-如果你的測試執行只針對模擬器，請傳遞 `--destination simulator`，以便 `tuist test` 僅使用和下載快取二進位檔案的模擬器切片。請參閱 <.localized_link href="/guides/features/cache/module-cache#destination-selection">目的地選擇</.localized_link>。對於每個 `--destination` 值，選擇性測試的雜湊都是相同的。
+如果你的測試執行只針對模擬器，請傳入 `--destination simulator`，讓 `tuist test` 僅使用及下載快取二進制檔案的模擬器切片。請參閱<.localized_link href="/guides/features/cache/module-cache#destination-selection">目的地選擇</.localized_link>。選擇性測試的雜湊值對於每個 `--destination` 值都是相同的。
 
-## 分離建置和測試工作 {#separate-build-and-test-jobs}
+## 分離建置與測試作業 {#separate-build-and-test-jobs}
 
-選擇性測試支援分離的建置和測試工作。在建置工作中執行 `tuist test --build-only`，讓 Tuist 能夠將 `selective-testing-graph.json` 檔案與建置產生的產品一起持久化。該圖表攜帶了選擇性測試所需的雜湊，因此測試工作無需重新生成專案或解析 Swift Package 依賴項即可確定要執行哪些目標。
+選擇性測試支援分離的建置與測試作業。在建置作業中執行 `tuist test --build-only`，讓 Tuist 在建置輸出的產品旁儲存 `selective-testing-graph.json` 檔案。該圖表攜帶了選擇性測試所需的雜湊值，因此測試作業無需重新生成專案或解析 Swift Package 依賴關係，即可找出需要執行的目標。
 
-Tuist 在 `--build-only` 期間將圖表寫入兩個位置：
+Tuist 在 `--build-only` 期間會將圖表寫入兩個位置:
 
-- 當你傳遞 `-testProductsPath` 時，位於 `.xctestproducts` 套件內。
-- 位於衍生資料的 `Build/Products/` 目錄下每個 `.xctestrun` 檔案旁邊。
+- 當你傳入 `-testProductsPath` 時，在 `.xctestproducts` 套件內部.
+- 在衍生資料的 `Build/Products/` 目錄下，每個 `.xctestrun` 檔案旁邊。
 
-將任一輸出與建置產品一起快取，並在測試工作中將相同路徑傳遞給 `--without-building`。兩種形式均可運作：
+將任一輸出與建置產品一起快取，並在測試作業中將相同路徑傳給 `--without-building`。兩種形式皆可運作：
 
 ```sh
 # Build job — writes an .xctestproducts bundle with the graph inside it.
@@ -58,35 +58,30 @@ tuist test MyScheme \
   -xctestrun artifacts/derived-data/Build/Products/MyScheme_iphonesimulator.xctestrun
 ```
 
-當 Tuist 無法在輸入旁邊找到該圖表時（例如，當建置工作使用普通的 `xcodebuild build-for-testing` 而非 `tuist test --build-only`），它會退回到重新生成專案，以便仍能計算受影響的目標。這種回退需要在測試工作上解析 Swift Package 依賴項，因此請先執行 `tuist install` 或在工作之間快取 `Tuist/.build`。
+當 Tuist 在輸入旁找不到該圖表時（例如，建置作業使用了單純的 `xcodebuild build-for-testing` 而非 `tuist test --build-only`），它會退回到重新生成專案，以便仍能計算受影響的目標。該退回機制需要在測試作業中解析 Swift Package 依賴關係，因此請先執行 `tuist install`，或在作業之間快取 `Tuist/.build`。
 
-該圖表反映了建置時的原始碼樹狀結構。請針對與建置工作相同的提交執行測試工作——如果兩者之間的原始碼發生偏移，雜湊將不再與原始碼匹配，選擇性測試可能會跳過實際上會在較新原始碼中失敗的測試。
+圖表反映的是建置時的原始碼樹狀結構。請針對與建置作業相同的 commit 執行測試作業 — 如果兩者之間的原始碼有變動，雜湊值將不再與原始碼相符，選擇性測試可能會跳過實際上會在較新原始碼中失敗的測試。
 
 ### 我應該使用哪個旗標？ {#which-flag-should-i-use}
 
-`.xctestrun` 和 `.xctestproducts` 是兩種不同的 Xcode 輸出格式，它們在可移植性和管線便利性之間進行權衡：
+`.xctestrun` 和 `.xctestproducts` 是兩種不同的 Xcode 輸出格式，它們在可移植性與流程便利性之間取得平衡：
 
-- **`-testProductsPath` (`.xctestproducts`) — 建議用於新管線。** 這是一個自包含目錄：建置的 `.xctest` 二進位檔案及其 `.xctestrun` 檔案位於其中，路徑相對於套件根目錄，因此無論移動到何處都保持有效。
-- **`-xctestrun` (原始 `.xctestrun`) — 如果你已有圍繞衍生資料建立的管線，請使用此選項。** `xcodebuild build-for-testing` 預設會在 `<derivedData>/Build/Products/` 的頂層寫入一個 `.xctestrun`，並將其指向位於該樹狀結構其他位置的測試套件。在另一個工作中重用意味著保持 `Build/Products/` 中的路徑完整無損。
+- **`-testProductsPath` (`.xctestproducts`）— 建議用於新流程。** 它是一個自包含的目錄：建置的 `.xctest` 二進制檔案及其 `.xctestrun` 檔案都位於其中，路徑相對於套件根目錄，因此無論最終放在哪裡都能保持有效。
+- **`-xctestrun`（原始 `.xctestrun`）— 如果你已有圍繞衍生資料建置的流程，請使用此選項。** `xcodebuild build-for-testing` 預設會在 `<derivedData>/Build/Products/` 頂端寫入一個 `.xctestrun`，並將其指向存在於該樹狀結構其他位置的測試套件。在另一個作業中重複使用它，意味著必須保持 `Build/Products/` 中的路徑完整無損。
 
-如果你是從頭開始，請優先使用 `-testProductsPath`。如果你將 Tuist 整合到已快取衍生資料的現有管線中，只要建置工作透過 `tuist test --build-only` 執行，`-xctestrun` 就能獲得相同的快速路徑。
+如果你是從零開始，建議使用 `-testProductsPath`。如果你要將 Tuist 整合到已快取衍生資料的現有流程中，只要建置作業透過 `tuist test --build-only` 執行，`-xctestrun` 就能獲得相同的快速路徑。.
 
-任一種輸入模式都與 `-workspace`/`-project`/`-scheme` 互斥，因此當透傳參數包含 `-xctestrun` 或 `-testProductsPath` 時，Tuist 會跳過這些旗標，並透過 `-only-testing` 轉發所選目標。
+任一輸入模式都與 `-workspace` 互斥/`-project`/`-scheme`，因此當透傳引數包含 `-xctestrun` 或 `-testProductsPath` 時，Tuist 會跳過這些旗標，並透過 `-only-testing` 轉發選取的目標。.
 
 > [!WARNING]
-> **模組與檔案層級粒度**
+> **模組與檔案層級的細粒度**
 >
-> 由於無法偵測測試與原始碼之間的程式碼內依賴關係，預設選擇性測試的最大粒度為目標層級。[覆蓋率策略](#coverage-based-test-selection) 將其縮小到單一測試。因此，我們建議保持目標小而專注，以最大化選擇性測試的收益。
+> 由於無法偵測測試與原始碼之間的程式碼內依賴關係，預設選擇性測試的最大細粒度為目標層級。 [覆蓋率策略](#coverage-based-test-selection) 將其縮小至單一測試。因此，我們建議保持目標小而專注，以最大化選擇性測試的效益。
 
 
-## 基於覆蓋率的測試選擇 {#coverage-based-test-selection}
+## 基於覆蓋率的測試選取 {#coverage-based-test-selection}
 
-> [!NOTE]
-> **早期存取**
->
-> 基於覆蓋率的測試選擇處於早期存取階段。請聯絡我們以為你的帳戶啟用此功能。在啟用之前，該策略的行為類似於預設的選擇性測試。
-
-預設情況下，選擇性測試會跳過雜湊已通過的整個測試目標。`.coverage()` 策略更進一步：在剩餘的測試目標中，它還會跳過那些在先前執行中的程式碼覆蓋率未涵蓋你變更所涉及的任何檔案的測試。它適用於 XCTest 和 XCUITest 測試，以及已為此設置的套件中的 [Swift Testing](#swift-testing) 測試。在 `Tuist.swift` 中啟用它：
+預設情況下，選擇性測試會跳過雜湊值已通過的整個測試目標。`.coverage()` 策略更進一步：在剩餘的測試目標中，它還會跳過那些在先前執行中程式碼覆蓋率未包含你所變更任何檔案的測試。它適用於 XCTest 和 XCUITest 測試，以及 [Swift Testing](#swift-testing) 中已為其設定的套件測試。在 `Tuist.swift` 中啟用它。:
 
 ```swift
 import ProjectDescription
@@ -101,24 +96,83 @@ let tuist = Tuist(
 )
 ```
 
-該策略要求：
+本機執行 `tuist test` 會執行範圍內嘅所有測試，同預設策略一樣。若果想喺本機都進行選擇性測試，請傳入 `local: true`:
 
-- **覆蓋率上傳。** Tuist 根據先前執行上傳的覆蓋率來選擇測試，因此如果資訊清單將 `.coverage()` 設置為 `upload: false`，`tuist test` 將無法載入。
-- **[TestCoverageAttribution](https://github.com/tuist/TestCoverageAttribution) 0.5.1 或更高版本** [由你的測試目標連結](#linking-testcoverageattribution)。它記錄每個測試執行的檔案，並跳過 Tuist 未選擇的測試。沒有它的目標只會像預設情況下一樣被整體跳過。
-- **足夠頻繁的完整測試執行。** 使用 `tuist test --no-selective-testing` 的執行會執行每個測試並成為基準。選擇性執行會與其提交歷史中同一平台上的近期執行進行比較，如果沒有基準則不應用覆蓋率。在哪裡以及多久執行一次取決於你的團隊工作方式，例如在預設分支的每次提交、每晚或在發布分支上。我們建議在預設分支上執行：那裡的完整執行也能在變更發布之前捕捉到覆蓋率無法看到的內容，例如測試依賴的固定裝置或服務。
+```swift
+selectiveTesting: .selectiveTesting(strategy: .coverage(local: true))
+```
 
-啟用該策略後，`tuist test` 會跳過雜湊已通過的目標，然後詢問 Tuist 你的變更會影響剩餘目標中的哪些測試。沒有受影響測試的目標不會被建置。新測試、上次失敗的測試、已變更測試檔案中的測試以及沒有記錄覆蓋率的測試始終會執行。
+`TUIST_TEST_SELECTIVE_TESTING_LOCAL` (`1`/`0`) 會為單次執行開啟或關閉本機選擇功能，無論 manifest 點設定。
 
-有時不會應用覆蓋率，輸出會說明原因：雜湊未通過的目標的所有測試都會執行，就像預設的選擇性測試一樣。當同一平台上沒有近期的基準、變更涉及超過 5,000 個檔案，或可能影響任何測試的檔案（例如 `Package.resolved`、`Project.swift` 或 `.xcconfig`）發生變更時，就會出現這種情況。若要執行每個測試，請傳遞 `--no-selective-testing`。
+此策略需要：
+
+- **覆蓋率會喺你嘅 CI 執行期間上傳。** Tuist 會根據每次測試執行所上傳嘅個別測試覆蓋率嚟選擇測試。每次執行都會進行選擇，包括冇上傳覆蓋率嘅執行：請參閱 [記錄每個測試嘅執行內容](#recording-what-each-test-executed).
+- **[TestCoverageAttribution](https://github.com/tuist/TestCoverageAttribution) 0.6.0 或之後版本** [由你嘅測試目標連結](#linking-testcoverageattribution)。佢會記錄每個測試執行咗邊啲檔案，並跳過 Tuist 冇揀選嘅測試。如果目標冇呢個功能，就只會成個目標被跳過，同預設行為一樣。
+- **macOS 或模擬器** Tuist 會記錄每個測試喺 macOS 以及 iOS、tvOS、watchOS 同 visionOS 模擬器上嘅執行情況，實體裝置除外。使用 tvOS、watchOS 同 visionOS 模擬器需要 Tuist CLI 4.221.0-rc.4 或以上版本。
+- **定期進行完整測試執行** 每次執行所有測試都會成為基準，並記錄每個測試嘅執行情況。選擇性執行會比較同一平台上該 commit 歷史中最近嘅一次執行，如果冇基準就唔會套用覆蓋率。使用 Tuist CLI 4.221.0-rc.1 或之後版本，你專案嘅 <.localized_link href="/guides/features/selective-testing#branch-rules">分支規則</.localized_link> 會決定邊啲 CI 執行屬於此類：預設情況下，係你預設分支上嘅每次執行。規則決定嘅完整執行亦會執行 hash 已經通過嘅 target，同 `--no-selective-testing` 嘅行為一樣。使用較早版本嘅話，請自行執行，如 [記錄每個測試嘅執行內容](#recording-what-each-test-executed) 所描述。
+
+啟用呢個策略後，`tuist test` 會跳過 hash 已經通過嘅目標，然後問 Tuist 你嘅變更會影響剩餘目標嘅邊啲測試。冇受影響測試嘅目標唔會被編譯。新測試、上次失敗嘅測試、變更咗嘅測試檔案中嘅測試，以及冇記錄覆蓋率嘅測試都會永遠執行。
+
+有時覆蓋率唔會被套用，輸出會說明原因：hash 未通過嘅目標嘅每個測試都會執行，同預設選擇性測試一樣。呢種情況發生喺同一平台冇最近基準、變更涉及超過 5,000 個檔案，或者影響任何測試嘅檔案（例如 `Package.resolved`）發生變更時。, 、`Project.swift` 或 `.xcconfig`。要執行每個測試，請傳入 `--no-selective-testing`.
+
+### CI 上嘅分支規則 {#branch-rules-on-ci}
+
+喺 CI 上，你專案嘅 <.localized_link href="/guides/features/selective-testing#branch-rules">分支規則</.localized_link> 會決定每次執行係選擇測試定係執行所有測試，以及會唔會記錄每個測試嘅執行情況，令同一個 `tuist test` 可以喺每個分支運作。預設情況下，預設分支上嘅執行會執行所有測試，並在需要更新證據時記錄每個測試嘅執行情況，而其他所有分支都會進行選擇。請喺以下位置更改規則： **專案設定 → 測試選擇** 儀表板入面。<.localized_link href="/guides/features/selective-testing#branch-rules">分支規則</.localized_link> 提供咗直接 push 到預設分支嘅團隊、發佈分支同合併佇列嘅範例。
+
+呢啲規則需要 Tuist CLI 4.221.0-rc.1 或之後版本。使用較早版本嘅話，CI 上嘅每次執行都會進行選擇，因此請自行執行所有測試，如 [自行執行所有測試](#recording-what-each-test-executed) 所描述。
+
+### 追蹤檔案 {#tracked-files}
+
+如果變更嘅檔案冇被任何測試嘅覆蓋率包含（例如 README），就唔會揀選任何測試。有啲檔案即使冇出現喺覆蓋率中，仍然會影響測試：例如測試讀取嘅 fixture、執行時載入嘅資源或生成嘅檔案。將佢哋列為追蹤檔案，即相對於 `Tuist.swift` 目錄嘅 glob 模式，任何呢啲檔案嘅變更都會執行 hash 未通過嘅目標嘅每個測試：
+
+```swift
+selectiveTesting: .selectiveTesting(strategy: .coverage(trackedFiles: [
+    "Tests/Fixtures/**",
+    "!**/project.pbxproj",
+]))
+```
+
+你嘅模式會加入 Tuist 嘅預設值：`Package.resolved`, `Package.swift`, `Project.swift`, `Workspace.swift`, `Tuist.swift`, `Tuist/**`, `*.xcconfig`, `*.xctestplan`, `project.pbxproj`, `Podfile.lock`, 、`Cartfile.resolved` 同 `.xcode-version`。以 `!` 開頭嘅模式會排除佢匹配嘅檔案，包括 Tuist 嘅預設值。
+
+> [!NOTE]
+> **預設值喺任何地方匹配，你嘅模式喺你嘅專案中匹配**
+>
+> - **Tuist 嘅預設值** 會喺儲存庫嘅任何深度匹配，所以 `Package.resolved` 會喺你嘅專案、佢上面嘅任何目錄以及儲存庫中嘅每個其他專案被追蹤。例外係 `.xcode-version`，佢只喺儲存庫嘅根目錄被追蹤。
+> - **你嘅模式**, （包括排除項）相對於 `Tuist.swift` 嘅目錄。如果 `Tuist.swift` 喺 `ios/` 中, ，`Tests/Fixtures/**` 會追蹤 `ios/Tests/Fixtures/**`，而 `!**/project.pbxproj` 只會停止追蹤 `ios/` 下嘅 `project.pbxproj` 檔案。
+
+執行嘅 Selective Testing 分頁中嘅 Config 分頁會列出執行使用嘅每個模式（包括 Tuist 嘅預設值），並標記變更檔案匹配嘅模式。
 
 > [!NOTE]
 > **測試覆蓋率**
 >
-> 讀取單次執行報告的覆蓋率工具（包括 Xcode 的工具）假設整個測試套件已執行，因此選擇性執行的報告會省略其跳過的測試。Tuist 的 <.localized_link href="/guides/features/test-code-coverage/generated-xcode-project">程式碼覆蓋率</.localized_link> 則會從先前的執行中繼承已跳過測試目標的覆蓋率，方法是使用它在每次執行時記錄的 <.localized_link href="/guides/features/test-code-coverage/generated-xcode-project#target-level-coverage">目標層級覆蓋率</.localized_link>。
+> 讀取單次執行報告嘅覆蓋率工具（包括 Xcode 嘅工具）會假設成個測試套件都已執行，所以選擇性執行嘅報告會略過佢跳過嘅測試。Tuist 嘅 <.localized_link href="/guides/features/test-code-coverage/generated-xcode-project">程式碼覆蓋率</.localized_link> 改為從較早嘅執行延續被跳過測試目標嘅覆蓋率，使用佢每次執行記錄嘅 <.localized_link href="/guides/features/test-code-coverage/generated-xcode-project#target-level-coverage">目標層級覆蓋率</.localized_link>。
+
+### Monorepos {#monorepos}
+
+預設追蹤檔案會喺任何深度匹配，所以喺包含其他專案嘅儲存庫中，另一個專案嘅 `Package.resolved` 或 `.xcconfig` 變更會執行你嘅每個測試。使用 <.localized_link href="/guides/features/test-code-coverage/xcode#coverage-paths">覆蓋率路徑</.localized_link> 命名屬於你專案嘅檔案:
+
+```swift
+let tuist = Tuist(
+    testInsights: .testInsights(
+        coverage: .coverage(upload: true, paths: ["**", "../Shared/**"]),
+        selectiveTesting: .selectiveTesting(strategy: .coverage())
+    ),
+    project: .tuist()
+)
+```
+
+Tuist 會分兩步套用佢哋：
+
+1. **首先處理路徑。** 你嘅路徑之外嘅變更檔案會被丟棄：佢哋唔會揀選任何測試，亦都唔會執行所有測試。
+2. **對剩餘內容套用追蹤檔案。** 追蹤檔案模式（包括 Tuist 嘅預設值）會同剩餘嘅變更檔案進行匹配。
+
+`paths` 唔會關閉任何預設值；佢決定預設值睇到邊啲檔案。對於 `ios/` 中 `paths: ["**"]` 嘅專案，`backend/Package.resolved` 嘅變更會喺第一步被丟棄，而 `ios/Package.resolved` 嘅變更仍然會匹配預設值並執行每個測試。要停止追蹤你自己嘅檔案，請將 `!` 模式加入 [`trackedFiles`](#tracked-files).
+
+你專案從儲存庫內部編譯嘅本地 Swift 套件會自動加入你嘅路徑。如果測試執行咗你路徑之外嘅程式碼，當該程式碼變更時就唔會被揀選，所以請列出你測試執行嘅共用程式碼。如果冇 `paths`，成個儲存庫都會被計算在內。
 
 ### 連結 TestCoverageAttribution {#linking-testcoverageattribution}
 
-將套件新增至 `Tuist/Package.swift`，並鎖定其次版本，因為 0.x 次版本釋出可能會改變其記錄的內容：
+將套件加入 `Tuist/Package.swift`，並固定到其次要版本，因為 0.x 次要版本發布可能會改變佢記錄嘅內容：
 
 ```swift
 import PackageDescription
@@ -128,13 +182,13 @@ let package = Package(
     dependencies: [
         .package(
             url: "https://github.com/tuist/TestCoverageAttribution",
-            .upToNextMinor(from: "0.5.1")
+            .upToNextMinor(from: "0.6.0")
         ),
     ]
 )
 ```
 
-然後將其新增到你的測試目標，切勿新增至應用程式目標：
+然後將佢加入你嘅測試目標，永遠唔好加入應用程式目標：
 
 ```swift
 .target(
@@ -150,7 +204,7 @@ let package = Package(
 )
 ```
 
-Tuist 預設將套件連結為靜態框架。僅含 XCTest 的目標不會參考套件中的任何內容，因此連結器會將其移除，連帶移除記錄和跳過功能。你可以將 `-ObjC` 新增至測試目標的 `OTHER_LDFLAGS`，或在 `Tuist/Package.swift` 中動態連結該套件：
+Tuist 預設將套件連結為靜態框架。純 XCTest 目標唔會引用套件中嘅任何內容，所以連結器會丟棄佢，連帶丟棄記錄同跳過功能。你可以將 `-ObjC` 加入測試目標嘅 `OTHER_LDFLAGS`，或者喺 `Tuist/Package.swift` 中動態連結套件:
 
 ```swift
 #if TUIST
@@ -164,7 +218,7 @@ Tuist 預設將套件連結為靜態框架。僅含 XCTest 的目標不會參考
 
 ### Swift Testing {#swift-testing}
 
-Swift Testing 沒有可供函式庫加入的觀察 API，因此其測試需要在套件上使用 TestCoverageAttribution 的 `.coverageAttribution` 特性。該特性會套用至嵌套在具有該特性的套件中的套件。沒有該特性的套件中的測試不會記錄每個測試的覆蓋率，因此每當其目標執行時，這些測試也會執行。
+Swift Testing 冇庫可以加入嘅觀察 API，所以佢嘅測試需要喺測試套件上使用 TestCoverageAttribution 嘅 `.coverageAttribution` 特徵。呢個特徵會套用至嵌套喺具有該特徵嘅套件中嘅套件。冇該特徵嘅套件中嘅測試唔會記錄每個測試嘅覆蓋率，所以佢哋會喺目標執行時永遠執行。
 
 ```swift
 import TestCoverageAttribution
@@ -176,13 +230,13 @@ struct DiscountTests {
 }
 ```
 
-- **測試不得重疊。** Swift Testing 預設會平行執行處理序中的測試，而覆蓋率計數器無法區分同時執行的測試，因此這些測試不會記錄自身的覆蓋率並始終執行。`.serialized` 僅對套件內的測試進行排序，因此只有當目標只有一個套件時才足夠。XCTest 不需要任何設定：平行測試會在各自的處理序中執行每個測試複本。
-- **按測試目標關閉平行化。** Xcode 將設定套用至每個測試目標，因此你可以僅針對希望逐個測試選擇的目標關閉它，而方案中的其他目標繼續平行執行。無需單獨的方案。在可測試目標上設定它，`.testableTarget(target: "CheckoutTests", parallelization: .disabled)`，這也會在沒有複本的情況下執行該目標的 XCTest 測試。Tuist 產生的方案會從專案的 `testingOptions` 獲取此設定，除非它們包含 `.parallelizable` 或 `.swiftTestingOnlyParallelizable`，否則預設為關閉。將 `-parallel-testing-enabled YES` 或 `NO` 傳遞給 `tuist test` 會覆蓋該次執行中每個目標的設定。
-- **跳過功能需要 Swift 6.3 (Xcode 26.4) 或更高版本。** 該特性會取消 Tuist 未選擇的測試並將它們報告為已跳過。在較早的版本中，測試仍會記錄覆蓋率，但 Tuist 未選擇的測試仍會執行。
+- **測試唔可以重疊。** Swift Testing 預設平行執行處理程序中嘅測試，而覆蓋率計數器無法區分同時執行嘅測試，所以呢啲測試唔會記錄自己嘅覆蓋率並永遠執行。`.serialized` 只會排序套件自身嘅測試，所以只有喺目標只有一個套件時先至足夠。XCTest 唔需要任何設定：平行測試會喺各自嘅處理程序中執行每個測試複製品。
+- **針對每個測試目標關閉平行執行。** Xcode 會將設定套用到每個測試 target，所以你可以逐個關閉唔需要嘅 target，而 scheme 入面其他 target 就會繼續平行執行。唔需要另外設定 scheme。喺 testable target 上設定，即係 `.testableTarget(target: "CheckoutTests", parallelization: .disabled)`，咁樣亦會喺冇 clone 嘅情況下執行該 target 嘅 XCTest 測試。Tuist 產生嘅 scheme 會從 project 嘅 `testingOptions` 讀取設定，除非包含 `.parallelizable` 或 `.swiftTestingOnlyParallelizable`，否則預設關閉。向 `tuist test` 傳遞 `-parallel-testing-enabled YES` 或 `NO` 會覆蓋該次執行中所有 target 嘅設定。
+- **跳過功能需要 Swift 6.3 (Xcode 26.4) 或更新版本。** 呢個 trait 會取消 Tuist 冇揀選嘅測試，並將佢哋標記為已跳過。喺較舊版本中，測試仍然會記錄覆蓋率，但 Tuist 冇揀選嘅測試依然會照樣執行。
 
-### 始終執行的測試 {#tests-that-always-run}
+### 永遠執行嘅測試 {#tests-that-always-run}
 
-覆蓋率只能看到測試執行的程式碼。如果測試的實際輸入是固定裝置、資源、網路或環境，即使沒有任何受覆蓋的程式碼發生變更，測試也可能失敗。將其標記為不可跳過，即使 Tuist 未選擇它，它也會執行：
+覆蓋率只會睇到測試執行嘅程式碼。如果測試嘅實際輸入係 fixtures、resources、網絡或環境，即使冇任何被覆蓋嘅程式碼改變，測試都可能會失敗。將佢標記為不可跳過，咁樣即使 Tuist 冇揀選佢，佢都會執行：
 
 ```swift
 // Swift Testing: on a test or a suite.
@@ -198,13 +252,13 @@ final class NetworkTests: XCTestCase {
 }
 ```
 
-它僅適用於執行的測試目標。雜湊已通過的目標，或 Tuist 未選擇其中任何測試的目標，會被整體跳過且從未啟動，因此其不可跳過的測試也不會執行。
+呢個設定只適用於會執行嘅測試 target。如果 target 嘅 hash 已經通過，或者 Tuist 完全冇揀選佢入面嘅測試，成個 target 都會被跳過而唔會啟動，所以入面不可跳過嘅測試都唔會執行。
 
-參閱 [TestCoverageAttribution README](https://github.com/tuist/TestCoverageAttribution#unskippable-tests) 以了解所有選項。
+請參閱 [TestCoverageAttribution README](https://github.com/tuist/TestCoverageAttribution#unskippable-tests) 了解所有選項。
 
-### 檢查選擇結果 {#inspecting-a-selection}
+### 檢查揀選結果 {#inspecting-a-selection}
 
-測試執行的「選擇性測試」標籤頁顯示覆蓋率選擇了哪些測試及原因。相同的數據可透過 CLI 取得，使用 `--json` 進行腳本編寫，並透過 <.localized_link href="/guides/features/agentic-coding/mcp">Model Context Protocol 伺服器</.localized_link> 提供給代理程式：
+測試執行嘅 Selective Testing 分頁會顯示覆蓋率揀選咗咩以及原因。同樣嘅資料可以透過 CLI 取得，使用 `--json` 可以方便腳本處理，並透過 <.localized_link href="/guides/features/agentic-coding/mcp">Model Context Protocol server</.localized_link> 提供畀 agents:
 
 ```sh
 tuist test list --selective-testing coverage           # the runs coverage-based selection decided
@@ -214,22 +268,49 @@ tuist test selective-testing changed-files <test-run-id>  # the files that chang
 tuist test case run show <test-case-run-id>            # why a test ran
 ```
 
-當未應用覆蓋率時，測試仍計為基於覆蓋率的選擇：其原因會說明覆蓋率無法決定的原因，例如 `tracked_file_changed`。
+當冇套用覆蓋率時，測試仍然會被視為基於覆蓋率嘅揀選：佢哋嘅原因會說明覆蓋率無法決定嘅原因，例如 `tracked_file_changed`.
 
-
-## 拉取/合併請求評論 {#pullmerge-request-comments}
+### 記錄每個測試嘅執行內容 {#recording-what-each-test-executed}
 
 > [!WARNING]
-> **需要 Git 平台整合**
+> **呢啲設定會覆蓋分支規則**
 >
-> 若要獲得自動拉取/合併請求評論，請將你的 <.localized_link href="/guides/server/accounts-and-projects">Tuist 專案</.localized_link> 與 Git 平台整合：<.localized_link href="/guides/integrations/gitforge/github">GitHub</.localized_link>、<.localized_link href="/guides/integrations/gitforge/origin">Cursor Origin</.localized_link> 或 <.localized_link href="/guides/integrations/gitforge/entire">Entire</.localized_link>。
+> `--no-selective-testing`, `TUIST_TEST_SELECTIVE_TESTING=0`, `TUIST_TEST_COVERAGE_SCOPE` 同 `Tuist.swift` 中嘅 `scope` 會優先於你專案分支規則嘅決定。可以喺使用早於 4.221.0-rc.1 嘅 Tuist CLI（佢會忽略規則）時使用，或者刻意令某個 job 有唔同嘅行為。
+
+Tuist 會根據每個測試執行咗邊啲檔案嚟進行選擇，只會執行嗰啲上傳咗限於測試範圍覆蓋率嘅記錄。如果你冇自己設定範圍，分支規則會幫你選擇。使用較早嘅 CLI 時，當設定咗覆蓋率策略，覆蓋率預設會限於測試範圍，即使係關閉選擇嘅執行都係咁。將範圍設為執行，就可以只上傳該次執行嘅覆蓋率：
+
+```swift
+coverage: .coverage(upload: true, scope: .run)
+```
+
+記錄需要 test processes 包含 TestCoverageAttribution，而對於 Swift Testing，測試需要 [唔重疊](#swift-testing)。scope 為 run 嘅執行兩者都唔需要，所以你可以喺上面保持 Swift Testing 嘅並行處理。`TUIST_TEST_COVERAGE` (`1`/`0`）會開啟或關閉 coverage 上傳，而 `TUIST_TEST_COVERAGE_SCOPE` (`test`/`run`）會為單次執行設定 scope，無論 `Tuist.swift` 點設定，你嘅 CI 都可以只喺 default branch 進行記錄：
+
+| 執行動作 | 指令 |
+| --- | --- |
+| 執行所有測試並記錄每個測試嘅執行內容（default branch） | `TUIST_TEST_COVERAGE_SCOPE=test tuist test --no-selective-testing` |
+| 執行所有測試並上傳 coverage | `TUIST_TEST_COVERAGE_SCOPE=run tuist test --no-selective-testing` |
+| 揀選、上傳 coverage 並記錄每個測試嘅執行內容 | `TUIST_TEST_COVERAGE_SCOPE=test tuist test` |
+| 揀選並上傳 coverage | `TUIST_TEST_COVERAGE_SCOPE=run tuist test` |
+| 揀選，不帶 coverage | `TUIST_TEST_COVERAGE=0 tuist test` |
+
+呢啲指令假設 `Tuist.swift` 入面設定咗 `upload: true`. `TUIST_COVERAGE_UPLOAD` 仍然有效並且優先於 `TUIST_TEST_COVERAGE`，而 `TUIST_TEST_SELECTIVE_TESTING=0` 會好似 `--no-selective-testing` 咁關閉揀選.
+
+進行揀選但冇記錄嘅執行會喺輸出中標示。佢唔會更新 Tuist 揀選嘅依據：佢通過嘅測試下次會根據同樣嘅記錄再作決定，而自上次記錄執行以嚟新增嘅測試則必定會執行。冇 coverage 嘅執行喺測試失敗時，亦唔會為之後嘅揀選留低任何痕跡。請保持喺 default branch 進行記錄執行：佢哋可以更新記錄，並搵出揀選時遺漏嘅問題。
+
+## Pull/merge request 留言 {#pullmerge-request-comments}
+
+> [!WARNING]
+> **需要整合 Git forge**
+>
+> 要取得自動 pull/merge request 留言，請將你嘅 <.localized_link href="/guides/server/accounts-and-projects">Tuist project</.localized_link> 同 Git forge 整合：<.localized_link href="/guides/integrations/gitforge/github">GitHub</.localized_link>, <.localized_link href="/guides/integrations/gitforge/origin">Cursor Origin</.localized_link>，或 <.localized_link href="/guides/integrations/gitforge/entire">Entire</.localized_link>.
 
 
-一旦你的 Tuist 專案與你的 Git 平台（例如 [GitHub](https://github.com)）連接，並且你開始在 CI 工作流程中使用 `tuist test`，Tuist 將直接在你的拉取/合併請求中發布評論，包括哪些測試已執行以及哪些已跳過：![帶有 Tuist Preview 連結的 GitHub 應用程式評論](/images/guides/features/selective-testing/github-app-comment.png)
+當你嘅 Tuist project 連接咗你嘅 Git 平台，例如 [GitHub](https://github.com)，並開始喺 CI 工作流中使用 `tuist test`，Tuist 就會直接喺你嘅 pull/merge request 入面發佈留言，包括執行咗邊啲測試同跳過咗邊啲測試：
+![帶有 Tuist Preview 連結嘅 GitHub app 留言](/images/guides/features/selective-testing/github-app-comment.png)
 
 
-## 在儀表板上調查未命中 {#investigating-misses-on-the-dashboard}
+## 喺 dashboard 調查快取未命中 {#investigating-misses-on-the-dashboard}
 
-當先前快取的測試目標顯示為未命中時，測試執行頁面上的 **選擇性測試** 標籤頁可讓你深入檢視產生雜湊的輸入。展開一行會顯示每個元件的子雜湊——來源、依賴項、環境變數、專案和目標設定、Info.plist、權限、標頭等——以便你找出執行之間發生漂移的輸入。
+當之前已快取嘅測試 target 顯示為快取未命中時， **Selective Testing** 分頁可以讓你深入檢查產生 hash 嘅輸入。展開列會顯示每個元件嘅 subhash，包括 sources、dependencies、環境變數、project 同 target 設定、Info.plist、entitlements、headers 等等，等你可以準確找出兩次執行之間發生變化嘅輸入。
 
-使用選擇性測試卡片頂部的 **複製為 JSON** 按鈕，匯出每個選擇性測試目標及其雜湊和子雜湊。比較兩次執行之間的 JSON 是確認測試目標雜湊漂移時哪個輸入發生變更的最快方法。
+使用 **Copy as JSON** 按鈕喺 Selective Testing 卡片頂部，可以匯出所有選擇性測試 target 及其 hash 同 subhashes。比較兩次執行嘅 JSON 係確認測試 target 嘅 hash 發生變化時邊個輸入改變咗嘅最快方法。

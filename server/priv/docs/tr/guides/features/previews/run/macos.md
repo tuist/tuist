@@ -1,11 +1,11 @@
 ---
 {
-  "title": "Önizlemeleri macOS uygulamasıyla çalıştırın",
+  "title": "macOS uygulamasıyla önizlemeleri çalıştır",
   "titleTemplate": ":title · Önizlemeler · Tuist",
-  "description": "Cihazlarda ve simülatörlerde uyumlu Apple önizlemelerini çalıştırmak için Tuist macOS menü çubuğu uygulamasını kullanın."
+  "description": "Uyumlu Apple önizlemelerini cihazlarda ve simülatörlerde çalıştırmak için Tuist macOS menü çubuğu uygulamasını kullanın."
 }
 ---
-# macOS uygulamasıyla önizlemeleri çalıştırın
+# macOS uygulamasıyla önizlemeleri çalıştır
 
 <div style="display: flex; flex-direction: column; align-items: center;">
     <img src="/logo.png" style="height: 100px;" />
@@ -13,16 +13,16 @@
     <img src="/images/guides/features/menu-bar-app.png" style="width: 300px;" />
 </div>
 
-Apple önizlemeleri için Tuist macOS menü çubuğu uygulaması, derleme Xcode, Bazel veya Struo'dan gelse bile CLI'ye bir alternatiftir. Yayınlama iş akışının imzalama ve uygunluk gereksinimleri geçerliliğini korur.
+Apple önizlemeleri için Tuist macOS menü çubuğu uygulaması, derleme Xcode, Bazel veya Struo'dan gelmiş olsun, CLI'ye bir alternatiftir. Yayınlama iş akışının imzalama ve uygunluk gereksinimleri geçerliliğini korur.
 
-## Kurulum {#install}
+## Kur {#install}
 
-[Uygulamayı indirin](https://tuist.dev/download) veya `brew install --cask tuist/tuist/tuist` ile kurun.
+[Uygulamayı indir](https://tuist.dev/download) veya `brew install --cask tuist/tuist/tuist` ile kurun.
 
-## Derleme çalıştırma {#run-a-build}
+## Bir derlemeyi çalıştır {#run-a-build}
 
-Menü çubuğu uygulamasında uyumlu bir cihaz veya simülatör seçin, ardından önizleme sayfasında **Çalıştır** düğmesine tıklayın.
+Menü çubuğu uygulamasında uyumlu bir cihaz veya simülatör seçin, ardından **Çalıştır** bir önizleme sayfasında.
 
-macOS uygulaması öncelikle uygulama başına en son uyumlu önizlemeyi ister. Platform filtrelerini uygulamadan önce farklı uygulamaları seçen eski sunucularda, mevcut bir derlemeyi gizleyebilecek bir kesme uygulamadan sayfalı geçmişe geri döner.
+macOS uygulaması öncelikle uygulama başına en son uyumlu önizlemeyi ister. Platform filtrelerini uygulamadan önce farklı uygulamaları seçen eski sunucularda, mevcut bir derlemeyi gizleyebilecek bir kesme sınırı dayatmadan sayfalanmış geçmişe geri döner.
 
-Erişim ve düzenleme için <.localized_link href="/guides/features/previews#visibility">görünürlük ve izler</.localized_link> bölümüne bakın.
+Erişim ve düzenleme için bkz. <.localized_link href="/guides/features/previews#visibility">görünürlük ve izler</.localized_link>.

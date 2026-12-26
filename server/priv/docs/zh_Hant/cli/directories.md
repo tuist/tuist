@@ -7,22 +7,22 @@
 ---
 # 目錄 {#directories}
 
-Tuist 遵循 [XDG Base Directory Specification](https://specifications.freedesktop.org/basedir-spec/basedir-spec-latest.html)，將檔案組織在系統上的多個目錄中。這提供了一種乾淨且標準的方式來管理設定、快取和狀態檔案。
+Tuist 會將檔案組織在系統上的多個目錄中，遵循 [XDG 基礎目錄規範](https://specifications.freedesktop.org/basedir-spec/basedir-spec-latest.html)。這提供了一種乾淨、標準的方式來管理設定、快取與狀態檔案。
 
 ## 支援的環境變數 {#supported-environment-variables}
 
-Tuist 同時支援標準 XDG 變數與帶有 Tuist 專屬前綴的變體。Tuist 專屬變體（以 `TUIST_` 為前綴）具有較高的優先順序，讓你可以獨立於其他應用程式來設定 Tuist。
+Tuist 支援標準 XDG 變數以及 Tuist 專屬的前綴變數。Tuist 專屬變數（以 `TUIST_`) 具有優先權，讓你可以將 Tuist 與其他應用程式分開設定。
 
 ### 設定目錄 {#configuration-directory}
 
 **環境變數：**
-- `TUIST_XDG_CONFIG_HOME`（優先採用）
+- `TUIST_XDG_CONFIG_HOME` （優先採用）
 - `XDG_CONFIG_HOME`
 
-**預設值：** `~/.config/tuist`
+**預設：** `~/.config/tuist`
 
 **用途：**
-- 伺服器憑證（`credentials/{host}.json`）
+- 伺服器憑證 (`credentials/{host}.json`)
 
 **範例：**
 ```bash
@@ -38,20 +38,20 @@ tuist auth login
 ### 快取目錄 {#cache-directory}
 
 **環境變數：**
-- `TUIST_XDG_CACHE_HOME`（優先採用）
+- `TUIST_XDG_CACHE_HOME` （優先採用）
 - `XDG_CACHE_HOME`
 
-**預設值：** `~/.cache/tuist`
+**預設：** `~/.cache/tuist`
 
 **用途：**
-- **Plugins**：已下載並編譯的外掛程式快取
-- **ProjectDescriptionHelpers**：已編譯的專案描述輔助工具
-- **Manifests**：快取的清單檔案
-- **Projects**：產生的自動化專案快取
-- **EditProjects**：edit 指令的快取
-- **Runs**：測試與建置執行的分析資料
-- **Binaries**：建置產物二進位檔（無法在不同環境間共用）
-- **SelectiveTests**：選擇性測試快取
+- **外掛程式**: 已下載並編譯的外掛程式快取
+- **ProjectDescriptionHelpers**: 已編譯的專案描述輔助工具
+- **Manifests**: 已快取的資訊清單檔案
+- **Projects**: 已產生的自動化專案快取
+- **EditProjects**: edit 指令的快取
+- **Runs**: 測試與建置執行的分析資料
+- **Binaries**: 建置產出物二進位檔 (無法跨環境共用)
+- **SelectiveTests**: 選擇性測試快取
 
 **範例：**
 ```bash
@@ -67,14 +67,14 @@ tuist cache
 ### 狀態目錄 {#state-directory}
 
 **環境變數：**
-- `TUIST_XDG_STATE_HOME`（優先採用）
+- `TUIST_XDG_STATE_HOME` （優先採用）
 - `XDG_STATE_HOME`
 
-**預設值：** `~/.local/state/tuist`
+**預設：** `~/.local/state/tuist`
 
 **用途：**
-- **Sessions**：工作階段記錄與網路錄製資料（`sessions/{uuid}/`）
-- **Locks**：驗證鎖定檔案（`{handle}.sock`）
+- **工作階段**: 工作階段記錄與網路錄製 (`sessions/{uuid}/`)
+- **鎖定**: 驗證鎖定檔案 (`{handle}.sock`)
 
 **範例：**
 ```bash
@@ -89,22 +89,22 @@ tuist generate
 
 ## 優先順序 {#precedence-order}
 
-在決定使用哪個目錄時，Tuist 會依下列順序檢查環境變數：
+在決定要使用哪個目錄時，Tuist 會依照以下順序檢查環境變數：
 
-1. **Tuist 專屬變數**（例如 `TUIST_XDG_CONFIG_HOME`）
-2. **標準 XDG 變數**（例如 `XDG_CONFIG_HOME`）
-3. **預設位置**（例如 `~/.config/tuist`）
+1. **Tuist 專屬變數** （例如， `TUIST_XDG_CONFIG_HOME`)
+2. **標準 XDG 變數** （例如， `XDG_CONFIG_HOME`)
+3. **預設位置** （例如， `~/.config/tuist`)
 
 這讓你可以：
-- 使用標準 XDG 變數，以一致的方式組織所有應用程式
-- 當你需要為 Tuist 使用不同位置時，以 Tuist 專屬變數覆寫
-- 無需任何設定即可依賴合理的預設值
+- 使用標準 XDG 變數來一致性地組織所有應用程式
+- 當你需要為 Tuist 指定不同位置時，使用 Tuist 專屬變數進行覆寫
+- 在無需任何設定的情況下，依賴合理的預設值
 
-## 常見使用情境 {#common-use-cases}
+## 常見使用案例 {#common-use-cases}
 
-### 按專案隔離 Tuist {#isolating-tuist-per-project}
+### 依專案隔離 Tuist {#isolating-tuist-per-project}
 
-你可能希望按專案隔離 Tuist 的快取與狀態：
+你可能希望依專案隔離 Tuist 的快取與狀態：
 
 ```bash
 # In your project's .envrc (using direnv)
@@ -115,7 +115,7 @@ export TUIST_XDG_CONFIG_HOME="$PWD/.tuist/config"
 
 ### CI/CD 環境 {#ci-cd-environments}
 
-在 CI 環境中，你可能希望使用臨時目錄：
+在 CI 環境中，你可能希望使用暫存目錄：
 
 ```yaml
 # GitHub Actions example
@@ -139,7 +139,7 @@ jobs:
 
 ### 使用隔離目錄進行偵錯 {#debugging-with-isolated-directories}
 
-在偵錯問題時，你可能希望從乾淨的狀態開始：
+在排查問題時，你可能希望使用乾淨的狀態：
 
 ```bash
 # Create temporary directories for debugging

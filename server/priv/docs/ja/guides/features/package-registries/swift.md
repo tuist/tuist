@@ -2,20 +2,20 @@
 {
   "title": "Swift",
   "titleTemplate": ":title · パッケージレジストリ · 機能 · ガイド · Tuist",
-  "description": "Tuist のグローバルキャッシュネットワークを活用した Swift パッケージレジストリにより、Swift Package Manager の依存関係解決を数分から数秒に短縮します。"
+  "description": "TuistのSwiftパッケージレジストリとTuistのグローバルキャッシュネットワークにより、Swift Package Managerの依存関係解決を数分から数秒に高速化します。"
 }
 ---
-# Swift Package Registry {#swift-package-registry}
+# Swiftパッケージレジストリ {#swift-package-registry}
 
-依存関係の数が増えると、その解決にかかる時間も増大します。[CocoaPods](https://cocoapods.org/)や[npm](https://www.npmjs.com/)などの他のパッケージマネージャーは中央集権型ですが、Swift Package Managerはそうではありません。そのため、SwiftPMは各リポジトリをディープクローンして依存関係を解決する必要があり、時間がかかり、中央集権型のアプローチよりも多くのメモリを消費します。この問題に対処するため、Tuistは[Package Registry](https://github.com/swiftlang/swift-package-manager/blob/main/Documentation/PackageRegistry/PackageRegistryUsage.md)の実装を提供しており、_実際に必要な_ コミットのみをダウンロードできます。レジストリ内のパッケージは[Swift Package Index](https://swiftpackageindex.com/)に基づいています。そこでパッケージが見つかる場合、そのパッケージはTuist Registryでも利用可能です。さらに、パッケージはエッジストレージを使用して世界中に分散されており、解決時のレイテンシを最小限に抑えています。
+依存関係の数が増えるにつれて、その解決にかかる時間も増大します。他のパッケージマネージャーである [CocoaPods](https://cocoapods.org/) または [npm](https://www.npmjs.com/) は中央集権型ですが、Swift Package Managerはそうではありません。そのため、SwiftPMは各リポジトリをディープクローンして依存関係を解決する必要があり、時間がかかり、中央集権型のアプローチよりも多くのメモリを消費します。これに対処するため、Tuistは [パッケージレジストリ](https://github.com/swiftlang/swift-package-manager/blob/main/Documentation/PackageRegistry/PackageRegistryUsage.md)の実装を提供しているため、実際に必要な _コミットのみをダウンロードできます。_. レジストリのパッケージは [Swift Package Index](https://swiftpackageindex.com/) に基づいています。そこでパッケージが見つかれば、そのパッケージはTuist Registryでも利用可能です。さらに、パッケージはエッジストレージを使用して世界中に分散されており、解決時のレイテンシを最小限に抑えます。
 
-## 使用方法 {#usage}
+## 使い方 {#usage}
 
-レジストリのセットアップには2つの方法があります。
+レジストリをセットアップするには、次の2つの方法があります。
 
 ### オプション1: 生成時の自動セットアップ（推奨） {#automatic-setup}
 
-Tuistを使用してプロジェクトを生成している場合、`Tuist.swift`構成で`registryEnabled`オプションを設定することでレジストリを有効にできます。
+Tuistを使用してプロジェクトを生成している場合、 `registryEnabled` オプションを `Tuist.swift` 設定に指定することで、レジストリを有効にできます。
 
 ```swift
 import ProjectDescription
@@ -29,10 +29,10 @@ let tuist = Tuist(
 )
 ```
 
-このオプションを使用すると、`tuist generate`によってワークスペース内にレジストリ構成ファイルが自動的に作成されます。これにより、`tuist registry setup`を個別に実行する必要がなくなります。
+このオプションを使用すると、 `tuist generate` ワークスペースにレジストリ設定ファイルが自動的に作成されます。これにより、 `tuist registry setup` を個別に実行する必要がなくなります。
 
 > [!TIP]
-> `registryEnabled`は、TuistのXcodeProjベースの統合ではなく、XcodeのデフォルトのSwift Package Manager統合を通じて依存関係を統合するプロジェクトに対してもレジストリを構成します。ただし、ソースコントロールURLで宣言されたパッケージをレジストリから解決するようにXcodeを構成するわけではありません。そのためには、各マシンで一度`tuist registry setup`を実行してください。詳細は<.localized_link href="/guides/features/package-registries/swift/xcode-project#resolving-source-control-packages">ソースコントロールパッケージの解決</.localized_link>をご覧ください。
+> `registryEnabled` さらに、TuistのXcodeProjベースの統合ではなく、XcodeのデフォルトのSwift Package Manager統合を通じて依存関係を統合するプロジェクトのレジストリも設定します。ただし、レジストリからソースコントロールURLで宣言されたパッケージを解決するようにXcodeを設定するわけではありません。そのためには、 `tuist registry setup` を各マシンで一度実行します。詳細は <.localized_link href="/guides/features/package-registries/swift/xcode-project#resolving-source-control-packages">ソースコントロールパッケージの解決</.localized_link>.
 
 
 ### オプション2: 手動セットアップ {#manual-setup}
@@ -43,33 +43,35 @@ let tuist = Tuist(
 tuist registry setup
 ```
 
-このコマンドは、プロジェクトでレジストリを有効にするためのレジストリ構成ファイルを生成します。チーム全体がレジストリの恩恵を受けられるよう、このファイルをコミットしてください。
+このコマンドは、プロジェクトのレジストリを有効にするレジストリ設定ファイルを生成します。チームメンバーもレジストリの恩恵を受けられるように、このファイルがコミットされていることを確認してください。
 
-### 認証（任意） {#authentication}
+### 認証（オプション） {#authentication}
 
-認証は**任意**です。認証なしでも、IPアドレスあたり**毎分1,000リクエスト**のレート制限付きでレジストリを利用できます。**毎分20,000リクエスト**というより高いレート制限を利用するには、次のコマンドを実行して認証を行います。
+認証は **オプションです**. 認証なしでも、レート制限 **1分あたり1,000リクエスト** （IPアドレスごと）でレジストリを利用できます。より高いレート制限である **1分あたり20,000リクエスト**, を取得するには、次のコマンドを実行して認証を行います。
 
 ```bash
 tuist registry login
 ```
 
 > [!NOTE]
-> 認証には<.localized_link href="/guides/server/accounts-and-projects">Tuistアカウントとプロジェクト</.localized_link>が必要です。
+> 認証には <.localized_link href="/guides/server/accounts-and-projects">Tuistアカウントとプロジェクトが必要です</.localized_link>.
 
 
 ### 依存関係の解決 {#resolving-dependencies}
 
-ソースコントロールではなくレジストリから依存関係を解決するには、プロジェクトのセットアップに応じて以下のガイドをご覧ください。
-- <.localized_link href="/guides/features/package-registries/swift/xcode-project">Xcode project</.localized_link>
-- <.localized_link href="/guides/features/package-registries/swift/generated-project">Generated project with the Xcode package integration</.localized_link>
-- <.localized_link href="/guides/features/package-registries/swift/xcodeproj-integration">Generated project with the XcodeProj-based package integration</.localized_link>
-- <.localized_link href="/guides/features/package-registries/swift/swift-package">Swift package</.localized_link>
+ソースコントロールではなくレジストリから依存関係を解決するには、プロジェクトの設定に応じて以下の手順をお読みください。
+- <.localized_link href="/guides/features/package-registries/swift/xcode-project">Xcodeプロジェクト</.localized_link>
+- <.localized_link href="/guides/features/package-registries/swift/generated-project">Xcodeパッケージ統合を使用した生成済みプロジェクト</.localized_link>
+- <.localized_link href="/guides/features/package-registries/swift/xcodeproj-integration">XcodeProjベースのパッケージ統合を使用した生成済みプロジェクト</.localized_link>
+- <.localized_link href="/guides/features/package-registries/swift/swift-package">Swiftパッケージ</.localized_link>
 
-CI上でレジストリをセットアップするには、次のガイドに従ってください。<.localized_link href="/guides/features/package-registries/swift/continuous-integration">継続的インテグレーション</.localized_link>
+CIでレジストリを設定するには、次のガイドに従ってください。 <.localized_link href="/guides/features/package-registries/swift/continuous-integration">継続的インテグレーション</.localized_link>.
 
 ### パッケージレジストリ識別子 {#package-registry-identifiers}
 
-`Package.swift`または`Project.swift`ファイルでパッケージレジストリ識別子を使用する場合、パッケージのURLをレジストリの規約に変換する必要があります。レジストリ識別子は常に`{organization}.{repository}`の形式になります。例えば、`https://github.com/pointfreeco/swift-composable-architecture`パッケージのレジストリを使用する場合、パッケージレジストリ識別子は`pointfreeco.swift-composable-architecture`となります。
+パッケージレジストリ識別子を `Package.swift` または `Project.swift` ファイルで使用する場合は、パッケージのURLをレジストリの規約に変換する必要があります。レジストリ識別子は常に `{organization}.{repository}`の形式です。たとえば、 `https://github.com/pointfreeco/swift-composable-architecture` パッケージのレジストリを使用する場合、パッケージレジストリ識別子は `pointfreeco.swift-composable-architecture`.
 
 > [!NOTE]
-> 識別子にはドットを1つしか含めることができません。リポジトリ名にドットが含まれている場合は、アンダースコアに置き換えられます。例えば、`https://github.com/groue/GRDB.swift`パッケージのレジストリ識別子は`groue.GRDB_swift`となります。
+> 識別子に含めることができるドットは1つだけです。リポジトリ名にドットが含まれている場合は、アンダースコアに置き換えられます。
+> たとえば、 `https://github.com/groue/GRDB.swift` パッケージのレジストリ識別子は `groue.GRDB_swift`.
+

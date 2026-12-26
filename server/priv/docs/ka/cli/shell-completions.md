@@ -1,29 +1,30 @@
 ---
 {
-  "title": "Shell-ის ავტოშევსება",
+  "title": "გარსის ავტოშევსება",
   "titleTemplate": ":title · CLI · Tuist",
-  "description": "გაიგეთ, როგორ დააკონფიგურიროთ თქვენი shell Tuist-ის ბრძანებების ავტომატურად შესავსებად."
+  "description": "ისწავლეთ, როგორ მოირგოთ თქვენი გარსი Tuist-ის ბრძანებების ავტომატური შევსებისთვის."
 }
 ---
-# Shell-ის ავტოდასრულება {#shell-completions}
+# გარსის ავტოშევსება {#shell-completions}
 
-თუ Tuist **გლობალურად გაქვთ დაყენებული** (მაგალითად, Homebrew-ის საშუალებით), შეგიძლიათ დააინსტალიროთ Shell-ის ავტოდასრულება Zsh, Bash და Fish-ისთვის, რათა ბრძანებები და პარამეტრები ავტომატურად დასრულდეს.
+თუ გაქვთ Tuist **გლობალურად გაქვთ დაყენებული** (მაგალითად, Homebrew-ით),
+შეგიძლიათ დააყენოთ გარსის ავტოშევსება Zsh, Bash და Fish-ისთვის, რათა ავტომატურად შეივსოს ბრძანებები და პარამეტრები.
 
 > [!NOTE]
-> **რა არის გლობალური ინსტალაცია**
+> **რა არის გლობალური დაყენება**
 >
-> გლობალური ინსტალაცია არის ინსტალაცია, რომელიც ხელმისაწვდომია თქვენი Shell-ის `$PATH` გარემოს ცვლადში. ეს ნიშნავს, რომ `tuist`-ის გაშვება ნებისმიერი დირექტორიიდან შეგიძლიათ თქვენს ტერმინალში. ეს არის Homebrew-ის ინსტალაციის ნაგულისხმევი მეთოდი.
+> გლობალური ინსტალაცია არის ინსტალაცია, რომელიც ხელმისაწვდომია თქვენი shell-ის `$PATH` გარემოს ცვლადში. ეს ნიშნავს, რომ შეგიძლიათ გაუშვათ `tuist` ტერმინალის ნებისმიერი დირექტორიიდან. ეს არის Homebrew-ის ნაგულისხმევი ინსტალაციის მეთოდი.
 
 
 ## Zsh {#zsh}
 
-თუ [oh-my-zsh](https://ohmyz.sh/) გაქვთ დაყენებული, უკვე გაქვთ ავტომატურად ჩატვირთვადი დასრულების სკრიპტების დირექტორია — `.oh-my-zsh/completions`. დააკოპირეთ თქვენი ახალი დასრულების სკრიპტი ამ დირექტორიაში ახალ ფაილში სახელით `_tuist`:
+თუ გაქვთ [oh-my-zsh](https://ohmyz.sh/) ინსტალირებული, თქვენ უკვე გაქვთ ავტომატურად ჩატვირთვადი ავტოდასრულების სკრიპტების დირექტორია — `.oh-my-zsh/completions`. დააკოპირეთ თქვენი ახალი ავტოდასრულების სკრიპტი ამ დირექტორიაში ახალ ფაილში, სახელად `_tuist`:
 
 ```bash
 tuist --generate-completion-script > ~/.oh-my-zsh/completions/_tuist
 ```
 
-`oh-my-zsh`-ის გარეშე, დასრულების სკრიპტების გზა უნდა დაამატოთ თქვენს ფუნქციების გზას და ჩართოთ დასრულების სკრიპტების ავტოჩატვირთვა. ჯერ დაამატეთ ეს ხაზები `~/.zshrc`-ში:
+გარეშე `oh-my-zsh`, მოგიწევთ დაამატოთ ავტოდასრულების სკრიპტების ბილიკი თქვენს function path-ში და ჩართოთ ავტოდასრულების სკრიპტების ავტომატური ჩატვირთვა. ჯერ დაამატეთ ეს ხაზები `~/.zshrc`:
 
 ```bash
 fpath=(~/.zsh/completion $fpath)
@@ -31,7 +32,7 @@ autoload -U compinit
 compinit
 ```
 
-შემდეგ, შექმენით დირექტორია `~/.zsh/completion`-ში და დააკოპირეთ დასრულების სკრიპტი ახალ დირექტორიაში, ისევ ფაილში სახელით `_tuist`.
+შემდეგ, შექმენით დირექტორია მისამართზე `~/.zsh/completion` და დააკოპირეთ ავტოდასრულების სკრიპტი ახალ დირექტორიაში, ისევ ფაილში, სახელად `_tuist`.
 
 ```bash
 tuist --generate-completion-script > ~/.zsh/completion/_tuist
@@ -39,20 +40,20 @@ tuist --generate-completion-script > ~/.zsh/completion/_tuist
 
 ## Bash {#bash}
 
-თუ [bash-completion](https://github.com/scop/bash-completion) გაქვთ დაყენებული, შეგიძლიათ უბრალოდ დააკოპიროთ თქვენი ახალი დასრულების სკრიპტი bash-completion-ის დირექტორიაში:
+თუ გაქვთ [bash-completion](https://github.com/scop/bash-completion) ინსტალირებული, შეგიძლიათ უბრალოდ დააკოპიროთ თქვენი ახალი ავტოდასრულების სკრიპტი bash-completion-ის დირექტორიაში:
 
 ```bash
 tuist --generate-completion-script bash > "$(brew --prefix)/etc/bash_completion.d/_tuist"
 ```
 
-bash-completion-ის გარეშე, დასრულების სკრიპტი პირდაპირ უნდა ჩატვირთოთ (source). ჩაწერეთ ის ისეთ დირექტორიაში, როგორიცაა `~/.bash_completions/`:
+bash-completion-ის გარეშე, მოგიწევთ ავტოდასრულების სკრიპტის პირდაპირ ჩატვირთვა. შეინახეთ იგი დირექტორიაში, როგორიცაა `~/.bash_completions/`:
 
 ```bash
 mkdir -p ~/.bash_completions
 tuist --generate-completion-script bash > ~/.bash_completions/tuist.bash
 ```
 
-შემდეგ დაამატეთ შემდეგი ხაზი `~/.bash_profile`-ში ან `~/.bashrc`-ში:
+შემდეგ დაამატეთ შემდეგი ხაზი ფაილში `~/.bash_profile` ან `~/.bashrc`:
 
 ```bash
 source ~/.bash_completions/tuist.bash
@@ -60,7 +61,7 @@ source ~/.bash_completions/tuist.bash
 
 ## Fish {#fish}
 
-თუ იყენებთ [fish shell](https://fishshell.com)-ს, შეგიძლიათ დააკოპიროთ თქვენი ახალი დასრულების სკრიპტი `~/.config/fish/completions/tuist.fish`-ში:
+თუ იყენებთ [fish shell](https://fishshell.com), შეგიძლიათ დააკოპიროთ თქვენი ახალი ავტოდასრულების სკრიპტი `~/.config/fish/completions/tuist.fish`:
 
 ```bash
 mkdir -p ~/.config/fish/completions

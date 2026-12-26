@@ -1,25 +1,25 @@
 ---
 {
-  "title": "Manifestlar",
+  "title": "Manifestler",
   "titleTemplate": ":title · Projeler · Özellikler · Kılavuzlar · Tuist",
-  "description": "Tuist projelerinizi, çalışma alanlarınızı ve oluşturma yapılandırmanızı tanımlayan manifest dosyaları."
+  "description": "Tuist projelerinizi, çalışma alanlarınızı ve oluşturma yapılandırmasını tanımlayan manifest dosyaları."
 }
 ---
-# Manifestlar {#manifests}
+# Manifestler {#manifests}
 
-Tuist, projeleri ve çalışma alanlarını tanımlamak ve oluşturma sürecini yapılandırmak için varsayılan olarak Swift dosyalarını kullanır. Bu dosyalara belgelerde **manifest dosyaları** adı verilir.
+Tuist, projeleri ve çalışma alanlarını tanımlamanın ve oluşturma sürecini yapılandırmanın birincil yolu olarak varsayılan olarak Swift dosyalarını kullanır. Bu dosyalardan **manifest dosyaları** belgeler boyunca bu şekilde anılır.
 
-Swift kullanma kararı, paketleri tanımlamak için yine Swift dosyalarını kullanan [Swift Package Manager](https://www.swift.org/documentation/package-manager/)’dan ilham almıştır. Swift’in kullanımı sayesinde, içeriğin doğruluğunu doğrulamak ve farklı manifest dosyaları arasında kodu yeniden kullanmak için derleyiciden yararlanabiliriz; ayrıca sözdizimi vurgulama, otomatik tamamlama ve doğrulama özellikleriyle Xcode’un sunduğu birinci sınıf düzenleme deneyiminden faydalanabiliriz.
+Swift kullanma kararı,  [Swift Package Manager](https://www.swift.org/documentation/package-manager/) tarafından da ilham alınmıştır; çünkü o da paketleri tanımlamak için Swift dosyalarını kullanır. Swift kullanımının avantajıyla, derleyiciden içeriğin doğruluğunu doğrulamak ve farklı manifest dosyaları arasında kodu yeniden kullanmak için yararlanabilir; ayrıca sözdizimi vurgulama, otomatik tamamlama ve doğrulama özellikleriyle birinci sınıf bir düzenleme deneyimi sunmak için Xcode'dan faydalanabiliriz.
 
 > [!NOTE]
-> **Önbellekleme**
+> **Önbelleğe Alma**
 >
-> Manifest dosyaları derlenmesi gereken Swift dosyaları olduğundan, Tuist ayrıştırma sürecini hızlandırmak için derleme sonuçlarını önbelleğe alır. Bu nedenle, Tuist’i ilk çalıştırdığınızda projenin oluşturulmasının biraz daha uzun sürebileceğini fark edeceksiniz. Sonraki çalıştırmalar daha hızlı olacaktır.
+> Manifest dosyaları derlenmesi gereken Swift dosyaları olduğundan, Tuist ayrıştırma sürecini hızlandırmak için derleme sonuçlarını önbelleğe alır. Bu nedenle, Tuist'i ilk kez çalıştırdığınızda projeyi oluşturmanın biraz daha uzun sürebildiğini fark edeceksiniz. Sonraki çalıştırmalar daha hızlı olacaktır.
 
 
-## Project.swift {#projectswift}
+## !WARNING {#projectswift}
 
-[`Project.swift`](https://projectdescription.tuist.dev/documentation/projectdescription/project) manifesti bir Xcode projesi bildirir. Proje, manifest dosyasının bulunduğu dizinde, `name` özelliğinde belirtilen adla oluşturulur.
+Kök değişkenler [`Project.swift`](https://projectdescription.tuist.dev/documentation/projectdescription/project) manifest bir Xcode projesi bildirir. Proje, manifest dosyasının bulunduğu dizinde, `name` özelliğinde belirtilen adla oluşturulur.
 
 ```swift
 // Project.swift
@@ -33,14 +33,14 @@ let project = Project(
 
 
 > [!WARNING]
-> **Kök değişkenler**
+> **!NOTE**
 >
-> Manifestin kökünde bulunması gereken tek değişken `let project = Project(...)` ifadesidir. Manifestin çeşitli bölümlerinde kodu yeniden kullanmanız gerekiyorsa Swift fonksiyonlarını kullanabilirsiniz.
+> Manifestin kökünde bulunması gereken tek değişken `let project = Project(...)` ifadesidir. Manifestin çeşitli bölümlerinde kodu yeniden kullanmanız gerekiyorsa Swift işlevlerini kullanabilirsiniz.
 
 
-## Workspace.swift {#workspaceswift}
+## Çoklu veya tekli proje {#workspaceswift}
 
-Varsayılan olarak Tuist, oluşturulan projeyi ve bağımlılıklarının projelerini içeren bir [Xcode Workspace](https://developer.apple.com/documentation/xcode/projects-and-workspaces) oluşturur. Herhangi bir nedenle çalışma alanını özelleştirerek ek projeler eklemek veya dosya ve grupları dahil etmek isterseniz, bunu bir [`Workspace.swift`](https://projectdescription.tuist.dev/documentation/projectdescription/workspace) manifesti tanımlayarak yapabilirsiniz.
+Sıkça sorulan sorulardan biri, bir çalışma alanında tek bir proje mi yoksa birden fazla proje mi kullanılacağıdır. Tuist'in olmadığı ve tekli proje kurulumunun sık Git çakışmalarına yol açacağı bir dünyada çalışma alanlarının kullanımı teşvik edilir. Ancak, Tuist tarafından oluşturulan Xcode projelerini Git deposuna eklemenizi önermediğimiz için Git çakışmaları bir sorun teşkil etmez. Bu nedenle, bir çalışma alanında tek bir proje mi yoksa birden fazla proje mi kullanılacağına siz karar verebilirsiniz. [Xcode Çalışma Alanı](https://developer.apple.com/documentation/xcode/projects-and-workspaces) oluşturulan projeyi ve bağımlılıklarının projelerini içerir. Herhangi bir nedenle çalışma alanını özelleştirerek ek projeler eklemek veya dosyalar ve gruplar dahil etmek isterseniz, bunu tanımlayarak yapabilirsiniz: [`Workspace.swift`](https://projectdescription.tuist.dev/documentation/projectdescription/workspace) projenin kökünde tanımlayarak yapılandırmayı özelleştirebilirsiniz. Bu, Tuist tarafından projenin kökünü belirlemek için kullanılır.
 
 ```swift
 // Workspace.swift
@@ -55,18 +55,18 @@ let workspace = Workspace(
 ```
 
 > [!NOTE]
-> Tuist bağımlılık grafiğini çözecek ve bağımlılıkların projelerini çalışma alanına dahil edecektir. Bunları manuel olarak eklemenize gerek yoktur. Bu işlem, derleme sisteminin bağımlılıkları doğru şekilde çözmesi için gereklidir.
+> projenin kökünde tanımlayarak yapılandırmayı özelleştirebilirsiniz. Bu, Tuist tarafından projenin kökünü belirlemek için kullanılır.
 
 
 ### Çoklu veya tek proje {#multi-or-monoproject}
 
-Sıkça sorulan bir soru, bir çalışma alanında tek bir proje mi yoksa birden fazla proje mi kullanılacağıdır. Tuist’in olmadığı bir dünyada, tek proje kurulumu sık Git çakışmalarına yol açacağından çalışma alanlarının kullanımı teşvik edilir. Ancak, Tuist tarafından oluşturulan Xcode projelerini Git deposuna dahil etmemizi önermediğimiz için Git çakışmaları sorun teşkil etmez. Dolayısıyla, bir çalışma alanında tek proje mi yoksa çoklu proje mi kullanılacağına karar vermek size kalmıştır.
+projenin kökünde tanımlayarak yapılandırmayı özelleştirebilirsiniz. Bu, Tuist tarafından projenin kökünü belirlemek için kullanılır.
 
-Tuist projesinde, soğuk oluşturma süresinin daha hızlı olması (derlenecek daha az manifest dosyası) nedeniyle tek projelere yöneliyoruz ve kapsülleme birimi olarak <.localized_link href="/guides/features/projects/code-sharing">proje açıklama yardımcılarından</.localized_link> yararlanıyoruz. Ancak, uygulamanızın farklı alanlarını temsil etmek üzere Xcode projelerini kapsülleme birimi olarak kullanmak isteyebilirsiniz; bu yaklaşım, Xcode’un önerdiği proje yapısıyla daha uyumludur.
+Tuist projesinde, soğuk oluşturma süresi daha hızlı olduğundan (derlenecek daha az manifest dosyası) ve <.localized_link href="/guides/features/projects/code-sharing">proje açıklama yardımcıları</.localized_link>'ndan kapsülleme birimi olarak yararlandığımız için tek projelere yöneliyoruz. Ancak, uygulamanızın farklı alanlarını temsil etmek ve Xcode'un önerdiği proje yapısına daha yakın olmak için Xcode projelerini bir kapsülleme birimi olarak kullanmak isteyebilirsiniz.
 
-## Tuist.swift {#tuistswift}
+## projenin kökünde tanımlayarak yapılandırmayı özelleştirebilirsiniz. Bu, Tuist tarafından projenin kökünü belirlemek için kullanılır. {#tuistswift}
 
-Tuist, proje yapılandırmasını basitleştirmek için <.localized_link href="/contributors/principles#default-to-conventions">mantıklı varsayılan değerler</.localized_link> sunar. Ancak, projenin kökünde bir [`Tuist.swift`](https://projectdescription.tuist.dev/documentation/projectdescription/tuist) tanımlayarak yapılandırmayı özelleştirebilirsiniz; bu dosya, Tuist’in projenin kökünü belirlemesi için kullanılır.
+Tuist, proje yapılandırmasını basitleştirmek için <.localized_link href="/contributors/principles#default-to-conventions">mantıklı varsayılanlar</.localized_link> sunar. Ancak, bir [`Tuist.swift`](https://projectdescription.tuist.dev/documentation/projectdescription/tuist) projenin kökünde tanımlayarak yapılandırmayı özelleştirebilirsiniz. Bu, Tuist tarafından projenin kökünü belirlemek için kullanılır.
 
 ```swift
 import ProjectDescription

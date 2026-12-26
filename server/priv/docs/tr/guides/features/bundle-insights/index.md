@@ -2,23 +2,25 @@
 {
   "title": "Paket içgörüleri",
   "titleTemplate": ":title · Özellikler · Kılavuzlar · Tuist",
-  "description": "iOS ve Android paket boyutlarını izleyin, sürüm öncesi gerilemeleri tespit edin ve Tuist Paket İçgörüleri ile uygulamanızı hafif tutun."
+  "description": "iOS ve Android paket boyutlarını takip edin, yayınlamadan önce gerilemeleri tespit edin ve Tuist Bundle Insights ile uygulamanızı hafif tutun."
 }
 ---
 # Paket içgörüleri {#bundle-insights}
 
-Uygulamanıza daha fazla özellik ekledikçe paket boyutunuz büyümeye devam eder. Bu büyümenin bir kısmı kaçınılmazdır, ancak büyük bir kısmı değildir: yinelenen varlıklar, kullanılmayan semboller ve platforma özel israf birikerek büyür. Tuist Paket İçgörüler hem **Apple** hem de **Android** paketlerini destekler; uygulama boyutunuzun küçük kalmasına yardımcı olacak araçlar ve içgörüler sunar ve zaman içindeki eğilimi takip eder.
+Uygulamanıza daha fazla özellik ekledikçe paketiniz büyümeye devam eder. Bu büyümenin bir kısmı kaçınılmazdır, ancak büyük bir kısmı öyle değildir: yinelenen varlıklar, kullanılmayan semboller ve platforma özgü atıklar hepsi birikir. Tuist Bundle Insights hem **Apple** ve **Android** paketlerini destekler; uygulamanızın boyutunun küçük kalmasına yardımcı olacak araçlar ve içgörüler sunar ve zaman içindeki eğilimi takip eder.
+
+Sürüm dalınızda yükleme veya indirme boyutu arttığında ekibinizi bilgilendirmek için <.localized_link href="/guides/features/automations#project-regressions">Otomasyonlar</.localized_link> kullanın.
 
 <.home_cards>
   <.home_card
     title="Apple"
-    details="iOS, macOS, watchOS ve tvOS uygulamaları için .ipa, .xcarchive ve .app paketlerini analiz edin."
+    details="Analyze .ipa, .xcarchive, and .app bundles for iOS, macOS, watchOS, and tvOS apps."
     link="/guides/features/bundle-insights/apple"
     supported_for="apple"
 />
   <.home_card
     title="Android"
-    details="Android uygulamaları için .aab ve .apk paketlerini analiz edin."
+    details="Analyze .aab and .apk bundles for Android apps."
     link="/guides/features/bundle-insights/android"
     supported_for="android"
 />

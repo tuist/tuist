@@ -1,38 +1,38 @@
 ---
 {
   "title": "Ağ",
-  "titleTemplate": ":title | Server | Kılavuzlar | Tuist",
+  "titleTemplate": ":title | Server | Guides | Tuist",
   "description": "Giden IP adresleri dahil olmak üzere Tuist için ağ yapılandırması."
 }
 ---
 # Ağ {#network}
 
-Bu sayfa, Tuist'i altyapınızla entegre ederken gerekebilecek ağ ile ilgili yapılandırmaları kapsar.
+Bu sayfa, Tuist'i altyapınızla entegre ederken ihtiyaç duyabileceğiniz ağ ile ilgili yapılandırmaları kapsar.
 
 ## Giden IP adresleri {#outbound-ip-addresses}
 
-Altyapınız gelen trafiği IP adresine göre kısıtlıyorsa, Tuist tarafından kullanılan IP aralıklarını izin listesine eklemeniz gerekebilir. Bu durum, Tuist'in güvenlik duvarı veya VPN arkasındaki hizmetlerle (kendi barındırdığınız Git sağlayıcıları veya yapıt depolama gibi) iletişim kurması gerektiğinde veya GitHub kuruluşunuzun [IP izin listelerini](https://docs.github.com/en/organizations/keeping-your-organization-secure/managing-security-settings-for-your-organization/managing-allowed-ip-addresses-for-your-organization) kullandığında yaygındır.
+Altyapınız gelen trafiği IP adresine göre kısıtlıyorsa, Tuist tarafından kullanılan IP aralıklarını izin verilenler listesine eklemeniz gerekebilir. Bu durum, Tuist'in güvenlik duvarı veya VPN arkasındaki hizmetlerle, örneğin kendi barındırdığınız Git sağlayıcıları veya yapıt depolarıyla iletişim kurması gerektiğinde veya GitHub organizasyonunuz [IP izin listelerini](https://docs.github.com/en/organizations/keeping-your-organization-secure/managing-security-settings-for-your-organization/managing-allowed-ip-addresses-for-your-organization).
 
-Tuist entegrasyonları için sunucu adreslerini ve iş akışlarınızın kullandığı her platform için çalıştırıcı adreslerini izin listesine ekleyin.
+Tuist entegrasyonları için sunucu adreslerini ve iş akışlarınızın kullandığı her platform için çalıştırıcı adreslerini izin verilenler listesine ekleyin.
 
 ### Sunucu IP adresleri {#server-ip-addresses}
 
-Tuist hizmetlerinden ve entegrasyonlarından gelen bağlantılar için her iki adresi de izin listesine ekleyin:
+Tuist hizmetlerinden ve entegrasyonlarından gelen bağlantılar için her iki adresi de izin verilenler listesine ekleyin:
 
 | IP adresi | CIDR gösterimi |
 |---|---|
 | 116.202.0.10 | `116.202.0.10/32` |
 | 116.202.4.195 | `116.202.4.195/32` |
 
-Tuist, altyapınıza yalnızca HTTPS üzerinden bağlanır; bu nedenle bu adreslerden yalnızca HTTPS trafiğine (TCP port 443 veya HTTPS uç noktanızın dinlediği port) izin vermeniz yeterlidir. Tuist'in SSH erişimine ihtiyacı yoktur.
+Tuist altyapınıza yalnızca HTTPS üzerinden bağlanır, bu nedenle bu adreslerden yalnızca HTTPS trafiğine (TCP bağlantı noktası 443 veya HTTPS uç noktanızın dinlediği bağlantı noktası) izin vermeniz yeterlidir. Tuist'in SSH erişimine ihtiyacı yoktur.
 
-### Tuist Çalıştırıcıları {#tuist-runners}
+### Tuist Runners {#tuist-runners}
 
-<.localized_link href="/guides/features/runners">Tuist Çalıştırıcıları</.localized_link> üzerinde çalışan işler aşağıdaki giden adresleri kullanır. Bir işin, IP adresine göre trafiği kısıtlayan bir altyapıya erişmesi gerekiyorsa (örneğin, IP izin listesi olan bir GitHub kuruluşundan bir depoyu çekmek için), iş akışlarınızın çalıştığı her platform için adresleri veya aralıkları izin listesine ekleyin.
+<.localized_link href="/guides/features/runners">Tuist Runners</.localized_link> üzerinde çalışan işler aşağıdaki giden adresleri kullanır. Bir işin, IP adresine göre trafiği kısıtlayan bir altyapıya erişmesi gerekiyorsa, örneğin IP izin listesi olan bir GitHub organizasyonundan bir depoyu çekmek için, iş akışlarınızın çalıştığı her platformun adreslerini veya aralıklarını izin verilenler listesine ekleyin.
 
 #### macOS {#tuist-runners-macos}
 
-macOS çalıştırıcı işleri için aşağıdaki aralıkları izin listesine ekleyin:
+macOS çalıştırıcı işleri için aşağıdaki aralıkları izin verilenler listesine ekleyin:
 
 | IP sürümü | CIDR gösterimi |
 |---|---|
@@ -41,7 +41,7 @@ macOS çalıştırıcı işleri için aşağıdaki aralıkları izin listesine e
 
 #### Linux {#tuist-runners-linux}
 
-Linux çalıştırıcı işleri için tüm aralığı izin listesine ekleyin:
+Linux çalıştırıcı işleri için tüm aralığı izin verilenler listesine ekleyin:
 
 | IP sürümü | CIDR gösterimi |
 |---|---|

@@ -1,17 +1,17 @@
 ---
 {
   "title": "遙測",
-  "titleTemplate": ":title | 自託管 | 伺服器 | 指南 | Tuist",
-  "description": "透過 Prometheus 指標、OpenTelemetry 追蹤及日誌轉發，監控你嘅 Tuist 伺服器。"
+  "titleTemplate": ":title | 自行託管 | 伺服器 | 指南 | Tuist",
+  "description": "使用 Prometheus 指標、OpenTelemetry 追蹤同日誌轉發嚟監控你嘅 Tuist 伺服器。"
 }
 ---
 # 遙測 {#telemetry}
 
-Tuist 提供三個互補的可觀察性信號：**指標**（Prometheus）、**追蹤**（OpenTelemetry）和 **日誌**（兼容 Loki）。三者皆為可選，並可獨立啟用。
+Tuist 提供三種互補嘅可觀測性信號： **指標** (Prometheus)、 **追蹤** (OpenTelemetry) 同 **日誌** (兼容 Loki)。呢三種信號都係可選嘅，而且可以獨立啟用。
 
-## 分散式追蹤（OpenTelemetry）{#opentelemetry}
+## 分散式追蹤 (OpenTelemetry) {#opentelemetry}
 
-Tuist 支援使用 [OpenTelemetry](https://opentelemetry.io/) 進行分散式追蹤。啟用後，伺服器會為 HTTP 請求（Phoenix 和 Bandit）、資料庫查詢（Ecto）、傳出 HTTP 呼叫（Finch）以及 Broadway 訊息處理發出追蹤資料。這些追蹤資料讓你了解請求延遲、識別緩慢查詢，並跨服務追蹤請求。
+Tuist 支援 [OpenTelemetry](https://opentelemetry.io/) 分散式追蹤。啟用後，伺服器會為 HTTP 請求 (Phoenix 同 Bandit)、數據庫查詢 (Ecto)、傳出 HTTP 呼叫 (Finch) 同 Broadway 訊息處理發出追蹤記錄。呢啲追蹤記錄可以幫你了解請求延遲、識別慢查詢，同埋跨服務追蹤請求。
 
 ### 設定 {#opentelemetry-configuration}
 
@@ -19,23 +19,23 @@ Tuist 支援使用 [OpenTelemetry](https://opentelemetry.io/) 進行分散式追
 
 | 環境變數 | 說明 | 必填 | 預設值 | 範例 |
 | --- | --- | --- | --- | --- |
-| `TUIST_OTEL_EXPORTER_OTLP_ENDPOINT` | OpenTelemetry Collector 的 gRPC 端點（例如 Grafana Alloy、Jaeger 或任何兼容 OTLP 的收集器） | 否 | | `http://localhost:4317` |
+| `TUIST_OTEL_EXPORTER_OTLP_ENDPOINT` | OpenTelemetry Collector 嘅 gRPC 端點 (例如 Grafana Alloy、Jaeger 或任何兼容 OTLP 嘅 collector) | 否 | | `http://localhost:4317` |
 
-若未設定此變數，追蹤功能將停用且不會產生額外開銷。
+如果未設定呢個變數，追蹤會被停用，亦唔會增加任何額外開銷。
 
-### 已插樁的函式庫 {#opentelemetry-instrumented-libraries}
+### 已插樁嘅程式庫 {#opentelemetry-instrumented-libraries}
 
-啟用追蹤時，以下函式庫會自動被插樁：
+啟用追蹤後，以下程式庫會自動進行插樁：
 
 - **Bandit** -- HTTP 伺服器連線跨度
-- **Phoenix** -- 請求生命週期跨度（控制器動作、LiveView）
-- **Ecto** -- 帶有查詢元數據的資料庫查詢跨度
+- **Phoenix** -- 請求生命週期跨度 (控制器動作、LiveView)
+- **Ecto** -- 帶有查詢元數據嘅數據庫查詢跨度
 - **Finch** -- 傳出 HTTP 客戶端請求跨度
-- **Broadway** -- 訊息處理管線跨度
+- **Broadway** -- 訊息處理管道跨度
 
-### 使用 Grafana Alloy 的範例設定 {#opentelemetry-alloy-example}
+### Grafana Alloy 設定範例 {#opentelemetry-alloy-example}
 
-如果你使用 [Grafana Alloy](https://grafana.com/docs/alloy/latest/) 作為收集器，請將其設定為接收 OTLP 追蹤資料並轉發至你的追蹤後端（例如 Grafana Cloud Tempo）：
+如果你使用 [Grafana Alloy](https://grafana.com/docs/alloy/latest/) 作為你嘅 collector，請將其設定為接收 OTLP 追蹤並轉發到你嘅追蹤後端 (例如 Grafana Cloud Tempo)：
 
 ```alloy
 otelcol.receiver.otlp "default" {
@@ -48,23 +48,23 @@ otelcol.receiver.otlp "default" {
 }
 ```
 
-然後設定 `TUIST_OTEL_EXPORTER_OTLP_ENDPOINT` 指向 Alloy 實例，例如 `http://alloy:4317`。
+然後將 `TUIST_OTEL_EXPORTER_OTLP_ENDPOINT` 設定為指向 Alloy 實例，例如 `http://alloy:4317`.
 
-## 日誌轉發（Loki）{#log-forwarding}
+## 日誌轉發 (Loki) {#log-forwarding}
 
-Tuist 可以將應用程式日誌轉發至兼容 [Loki](https://grafana.com/oss/loki/) 的端點。這讓你可以將日誌與指標和追蹤集中管理，獲得完整的可觀察性視圖。日誌透過 Loki HTTP push API（`/loki/api/v1/push`）推送，並包含 `app`、`env` 和 `level` 的標籤。
+Tuist 可以將應用程式日誌轉發至 [Loki](https://grafana.com/oss/loki/)-compatible endpoint。呢個功能可以將日誌同你嘅指標同追蹤數據集中管理，提供完整嘅可觀察性視圖。日誌會透過 Loki HTTP push API (`/loki/api/v1/push`) 推送，並包含 `app` 標籤, `env` 同 `level`.
 
 ### 設定 {#log-forwarding-configuration}
 
 | 環境變數 | 說明 | 必填 | 預設值 | 範例 |
 | --- | --- | --- | --- | --- |
-| `TUIST_LOKI_URL` | 兼容 Loki 的 push API 端點基礎 URL | 否 | | `http://localhost:3100` |
+| `TUIST_LOKI_URL` | Loki 兼容 push API endpoint 嘅基礎 URL | 否 | | `http://localhost:3100` |
 
-若未設定此變數，日誌轉發功能將停用。
+未設定此變數時，日誌轉發會停用。
 
-### 使用 Grafana Alloy 的範例設定 {#log-forwarding-alloy-example}
+### Grafana Alloy 設定範例 {#log-forwarding-alloy-example}
 
-Grafana Alloy 可以使用其 [`loki.source.api`](https://grafana.com/docs/alloy/latest/reference/components/loki/loki.source.api/) 元件作為本機日誌中繼：
+Grafana Alloy 可以使用其 [`loki.source.api`](https://grafana.com/docs/alloy/latest/reference/components/loki/loki.source.api/) component：
 
 ```alloy
 loki.source.api "default" {
@@ -87,535 +87,535 @@ loki.write "your_backend" {
 }
 ```
 
-然後設定 `TUIST_LOKI_URL=http://alloy:3100`。
+然後設定 `TUIST_LOKI_URL=http://alloy:3100`.
 
-如果 Loki 實例暴露了 push API，你也可以直接將 `TUIST_LOKI_URL` 指向該 Loki 實例。
+如果 Loki 實例公開咗 push API，你亦可以直接將 `TUIST_LOKI_URL` 指向該實例。
 
 ## Prometheus 指標 {#prometheus-metrics}
 
-你可以使用 [Prometheus](https://prometheus.io/) 和像 [Grafana](https://grafana.com/) 這樣的視覺化工具，匯入 Tuist 伺服器收集的指標，以建立符合你需求的自訂儀表板。Prometheus 指標透過連接埠 9091 上的 `/metrics` 端點提供。Prometheus 的 [scrape_interval](https://prometheus.io/docs/introduction/first_steps/#configuring-prometheus) 應設定為少於 10_000 秒（我們建議設定為 30 秒，以在可觀察性與指標匯入成本之間取得平衡）。
+你可以使用 [Prometheus](https://prometheus.io/) 同埋例如 [Grafana](https://grafana.com/) 等可視化工具，建立符合你需求嘅自訂儀表板。Prometheus 指標會透過 port 9091 上嘅 `/metrics` endpoint 提供。Prometheus 嘅 [scrape_interval](https://prometheus.io/docs/introduction/first_steps/#configuring-prometheus) 應設定為少於 10_000 秒（我哋建議設定為 30 秒，以平衡可觀察性同指標攝取成本）。
 
-## 真實使用者監控 {#real-user-monitoring}
+## 真實用戶監控 {#real-user-monitoring}
 
-Tuist 可以使用捆綁在所提供的 JavaScript 中的 [Grafana Faro](https://grafana.com/oss/faro/) Web SDK，從行銷網站、文件說明和儀表板報告瀏覽器效能。它會擷取核心網頁指標（包括 Largest Contentful Paint）、未捕獲的錯誤和頁面瀏覽量，並將它們發佈到你運行的 [Faro receiver](https://grafana.com/docs/alloy/latest/reference/components/faro/faro.receiver/) — 例如 Grafana Alloy 中的 `faro.receiver` 元件，該元件會將資料轉發至 Loki 和 Tempo。
+Tuist 可以使用 [Grafana Faro](https://grafana.com/oss/faro/) Web SDK 報告營銷網站、文件同儀表板嘅瀏覽器效能，該 SDK 已捆綁喺提供嘅 JavaScript 中。佢會捕捉 Core Web Vitals（包括 Largest Contentful Paint）、未捕捉嘅錯誤同頁面瀏覽量，並將佢哋發佈到 [Faro receiver](https://grafana.com/docs/alloy/latest/reference/components/faro/faro.receiver/) 你運行嘅 — 例如 Grafana Alloy 中嘅 `faro.receiver` component，佢會轉發至 Loki 同 Tempo。
 
 ### 設定 {#real-user-monitoring-configuration}
 
 | 環境變數 | 說明 | 必填 | 預設值 | 範例 |
 | --- | --- | --- | --- | --- |
-| `TUIST_FARO_COLLECTOR_URL` | 瀏覽器張貼 Faro 負載的 URL | 否 | | `/-/faro` |
+| `TUIST_FARO_COLLECTOR_URL` | 瀏覽器將 Faro payload 發佈到嘅 URL | 否 | | `/-/faro` |
 
 > [!NOTE]
-> 只有當設定 `TUIST_FARO_COLLECTOR_URL` 時，才會啟用真實使用者監控。若未設定，則不會收集任何瀏覽器遙測數據，也不會載入任何第三方腳本。
+> 真實用戶監控只會在設定 `TUIST_FARO_COLLECTOR_URL` 時啟用。如果冇設定，就唔會收集任何瀏覽器遙測數據，亦唔會載入任何第三方腳本。
 
-同源路徑（例如 `/-/faro`）可以避免跨來源請求，並保持瀏覽器的內容安全政策不變。請透過你的入口將其指向你的 Faro 接收器。
+使用同源路徑（例如 `/-/faro`）可以避免跨域請求，並保持瀏覽器的內容安全政策不變。請透過你的 ingress 將佢指向你嘅 Faro 接收器。
 
-### 收集內容 {#real-user-monitoring-collected}
+### 收集嘅內容 {#real-user-monitoring-collected}
 
-- **網頁指標**：LCP、CLS、INP、FCP 和 TTFB，由瀏覽器自動擷取
-- **頁面瀏覽**：在載入時和 Phoenix LiveView 導航時記錄
-- **視圖**：每個負載都帶有產生它的區段 — `marketing`、`docs`、`dashboard` 或 `api-docs`
-- **錯誤**：未捕獲的異常和未處理的 Promise 拒絕
+- **Web Vitals**: LCP、CLS、INP、FCP 同 TTFB，由瀏覽器自動擷取
+- **頁面瀏覽量**: 喺載入同 Phoenix LiveView 導航時記錄
+- **視圖**: 每個 payload 都會帶住產生佢嘅部分 — `marketing`, `docs`, `dashboard` 或 `api-docs`
+- **錯誤**: 未被捕獲嘅異常同未處理嘅 Promise 拒絕
 
-### 隱私考量 {#real-user-monitoring-privacy}
+### 私隱考慮 {#real-user-monitoring-privacy}
 
-- 不附加使用者身分：負載中不包含使用者 ID、電子郵件或帳戶資訊
-- 工作階段不會在不同訪問之間持久化，因此不會將任何內容寫入瀏覽器儲存空間
-- 控制台擷取已關閉，因此應用程式日誌輸出永遠不會從瀏覽器發送
+- 唔會附加任何用戶身份：payload 唔會包含用戶 ID、電郵或帳戶資料
+- 工作階段唔會跨訪問保留，所以唔會將任何資料寫入瀏覽器儲存空間
+- 主控台擷取已關閉，所以應用程式日誌輸出永遠唔會從瀏覽器傳送出去
 
 ## Elixir 指標 {#elixir-metrics}
 
-預設情況下，我們包含 Elixir 運行時、BEAM、Elixir 以及我們使用的部分函式庫的指標。以下是你可以看到的一些指標：
+預設情況下，我哋會包含 Elixir 運行時、BEAM、Elixir 同埋我哋使用嘅部分庫嘅指標。以下係你可以預期睇到嘅部分指標：
 
-- [Application](https://hexdocs.pm/prom_ex/PromEx.Plugins.Application.html)
+- [應用程式](https://hexdocs.pm/prom_ex/PromEx.Plugins.Application.html)
 - [BEAM](https://hexdocs.pm/prom_ex/PromEx.Plugins.Beam.html)
 - [Phoenix](https://hexdocs.pm/prom_ex/PromEx.Plugins.Phoenix.html)
 - [Phoenix LiveView](https://hexdocs.pm/prom_ex/PromEx.Plugins.PhoenixLiveView.html)
 - [Ecto](https://hexdocs.pm/prom_ex/PromEx.Plugins.Ecto.html)
 - [Oban](https://hexdocs.pm/prom_ex/PromEx.Plugins.Oban.html)
 
-我們建議查看這些頁面，以了解有哪些可用指標以及如何使用它們。
+我哋建議你查閱相關頁面，了解有邊啲指標可用以及如何使用佢哋。
 
 ## Runs 指標 {#runs-metrics}
 
-一組與 Tuist Runs 相關的指標。
+一組同 Tuist Runs 相關嘅指標。
 
-### `tuist_runs_total`（計數器）{#tuist_runs_total-counter}
+### `tuist_runs_total` (計數器) {#tuist_runs_total-counter}
 
-Tuist Runs 的總數。
+Tuist Runs 嘅總數。
 
 #### 標籤 {#tuist-runs-total-tags}
 
 | 標籤 | 說明 |
 |--- | ---- |
-| `name` | 已運行的 `tuist` 命令名稱，例如 `build`、`test` 等。 |
-| `is_ci` | 一個布林值，指示執行者是 CI 還是開發人員的機器。 |
-| `status` | `success` 時為 `0`，`failure` 時為 `1`。 |
+| `name` | 執行咗嘅 `tuist` 指令名稱，例如 `build`, `test` 等 |
+| `is_ci` | 布林值，指示執行器係 CI 定係開發者嘅機器 |
+| `status` | `success` 時為 `0`, `failure` 時為 `1`. |
 
-### `tuist_runs_duration_milliseconds`（直方圖）{#tuist_runs_duration_milliseconds-histogram}
+### `tuist_runs_duration_milliseconds` (直方圖) {#tuist_runs_duration_milliseconds-histogram}
 
-每次 tuist 運行的總持續時間（毫秒）。
+每次 tuist 執行嘅總耗時，單位為毫秒。
 
 #### 標籤 {#tuist-runs-duration-miliseconds-tags}
 
 | 標籤 | 說明 |
 |--- | ---- |
-| `name` | 已運行的 `tuist` 命令名稱，例如 `build`、`test` 等。 |
-| `is_ci` | 一個布林值，指示執行者是 CI 還是開發人員的機器。 |
-| `status` | `0` 表示 `success`，`1` 表示 `failure`。 |
+| `name` | 執行咗嘅 `tuist` 指令名稱，例如 `build`, `test` 等 |
+| `is_ci` | 布林值，指示執行器係 CI 定係開發者嘅機器 |
+| `status` | `success` 時為 `0`, `failure` 時為 `1`. |
 
 ## 快取指標 {#cache-metrics}
 
-一組與 Tuist Cache 相關的指標。
+同 Tuist Cache 相關嘅一組指標
 
-### `tuist_cache_events_total`（計數器）{#tuist_cache_events_total-counter}
+### `tuist_cache_events_total` (counter) {#tuist_cache_events_total-counter}
 
-二進位快取事件的總數。
+二進制快取事件嘅總數
 
 #### 標籤 {#tuist-cache-events-total-tags}
 
 | 標籤 | 說明 |
 |--- | ---- |
-| `event_type` | 可以是 `local_hit`、`remote_hit` 或 `miss`。 |
+| `event_type` | 可以係 `local_hit`, `remote_hit` 或 `miss`. |
 
-### `tuist_cache_uploads_total`（計數器）{#tuist_cache_uploads_total-counter}
+### `tuist_cache_uploads_total` (counter) {#tuist_cache_uploads_total-counter}
 
-上傳至二進位快取的次數。
+上傳至二進制快取嘅次數
 
-### `tuist_cache_uploaded_bytes`（總和）{#tuist_cache_uploaded_bytes-sum}
+### `tuist_cache_uploaded_bytes` (sum) {#tuist_cache_uploaded_bytes-sum}
 
-上傳至二進位快取的位元組數。
+上傳至二進制快取嘅位元組數
 
-### `tuist_cache_downloads_total`（計數器）{#tuist_cache_downloads_total-counter}
+### `tuist_cache_downloads_total` (counter) {#tuist_cache_downloads_total-counter}
 
-從二進位快取下載的次數。
+二進制快取下載次數
 
-### `tuist_cache_downloaded_bytes`（總和）{#tuist_cache_downloaded_bytes-sum}
+### `tuist_cache_downloaded_bytes` (sum) {#tuist_cache_downloaded_bytes-sum}
 
-從二進位快取下載的位元組數。
+從二進制快取下載嘅位元組數
 
 ---
 
 ## Previews 指標 {#previews-metrics}
 
-一組與 Previews 功能相關的指標。
+同 Previews 功能相關嘅一組指標
 
-### `tuist_previews_uploads_total`（總和）{#tuist_previews_uploads_total-counter}
+### `tuist_previews_uploads_total` (sum) {#tuist_previews_uploads_total-counter}
 
-上傳的 Previews 總數。
+上傳嘅 Previews 總數
 
-### `tuist_previews_downloads_total`（總和）{#tuist_previews_downloads_total-counter}
+### `tuist_previews_downloads_total` (sum) {#tuist_previews_downloads_total-counter}
 
-下載的 Previews 總數。
+下載嘅 Previews 總數
 
 ---
 
 ## 儲存指標 {#storage-metrics}
 
-一組與遠端儲存（例如 s3）中構件儲存相關的指標。
+同遠端儲存（例如 s3）中產物儲存相關嘅一組指標
 
 > [!TIP]
-> 這些指標有助於了解儲存操作的效能並識別潛在瓶頸。
+> 呢啲指標有助於了解儲存操作嘅效能並識別潛在嘅瓶頸
 
 
-### `tuist_storage_get_object_size_size_bytes`（直方圖）{#tuist_storage_get_object_size_size_bytes-histogram}
+### `tuist_storage_get_object_size_size_bytes` (histogram) {#tuist_storage_get_object_size_size_bytes-histogram}
 
-從遠端儲存獲取的物件大小（位元組）。
+從遠端儲存提取嘅物件大小（以位元組計）
 
 #### 標籤 {#tuist-storage-get-object-size-size-bytes-tags}
 
 | 標籤 | 說明 |
 |--- | ---- |
-| `object_key` | 遠端儲存中物件的查找鍵。 |
+| `object_key` | 遠端儲存空間中物件嘅查找鍵。 |
 
 
-### `tuist_storage_get_object_size_duration_miliseconds`（直方圖）{#tuist_storage_get_object_size_duration_miliseconds-histogram}
+### `tuist_storage_get_object_size_duration_miliseconds` (histogram) {#tuist_storage_get_object_size_duration_miliseconds-histogram}
 
-從遠端儲存獲取物件大小的持續時間（毫秒）。
+從遠端儲存空間獲取物件大小所需嘅時間（以毫秒為單位）。
 
 #### 標籤 {#tuist-storage-get-object-size-duration-miliseconds-tags}
 
 | 標籤 | 說明 |
 |--- | ---- |
-| `object_key` | 遠端儲存中物件的查找鍵。 |
+| `object_key` | 遠端儲存空間中物件嘅查找鍵。 |
 
 
-### `tuist_storage_get_object_size_count`（計數器）{#tuist_storage_get_object_size_count-counter}
+### `tuist_storage_get_object_size_count` (counter) {#tuist_storage_get_object_size_count-counter}
 
-從遠端儲存獲取物件大小的次數。
+從遠端儲存空間獲取物件大小嘅次數。
 
 #### 標籤 {#tuist-storage-get-object-size-count-tags}
 
 | 標籤 | 說明 |
 |--- | ---- |
-| `object_key` | 遠端儲存中物件的查找鍵。 |
+| `object_key` | 遠端儲存空間中物件嘅查找鍵。 |
 
-### `tuist_storage_delete_all_objects_duration_milliseconds`（直方圖）{#tuist_storage_delete_all_objects_duration_milliseconds-histogram}
+### `tuist_storage_delete_all_objects_duration_milliseconds` (histogram) {#tuist_storage_delete_all_objects_duration_milliseconds-histogram}
 
-從遠端儲存刪除所有物件的持續時間（毫秒）。
+從遠端儲存空間刪除所有物件所需嘅時間（以毫秒為單位）。
 
 #### 標籤 {#tuist-storage-delete-all-objects-duration-milliseconds-tags}
 
 | 標籤 | 說明 |
 |--- | ---- |
-| `project_slug` | 正在刪除其物件的專案 slug。 |
+| `project_slug` | 正在刪除物件嘅專案 slug。 |
 
 
-### `tuist_storage_delete_all_objects_count`（計數器）{#tuist_storage_delete_all_objects_count-counter}
+### `tuist_storage_delete_all_objects_count` (counter) {#tuist_storage_delete_all_objects_count-counter}
 
-從遠端儲存刪除所有專案物件的次數。
+從遠端儲存空間刪除所有專案物件嘅次數。
 
 #### 標籤 {#tuist-storage-delete-all-objects-count-tags}
 
 | 標籤 | 說明 |
 |--- | ---- |
-| `project_slug` | 正在刪除其物件的專案 slug。 |
+| `project_slug` | 正在刪除物件嘅專案 slug。 |
 
 
-### `tuist_storage_multipart_start_upload_duration_milliseconds`（直方圖）{#tuist_storage_multipart_start_upload_duration_milliseconds-histogram}
+### `tuist_storage_multipart_start_upload_duration_milliseconds` (histogram) {#tuist_storage_multipart_start_upload_duration_milliseconds-histogram}
 
-開始上傳至遠端儲存的持續時間（毫秒）。
+開始上傳到遠端儲存空間所需嘅時間（以毫秒為單位）。
 
 #### 標籤 {#tuist-storage-multipart-start-upload-duration-milliseconds-tags}
 
 | 標籤 | 說明 |
 |--- | ---- |
-| `object_key` | 遠端儲存中物件的查找鍵。 |
+| `object_key` | 遠端儲存空間中物件嘅查找鍵。 |
 
-### `tuist_storage_multipart_start_upload_duration_count`（計數器）{#tuist_storage_multipart_start_upload_duration_count-counter}
+### `tuist_storage_multipart_start_upload_duration_count` (counter) {#tuist_storage_multipart_start_upload_duration_count-counter}
 
-開始上傳至遠端儲存的次數。
+開始上傳到遠端儲存空間嘅次數。
 
 #### 標籤 {#tuist-storage-multipart-start-upload-duration-count-tags}
 
 | 標籤 | 說明 |
 |--- | ---- |
-| `object_key` | 遠端儲存中物件的查找鍵。 |
+| `object_key` | 遠端儲存空間中物件嘅查找鍵。 |
 
 
-### `tuist_storage_get_object_as_string_duration_milliseconds`（直方圖）{#tuist_storage_get_object_as_string_duration_milliseconds-histogram}
+### `tuist_storage_get_object_as_string_duration_milliseconds` (histogram) {#tuist_storage_get_object_as_string_duration_milliseconds-histogram}
 
-從遠端儲存以字串形式獲取物件的持續時間（毫秒）。
+從遠端儲存空間將物件作為字串獲取所需嘅時間（以毫秒為單位）。
 
 #### 標籤 {#tuist-storage-get-object-as-string-duration-milliseconds-tags}
 
 | 標籤 | 說明 |
 |--- | ---- |
-| `object_key` | 遠端儲存中物件的查找鍵。 |
+| `object_key` | 遠端儲存空間中物件嘅查找鍵。 |
 
-### `tuist_storage_get_object_as_string_count`（計數）{#tuist_storage_get_object_as_string_count-count}
+### `tuist_storage_get_object_as_string_count` (計數) {#tuist_storage_get_object_as_string_count-count}
 
-從遠端儲存以字串形式獲取物件的次數。
+從遠端儲存體以字串形式提取物件的次數。
 
 #### 標籤 {#tuist-storage-get-object-as-string-count-tags}
 
 | 標籤 | 說明 |
 |--- | ---- |
-| `object_key` | 遠端儲存中物件的查找鍵。 |
+| `object_key` | 遠端儲存空間中物件嘅查找鍵。 |
 
 
-### `tuist_storage_check_object_existence_duration_milliseconds`（直方圖）{#tuist_storage_check_object_existence_duration_milliseconds-histogram}
+### `tuist_storage_check_object_existence_duration_milliseconds` (直方圖) {#tuist_storage_check_object_existence_duration_milliseconds-histogram}
 
-檢查遠端儲存中物件是否存在的持續時間（毫秒）。
+檢查遠端儲存體中物件是否存在的耗時（以毫秒為單位）。
 
 #### 標籤 {#tuist-storage-check-object-existence-duration-milliseconds-tags}
 
 | 標籤 | 說明 |
 |--- | ---- |
-| `object_key` | 遠端儲存中物件的查找鍵。 |
+| `object_key` | 遠端儲存空間中物件嘅查找鍵。 |
 
-### `tuist_storage_check_object_existence_count`（計數）{#tuist_storage_check_object_existence_count-count}
+### `tuist_storage_check_object_existence_count` (計數) {#tuist_storage_check_object_existence_count-count}
 
-檢查遠端儲存中物件是否存在的次數。
+檢查遠端儲存體中物件是否存在的次數。
 
 #### 標籤 {#tuist-storage-check-object-existence-count-tags}
 
 | 標籤 | 說明 |
 |--- | ---- |
-| `object_key` | 遠端儲存中物件的查找鍵。 |
+| `object_key` | 遠端儲存空間中物件嘅查找鍵。 |
 
-### `tuist_storage_generate_download_presigned_url_duration_milliseconds`（直方圖）{#tuist_storage_generate_download_presigned_url_duration_milliseconds-histogram}
+### `tuist_storage_generate_download_presigned_url_duration_milliseconds` (直方圖) {#tuist_storage_generate_download_presigned_url_duration_milliseconds-histogram}
 
-為遠端儲存中的物件產生下載預簽名 URL 的持續時間（毫秒）。
+為遠端儲存體中的物件產生下載預簽名 URL 的耗時（以毫秒為單位）。
 
 #### 標籤 {#tuist-storage-generate-download-presigned-url-duration-milliseconds-tags}
 
 | 標籤 | 說明 |
 |--- | ---- |
-| `object_key` | 遠端儲存中物件的查找鍵。 |
+| `object_key` | 遠端儲存空間中物件嘅查找鍵。 |
 
 
-### `tuist_storage_generate_download_presigned_url_count`（計數）{#tuist_storage_generate_download_presigned_url_count-count}
+### `tuist_storage_generate_download_presigned_url_count` (計數) {#tuist_storage_generate_download_presigned_url_count-count}
 
-為遠端儲存中的物件產生下載預簽名 URL 的次數。
+為遠端儲存體中的物件產生下載預簽名 URL 的次數。
 
 #### 標籤 {#tuist-storage-generate-download-presigned-url-count-tags}
 
 | 標籤 | 說明 |
 |--- | ---- |
-| `object_key` | 遠端儲存中物件的查找鍵。 |
+| `object_key` | 遠端儲存空間中物件嘅查找鍵。 |
 
-### `tuist_storage_multipart_generate_upload_part_presigned_url_duration_milliseconds`（直方圖）{#tuist_storage_multipart_generate_upload_part_presigned_url_duration_milliseconds-histogram}
+### `tuist_storage_multipart_generate_upload_part_presigned_url_duration_milliseconds` (直方圖) {#tuist_storage_multipart_generate_upload_part_presigned_url_duration_milliseconds-histogram}
 
-為遠端儲存中的物件產生分區上傳預簽名 URL 的持續時間（毫秒）。
+為遠端儲存體中的物件產生分片上傳預簽名 URL 的耗時（以毫秒為單位）。
 
 #### 標籤 {#tuist-storage-multipart-generate-upload-part-presigned-url-duration-milliseconds-tags}
 
 | 標籤 | 說明 |
 |--- | ---- |
-| `object_key` | 遠端儲存中物件的查找鍵。 |
-| `part_number` | 正在上傳的物件的分區編號。 |
-| `upload_id` | 多部分上傳的上傳 ID。 |
+| `object_key` | 遠端儲存空間中物件嘅查找鍵。 |
+| `part_number` | 正在上傳物件嘅分片編號。 |
+| `upload_id` | 分片上傳嘅上傳 ID。 |
 
-### `tuist_storage_multipart_generate_upload_part_presigned_url_count`（計數）{#tuist_storage_multipart_generate_upload_part_presigned_url_count-count}
+### `tuist_storage_multipart_generate_upload_part_presigned_url_count` (計數) {#tuist_storage_multipart_generate_upload_part_presigned_url_count-count}
 
-為遠端儲存中的物件產生分區上傳預簽名 URL 的次數。
+為遠端儲存空間中嘅物件生成分片上傳預簽名 URL 嘅次數。
 
 #### 標籤 {#tuist-storage-multipart-generate-upload-part-presigned-url-count-tags}
 
 | 標籤 | 說明 |
 |--- | ---- |
-| `object_key` | 遠端儲存中物件的查找鍵。 |
-| `part_number` | 正在上傳的物件的分區編號。 |
-| `upload_id` | 多部分上傳的上傳 ID。 |
+| `object_key` | 遠端儲存空間中物件嘅查找鍵。 |
+| `part_number` | 正在上傳物件嘅分片編號。 |
+| `upload_id` | 分片上傳嘅上傳 ID。 |
 
-### `tuist_storage_multipart_complete_upload_duration_milliseconds`（直方圖）{#tuist_storage_multipart_complete_upload_duration_milliseconds-histogram}
+### `tuist_storage_multipart_complete_upload_duration_milliseconds` (直方圖) {#tuist_storage_multipart_complete_upload_duration_milliseconds-histogram}
 
-完成上傳至遠端儲存的持續時間（毫秒）。
+完成上傳到遠端儲存空間所需嘅時間（以毫秒為單位）。
 
 #### 標籤 {#tuist-storage-multipart-complete-upload-duration-milliseconds-tags}
 
 | 標籤 | 說明 |
 |--- | ---- |
-| `object_key` | 遠端儲存中物件的查找鍵。 |
-| `upload_id` | 多部分上傳的上傳 ID。 |
+| `object_key` | 遠端儲存空間中物件嘅查找鍵。 |
+| `upload_id` | 分片上傳嘅上傳 ID。 |
 
 
-### `tuist_storage_multipart_complete_upload_count`（計數）{#tuist_storage_multipart_complete_upload_count-count}
+### `tuist_storage_multipart_complete_upload_count` (計數) {#tuist_storage_multipart_complete_upload_count-count}
 
-完成上傳至遠端儲存的總次數。
+完成上傳到遠端儲存空間嘅總次數。
 
 #### 標籤 {#tuist-storage-multipart-complete-upload-count-tags}
 
 | 標籤 | 說明 |
 |--- | ---- |
-| `object_key` | 遠端儲存中物件的查找鍵。 |
-| `upload_id` | 多部分上傳的上傳 ID。 |
+| `object_key` | 遠端儲存空間中物件嘅查找鍵。 |
+| `upload_id` | 分片上傳嘅上傳 ID。 |
 
 ---
 
 ## 驗證指標 {#authentication-metrics}
 
-一組與驗證相關的指標。
+同驗證相關嘅一組指標。
 
-### `tuist_authentication_token_refresh_error_total`（計數器）{#tuist_authentication_token_refresh_error_total-counter}
+### `tuist_authentication_token_refresh_error_total` (計數器) {#tuist_authentication_token_refresh_error_total-counter}
 
-權杖刷新錯誤的總數。
+權杖刷新錯誤嘅總數。
 
 #### 標籤 {#tuist-authentication-token-refresh-error-total-tags}
 
 | 標籤 | 說明 |
 |--- | ---- |
-| `cli_version` | 遇到錯誤的 Tuist CLI 版本。 |
-| `reason` | 權杖刷新錯誤的原因，例如 `invalid_token_type` 或 `invalid_token`。 |
+| `cli_version` | 遇到錯誤嘅 Tuist CLI 版本。 |
+| `reason` | 權杖刷新錯誤嘅原因，例如 `invalid_token_type` 或 `invalid_token`. |
 
 ---
 
 ## 專案指標 {#projects-metrics}
 
-一組與專案相關的指標。
+同專案相關嘅一組指標。
 
-### `tuist_projects_total`（最新值）{#tuist_projects_total-last_value}
+### `tuist_projects_total` (最後值) {#tuist_projects_total-last_value}
 
-專案總數。
+專案嘅總數。
 
 ---
 
 ## 帳戶指標 {#accounts-metrics}
 
-一組與帳戶（用戶和組織）相關的指標。
+同帳戶（用戶同組織）相關嘅一組指標。
 
-### `tuist_accounts_organizations_total`（最新值）{#tuist_accounts_organizations_total-last_value}
+### `tuist_accounts_organizations_total` (最後值) {#tuist_accounts_organizations_total-last_value}
 
-組織總數。
+組織總數
 
-### `tuist_accounts_users_total`（最新值）{#tuist_accounts_users_total-last_value}
+### `tuist_accounts_users_total` (last_value) {#tuist_accounts_users_total-last_value}
 
-用戶總數。
+用戶總數
 
 
-## 資料庫指標 {#database-metrics}
+## 數據庫指標 {#database-metrics}
 
-一組與資料庫連線相關的指標。
+同數據庫連接相關嘅一組指標
 
-repo pool 指標會每 100 毫秒內部採樣一次，然後在 `/metrics` 上公開給 Prometheus。下方的 `last_value` 指標顯示抓取時的最新 pool 狀態。後面的壓力指標是從這些 100 毫秒樣本衍生出的總和，即使飽和情況在下次抓取前已恢復，亦更容易察覺短暫的飽和窗口。
+Repo pool 指標每 100ms 喺內部取樣一次，然後透過 `/metrics` 暴露畀 Prometheus。下方嘅 `last_value` 指標顯示抓取時最新嘅 pool 狀態。再下方嘅壓力指標係由嗰啲 100ms 取樣計算出嚟嘅總和，即使喺下次抓取前已經恢復，都可以更容易察覺短暫嘅飽和情況。
 
-### `tuist_repo_pool_checkout_queue_length`（最新值）{#tuist_repo_pool_checkout_queue_length-last_value}
+### `tuist_repo_pool_checkout_queue_length` (last_value) {#tuist_repo_pool_checkout_queue_length-last_value}
 
-正在佇列中等待分配至資料庫連線的資料庫查詢數量。
+佇列中等待分配畀數據庫連接嘅數據庫查詢數量
 
 #### 標籤 {#tuist_repo_pool_checkout_queue_length-tags}
 
 | 標籤 | 說明 |
 |--- | ---- |
-| `repo` | 發出該指標的儲存庫，例如 `postgres`、`clickhouse_read` 或 `clickhouse_write`。 |
-| `database` | 底層資料庫類型，例如 `postgres` 或 `clickhouse`。 |
+| `repo` | 發出指標嘅 repository，例如 `postgres`, `clickhouse_read` 或 `clickhouse_write`. |
+| `database` | 底層資料庫類型，例如 `postgres` 或 `clickhouse`. |
 
-### `tuist_repo_pool_ready_conn_count`（最新值）{#tuist_repo_pool_ready_conn_count-last_value}
+### `tuist_repo_pool_ready_conn_count` (last_value) {#tuist_repo_pool_ready_conn_count-last_value}
 
-準備好分配給資料庫查詢的資料庫連線數量。
+準備好分配畀數據庫查詢嘅數據庫連接數量
 
 #### 標籤 {#tuist_repo_pool_ready_conn_count-tags}
 
 | 標籤 | 說明 |
 |--- | ---- |
-| `repo` | 發出該指標的儲存庫，例如 `postgres`、`clickhouse_read` 或 `clickhouse_write`。 |
-| `database` | 底層資料庫類型，例如 `postgres` 或 `clickhouse`。 |
+| `repo` | 發出指標嘅 repository，例如 `postgres`, `clickhouse_read` 或 `clickhouse_write`. |
+| `database` | 底層資料庫類型，例如 `postgres` 或 `clickhouse`. |
 
-### `tuist_repo_pool_size`（最新值）{#tuist_repo_pool_size-last_value}
+### `tuist_repo_pool_size` (last_value) {#tuist_repo_pool_size-last_value}
 
-pool 中設定的連線數量。
+pool 中設定嘅連接數量
 
 #### 標籤 {#tuist_repo_pool_size-tags}
 
 | 標籤 | 說明 |
 |--- | ---- |
-| `repo` | 發出該指標的儲存庫，例如 `postgres`、`clickhouse_read` 或 `clickhouse_write`。 |
-| `database` | 底層資料庫類型，例如 `postgres` 或 `clickhouse`。 |
+| `repo` | 發出指標嘅 repository，例如 `postgres`, `clickhouse_read` 或 `clickhouse_write`. |
+| `database` | 底層資料庫類型，例如 `postgres` 或 `clickhouse`. |
 
-### `tuist_repo_pool_checkout_queue_total_samples_sum`（總和）{#tuist_repo_pool_checkout_queue_total_samples_sum-sum}
+### `tuist_repo_pool_checkout_queue_total_samples_sum` (sum) {#tuist_repo_pool_checkout_queue_total_samples_sum-sum}
 
-執行的 repo pool 輪詢總次數（每次輪詢增加 1）。在計算忙碌或飢餓百分比時，以此作為分母：`rate(busy_samples) / rate(total_samples)` 或 `rate(starved_samples) / rate(total_samples)`。
+repo pool 輪詢嘅總次數（每次輪詢增加 1）。計算繁忙或饑餓百分比時，請用呢個數做分母：`rate(busy_samples) / rate(total_samples)` 或 `rate(starved_samples) / rate(total_samples)`.
 
 #### 標籤 {#tuist_repo_pool_checkout_queue_total_samples_sum-tags}
 
 | 標籤 | 說明 |
 |--- | ---- |
-| `repo` | 發出該指標的儲存庫，例如 `postgres`、`clickhouse_read` 或 `clickhouse_write`。 |
-| `database` | 底層資料庫類型，例如 `postgres` 或 `clickhouse`。 |
+| `repo` | 發出指標嘅 repository，例如 `postgres`, `clickhouse_read` 或 `clickhouse_write`. |
+| `database` | 底層資料庫類型，例如 `postgres` 或 `clickhouse`. |
 
-### `tuist_repo_pool_checkout_queue_observed_sum`（總和）{#tuist_repo_pool_checkout_queue_observed_sum-sum}
+### `tuist_repo_pool_checkout_queue_observed_sum` (sum) {#tuist_repo_pool_checkout_queue_observed_sum-sum}
 
-在 repo pool 輪詢中觀察到的排隊 checkout 請求總和。這有助於偵測短暫的 pool 爭用爆發，這些情況可能無法單從最新的佇列長度樣本中看出。
+跨 repo pool 輪詢觀察到嘅排隊 checkout 請求總和。呢個指標有助於偵測 pool 競爭嘅短暫爆發，呢啲情況可能單靠最新嘅佇列長度取樣睇唔到。
 
 #### 標籤 {#tuist_repo_pool_checkout_queue_observed_sum-tags}
 
 | 標籤 | 說明 |
 |--- | ---- |
-| `repo` | 發出該指標的儲存庫，例如 `postgres`、`clickhouse_read` 或 `clickhouse_write`。 |
-| `database` | 底層資料庫類型，例如 `postgres` 或 `clickhouse`。 |
+| `repo` | 發出指標嘅 repository，例如 `postgres`, `clickhouse_read` 或 `clickhouse_write`. |
+| `database` | 底層資料庫類型，例如 `postgres` 或 `clickhouse`. |
 
-### `tuist_repo_pool_checkout_queue_busy_samples_sum`（總和）{#tuist_repo_pool_checkout_queue_busy_samples_sum-sum}
+### `tuist_repo_pool_checkout_queue_busy_samples_sum` (sum) {#tuist_repo_pool_checkout_queue_busy_samples_sum-sum}
 
-至少有一個資料庫 checkout 請求在佇列中等待的 repo pool 輪詢次數。
+repo pool 輪詢期間，至少有一個資料庫 checkout 請求喺隊列中等待嘅次數。
 
 #### 標籤 {#tuist_repo_pool_checkout_queue_busy_samples_total-tags}
 
 | 標籤 | 說明 |
 |--- | ---- |
-| `repo` | 發出該指標的儲存庫，例如 `postgres`、`clickhouse_read` 或 `clickhouse_write`。 |
-| `database` | 底層資料庫類型，例如 `postgres` 或 `clickhouse`。 |
+| `repo` | 發出指標嘅 repository，例如 `postgres`, `clickhouse_read` 或 `clickhouse_write`. |
+| `database` | 底層資料庫類型，例如 `postgres` 或 `clickhouse`. |
 
-### `tuist_repo_pool_checkout_queue_starved_samples_sum`（總和）{#tuist_repo_pool_checkout_queue_starved_samples_sum-sum}
+### `tuist_repo_pool_checkout_queue_starved_samples_sum` (sum) {#tuist_repo_pool_checkout_queue_starved_samples_sum-sum}
 
-checkout 請求排隊且沒有可用就緒連線的 repo pool 輪詢次數。此處持續上升通常表示 pool 已飽和。
+repo pool 輪詢期間，checkout 請求被排入隊列且冇可用就緒連接嘅次數。如果呢度持續增加，通常代表 pool 已經飽和。
 
 #### 標籤 {#tuist_repo_pool_checkout_queue_starved_samples_total-tags}
 
 | 標籤 | 說明 |
 |--- | ---- |
-| `repo` | 發出該指標的儲存庫，例如 `postgres`、`clickhouse_read` 或 `clickhouse_write`。 |
-| `database` | 底層資料庫類型，例如 `postgres` 或 `clickhouse`。 |
+| `repo` | 發出指標嘅 repository，例如 `postgres`, `clickhouse_read` 或 `clickhouse_write`. |
+| `database` | 底層資料庫類型，例如 `postgres` 或 `clickhouse`. |
 
-### `tuist_repo_pool_db_connection_connected`（計數器）{#tuist_repo_pool_db_connection_connected-counter}
+### `tuist_repo_pool_db_connection_connected` (counter) {#tuist_repo_pool_db_connection_connected-counter}
 
-已建立至資料庫的連線數量。
+已經同資料庫建立嘅連接數量。
 
-### `tuist_repo_pool_db_connection_disconnected`（計數器）{#tuist_repo_pool_db_connection_disconnected-counter}
+### `tuist_repo_pool_db_connection_disconnected` (counter) {#tuist_repo_pool_db_connection_disconnected-counter}
 
-已從資料庫斷開的連線數量。
+已經同資料庫中斷嘅連接數量。
 
 #### 標籤 {#tuist_repo_pool_db_connection_connected_and_disconnected-tags}
 
 | 標籤 | 說明 |
 |--- | ---- |
-| `tag` | 識別發出儲存庫的 DBConnection 監聽器標籤。 |
+| `tag` | 識別發出指標嘅 repository 嘅 DBConnection listener 標籤。 |
 
 ## HTTP 指標 {#http-metrics}
 
-一組與 Tuist 透過 HTTP 與其他服務互動相關的指標。
+一組同 Tuist 透過 HTTP 與其他服務互動相關嘅指標。
 
-### `tuist_http_request_count`（計數器）{#tuist_http_request_count-last_value}
+### `tuist_http_request_count` (counter) {#tuist_http_request_count-last_value}
 
-外發 HTTP 請求的數量。
+傳出 HTTP 請求嘅數量。
 
-### `tuist_http_request_duration_nanoseconds_sum`（總和）{#tuist_http_request_duration_nanoseconds_sum-last_value}
+### `tuist_http_request_duration_nanoseconds_sum` (sum) {#tuist_http_request_duration_nanoseconds_sum-last_value}
 
-外發請求持續時間的總和（包括等待分配至連線的時間）。
+傳出請求持續時間嘅總和（包括佢哋等待分配給連接嘅時間）。
 
-### `tuist_http_request_duration_nanoseconds_bucket`（分佈）{#tuist_http_request_duration_nanoseconds_bucket-distribution}
-外發請求持續時間的分佈（包括等待分配至連線的時間）。
+### `tuist_http_request_duration_nanoseconds_bucket` (distribution) {#tuist_http_request_duration_nanoseconds_bucket-distribution}
+傳出請求持續時間嘅分佈（包括佢哋等待分配給連接嘅時間）。
 
-### `tuist_http_queue_count`（計數器）{#tuist_http_queue_count-counter}
+### `tuist_http_queue_count` (counter) {#tuist_http_queue_count-counter}
 
-已從 pool 中檢索的請求數量。
+已經從 pool 中檢索嘅請求數量。
 
-### `tuist_http_queue_duration_nanoseconds_sum`（總和）{#tuist_http_queue_duration_nanoseconds_sum-sum}
+### `tuist_http_queue_duration_nanoseconds_sum` (sum) {#tuist_http_queue_duration_nanoseconds_sum-sum}
 
-從 pool 中檢索連線所需的時間。
+從連線池取得連線所需嘅時間。
 
-### `tuist_http_queue_idle_time_nanoseconds_sum`（總和）{#tuist_http_queue_idle_time_nanoseconds_sum-sum}
+### `tuist_http_queue_idle_time_nanoseconds_sum` (sum) {#tuist_http_queue_idle_time_nanoseconds_sum-sum}
 
-連線處於閒置狀態等待被檢索的時間。
+連線閒置等待被取得嘅時間。
 
-### `tuist_http_queue_duration_nanoseconds_bucket`（分佈）{#tuist_http_queue_duration_nanoseconds_bucket-distribution}
+### `tuist_http_queue_duration_nanoseconds_bucket` (distribution) {#tuist_http_queue_duration_nanoseconds_bucket-distribution}
 
-從 pool 中檢索連線所需的時間。
+從連線池取得連線所需嘅時間。
 
-### `tuist_http_queue_idle_time_nanoseconds_bucket`（分佈）{#tuist_http_queue_idle_time_nanoseconds_bucket-distribution}
+### `tuist_http_queue_idle_time_nanoseconds_bucket` (distribution) {#tuist_http_queue_idle_time_nanoseconds_bucket-distribution}
 
-連線處於閒置狀態等待被檢索的時間。
+連線閒置等待被取得嘅時間。
 
-### `tuist_http_connection_count`（計數器）{#tuist_http_connection_count-counter}
+### `tuist_http_connection_count` (counter) {#tuist_http_connection_count-counter}
 
-已建立的連線數量。
+已建立嘅連線數量。
 
-### `tuist_http_connection_duration_nanoseconds_sum`（總和）{#tuist_http_connection_duration_nanoseconds_sum-sum}
+### `tuist_http_connection_duration_nanoseconds_sum` (sum) {#tuist_http_connection_duration_nanoseconds_sum-sum}
 
-與主機建立連線所需的時間。
+向主機建立連線所需嘅時間。
 
-### `tuist_http_connection_duration_nanoseconds_bucket`（分佈）{#tuist_http_connection_duration_nanoseconds_bucket-distribution}
+### `tuist_http_connection_duration_nanoseconds_bucket` (distribution) {#tuist_http_connection_duration_nanoseconds_bucket-distribution}
 
-與主機建立連線所需時間的分佈。
+向主機建立連線所需時間嘅分佈。
 
-### `tuist_http_send_count`（計數器）{#tuist_http_send_count-counter}
+### `tuist_http_send_count` (counter) {#tuist_http_send_count-counter}
 
-已分配至 pool 中連線並發出的請求數量。
+獲分配連線池連線後已發送嘅請求數量。
 
-### `tuist_http_send_duration_nanoseconds_sum`（總和）{#tuist_http_send_duration_nanoseconds_sum-sum}
+### `tuist_http_send_duration_nanoseconds_sum` (sum) {#tuist_http_send_duration_nanoseconds_sum-sum}
 
-請求在分配至 pool 中連線後完成所需的時間。
+獲分配連線池連線後請求完成所需嘅時間。
 
-### `tuist_http_send_duration_nanoseconds_bucket`（分佈）{#tuist_http_send_duration_nanoseconds_bucket-distribution}
+### `tuist_http_send_duration_nanoseconds_bucket` (distribution) {#tuist_http_send_duration_nanoseconds_bucket-distribution}
 
-請求在分配至 pool 中連線後完成所需時間的分佈。
+獲分配連線池連線後請求完成所需時間嘅分佈。
 
-### `tuist_http_receive_count`（計數器）{#tuist_http_receive_count-counter}
+### `tuist_http_receive_count` (counter) {#tuist_http_receive_count-counter}
 
-已從發出請求收到的回應數量。
+已發送請求所接收到嘅回應數量。
 
-### `tuist_http_receive_duration_nanoseconds_sum`（總和）{#tuist_http_receive_duration_nanoseconds_sum-sum}
+### `tuist_http_receive_duration_nanoseconds_sum` (sum) {#tuist_http_receive_duration_nanoseconds_sum-sum}
 
-接收回應所花的時間。
+接收回應所花費嘅時間。
 
-### `tuist_http_receive_duration_nanoseconds_bucket`（分佈）{#tuist_http_receive_duration_nanoseconds_bucket-distribution}
+### `tuist_http_receive_duration_nanoseconds_bucket` (distribution) {#tuist_http_receive_duration_nanoseconds_bucket-distribution}
 
-接收回應所花時間的分佈。
+接收回應所花費時間嘅分佈。
 
-### `tuist_http_queue_available_connections`（最新值）{#tuist_http_queue_available_connections-last_value}
+### `tuist_http_queue_available_connections` (last_value) {#tuist_http_queue_available_connections-last_value}
 
-佇列中可用的連線數量。
+佇列中可用嘅連線數量。
 
-### `tuist_http_queue_in_use_connections`（最新值）{#tuist_http_queue_in_use_connections-last_value}
+### `tuist_http_queue_in_use_connections` (last_value) {#tuist_http_queue_in_use_connections-last_value}
 
-使用中佇列連線的數量。
+佇列中正在使用嘅連線數量。

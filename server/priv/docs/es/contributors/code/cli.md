@@ -2,7 +2,7 @@
 {
   "title": "CLI",
   "titleTemplate": ":title · Código · Colaboradores · Tuist",
-  "description": "Contribuye a la CLI de Tuist."
+  "description": "Contribuye al CLI de Tuist."
 }
 ---
 # CLI {#cli}
@@ -11,7 +11,7 @@ Fuente: [github.com/tuist/tuist/tree/main/Tuist](https://github.com/tuist/tuist/
 
 ## Para qué sirve {#what-it-is-for}
 
-La CLI es el núcleo de Tuist. Gestiona la generación de proyectos, los flujos de automatización (test, run, graph e inspect) y proporciona la interfaz con el servidor de Tuist para funcionalidades como autenticación, caché, insights, previews, registry y tests selectivos.
+El CLI es el núcleo de Tuist. Gestiona la generación de proyectos, los flujos de automatización (test, run, graph e inspect) y proporciona la interfaz con el servidor de Tuist para funcionalidades como la autenticación, la caché, los análisis, Previews, Registry y los tests selectivos.
 
 ## Cómo contribuir {#how-to-contribute}
 
@@ -23,7 +23,7 @@ La CLI es el núcleo de Tuist. Gestiona la generación de proyectos, los flujos 
 ### Configuración local {#set-up-locally}
 
 - Clona el repositorio: `git clone git@github.com:tuist/tuist.git`
-- Instala Mise usando [su script oficial de instalación](https://mise.jdx.dev/getting-started.html) (no Homebrew) y ejecuta `mise install`
+- Instala Mise usando [su script de instalación oficial](https://mise.jdx.dev/getting-started.html) (no Homebrew) y ejecuta `mise install`
 - Instala las dependencias de Tuist: `tuist install`
 - Genera el espacio de trabajo: `tuist generate`
 
@@ -32,30 +32,30 @@ El proyecto generado se abre automáticamente. Si necesitas volver a abrirlo má
 > [!NOTE]
 > **`xed .`**
 >
-> Si intentas abrir el proyecto con `xed .`, se abrirá el paquete, no el espacio de trabajo generado por Tuist. Usa `Tuist.xcworkspace`.
+> Si intentas abrir el proyecto usando `xed .`, se abrirá el paquete, no el espacio de trabajo generado por Tuist. Usa `Tuist.xcworkspace`.
 
 
 ### Ejecutar Tuist {#run-tuist}
 
 #### Desde Xcode {#from-xcode}
 
-Edita el esquema `tuist` y configura argumentos como `generate --no-open`. Establece el directorio de trabajo en la raíz del proyecto (o usa `--path`).
+Edita el `tuist` scheme y establece argumentos como `generate --no-open`. Establece el directorio de trabajo en la raíz del proyecto (o usa `--path`).
 
 > [!WARNING]
 > **Compilación de ProjectDescription**
 >
-> La CLI depende de que `ProjectDescription` esté compilado. Si falla al ejecutarse, compila primero el esquema `Tuist-Workspace`.
+> La CLI depende de `ProjectDescription` que se haya compilado. Si falla al ejecutarse, compila el `Tuist-Workspace` scheme primero.
 
 
-#### Desde el terminal {#from-the-terminal}
+#### Desde la terminal {#from-the-terminal}
 
-Primero genera el espacio de trabajo:
+Primero genera el workspace:
 
 ```bash
 tuist generate --no-open
 ```
 
-Luego compila el ejecutable `tuist` con Xcode y ejecútalo desde DerivedData:
+Luego compila el `tuist` ejecutable con Xcode y ejecútalo desde DerivedData:
 
 ```bash
 tuist_build_dir="$(xcodebuild -workspace Tuist.xcworkspace -scheme tuist -configuration Debug -destination 'platform=macOS' -showBuildSettings | awk -F' = ' '/BUILT_PRODUCTS_DIR/{print $2; exit}')"

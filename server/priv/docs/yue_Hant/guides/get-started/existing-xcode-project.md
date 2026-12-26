@@ -1,8 +1,8 @@
 ---
 {
   "title": "Xcode 專案",
-  "titleTemplate": ":title · 入門指南 · 指南 · Tuist",
-  "description": "將現有 Xcode 專案連接至 Tuist，以使用 Xcode 編譯快取、建置與測試洞察、套件大小追蹤及預覽連結，無須採用專案產生功能。"
+  "titleTemplate": ":title · 開始使用 · 指南 · Tuist",
+  "description": "將現有 Xcode 專案連接至 Tuist，以使用 Xcode 編譯快取、建置與測試洞察、Bundle 大小追蹤及預覽連結，而無需採用專案生成。"
 }
 ---
 # Xcode 專案 {#existing-xcode-project}
@@ -16,18 +16,22 @@ https://tuist.dev/en/docs/guides/get-started/existing-xcode-project
 
 :::
 
-如果你想保持 `.xcodeproj` 或 `.xcworkspace` 原封不動，同時引入 Tuist 的功能而無需採用專案生成，請遵循此路徑。以下每個章節都會先說明目前缺少的部分，然後引導你使用填補該空缺的功能。
+如果你想完全保留 `.xcodeproj` 或 `.xcworkspace` 原樣，並引入 Tuist 嘅功能而唔採用專案生成，請遵循此路徑。以下每個章節都會先說明目前欠缺嘅部分，然後逐步介紹填補呢個缺口嘅功能。
 
-## 必要條件
+## 先決條件
 
-- macOS 配備 **Xcode 26 或更高版本**（編譯快取和現代化洞察功能依賴於此）。
-- <.localized_link href="/guides/install-tuist">Tuist 命令列介面</.localized_link>。
+- macOS 需配備 **Xcode 26 或之後版本** （編譯快取同現代化洞察功能依賴此版本）。
+- <.localized_link href="/guides/install-tuist">Tuist 命令列介面</.localized_link>.
 
 ## 連接專案
 
-在儲存庫根目錄執行 `tuist init`。當 Tuist 偵測到你的工作區時，選擇 **整合 `<YourApp>`**，然後在瀏覽器中進行身份驗證並選擇應該擁有該專案的帳戶。Tuist 會在根目錄寫入一個 `Tuist.swift` 以固定專案句柄，讓你的隊友和 CI 共享相同的連接。提交它。
+對於由 agent 驅動嘅設定，請跟隨 <.localized_link href="/guides/get-started#account-and-project">MCP 帳戶同專案建立</.localized_link> 並使用 `build_system: "xcode"`。將返回嘅 `account/project` 設為儲存庫 `Tuist.swift` 中嘅 `fullHandle`，保留現有選項並對現有 Xcode 專案使用 `project: .xcode()`。如果使用唔同嘅 Tuist 伺服器，請喺該處設定 `url`。提供授權嘅 `TUIST_TOKEN` 或受支援嘅工作負載身份以進行原生建置驗證；MCP 驗證唔會登入 CLI。呢條路徑需要 macOS 同 Tuist CLI，但如果有建置憑證，就唔需要瀏覽器登入。
 
-如果你透過程式碼代理或腳本來執行此操作，請先執行 `tuist auth login`（瀏覽器流程會等待你按下 Enter 鍵），然後使用非互動式形式：
+或者使用互動式設定：
+
+喺儲存庫根目錄執行 `tuist init`。選擇 **整合 `<YourApp>`** 當 Tuist 偵測到你嘅工作區時，然後喺瀏覽器中驗證並選擇應該擁有該專案嘅帳戶。Tuist 會喺根目錄寫入一個 `Tuist.swift` 以固定專案 handle，令你嘅團隊成員同 CI 共用同一個連接。將其 commit。
+
+如果選擇 CLI 配置而唔係 MCP，請先驗證 CLI，然後使用非互動形式：
 
 ```bash
 tuist init --build-system xcode --name <project-handle> --account <account>
@@ -37,28 +41,29 @@ tuist init --build-system xcode --name <project-handle> --account <account>
 
 ## Xcode 編譯快取
 
-Xcode 26 附帶每個檔案的編譯快取，但其儲存位置位於機器的 `DerivedData` 內。乾淨建構會在本地填充它；隊友和 CI 執行器會從頭開始重建，因為他們看不到該儲存位置。
+Xcode 26 內建逐檔編譯快取，但其儲存空間位於機器嘅 `DerivedData` 內。乾淨嘅建置會喺本機填充佢；團隊成員同 CI runner 會從頭重新建置，因為佢哋睇唔到該儲存空間。
 
-`tuist setup cache` 將 Xcode 的編譯快取指向共享的 Tuist 快取網路。任何開發者機器或 CI 執行中的命中都會使其他建構相同修訂版本的機器受益。
+`tuist setup cache` 將 Xcode 嘅編譯快取指向共用嘅 Tuist 快取網絡。任何開發者機器或 CI 執行嘅快取命中，都會令其他建置相同修訂版本嘅機器受惠。
 
 ```bash
 tuist setup cache
 ```
 
-該命令會列印 Xcode 使用共享快取所需的構建設定。它不會編輯你的專案，因此請將它們添加到你的專案構建设定或 `.xcconfig` 檔案中，如 <.localized_link href="/guides/features/cache/xcode-cache#configure-xcode-build-settings">設定 Xcode 構建设定</.localized_link> 所述。
+該命令會印出 Xcode 使用共用快取所需嘅建置設定。佢唔會編輯你嘅專案，因此請將佢哋加入你專案嘅建置設定或 `.xcconfig` 檔案中，如 <.localized_link href="/guides/features/cache/xcode-cache#configure-xcode-build-settings">設定 Xcode 建置設定</.localized_link> 所述.
 
-在 Xcode 中建構，然後在第二台機器或 CI 執行器上建構相同的修訂版本。第二次建構會在極短的時間內完成，並且 Xcode 的建構報告會顯示編譯快取命中。
+喺 Xcode 中建置，然後喺第二部機器或 CI runner 上建置相同嘅修訂版本。第二次建置只需極短時間即可完成，而且 Xcode 嘅建置報告會顯示編譯快取命中情況。
 
-## 建構洞察
+## 建置洞察
 
-Xcode 在日誌和建構報告中記錄每個目標的建構持續時間。兩者都不會跨執行或跨機器進行匯總。出現在一個 PR 中的建構時間回退通常只表現為整體 CI 變慢，沒有明顯的信號表明是哪個目標導致了問題或何時發生。
+Xcode 會喺日誌同建置報告中記錄每個 target 嘅建置時間。兩者都唔會跨執行或跨機器匯總。某個 PR 引入嘅建置時間倒退，通常只會顯示為整體 CI 變慢，而冇明顯信號指出係邊個 target 導致或何時發生。
 
-建構洞察記錄每次建構的持續時間和階段計時，以便趨勢在儀表板上可見。這是你的方案中的一行後續動作：
+建置洞察會記錄每次建置嘅持續時間同階段時間，令趨勢喺 dashboard 上清晰可見。佢係你 scheme 上嘅一行 post-action：
 
-1. 在 Xcode 中：**Product → Scheme → Edit Scheme…**
-2. 展開 **Build → Post-actions**，點擊 **+**，選擇 **New Run Script Action**。
-3. 在 **Provide build settings from** 下，選擇你的應用程式目標。
-4. 貼上與你安裝 Tuist 方式相符的行： ::: code-group
+1. 喺 Xcode 中： **Product → Scheme → Edit Scheme…**
+2. 展開 **Build → Post-actions**, 點擊 **+**, 選擇 **New Run Script Action**.
+3. 喺 **Provide build settings from**, 選擇你嘅 app target。
+4. 貼上符合你安裝 Tuist 方式嘅行：
+   ::: code-group
    ```bash [Mise]
    $HOME/.local/bin/mise x -C $SRCROOT -- tuist inspect build
    ```
@@ -68,19 +73,20 @@ Xcode 在日誌和建構報告中記錄每個目標的建構持續時間。兩�
    <!-- -->
    :::
 
-   Xcode 的方案腳本不會繼承你 shell 的 `PATH`，因此 mise 的 shim 無法自行找到。上面的 Mise 行通過其絕對路徑呼叫 mise，並要求它從 `$SRCROOT` 載入配置，以便選擇你專案中固定的版本。
-5. 建構一次。建構會在幾秒鐘內出現在儀表板的 **Builds** 標籤頁上。
+   Xcode 嘅 scheme 腳本唔會繼承你 shell 嘅 `PATH`，所以 mise 嘅 shim 無法單獨被找到。上面嘅 Mise 行透過絕對路徑呼叫 mise，並要求佢從 `$SRCROOT` 載入設定，以便佢選擇你專案中固定嘅版本。
+5. 建置一次。該建置會出現喺 dashboard 嘅 **建置** 幾秒內切換到標籤頁。
 
 ## 測試洞察
 
-Xcode 的測試日誌一次列出一個執行的每個測試結果。它不會匯總你實際需要的跨執行信號：測試失敗的頻率、上週變慢了多少、是否僅在某些模擬器上失敗。在十次 CI 執行中從可靠漂移至不穩定的測試看起來與單次不幸的執行相同。
+Xcode 嘅測試日誌每次只會列出單次執行嘅逐個測試結果，無法聚合你真正需要嘅跨執行數據：測試失敗嘅頻率、上星期慢咗幾多、會否只喺特定模擬器上失敗。一個測試喺十次 CI 執行中由穩定變成不穩定，喺日誌入面睇落同一個偶然失敗嘅單次執行冇分別。
 
-測試洞察記錄每次測試的結果和持續時間，並關聯跨執行的結果。慢速測試、失敗和不穩定測試會出現在儀表板的 **Tests** 標籤頁上。
+測試洞察會記錄每個測試嘅結果同執行時間，並關聯跨執行嘅數據。慢測試、失敗同不穩定測試都會顯示喺 Dashboard 嘅 **測試** 標籤頁。
 
 1. **Product → Scheme → Edit Scheme…**
-2. **Test → Post-actions → +** → **New Run Script Action**。
-3. **Provide build settings from** 你的應用程式目標。
-4. 貼上： ::: code-group
+2. **Test → Post-actions → +** → **New Run Script Action**.
+3. **Provide build settings from** 你嘅 app target。
+4. 貼上：
+   ::: code-group
    ```bash [Mise]
    $HOME/.local/bin/mise x -C $SRCROOT -- tuist inspect test
    ```
@@ -89,37 +95,37 @@ Xcode 的測試日誌一次列出一個執行的每個測試結果。它不會�
    ```
    <!-- -->
    :::
-5. 執行測試動作一次。結果會出現在儀表板的 **Tests** 標籤頁上。
+5. 執行一次測試動作。結果會顯示喺 Dashboard 嘅 **測試** 標籤頁。
 
-## 套件洞察
+## Bundle 洞察
 
-IPA 的安裝和下載大小會隨著每個添加的資源和連結的符號而變化。Xcode 在 **Product → Show Archive** 中按需報告大小，而不是作為一系列數據。添加大資源的 PR 與合併佇列中的任何其他 PR 無法區分。
+IPA 嘅安裝同下載大小會隨住每個加入嘅資源同連結嘅符號而改變。Xcode 會喺 **Product → Show Archive**, 入面按需報告大小，而唔係作為一系列數據。一個加入咗大型資源嘅 PR，喺 merge queue 入面同其他 PR 冇分別。
 
-套件洞察記錄每次分析建構的安裝和下載大小，並且當超過每個分支的閾值時可以使 PR 檢查失敗。在建構步驟之後立即將此添加到你的 CI 中：
+Bundle 洞察會記錄每個已分析 build 嘅安裝同下載大小，並可以喺超出每個 branch 嘅閾值時令 PR check 失敗。將以下內容加入你嘅 CI，放喺 build 步驟之後：
 
 ```bash
 tuist inspect bundle App.ipa
 ```
 
-在儀表板上打開 **Bundle insights** 以查看趨勢並配置閾值。
+開啟 **Bundle 洞察** 喺 Dashboard 查看趨勢同設定閾值。
 
-## 預覽
+## Previews
 
-TestFlight 在每次分享時都會增加建構和審查的往返過程。直接發送簽名的 `.ipa` 需要收件人的 UDID 在配置描述檔中。對於只想嘗試當前分支的設計人員或 QA 來說，這兩者都不方便。
+TestFlight 喺每次分享時都會增加 build 同 review 嘅往返時間。直接發送簽名嘅 `.ipa` 需要喺 provisioning profile 入面包含接收者嘅 UDID。對於只想試下當前 branch 嘅設計師或 QA 嚟講，兩者都唔夠方便。
 
-預覽將建構轉換為可分享的連結，只需一個命令即可在模擬器或裝置上運行：
+Previews 可以將 build 轉換為可分享嘅連結，只需一個指令即可喺模擬器或裝置上運行：
 
 ```bash
 tuist xcodebuild build -scheme App -workspace App.xcworkspace -configuration Debug -sdk iphonesimulator
 tuist share App
 ```
 
-發送連結。收件人可以使用 `tuist run <url>` 或 Tuist macOS 應用程式運行它。
+發送連結。接收者可以使用 `tuist run <url>` 或 Tuist macOS app 運行。
 
-## 邀請團隊加入
+## 帶埋團隊一齊用
 
-快取和洞察會隨著連接到專案的人數增加而累積效益。從儀表板的帳戶設定邀請你的隊友加入組織，並設定 <.localized_link href="/guides/integrations/authentication/sso">Single Sign-On</.localized_link>（Google、Okta、Microsoft），讓入職流程只需點擊一下，而非每人執行一次 `tuist auth login`。
+快取同洞察嘅效用會隨住連接項目嘅人數增加而複合增長。喺 Dashboard 嘅帳戶設定邀請隊友加入組織，並設定 <.localized_link href="/guides/integrations/authentication/sso">Single Sign-On</.localized_link>（Google、Okta、Microsoft），令 onboarding 只需點擊一下，而唔係每個人都要執行 `tuist auth login`.
 
-## 下一步
+## 下一步去邊
 
-如果你超越這個階段，最大的一步是使用 Tuist 產生的專案。這是一個真正的改變（目標在 Swift 清單中描述，而不是 `.xcodeproj`），但它能解鎖模組快取和選擇性測試。<.localized_link href="/guides/get-started/generated-xcode-project">Generated Xcode project</.localized_link> 指南涵蓋了端到端的流程。
+如果你覺得呢個流程唔夠用，最大嘅一步係使用 Tuist 生成嘅項目。呢個係一個實質嘅改變（用 Swift manifest 描述 target，而唔係 `.xcodeproj`），但佢可以解鎖 module cache 同選擇性測試。詳細嘅端到端教學可以參考 <.localized_link href="/guides/get-started/generated-xcode-project">Generated Xcode project</.localized_link> 指南。

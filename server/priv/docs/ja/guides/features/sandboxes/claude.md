@@ -1,25 +1,20 @@
 ---
 {
   "title": "Claude",
-  "titleTemplate": ":title · サンドボックス · 機能 · ガイド · Tuist",
-  "description": "Tuist Sandboxes（Linux または macOS）で、Claude Managed Agents セッションや Claude Code クラウドセッション（claude.ai、デスクトップおよびモバイルアプリ、および claude --cloud）を実行します。"
+  "titleTemplate": ":title · Sandboxes · Features · Guides · Tuist",
+  "description": "Tuist Sandboxes（Linux または macOS）上で、Claude Managed Agents セッションおよび Claude Code クラウドセッション（claude.ai、デスクトップおよびモバイルアプリ、claude --cloud）を実行できます。"
 }
 ---
 # Claude {#claude}
 
-> [!IMPORTANT]
-> **招待制**
->
-> Tuist Sandbox（Linux と macOS の両方）は現在、招待制です。アカウントへのアクセスをリクエストするには、[お問い合わせ](mailto:contact@tuist.dev)いただくか、[コミュニティ Slack](https://slack.tuist.dev) までご連絡ください。
+AnthropicがClaudeのエージェントループを実行し、 *セルフホスト環境* がClaudeのツールの実行場所を決定します。これをTuistに接続すると、その中のすべてのセッションは、LinuxまたはmacOS上で独自のTuist <.localized_link href="/guides/features/sandboxes">サンドボックス</.localized_link>を得ます。Tuistはそれらの環境に必要なワーカーとランナーを実行するため、お客様側で何かをホストする必要はありません。
 
-Anthropic が Claude のエージェントループを実行し、*セルフホスト環境*が Claude のツールを実行する場所を決定します。これを Tuist に接続すると、その環境内のすべてのセッションが、Linux または macOS 上で独自の Tuist <.localized_link href="/guides/features/sandboxes">Sandbox</.localized_link> を取得します。Tuist はこれらの環境に必要なワーカーとランナーを実行するため、あなた側で何かをホストする必要はありません。
+環境には2種類あり、それぞれClaudeの製品に対応しています。
 
-環境には 2 種類あり、Claude の製品ごとに 1 つずつ用意されています。
+- **[Claude Managed Agents](#managed-agents)**: セッションは、Claude APIまたはTuistのagent-sessions APIで開始します。環境（`env_…`）は [Claude Console](https://platform.claude.com/environments)で作成し、各セッションでLinuxまたはmacOSを選択できます。
+- **[Claude Code](#claude-code)**: クラウドセッションは、開発者がclaude.ai、Claudeデスクトップおよびモバイルアプリ、および `claude --cloud` から開始します。Claude TeamまたはEnterpriseのオーナーがclaude.aiの管理設定で各プラットフォーム用に1つずつ環境（`ccpool_…`）を作成し、開発者は環境を選択することでLinuxまたはmacOSを選びます。
 
-- **[Claude Managed Agents](#managed-agents)**: Claude API または Tuist の agent-sessions API で開始するセッションです。[Claude Console](https://platform.claude.com/environments) で環境（`env_…`）を作成し、各セッションで Linux または macOS を選択できます。
-- **[Claude Code](#claude-code)**: 開発者が claude.ai、Claude デスクトップおよびモバイルアプリ、`claude --cloud` から開始するクラウドセッションです。Claude Team または Enterprise のオーナーが claude.ai の管理設定でプラットフォームごとに環境（`ccpool_…`）を作成し、開発者は環境を選択することで Linux または macOS を選びます。
-
-どちらもアカウント管理者によって Tuist API を介して接続されます。`tuist auth login` で認証してから、以下を実行してください。
+どちらも、アカウント管理者によってTuist APIを通じて接続されます。`tuist auth login` で認証を行い、次に以下の手順を実行します。
 
 ```bash
 export TUIST_TOKEN=$(tuist auth token)
@@ -29,28 +24,28 @@ export TUIST_TOKEN=$(tuist auth token)
 
 ### 環境を接続する {#managed-agents-connect}
 
-アカウントの **Settings → Integrations → Claude** から接続します。フォームでは、セルフホスト環境と、Tuist がセッションを開始するために使用する認証情報を求められます。
+アカウントの **設定 → 統合 → Claude**. フォームでは、セルフホスト環境と、Tuistがセッションを開始する際に使用する認証情報を求めます。
 
-1. **環境を作成します。** Claude Console の [Environments](https://platform.claude.com/environments) ページでセルフホスト環境を作成し、開いて **Generate environment key** をクリックします。Anthropic は Console 内でのみ環境キーを生成します。
-2. フォーム上部のセレクターで **認証情報を選択** します（下記参照）。
-3. **環境 ID とキーを貼り付け**、環境の Sandbox のプラットフォームとシェイプを選択します。
+1. **環境を作成します。** Claude Consoleの [Environments](https://platform.claude.com/environments) ページでセルフホスト環境を作成し、それを開いて **環境キーを生成**. AnthropicはConsoleでのみ環境キーを生成します。
+2. **認証情報を選択** フォームの上部にあるセレクターで選択します（下記参照）。
+3. **環境IDとキーを貼り付け** 、環境のサンドボックスのプラットフォームとシェイプを選択します。
 
-Tuist は保存前に認証情報を使用して環境を取得するため、認証情報、ID、またはワークスペースが間違っているとフォームでエラーになります。キーは暗号化して保存され、二度と表示されません。1 分以内に、Tuist は環境のセッションの提供を開始します。シェイプについては <.localized_link href="/guides/features/sandboxes#platforms">Linux と macOS</.localized_link> を参照してください。
+Tuistは何かを保存する前に認証情報を使用して環境を取得するため、誤った認証情報、ID、またはワークスペースが指定されるとフォームでエラーになります。キーは暗号化して保存され、再度表示されることはありません。1分以内に、Tuistは環境のセッションの提供を開始します。シェイプについては <.localized_link href="/guides/features/sandboxes#platforms">Linux and macOS</.localized_link> を参照してください。
 
-#### API キーを使用 {#managed-agents-connect-api-key}
+#### APIキーを使用 {#managed-agents-connect-api-key}
 
-デフォルトであり、Sandbox を試す最も迅速な方法です。環境のワークスペースで開発者ロールを持つ API キーを貼り付けます。統合機能は API キーを使用する環境にマークを付けます。本格的に利用する前に、代わりにフェデレーティッド ID で接続し、Tuist が長寿命のキーを保持しないようにしてください。
+デフォルトであり、サンドボックスを最も簡単に試す方法です。環境のワークスペースで開発者ロールを持つAPIキーを貼り付けます。統合機能はAPIキーを使用する環境にマークを付けます。本番で使用する前に、Tuistに長期キーを保持させないよう、代わりにフェデレーションIDで接続してください。
 
-#### フェデレーティッド ID を使用 {#managed-agents-connect-federated}
+#### フェデレーションIDを使用 {#managed-agents-connect-federated}
 
-Tuist は Anthropic の [Workload Identity Federation](https://platform.claude.com/docs/en/manage-claude/workload-identity-federation) で認証を行うため、Anthropic API キーを提供する必要はありません。Anthropic 組織内で管理者ロールが必要です。
+TuistはAnthropicの [ワークロードIDフェデレーション](https://platform.claude.com/docs/en/manage-claude/workload-identity-federation)、Anthropic APIキーを渡す必要がなくなります。Anthropic組織の管理者ロールが必要です。
 
-1. **Tuist を信頼します。** フォームには、アカウントの issuer URL と subject プレフィックスが表示されます。Claude Console で [Workload identity](https://platform.claude.com/settings/workload-identity-federation) を開き、**Connect workload** をクリックして **Custom OIDC** を選択し、スコープ `workspace:developer` でそれらを入力します。ウィザードが作成するサービスアカウントを環境のワークスペースに追加します。
-2. **ID を入力します。** 組織 ID は **Settings → Organization** に、ワークスペース ID は **Settings → Workspaces** にあります。Connect workload が完了すると、サービスアカウントとフェデレーションルール ID が表示され、Workload identity のルールページでも再度確認できます。これらは秘密情報ではありません。Anthropic が Tuist のトークンを拒否した場合、Console の [authentication history](https://platform.claude.com/settings/workload-identity-federation?tab=history) で理由を確認できます。
+1. **Tuistを信頼する。** フォームにはアカウントのIssuer URLとSubjectプレフィックスが表示されます。Claude Consoleで [Workload identity](https://platform.claude.com/settings/workload-identity-federation)をクリックし、 **Connect workload**, 選択 **Custom OIDC**, スコープ`workspace:developer`で入力します。ウィザードが作成するサービスアカウントを環境のワークスペースに追加します。
+2. **IDを入力します。** 組織IDは **Settings → Organization** 、ワークスペースIDは **Settings → Workspaces**. 「Connect workload」が完了すると、サービスアカウントとフェデレーションルールのIDが表示され、「Workload identity」のルールページにも再度表示されます。これらは秘密情報ではありません。AnthropicがTuistのトークンを拒否した場合、コンソールの [認証履歴](https://platform.claude.com/settings/workload-identity-federation?tab=history) に理由が表示されます。
 
-#### API を使用 {#managed-agents-connect-api}
+#### APIを使用する {#managed-agents-connect-api}
 
-自動化から接続するには、[Claude Console](https://platform.claude.com/environments) でセルフホスト環境を作成し、そのキーを生成して、両方を Tuist に送信します。
+自動化から接続するには、 [Claude Console](https://platform.claude.com/environments)でセルフホスト環境を作成し、キーを生成して、その両方をTuistに送信します。
 
 ```bash
 curl -X POST "https://tuist.dev/api/accounts/my-org/sandboxes/agent-environments" \
@@ -61,13 +56,13 @@ curl -X POST "https://tuist.dev/api/accounts/my-org/sandboxes/agent-environments
   }'
 ```
 
-Tuist の API を介してセッションを開始するには、4 つのフェデレーション ID（[API キーなしで接続](#managed-agents-federation) を参照）または `anthropic_api_key` のいずれかも送信します。環境は `"platform": "darwin"` を渡さない限り Linux で実行されます。`vcpus`、`memory_mb`、および `workspace_gb` は Sandbox のシェイプを変更し、`xcode_version` は macOS Sandbox の [Xcode](#xcode) を変更します。
+TuistのAPIを通じてセッションを開始するには、4つのフェデレーションID（ [APIキーなしで接続する](#managed-agents-federation)を参照）または`anthropic_api_key`のいずれかも送信します。`"platform": "darwin"`を渡さない限り、環境はLinuxで実行されます。; `vcpus`, `memory_mb`と`workspace_gb`はサンドボックスのスペックを変更し、`xcode_version`は [Xcode](#xcode) のmacOSサンドボックスのバージョンを変更します。
 
 ### セッションを開始する {#managed-agents-sessions}
 
-各セッションは、別のプラットフォームを要求しない限り、環境のプラットフォームで実行されます。
+各セッションは、セッションから別のプラットフォームが指定されない限り、環境のプラットフォームで実行されます。
 
-**Claude API を使用**する場合、通常どおり環境 ID でセッションを作成し、セッションのメタデータで `tuist_platform` を `macos` または `linux` に設定します。
+**Claude APIを使用する**, 環境のIDを使用して通常通りセッションを作成し、セッションのメタデータ内の`tuist_platform`を`macos`または`linux`に設定します。:
 
 ```bash
 curl https://api.anthropic.com/v1/sessions \
@@ -85,9 +80,9 @@ curl https://api.anthropic.com/v1/sessions \
   }'
 ```
 
-`repository_url` およびオプションで `repository_ref`（ブランチまたはコミット）を設定すると、エージェントの最初のターンの前に、Tuist がパブリックリポジトリを Sandbox にクローンします。
+`repository_url`、およびオプションで`repository_ref`（ブランチまたはコミット）を指定すると、エージェントの最初のターン前にTuistがパブリックリポジトリをサンドボックスにクローンします。
 
-**Tuist の agent-sessions API を使用**する場合、Tuist がエージェントとセッションを作成し、Tuist アカウントに接続されているプライベート GitHub リポジトリをクローンします。
+**Tuistのagent-sessions APIを使用する**, Tuistがエージェントとセッションを自動的に作成し、Tuistアカウントに接続されているプライベートGitHubリポジトリをクローンします。
 
 ```bash
 curl -X POST "https://tuist.dev/api/accounts/my-org/sandboxes/agent-sessions" \
@@ -100,52 +95,52 @@ curl -X POST "https://tuist.dev/api/accounts/my-org/sandboxes/agent-sessions" \
   }'
 ```
 
-アカウントに複数の環境がある場合は、`agent_environment_id` を渡します。`GET /agent-sessions/{id}/events` でセッションを追跡し、`POST /agent-sessions/{id}/messages` で返信し、`POST /agent-sessions/{id}/archive` で終了できます。
+アカウントに複数の環境がある場合は、`agent_environment_id`を渡します。`GET /agent-sessions/{id}/events`でセッションを追跡し、`POST /agent-sessions/{id}/messages`で返信し、`POST /agent-sessions/{id}/archive`で終了できます。.
 
-リポジトリは Linux では `/workspace`、macOS では `/Users/runner/work` にチェックアウトされます。セッションの Sandbox は、エージェントがターンを終えると一時停止し、次のメッセージで再開します。
+リポジトリはLinuxでは`/workspace`に、macOSでは`/Users/runner/work`にチェックアウトされます。セッションのサンドボックスは、エージェントがターンを完了すると一時停止し、次のメッセージで再開されます。
 
-### セッションの Xcode を選択する {#managed-agents-xcode}
+### セッションのXcodeを選択する {#managed-agents-xcode}
 
-セッションの Mac は Claude がツールを実行する前に起動するため、Claude は自身の Xcode を選択できません。セッションを作成する人が、macOS を選択するのと同じ方法で Xcode を選択します。Tuist は、設定されている以下の項目のうち最初のものを使用します。
+セッションのMacはClaudeがツールを実行する前に起動するため、Claudeが自分でXcodeを選択することはできません。セッションを作成する人が、macOSを選択するのと同じ方法でXcodeを選択します。Tuistは、設定されている以下のうち最初のものを使用します。
 
-1. Tuist の agent-sessions API で `platform` の隣にある `xcode_version`。Tuist が提供していないバージョンを指定すると、セッション作成時に拒否され、選択可能なバージョンのリストが表示されます。
-2. Claude API でセッションを作成する際、セッションのメタデータ内の `tuist_xcode_version`。
+1. Tuistのagent-sessions APIで`platform`の隣にある`xcode_version`。Tuistが提供していないバージョンを指定してセッションを作成すると拒否され、選択可能なバージョンのリストが表示されます。
+2. Claude APIでセッションを作成する際のセッションメタデータ内の`tuist_xcode_version`:
 
    ```json
    "metadata": { "tuist_platform": "macos", "tuist_xcode_version": "26.1.1" }
    ```
 
-3. セッションが環境のプラットフォームで実行される場合、環境の `xcode_version`。
-4. デフォルトの Xcode。
+3. セッションが環境のプラットフォームで実行される場合の、環境の`xcode_version`。
+4. デフォルトのXcode。
 
-プラットフォーム指定のない Xcode は macOS を要求します。知っておくべきこと。
+プラットフォームが指定されていないXcodeはmacOSを要求します。注意点:
 
-- **セッションは Xcode を維持します。** Sandbox は一度だけ起動し、後続のメッセージやメタデータの変更によって変更されることはありません。別の Xcode を使用する場合は、新しいセッションを使用してください。
-- **Tuist は最初のターンが到着した時点でメタデータを確認します。**`tuist_xcode_version` が Tuist が提供していない Xcode を指定している場合、Tuist は Sandbox を起動せずにそのターンを停止し、選択可能なバージョンをログに記録します。セッション作成時にエラーを確認するには、Tuist の agent-sessions API を使用してください。
-- **macOS 環境では、Tuist は推測せずに待機します。** Tuist が新しいセッションのメタデータを読み取れない場合、環境の Xcode を起動する代わりにターンを保持し、再試行します。
+- **セッションは割り当てられたXcodeを維持します。** サンドボックスは一度だけ起動し、その後のメッセージやメタデータの変更では移行しません。別のXcodeを使用する場合は、新しいセッションを使用してください。
+- **Tuistは最初のターンが届いたときにメタデータを確認します。** もし`tuist_xcode_version`で指定されたXcodeがTuistで提供されていない場合、Tuistはサンドボックスを起動せずにそのターンを停止し、選択可能なバージョンをログに記録します。セッション作成時にエラーを取得するには、Tuistのagent-sessions APIを使用してください。
+- **macOS環境では、Tuistは推測するのではなく待機します。** Tuistが新しいセッションのメタデータを読み取れない場合、環境のXcodeを起動する代わりにターンを保留し、再試行します。
 
 > [!WARNING]
-> 環境を所有する Claude ワークスペースでセッションを作成できるユーザーは、あなたの Tuist アカウントでセッションを実行でき、セッションメタデータを使用して macOS とその Xcode を要求できます。そのワークスペースへのアクセスを適切に制限してください。
+> 環境を所有するClaudeワークスペースでセッションを作成できるユーザーは誰でも、あなたのTuistアカウントでセッションを実行でき、セッションメタデータを使用してmacOSとそのXcodeを要求できます。そのワークスペースへのアクセスは適切に制限してください。
 
-### API キーなしで接続する {#managed-agents-federation}
+### APIキーなしで接続する {#managed-agents-federation}
 
-ダッシュボードがこれを設定します。API を介して Tuist も同様に動作します。各アカウントには Tuist 独自の OpenID Connect イシューアー `https://tuist.dev/oidc/accounts/<account id>` があり、Anthropic への呼び出しごとに短命なトークンに署名し、それを数分間有効な Anthropic アクセストークンと交換します。あなたのイシューアーを信頼するフェデレーションルールは、Tuist が他のアカウント用に署名したトークンを決して受け入れません。
+ダッシュボードで自動的に設定されます。API経由でもTuistは同じように動作します。各アカウントにはTuist上に独自のOpenID Connect発行者`https://tuist.dev/oidc/accounts/<account id>`があり、Anthropicへの各呼び出しに対して短命なトークンに署名し、それを数分間有効なAnthropicアクセストークンと交換します。あなたの発行者を信頼するフェデレーションルールは、Tuistが他のアカウントのために署名したトークンを受け入れることはありません。
 
-- すべてのエージェント環境レスポンスには `federation_issuer_url` と `federation_subject`（`account:123:agent-environment:456`）が含まれます。コンソールの Custom OIDC ウィザードで、イシューアー URL と、この環境のみを許可するための正確なサブジェクト、またはアカウントのすべての環境を許可するための `account:123:*` のいずれかを使用します。ダッシュボードの設定チェックでは、プレフィックスのみが許可するサブジェクト `account:123:setup` を使用します。スコープ `workspace:developer` を使用してください。
-- 組織、ワークスペース、サービスアカウント、およびルール ID を `anthropic_organization_id`、`anthropic_workspace_id`、`anthropic_service_account_id`、および `anthropic_federation_rule_id` として、作成時または `PATCH /agent-environments/{id}` で送信します。環境に ID と API キーの両方がある場合、Tuist はフェデレーションを使用します。
+- 各エージェント環境のレスポンスには`federation_issuer_url`と`federation_subject`が含まれます (`account:123:agent-environment:456`)。コンソールのカスタムOIDCウィザードでは、発行者URLと、この環境のみを許可する場合はその正確なサブジェクト、またはアカウントのすべての環境を許可する場合は`account:123:*`を使用します。ダッシュボードのセットアップチェックでは`account:123:setup`というサブジェクトが使用されますが、これはプレフィックスのみで許可されます。スコープには`workspace:developer`を使用してください。.
+- 組織、ワークスペース、サービスアカウント、およびルールのIDを`anthropic_organization_id`として送信します, `anthropic_workspace_id`, `anthropic_service_account_id`および`anthropic_federation_rule_id`は、作成時または`PATCH /agent-environments/{id}`で指定します。環境にIDとAPIキーの両方が設定されている場合、Tuistはフェデレーションを使用します。
 
 > [!NOTE]
-> Anthropic は、パブリックホスト名からポート 443 の HTTPS 経由でイシューアーのキーを取得します。セルフホストされた Tuist サーバーがインターネットから到達できない場合は、コンソールで **インライン** JWKS ソースを選択し、サーバーが `<issuer>/jwks.json` で提供するキーセットを貼り付けます。Tuist の署名キーが変更されるたびに再度貼り付けてください。これは、サーバーの `TUIST_SECRET_KEY_TOKENS`（または設定されていない場合は `TUIST_SECRET_KEY_BASE`）が変更されたときに発生します。
+> Anthropicは、パブリックホスト名からポート443のHTTPS経由で発行者のキーを取得します。セルフホストのTuistサーバーがインターネットから到達できない場合は、 **inline** JWKSソースをコンソールで選択し、サーバーが`<issuer>/jwks.json`で提供するキーセットを貼り付けます。Tuistの署名キーが変更されるたびに再度貼り付けてください。これは、サーバーの`TUIST_SECRET_KEY_TOKENS`（未設定の場合は`TUIST_SECRET_KEY_BASE`）が変更されたときに発生します。
 
 ## Claude Code {#claude-code}
 
-Claude Code クラウドセッションは、開発者が [claude.ai/code](https://claude.ai/code)、Claude デスクトップおよびモバイルアプリ、および `claude --cloud` から開始するものです。セッションの実行場所は環境によって決定されるため、提供したいプラットフォームごとに 1 つの環境を接続します。
+Claude Codeのクラウドセッションは、開発者が以下から開始するものです: [claude.ai/code](https://claude.ai/code)、Claudeのデスクトップおよびモバイルアプリ、そして`claude --cloud`です。セッションの実行場所は環境によって選択されるため、提供したいプラットフォームごとに1つの環境を接続します。
 
 ### 環境を接続する {#claude-code-connect}
 
-1. Claude 組織のオーナーは、[Cloud environments](https://claude.ai/admin-settings/cloud-environments) 管理ページで **Allow self-hosted environments** を有効にします。これには Team または Enterprise プランが必要です。Anthropic の [self-hosted environments](https://code.claude.com/docs/en/self-hosted-environments) ガイドをご覧ください。
-2. 同じページで、各プラットフォーム用にセルフホスト環境を作成し、開発者に表示される名前（例：**Tuist Linux** および **Tuist macOS**）を付けます。各環境の `ccpool_…` ID と、一度しか表示されない環境キーをコピーします。
-3. 各環境を Tuist アカウントに接続し、`kind` を `claude_code` およびそのプラットフォームに設定します。
+1. Claude組織のオーナーが **セルフホスト環境を許可する** を [クラウド環境](https://claude.ai/admin-settings/cloud-environments) 管理ページで有効にします。これにはTeamまたはEnterpriseプランが必要です。Anthropicの [セルフホスト環境](https://code.claude.com/docs/en/self-hosted-environments) ガイドを参照してください。
+2. 同じページで、各プラットフォームのセルフホスト環境を作成します。開発者に表示される名前を付けます。たとえば **Tuist Linux** や **Tuist macOS**. 各環境の`ccpool_…` IDと、一度しか表示されない環境キーをコピーします。
+3. 各環境を`kind`を`claude_code`に、プラットフォームを指定してTuistアカウントに接続します:
 
    ```bash
    curl -X POST "https://tuist.dev/api/accounts/my-org/sandboxes/agent-environments" \
@@ -159,29 +154,29 @@ Claude Code クラウドセッションは、開発者が [claude.ai/code](https
      }'
    ```
 
-   `"platform": "linux"` と他の環境の ID およびキーを使用して繰り返します。
+   `"platform": "linux"` と他の環境のIDおよびキーで繰り返します。
 
-1 分以内に、環境はセッションを受け取る準備ができます。アイドル状態のセッションは Sandbox を 30 分間実行し続けた後、一時停止します。セッションの次のメッセージで同じ Sandbox が再開されます。`max_idle_seconds`（最大 3600）で待機時間を変更します。
+1分以内に、環境はセッションを受け取る準備が整います。アイドル状態のセッションはサンドボックスを30分間実行し続けた後、一時停止します。次のメッセージで同じサンドボックスが再開されます。待機時間は `max_idle_seconds` で変更できます（最大3600）。
 
-### Linux または macOS を選択する {#claude-code-choose}
+### LinuxまたはmacOSを選択 {#claude-code-choose}
 
 開発者はクラウドセッションを開始する際に環境、ひいてはプラットフォームを選択します。
 
-- **claude.ai、デスクトップおよびモバイルアプリ：** 新しいセッションの環境ピッカーで **Tuist Linux** または **Tuist macOS** を選択します。
-- **Claude Code CLI：** `claude` で `/remote-env` を実行し、名前で環境を選択します。その後 `claude --cloud "<task>"` がその上で実行されます。単一のセッション用に 1 つを選択するには、その ID を渡します：`claude --cloud "<task>" --environment ccpool_...`。
-- **チーム全体またはリポジトリ：** Claude Code [settings](https://code.claude.com/docs/en/settings) でデフォルト環境の ID を設定します。例えば、リポジトリの `.claude/settings.json` で設定します。
+- **claude.ai、デスクトップおよびモバイルアプリ:** 選択 **Tuist Linux** または **Tuist macOS** を新しいセッションの環境ピッカーで選択します。
+- **Claude Code CLI:** `claude` 内で `/remote-env` を実行し、環境を名前で選択します。その後、`claude --cloud "<task>"` でその環境上で実行されます。単一のセッションに対して選択する場合は、IDを渡します: `claude --cloud "<task>" --environment ccpool_...`.
+- **チーム全体またはリポジトリ:** Claude Codeの [設定](https://code.claude.com/docs/en/settings)でデフォルト環境のIDを設定します。たとえば、リポジトリの `.claude/settings.json` などです。:
 
   ```json
   { "remote": { "defaultEnvironmentId": "ccpool_..." } }
   ```
 
-これらの環境でのセッションは、通常どおり組織の Claude Code 使用量を利用し、それらの Sandbox は Tuist アカウントのカウントに含まれます。
+これらの環境のセッションは、通常通り組織のClaude Codeの使用量を利用し、サンドボックスはTuistアカウントの使用量にカウントされます。
 
-### Xcode を選択する {#xcode}
+### Xcodeを選択 {#xcode}
 
-各 macOS 環境は 1 つの <.localized_link href="/guides/features/sandboxes#xcode">Xcode</.localized_link> を起動します。`xcode_version` で接続しない限りデフォルトが使用されます。例えば `"xcode_version": "26.1.1"` です。複数を提供するには、それぞれに対して環境を接続し、それに合わせて名前を付けます。例えば **Tuist macOS · Xcode 26.1.1** です。開発者は環境を選択することで Xcode を選びます。
+各macOS環境は1つの<.localized_link href="/guides/features/sandboxes#xcode">Xcode</.localized_link>を起動します。`xcode_version` で指定しない限りこれがデフォルトとなります（例: `"xcode_version": "26.1.1"`）。複数のバージョンを提供するには、それぞれに対して環境を接続し、それにちなんで名前を付けます（例: **Tuist macOS · Xcode 26.1.1**. 開発者は環境を選択することでXcodeを選択します。
 
-環境を別の Xcode に移行するには、更新します。
+環境を別のXcodeに移行するには、それを更新します。
 
 ```bash
 curl -X PATCH "https://tuist.dev/api/accounts/my-org/sandboxes/agent-environments/<id>" \
@@ -189,32 +184,32 @@ curl -X PATCH "https://tuist.dev/api/accounts/my-org/sandboxes/agent-environment
   -d '{ "xcode_version": "27.0" }'
 ```
 
-新しいセッションは新しい Xcode を取得し、すでに Sandbox を持っているセッションは既存のものを使用し続けます。`null` はデフォルトに戻ります。これは Managed Agents 環境にも適用され、そのセッションも [独自に選択](#managed-agents-xcode)できます。
+新しいセッションは新しいXcodeを使用し、すでにサンドボックスを持つセッションは既存のものを保持します。`null` を指定するとデフォルトに戻ります。これはマネージドエージェント環境にも適用され、そのセッションも [独自に選択できます](#managed-agents-xcode).
 
-### セッションの開始とビルドを高速化 {#claude-code-caching}
+### セッション開始とビルドの高速化 {#claude-code-caching}
 
-- **Tuist キャッシュ：** セッションは `TUIST_URL` を取得し、アカウントが同じラックにキャッシュを持っている場合は `TUIST_CACHE_ENDPOINT` も取得します。セッション内の Tuist CLI と `tuist_ex` Mix タスクは、セッションの ID トークンを使用して自動的にサインインします。認証ガイドの <.localized_link href="/guides/server/authentication#claude-code-sessions">Claude Code sessions</.localized_link> を参照してください。
-- **キャッシュされたチェックアウト：** アカウントの Tuist GitHub アプリがセッションのリポジトリを読み取れる場合、新しいセッションは Tuist ランナーが使用するのと同じキャッシュされたチェックアウトから開始されるため、クローンではなく不足しているコミットのみを取得します。セッションが終了すると、デフォルトブランチの最新コミットのオブジェクトを返却するため、Tuist で CI を実行していないリポジトリでもキャッシュされたチェックアウトが最新の状態を保ちます。GitHub がデフォルトブランチについて報告するコミットのみがこれを更新し、セッション独自のブランチは更新しません。これを停止するには、Sandbox を無効にするか、アプリをアンインストールしてください。
-- **macOS：** Mac は各 VM で実行される Claude Code ビルドセッションを共有するため、新しいセッションはそれをダウンロードしません。
+- **Tuistキャッシュ:** セッションは `TUIST_URL` を取得し、アカウントに同じラックのキャッシュがある場合は `TUIST_CACHE_ENDPOINT` も取得します。セッション内のTuist CLIと `tuist_ex` Mixタスクは、セッションのIDトークンを使用して自動的にサインインします。認証ガイドの<.localized_link href="/guides/server/authentication#claude-code-sessions">Claude Codeセッション</.localized_link>を参照してください。
+- **キャッシュされたチェックアウト:** アカウントのTuist GitHubアプリがセッションのリポジトリを読み取れる場合、新しいセッションはTuistランナーが使用するのと同じキャッシュされたチェックアウトから開始されるため、クローンを作成する代わりに不足しているコミットのみをフェッチします。セッションが終了すると、デフォルトブランチの最新コミットのオブジェクトを返却するため、TuistでCIを実行しないリポジトリでもキャッシュされたチェックアウトが最新に保たれます。これを更新するのはGitHubがデフォルトブランチに対してレポートするコミットのみであり、セッション独自のブランチが更新することはありません。これを停止するには、サンドボックスを無効にするか、アプリをアンインストールしてください。
+- **macOS:** MacはClaude Codeビルドセッションを各VMと共有するため、新しいセッションでそれをダウンロードする必要はありません。
 
-## 任意の Claude Code セッションから Mac を使用する {#remote-mac}
+## 任意のClaude CodeセッションからMacサイドカーを利用する {#remote-mac}
 
-Anthropic ホスト環境でのクラウドセッションなど、Linux で実行される Claude Code セッションは、<.localized_link href="/guides/features/sandboxes#coding-agents">コーディングエージェントから Mac でビルド</.localized_link> で説明されているように、Tuist macOS Sandbox で Apple プラットフォームのコードをビルドおよびテストできます。**Tuist macOS** 環境とは異なり、セッションは独自の環境を維持します。
+Anthropicがホストする環境でのクラウドセッションなど、Linux上で実行されるClaude Codeセッションは、Macサイドカーとして利用するTuist macOSサンドボックス上で、引き続きAppleプラットフォーム向けコードのビルドとテストを行えます。詳細は<.localized_link href="/guides/features/sandboxes#coding-agents">コーディングエージェント用Macサイドカー</.localized_link>を参照してください。とは異なり、 **Tuist macOS** 環境とは異なり、セッションは独自の環境を保持します。
 
-**Tuist Linux** 環境では設定する必要はありません。Tuist CLI と Tuist MCP サーバーはすでにインストールされており、セッションの ID でサインインします。
+ある **Tuist Linux** 環境では設定は不要です。Tuist CLIとTuist MCPサーバーはすでにインストールされており、セッションのIDでサインインします。
 
-Anthropic ホスト環境でのクラウドセッションの場合：
+Anthropicがホストする環境のクラウドセッションの場合:
 
-1. Tuist <.localized_link href="/guides/features/agentic-coding/mcp">MCP サーバー</.localized_link> をセッションで利用可能にします。claude.ai で `https://tuist.dev/mcp` をコネクタとして追加し、セッションで有効にするか、リポジトリのコミット済み `.mcp.json` で宣言します。
-2. 環境の [setup script](https://code.claude.com/docs/en/cloud-environments#setup-scripts) に Tuist CLI をインストールします。例えば `curl -fsSL https://github.com/tuist/tuist/releases/download/<version>/tuist-linux-x86_64.tar.gz | tar -xz -C /usr/local/bin tuist` を使用します。
-3. <.localized_link href="/guides/server/authentication#account-tokens">アカウントトークン</.localized_link>を `account:sandboxes:write` スコープで作成し、環境の [環境変数](https://code.claude.com/docs/en/cloud-environments#set-environment-variables) に `TUIST_TOKEN` として追加します。環境を使用するすべてのユーザーがこれを読み取れるため、キャッシュも使用できる場合を除き、他のスコープは付与しないでください。Mac 上のコマンドはトークンが持つ範囲でのみ <.localized_link href="/guides/features/sandboxes#tuist-in-sandbox">キャッシュへのアクセス</.localized_link> を得られるため、Mac でのビルドがキャッシュの読み書きを行えるよう `ci` を追加してください。
-4. 環境から Tuist に到達できるようにします。Anthropic のデフォルトである **Trusted** ネットワークアクセスには `tuist.dev` が含まれていないため、**Custom** を選択し、デフォルトのドメインを維持したまま `tuist.dev` を **Allowed domains** に追加します。CLI は `tuist.dev` を介してセッションのファイルを Mac にアップロードするため、他のドメインは必要ありません。
+1. セッションでTuist <.localized_link href="/guides/features/agentic-coding/mcp">MCPサーバー</.localized_link>を利用できるようにします: claude.aiで `https://tuist.dev/mcp` をコネクタとして追加し、セッションに対して有効にするか、リポジトリにコミットされている `.mcp.json` で宣言します。.
+2. 環境の [セットアップスクリプトに](https://code.claude.com/docs/en/cloud-environments#setup-scripts)、例えば `curl -fsSL https://github.com/tuist/tuist/releases/download/<version>/tuist-linux-x86_64.tar.gz | tar -xz -C /usr/local/bin tuist` でインストールします。.
+3. <.localized_link href="/guides/server/authentication#account-tokens">アカウントトークン</.localized_link>を `account:sandboxes:write` スコープで作成し、環境の [環境変数](https://code.claude.com/docs/en/cloud-environments#set-environment-variables) として `TUIST_TOKEN` に設定します。環境を使用する誰もがこれを読み取れるため、キャッシュも使用する場合を除き、他のスコープは付与しないでください。Mac上のコマンドが得る<.localized_link href="/guides/features/sandboxes#tuist-in-sandbox">キャッシュアクセス</.localized_link>はトークンが持つスコープの範囲内に限定されるため、Mac上でのビルドでキャッシュを読み書きできるようにするには `ci` を追加します。
+4. 環境からTuistにアクセスできるようにします。Anthropicのデフォルトの **Trusted** ネットワークアクセスには `tuist.dev` が含まれていないため、 **Custom**, を選択し、デフォルトのドメインを維持したまま `tuist.dev` を **Allowed domains**. に追加します。CLIはセッションのファイルを `tuist.dev` 経由でMacにアップロードするため、他のドメインは必要ありません。
 
-Mac には Tuist CLI がインストールされており、mise でバージョンを固定している場合はプロジェクト固有のバージョンを実行します。Tuist 4.218.0 以降では、各コマンドで自動的にアカウントのキャッシュにサインインします。
+MacにはTuist CLIがインストールされており、miseでバージョンを固定している場合はプロジェクト独自のバージョンを実行します。Tuist 4.218.0以降では、各コマンドで自動的にアカウントのキャッシュにサインインします。
 
-### 準備済みの Mac {#remote-mac-snapshots}
+### Ready Macs {#remote-mac-snapshots}
 
-**Tuist Linux** 環境では、これらの Mac を事前に準備できます。API を使用して macOS セットアップスクリプトを設定します（`PATCH /api/accounts/{account}/sandboxes/agent-environments/{id}` 上の `macos_setup_script`）。例：
+すべてのエージェントで機能し、優先される<.localized_link href="/guides/features/sandboxes#ready-macs">Ready Macs</.localized_link>用に、`[sandbox.macos]` のセットアップをリポジトリにコミットします。あるいは、 **Tuist Linux** 環境でこれらのMacを事前に準備することもできます。API（`PATCH /api/accounts/{account}/sandboxes/agent-environments/{id}` の `macos_setup_script`）を使用して、そのmacOSセットアップスクリプトを次のように設定します。
 
 ```bash
 mise install
@@ -223,6 +218,6 @@ tuist generate --no-open
 xcodebuild build -workspace App.xcworkspace -scheme App -destination 'platform=iOS Simulator,name=iPhone 17'
 ```
 
-Claude が Tuist プロジェクトのいずれかに接続されたリポジトリ用の Mac を作成すると、`create_sandbox` がリポジトリを取得し、Mac はそのリポジトリのスナップショットから Xcode 用に起動します。デフォルトブランチは `~/work/<name>` にクローンされ、スクリプトがそこで実行され、ビルド成果物が配置されます。最初の `tuist sandbox sync` ではそのコミットと異なるファイルのみが送信されるため、Xcode は変更された部分のみを再ビルドします。リポジトリと Xcode の組み合わせにおける最初の Mac は空の状態で起動し、後続の Mac 向けに最大1時間アイドル状態の Mac でスナップショットをビルドします。スクリプト、Xcode、またはイメージを変更すると、再度ビルドされます。スナップショットはイメージのシミュレーターを保持し、スクリプトが作成したシミュレーターは削除します。これらの各 Mac は実行されるとすぐにイメージの最新の Pro iPhone（Xcode 27.2 では iPhone 18 Pro）の起動を開始するため、最初のビルドが終了する頃には準備が完了しています。スクリプト内でもそのシミュレーター向けのビルドを行っておけば、セッション内のそのシミュレーター向けビルドでスナップショットの成果物を再利用できます。
+ClaudeがTuistプロジェクトのいずれかに接続されたリポジトリ用のMacを作成すると、`create_sandbox` がリポジトリを取得し、MacはそのリポジトリのXcode用スナップショットからブートします。デフォルトブランチが `~/work/<name>` にクローンされ、そこでスクリプトが実行され、ビルド成果物が配置されます。最初の `tuist sandbox sync` はそのコミットから変更されたファイルのみを送信するため、Xcodeは変更部分のみをリビルドします。リポジトリの最初のMacとXcodeはまっさらな状態でブートし、その後のMacのために、最大1時間、アイドル状態のMacでスナップショットをビルドします。スクリプト、Xcode、またはイメージを変更すると、再度ビルドされます。スナップショットはイメージのシミュレータを保持し、スクリプトが作成したシミュレータは破棄します。また、これらの各Macは実行されるとすぐに、イメージの最新のPro iPhone（Xcode 27.2のiPhone 18 Pro）のブートを開始するため、最初のビルドが終了する頃には準備が整います。スクリプト内でもそのシミュレータ用にビルドを行っておくことで、セッション中のそのシミュレータ向けビルドがスナップショットのものを再利用できます。
 
-タスクが完了すると、Claude は Mac を削除します。残された Mac はアイドル時に一時停止し、14日間一時停止状態が続くと削除されます。この方法で作成された Mac は、他の Sandbox と同様に Tuist アカウントの利用量に含まれます。
+タスク完了後、ClaudeがMacを削除します。削除されずに残ったMacはアイドル状態になると一時停止し、30日間一時停止状態が続くと削除されます。このようにして作成されたMacは、他のサンドボックスと同様にTuistアカウントの使用量としてカウントされます。

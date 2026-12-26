@@ -1,43 +1,45 @@
 ---
 {
-  "title": "測試洞察",
+  "title": "Test Insights",
   "titleTemplate": ":title · 功能 · 指南 · Tuist",
-  "description": "使用 Tuist Test Insights，識別 Xcode、Gradle、Bazel、Elixir、Rust 同 Struo 專案中嘅不穩定同緩慢測試。"
+  "description": "使用 Test Insights 識別 Xcode、Gradle、Bazel、Elixir、Rust 同 Struo 專案入面嘅不穩定測試同慢速測試。"
 }
 ---
-# 測試洞察 {#test-insights}
+# Test Insights {#test-insights}
 
-使用測試洞察，透過識別慢速測試、追蹤不穩定測試，以及快速了解失敗的 CI 執行，來監控你的測試套件健康狀況。目前支援 Xcode、Gradle、Bazel、Elixir、Rust 和 Struo。可用的結果和時間取決於你的 runner。要了解在支援的建置系統上你的測試執行哪些程式碼，請參閱 <.localized_link href="/guides/features/test-code-coverage">程式碼涵蓋率</.localized_link>。有關 [慢速測試](https://tuist.dev/solutions/slow-tests) 和 [不穩定測試](https://tuist.dev/solutions/flaky-tests) 的指引，請參閱解決方案指南。
+使用 Test Insights 監控測試套件嘅健康狀況，識別慢速測試、追蹤不穩定測試，同快速了解失敗嘅 CI 執行。目前支援 Xcode、Gradle、Bazel、Elixir、Rust 同 Struo。可用結果同時間取決於你嘅 runner。要追蹤測試喺支援嘅建構系統入面執行咗邊啲代碼，請參閱<.localized_link href="/guides/features/test-code-coverage">代碼覆蓋率</.localized_link>。如需關於 [慢速測試](https://tuist.dev/solutions/slow-tests) 同 [不穩定測試](https://tuist.dev/solutions/flaky-tests)，請參閱解決方案指南。
+
+使用 <.localized_link href="/guides/features/automations">自動化</.localized_link> 通知你嘅團隊有失敗嘅測試執行、標記速度慢嘅測試，或隔離不穩定測試。
 
 <.home_cards>
   <.home_card
     title="Xcode"
-    details="透過 scheme post-actions 和 Tuist CLI 追蹤 Xcode 測試分析數據。"
+    details="Track Xcode test analytics using scheme post-actions and the Tuist CLI."
     link="/guides/features/test-insights/xcode"
 />
   <.home_card
     title="Gradle"
-    details="透過 Tuist Gradle 外掛程式追蹤 Gradle 測試分析數據。"
+    details="Track Gradle test analytics with the Tuist Gradle plugin."
     link="/guides/features/test-insights/gradle"
 />
   <.home_card
     title="Bazel"
-    details="透過執行 tuist bazel test 來追蹤 Bazel 測試分析數據。"
+    details="Track Bazel test analytics by running tests through tuist bazel test."
     link="/guides/features/test-insights/bazel"
 />
   <.home_card
     title="Elixir"
-    details="透過 Tuist Hex 套件追蹤你的 Elixir 專案測試。"
+    details="Track the tests of your Elixir project with the Tuist Hex package."
     link="/guides/features/test-insights/elixir"
 />
   <.home_card
     title="Rust"
-    details="透過你慣用的測試指令追蹤 Cargo 測試結果、套件持續時間和 doctests。"
+    details="Track Cargo test outcomes, suite durations, and doctests with your usual test command."
     link="/guides/features/test-insights/rust"
 />
   <.home_card
     title="Struo"
-    details="透過 Struo 的原生整合，追蹤回報的測試目標、套件、案例、失敗和重試嘗試。"
+    details="Track reported test targets, suites, cases, failures, and retry attempts through Struo's native integration."
     link="/guides/features/test-insights/struo"
 />
 </.home_cards>

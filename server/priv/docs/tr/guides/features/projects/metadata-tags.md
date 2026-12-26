@@ -2,27 +2,27 @@
 {
   "title": "Meta veri etiketleri",
   "titleTemplate": ":title · Projeler · Özellikler · Kılavuzlar · Tuist",
-  "description": "Projenizin belirli bölümlerini organize etmek ve bunlara odaklanmak için hedef meta veri etiketlerini nasıl kullanacağınızı öğrenin"
+  "description": "Projenizi düzenlemek ve belirli bölümlerine odaklanmak için hedef meta veri etiketlerini nasıl kullanacağınızı öğrenin"
 }
 ---
 # Meta veri etiketleri {#metadata-tags}
 
-Projeler büyüdükçe ve karmaşıklıkları arttıkça, tüm kod tabanı ile aynı anda çalışmak verimsiz hale gelebilir. Tuist, hedefleri mantıksal gruplara ayırmanın ve geliştirme sırasında projenizin belirli bölümlerine odaklanmanın bir yolu olarak **meta veri etiketleri** sunar.
+Projeler boyut ve karmaşıklık açısından büyüdükçe, tüm kod tabanıyla aynı anda çalışmak verimsiz hale gelebilir. Tuist,  **meta veri etiketlerini** hedefleri mantıksal gruplar halinde düzenlemenin ve geliştirme sırasında projenizin belirli bölümlerine odaklanmanın bir yolu olarak sunar.
 
-## Meta veri etiketleri nelerdir? {#what-are-metadata-tags}
+## Meta veri etiketleri nedir? {#what-are-metadata-tags}
 
-Meta veri etiketleri, projenizdeki hedeflere ekleyebileceğiniz dize etiketleridir. Şunları yapmanızı sağlayan işaretçiler olarak hizmet ederler:
+Meta veri etiketleri, projenizdeki hedeflere ekleyebileceğiniz dize etiketleridir. Şunları yapmanıza olanak tanıyan işaretleyiciler olarak işlev görürler:
 
-- **İlgili hedefleri gruplandırma** - Aynı özelliğe, ekibe veya mimari katmana ait hedefleri etiketleyin
-- **Çalışma alanınıza odaklanma** - Yalnızca belirli etiketlere sahip hedefleri içeren projeler oluşturun
-- **İş akışınızı optimize etme** - Kod tabanınızın ilgisiz kısımlarını yüklemeden belirli özellikler üzerinde çalışın
-- **Kaynak olarak tutulacak hedefleri seçme** - Önbelleğe alırken hangi hedef grubunu kaynak olarak tutmak istediğinizi seçin
+- **İlgili hedefleri gruplama** - Aynı özelliğe, ekibe veya mimari katmana ait hedefleri etiketleme
+- **Çalışma alanınıza odaklanma** - Yalnızca belirli etiketlere sahip hedefleri içeren projeler oluşturma
+- **İş akışınızı optimize etme** - Kod tabanınızın ilgisiz bölümlerini yüklemeden belirli özellikler üzerinde çalışma
+- **Kaynak olarak tutulacak hedefleri seçme** - Önbelleğe alırken kaynak olarak tutmak istediğiniz hedef grubunu seçme
 
 Etiketler, hedeflerdeki `metadata` özelliği kullanılarak tanımlanır ve bir dize dizisi olarak saklanır.
 
 ## Meta veri etiketlerini tanımlama {#defining-metadata-tags}
 
-Proje manifest dosyanızdaki herhangi bir hedefe etiket ekleyebilirsiniz:
+Proje manifestosundaki herhangi bir hedefe etiket ekleyebilirsiniz:
 
 ```swift
 import ProjectDescription
@@ -67,7 +67,7 @@ Hedeflerinizi etiketledikten sonra, yalnızca belirli hedefleri içeren odaklanm
 
 ### Etikete göre odaklanma
 
-Belirli bir etiketle eşleşen tüm hedefleri içeren bir proje oluşturmak için `tag:` ön ekini kullanın:
+Belirli bir etiketle eşleşen tüm hedefleri içeren bir proje oluşturmak için `tag:` önekini kullanın:
 
 ```bash
 # Generate project with all authentication-related targets
@@ -79,7 +79,7 @@ tuist generate tag:team:identity
 
 ### İsme göre odaklanma
 
-Belirli hedeflere isme göre de odaklanabilirsiniz:
+Ayrıca belirli hedeflere isme göre de odaklanabilirsiniz:
 
 ```bash
 # Generate project with the Authentication target
@@ -92,14 +92,14 @@ Hedeflere odaklandığınızda:
 
 1. **Dahil edilen hedefler** - Sorgunuzla eşleşen hedefler oluşturulan projeye dahil edilir
 2. **Bağımlılıklar** - Odaklanılan hedeflerin tüm bağımlılıkları otomatik olarak dahil edilir
-3. **Test hedefleri** - Odaklanılan hedefler için test hedefleri dahil edilir
-4. **Dışlama** - Diğer tüm hedefler çalışma alanından dışlanır
+3. **Test hedefleri** - Odaklanılan hedeflerin test hedefleri dahil edilir
+4. **Hariç tutma** - Diğer tüm hedefler çalışma alanından hariç tutulur
 
-Bu, özelliğiniz üzerinde çalışmak için ihtiyacınız olanları içeren daha küçük ve yönetilebilir bir çalışma alanına sahip olduğunuz anlamına gelir.
+Bu, özelliğiniz üzerinde çalışmak için ihtiyaç duyduğunuz her şeyi içeren daha küçük ve daha yönetilebilir bir çalışma alanına sahip olacağınız anlamına gelir.
 
 ## Etiket adlandırma kuralları {#tag-naming-conventions}
 
-Etiket olarak herhangi bir dize kullanabilmenize rağmen, tutarlı bir adlandırma kuralı izlemek etiketlerinizi düzenli tutmanıza yardımcı olur:
+Etiket olarak herhangi bir dizeyi kullanabilmenize rağmen, tutarlı bir adlandırma kuralı izlemek etiketlerinizi düzenli tutmanıza yardımcı olur:
 
 ```swift
 // Organize by feature
@@ -118,21 +118,21 @@ metadata: .metadata(tags: ["platform:ios", "platform:macos"])
 metadata: .metadata(tags: ["feature:auth", "team:identity", "layer:ui"])
 ```
 
-`feature:`, `team:` veya `layer:` gibi ön ekler kullanmak, her bir etiketin amacını anlamayı ve adlandırma çakışmalarını önlemeyi kolaylaştırır.
+`feature:` gibi önekler, , `team:` veya `layer:` kullanmak her etiketin amacını anlamayı ve adlandırma çakışmalarını önlemeyi kolaylaştırır.
 
 ## Sistem etiketleri {#system-tags}
 
-Tuist, sistem tarafından yönetilen etiketler için `tuist:` ön ekini kullanır. Bu etiketler Tuist tarafından otomatik olarak uygulanır ve oluşturulan içeriğin belirli türlerini hedeflemek için önbellek profillerinde kullanılabilir.
+Tuist, sistem tarafından yönetilen etiketler için `tuist:` önekini kullanır. Bu etiketler Tuist tarafından otomatik olarak uygulanır ve oluşturulan içeriğin belirli türlerini hedeflemek için önbellek profillerinde kullanılabilir.
 
 ### Kullanılabilir sistem etiketleri
 
 | Etiket | Açıklama |
 | --- | --- |
-| `tuist:synthesized` | Statik kütüphanelerde ve statik çerçevelerde kaynak işleme için Tuist'in oluşturduğu sentezlenmiş paket hedeflerine uygulanır. Bu paketler, kaynak erişimci API'leri sağlamak amacıyla tarihsel nedenlerle mevcuttur. |
+| `tuist:synthesized` | Tuist'in statik kütüphanelerde ve statik framework'lerde kaynak işleme için oluşturduğu sentezlenmiş bundle hedeflerine uygulanır. Bu bundle'lar, kaynak erişim API'leri sağlamak için tarihsel nedenlerle mevcuttur. |
 
 ### Sistem etiketlerini önbellek profilleriyle kullanma
 
-Sentezlenmiş hedefleri dahil etmek veya dışlamak için önbellek profillerinde sistem etiketlerini kullanabilirsiniz:
+Sentezlenmiş hedefleri dahil etmek veya hariç tutmak için önbellek profillerinde sistem etiketlerini kullanabilirsiniz:
 
 ```swift
 import ProjectDescription
@@ -155,14 +155,14 @@ let tuist = Tuist(
 ```
 
 > [!TIP]
-> **Sentezlenmiş paketler üst etiketleri miras alır**
+> **Sentezlenmiş bundle'lar üst hedef etiketlerini devralır**
 >
-> Sentezlenmiş paket hedefleri, `tuist:synthesized` etiketini almanın yanı sıra üst hedeflerinden gelen tüm etiketleri miras alır. Bu, statik bir kütüphaneyi `feature:auth` ile etiketlerseniz, sentezlenmiş kaynak paketinin hem `feature:auth` hem de `tuist:synthesized` etiketlerine sahip olacağı anlamına gelir.
+> Sentezlenmiş bundle hedefleri, `tuist:synthesized` etiketini almanın yanı sıra üst hedeflerinden tüm etiketleri devralır. Bu, statik bir kütüphaneyi `feature:auth` ile etiketlerseniz, sentezlenmiş kaynak bundle'ının hem `feature:auth` hem de `tuist:synthesized` etiketlerine sahip olacağı anlamına gelir.
 
 
-## Proje açıklama yardımcılarını etiketlerle kullanma {#using-tags-with-helpers}
+## Etiketleri proje açıklama yardımcılarıyla kullanma {#using-tags-with-helpers}
 
-Etiketlerin projeniz genelinde nasıl uygulandığını standartlaştırmak için <.localized_link href="/guides/features/projects/code-sharing">proje açıklama yardımcılarını</.localized_link> kullanabilirsiniz:
+Projeniz genelinde etiketlerin nasıl uygulandığını standartlaştırmak için <.localized_link href="/guides/features/projects/code-sharing">proje açıklama yardımcılarından</.localized_link> yararlanabilirsiniz:
 
 ```swift
 // Tuist/ProjectDescriptionHelpers/Project+Templates.swift
@@ -190,7 +190,7 @@ extension Target {
 }
 ```
 
-Ardından bunu manifest dosyalarınızda kullanın:
+Ardından manifestolarınızda kullanın:
 
 ```swift
 import ProjectDescription
@@ -211,22 +211,22 @@ let project = Project(
 
 Projenizin belirli bölümlerine odaklanarak şunları yapabilirsiniz:
 
-- **Xcode proje boyutunu azaltın** - Açılması ve gezinmesi daha hızlı olan daha küçük projelerle çalışın
-- **Derlemeleri hızlandırın** - Yalnızca mevcut işiniz için ihtiyaç duyduğunuz şeyleri derleyin
-- **Odağı artırın** - İlgisiz koddan kaynaklanan dikkat dağıtıcı unsurlardan kaçının
-- **Dizine eklemeyi optimize edin** - Xcode daha az kodu dizine ekler, bu da otomatik tamamlamayı hızlandırır
+- **Xcode proje boyutunu küçültme** - Açılması ve gezinilmesi daha hızlı olan daha küçük projelerle çalışma
+- **Derlemeleri hızlandırma** - Yalnızca mevcut işiniz için ihtiyaç duyduğunuz şeyi derleme
+- **Odaklanmayı iyileştirme** - İlgisiz koddan kaynaklanan dikkat dağıtıcı unsurlardan kaçınma
+- **Dizinlemeyi optimize etme** - Xcode daha az kodu dizinleyerek otomatik tamamlamayı hızlandırır
 
 ### Daha iyi proje organizasyonu
 
 Etiketler, kod tabanınızı organize etmek için esnek bir yol sunar:
 
-- **Çoklu boyutlar** - Hedefleri özelliğe, ekibe, katmana, platforma veya başka herhangi bir boyuta göre etiketleyin
-- **Yapısal değişiklik yok** - Dizin düzenini değiştirmeden organizasyonel yapı ekleyin
-- **Kesimsel kaygılar** - Tek bir hedef birden fazla mantıksal gruba ait olabilir
+- **Çoklu boyutlar** - Hedefleri özelliğe, ekibe, katmana, platforma veya başka herhangi bir boyuta göre etiketleme
+- **Yapısal değişiklik yok** - Dizin düzenini değiştirmeden organizasyonel yapı ekleme
+- **Kesişen konular** - Tek bir hedef birden fazla mantıksal gruba ait olabilir
 
 ### Önbellekleme ile entegrasyon
 
-Meta veri etiketleri <.localized_link href="/guides/features/cache">Tuist'in önbellekleme özellikleriyle</.localized_link> sorunsuz çalışır:
+Meta veri etiketleri <.localized_link href="/guides/features/cache">Tuist'in önbellekleme özellikleriyle</.localized_link> sorunsuz bir şekilde çalışır.:
 
 ```bash
 # Cache all targets
@@ -238,14 +238,14 @@ tuist generate tag:feature:payment
 
 ## En iyi uygulamalar {#best-practices}
 
-1. **Basit başlayın** - Tek bir etiketleme boyutuyla (örneğin, özellikler) başlayın ve gerektiğinde genişletin
-2. **Tutarlı olun** - Tüm manifest dosyalarınızda aynı adlandırma kurallarını kullanın
-3. **Etiketlerinizi belgeleyin** - Projenizin belgelerinde mevcut etiketlerin ve anlamlarının listesini tutun
-4. **Yardımcıları kullanın** - Etiket uygulamasını standartlaştırmak için proje açıklama yardımcılarını kullanın
-5. **Periyodik olarak gözden geçirin** - Projeniz geliştikçe etiketleme stratejinizi gözden geçirin ve güncelleyin
+1. **Basit başlayın** - Tek bir etiketleme boyutuyla (örn. özellikler) başlayın ve ihtiyaç duydukça genişletin
+2. **Tutarlı olun** - Tüm manifestolarınızda aynı adlandırma kurallarını kullanın
+3. **Etiketlerinizi belgeleyin** - Projenizin dokümantasyonunda mevcut etiketlerin ve anlamlarının bir listesini tutun
+4. **Yardımcıları kullanın** - Etiket uygulamalarını standartlaştırmak için proje tanım yardımcılarını kullanın
+5. **Düzenli olarak gözden geçirin** - Projeniz geliştikçe etiketleme stratejinizi gözden geçirin ve güncelleyin
 
 ## İlgili özellikler {#related-features}
 
-- <.localized_link href="/guides/features/projects/code-sharing">Kod paylaşımı</.localized_link> - Etiket kullanımını standartlaştırmak için proje açıklama yardımcılarını kullanın
-- <.localized_link href="/guides/features/cache">Önbellek</.localized_link> - Optimum derleme performansı için etiketleri önbellekleme ile birleştirin
+- <.localized_link href="/guides/features/projects/code-sharing">Kod paylaşımı</.localized_link> - Etiket kullanımını standartlaştırmak için proje tanım yardımcılarını kullanın
+- <.localized_link href="/guides/features/cache">Önbellek</.localized_link> - En iyi derleme performansı için etiketleri önbellekleme ile birleştirin
 - <.localized_link href="/guides/features/selective-testing">Seçici test</.localized_link> - Testleri yalnızca değişen hedefler için çalıştırın

@@ -1,8 +1,8 @@
-## 查询不稳定和隔离状态 {#querying}
+## 查询不稳定测试与隔离状态 {#querying}
 
 ### CLI {#querying-cli}
 
-`tuist test case` 命令树提供了 Tuist 跟踪的测试用例的全部信息：
+`tuist test case` 命令树公开了 Tuist 跟踪的测试用例的所有信息：
 
 ```sh
 tuist test case list --flaky                       # only flaky test cases
@@ -13,8 +13,8 @@ tuist test case run list <test_case_id>            # run history with status and
 tuist test case run show <test_case_run_id>        # single run, including failure breakdown
 ```
 
-所有这些命令都支持 `--json`，便于脚本化使用。
+所有这些命令都接受 `--json` 参数以支持脚本编写。
 
 ### REST API {#querying-rest-api}
 
-相同的数据可通过 HTTP 获取。请参阅 API 参考中的 [测试用例端点](https://tuist.dev/api/docs#tag/test-cases)，了解完整的路由、过滤条件和响应字段列表。要更改测试用例的状态（标记或取消标记为不稳定、静音、跳过），请向 `PATCH /api/projects/{account_handle}/{project_handle}/tests/test-cases/{test_case_id}` 发送请求，并携带 `is_flaky` 或 `state`。同样的变更也可以通过 `tuist test case update` 以及 `update_test_case` MCP 工具完成。
+相同的数据也可通过 HTTP 获取。请参阅 [测试用例端点](https://tuist.dev/api/docs#tag/test-cases) API 参考文档中的路由、过滤条件和响应字段完整列表。要更改测试用例的状态（标记或取消标记为不稳定测试、静音、跳过），请发送 `PATCH /api/projects/{account_handle}/{project_handle}/tests/test-cases/{test_case_id}` 请求，并附带 `is_flaky` 或 `state` 参数。同样的更改也可通过 `tuist test case update` 命令和 `update_test_case` MCP 工具来完成。

@@ -2,7 +2,7 @@
 {
   "title": "快照",
   "titleTemplate": ":title · 功能 · 指南 · Tuist",
-  "description": "在 Xcode 和 Gradle 项目中捕获视觉回归：Tuist 会存储你的快照图像，将每个拉取请求与其基线进行比较，并允许你从仪表板或拉取请求中批准或拒绝更改。"
+  "description": "捕获 Xcode 和 Gradle 项目中的视觉回归：Tuist 存储你的快照图像，将每个拉取请求与其基线进行比较，并允许你从控制台或拉取请求中批准或拒绝更改。"
 }
 ---
 # 快照 {#snapshots}
@@ -10,31 +10,31 @@
 > [!IMPORTANT]
 > **仅限邀请**
 >
-> 快照功能目前仅限邀请使用。[联系我们](mailto:contact@tuist.dev)或在 [社区 Slack](https://slack.tuist.dev) 中留言，为你的账户申请访问权限。
+> 快照功能目前仅限邀请使用。 [联系我们](mailto:contact@tuist.dev) 或在 [Discord 社区](https://discord.gg/VDX5Tq8x99) 中申请开通账号权限。
 
-快照测试将你的 UI 渲染为图片，并与参考图片进行比较，以捕捉视觉回归问题。无需将这些参考图片提交到代码仓库，你只需将每次测试运行渲染的图片上传到 Tuist。Tuist 会将它们与**基线**进行比较，在仪表板中显示变更内容，并在有人批准这些变更之前使运行失败。
+快照测试将 UI 渲染为图像，并将其与参考图像进行比较，以捕获视觉回归。无需将这些参考图像提交到代码仓库，你可以将每次测试运行渲染的图像上传到 Tuist。Tuist 会将其与 **基线**, 进行比较，在控制台中显示更改内容，并在有人批准更改之前使运行失败。
 
-- Git 中不包含参考图片，因此克隆体积更小，也无需解决 PNG 文件的冲突。
-- 审阅者可以在代码旁边查看变更：并排对比、差异视图，或使用滑动擦除和洋葱皮叠加效果。
-- 你可以在仪表板或拉取请求中批准或拒绝变更，一旦分支合并，该批准将成为新的基线。
+- Git 中不再包含参考图像，因此代码检出保持轻量，且无需解决 PNG 文件的冲突。
+- 审查者可以在代码旁边查看更改：并排对比、差异对比，或使用滑动或半透明叠加效果。
+- 可在控制台或拉取请求中批准或拒绝更改，分支合并后，批准的内容将成为新的基线。
 
 ## 工作原理 {#how-it-works}
 
-1. 你的测试会渲染图片，例如每个 SwiftUI 或 Compose 预览。
-2. Tuist CLI 或 Gradle 插件会将它们作为当前提交的**快照构建**进行上传。
-3. Tuist 会选择基线：即你的默认分支在你当前分支起始提交处的构建。
-4. 每张图片都会与其基线进行比较，并标记为已变更、新增、移除或未变更。
-5. 构建将获得以下判定：
+1. 你的测试会渲染图像，例如每个 SwiftUI 或 Compose 预览的图像。
+2. Tuist CLI 或 Gradle 插件会将它们作为当前提交的 **快照构建** 上传。
+3. Tuist 会选择基线：即你的默认分支在你分支起始提交时的构建。
+4. 每张图像都会与其基线进行比较，并标记为已更改、已添加、已移除或未更改。
+5. 构建将获得一个判定结果：
 
 | 判定 | 运行 | 条件 |
 | --- | --- | --- |
-| 基线 | 通过 | 该构建来自默认分支，因此后续构建将以其作为比较对象。 |
-| 已通过 | 通过 | 没有图片发生变更或被移除。新增图片无需审阅。 |
-| 需要审阅 | 失败 | 图片发生变更或被移除，且尚未有人审阅。 |
-| 已批准 | 通过 | 有人已批准这些变更。 |
-| 已拒绝 | 失败 | 有人已拒绝这些变更。 |
+| 基线 | 通过 | 该构建来自默认分支，因此后续构建会将其作为基准进行比较。该页面会显示此次提交相较于上次提交的变更。 |
+| 已通过 | 通过 | 没有图像被更改或移除。新图像无需审查。 |
+| 需要审查 | 失败 | 图像被更改或移除，且尚未有人审查。 |
+| 已批准 | 通过 | 有人已批准更改。 |
+| 已拒绝 | 失败 | 有人拒绝了更改。 |
 
-构建会在一个**集合**内进行比较，例如 `ios-iphone` 或 `android-phone`。为每种设备配置使用一个集合，这样不同尺寸渲染的图片就不会相互比较。
+构建会在同一个 **集合**, （如 `ios-iphone` 或 `android-phone`）中进行比较。请为每种设备配置使用一个集合，这样不同尺寸渲染的图像就不会相互比较。
 
 ## 设置 {#set-up}
 
@@ -43,39 +43,44 @@
 <.home_cards>
   <.home_card
     title="Xcode"
-    details="使用 tuist xcodebuild test 对 Xcode 项目中的每个 SwiftUI 预览进行快照。"
+    details="Snapshot every SwiftUI preview of an Xcode project with tuist xcodebuild test."
     link="/guides/features/snapshots/xcode"
 />
   <.home_card
-    title="生成的项目"
-    details="使用 tuist test 对 Tuist 生成的项目中的每个 SwiftUI 预览进行快照。"
+    title="Generated projects"
+    details="Snapshot every SwiftUI preview of a Tuist generated project with tuist test."
     link="/guides/features/snapshots/generated-xcode-project"
 />
   <.home_card
     title="Gradle"
-    details="使用 Tuist Gradle 插件对每个 Compose 预览进行快照，或上传 Paparazzi 和 Roborazzi 记录的内容。"
+    details="Snapshot every Compose preview, or upload what Paparazzi and Roborazzi record, with the Tuist Gradle plugin."
     link="/guides/features/snapshots/gradle"
 />
 </.home_cards>
 
-## 在仪表板中审阅变更 {#dashboard}
+> [!TIP]
+> **在 Tuist Runners 上速度最快**
+>
+> 在 <.localized_link href="/guides/features/runners">Tuist Runners</.localized_link> 上，快照镜像保存在 Runner 自身的存储中，因此上传和基准下载无需等待默认存储。首次建立包含 5,000 张镜像的基准耗时约 13 秒，而非 46 秒。
 
-每个快照构建在项目仪表板的**测试 → 快照**下都有一个页面。它显示构建的判定、分支、提交、拉取请求和基线，并按状态和组列出图片。使用**批准变更**或**拒绝变更**来审阅构建。你可以稍后更改审阅结果。
+## 在控制台中审查更改 {#dashboard}
 
-![需要审阅的快照构建，变更后的图片与其基线并排显示](/images/guides/features/snapshots/review.png)
+每个快照构建在 **测试 → 快照** 下的项目控制台中都有专属页面。该页面显示构建的判定结果、分支、提交、拉取请求和基线，并按状态和分组列出图像。使用 **批准更改** 或 **拒绝更改** 来审查构建。你可以稍后更改审查结果。
 
-在**并排**、**差异**（突出显示变更的像素）、**滑动擦除**（在基线和新图片之间滑动）以及**洋葱皮**（将一张图片淡入另一张）之间切换。每张图片都可以全屏查看。
+![需要审查的快照构建，更改后的图像与其基线并排显示](/images/guides/features/snapshots/review.png)
 
-![滑动擦除模式，在基线和新图片之间滑动](/images/guides/features/snapshots/wipe.png)
+在以下模式间切换： **并排**, **，**, 差异 **（高亮显示更改的像素）、**, 擦除 **（在基线和新图像之间滑动），以及**, 洋葱皮
 
-## 在拉取请求中审阅变更 {#pull-request}
+![（将两者淡入淡出）。每张图像都可以全屏查看。](/images/guides/features/snapshots/wipe.png)
 
-安装<.localized_link href="/guides/integrations/gitforge/github">GitHub 应用</.localized_link>后，拉取请求的每个快照构建都会获得一个名为 `tuist/snapshots (<set>)` 的检查。当变更需要审阅，或者审阅者拒绝变更后，如果该检查是必需的，它将失败并阻止合并：
+## 擦除模式，在基线和新图像之间滑动 {#pull-request}
 
-![拉取请求的合并按钮区域，由于变更被拒绝，快照检查失败](/images/guides/features/snapshots/github-pr-checks.png)
+安装 <.localized_link href="/guides/integrations/gitforge/github">GitHub 应用</.localized_link> 后，拉取请求的每次快照构建都会生成一个名为 `tuist/snapshots (<set>)` 的检查。当变更需要评审，或评审者已拒绝变更时，该检查会失败；若其为必需检查，则会阻止合并：
 
-该检查会统计集合中变更、新增和移除的图片数量，并提供指向仪表板中构建的链接。无需离开 GitHub，即可从检查页面批准或拒绝变更。检查会更新为审阅者的姓名，被拒绝的构建之后仍可被批准。
+![拉取请求的合并框显示快照检查失败，因为变更被拒绝](/images/guides/features/snapshots/github-pr-checks.png)
 
-![变更被拒绝后 GitHub 上的快照检查，带有批准按钮](/images/guides/features/snapshots/github-check-run.png)
+拉取请求的合并框，由于更改被拒绝，快照检查失败
 
-批准不会重新运行你的测试：它会直接通过检查。只要同一分支的后续构建具有完全相同的变更，它们就会保留该批准状态，因此重新运行 CI 或推送不涉及已审阅图片的提交也会通过。对图片的任何其他变更都需要新的审阅。一旦分支合并，默认分支的构建将成为新的基线。
+![该检查会统计该集合中更改、添加和删除的图像数量，并链接到控制台中的构建。你可以在检查页面直接批准或拒绝更改，无需离开 GitHub。检查会更新审查者的姓名，被拒绝的构建稍后仍可被批准。](/images/guides/features/snapshots/github-check-run.png)
+
+GitHub 上的快照检查，更改被拒绝后显示批准按钮

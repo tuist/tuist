@@ -2,62 +2,56 @@
 {
   "title": "Struo 測試洞察",
   "titleTemplate": ":title · 測試洞察 · 功能 · 指南 · Tuist",
-  "description": "在 Tuist 儀表板中檢視 Struo 測試套件、個別結果、失敗項目及持續時間。"
+  "description": "喺 Tuist dashboard 入面檢視 Struo 測試套件、個別結果、失敗同埋執行時間。"
 }
 ---
 # Struo 測試洞察 {#struo-test-insights}
 
 <a id="once-test-insights"></a>
 
-Struo 會將測試結果回報給 Tuist，讓你可以追蹤本機與 CI 執行中的測試套件、調查失敗原因，並找出緩慢的測試，無須從個別工作節點收集報告。
+Struo 會將測試結果回報至 Tuist，等你可以追蹤本地同 CI 執行嘅測試套件、調查失敗原因，並搵出慢測試，無需逐個 worker 收集報告。
 
 > [!IMPORTANT]
-> **必要條件**
+> **要求**
 >
-> - 完成<.localized_link href="/guides/get-started/struo-project">開始使用 Struo</.localized_link>。
-> - 使用能回報結構化結果的測試目標。可用的詳細程度取決於目標類型與測試執行器。
+> - 完成 <.localized_link href="/guides/get-started/struo-project">Struo 入門</.localized_link>.
+> - 使用會回報結構化結果嘅測試 target。可用嘅詳細程度取決於 target 類型同測試 runner。
 
-## 回報你的測試執行 {#report-your-test-runs}
+## 回報你嘅測試執行 {#report-your-test-runs}
 
-執行整個測試套件或選擇特定目標：
+執行成個套件或者選擇一個 target：
 
 ```bash
 struo test
 struo test MyTests
 ```
 
-Struo 會串流原生測試事件，並將完成的結果發布到 Tuist 的共用測試模型。**測試**與**測試執行**會顯示各次執行；個別測試案例也有共用的測試歷史記錄。<.localized_link href="/guides/features/test-sharding/struo">託管分片執行</.localized_link>會將每個工作節點的報告合併為單一執行記錄，而不會重複計算其診斷事件串流。
+Struo 會串流原生測試事件，並將完成嘅結果發佈到 Tuist 嘅共享測試模型。 **測試** 同 **測試執行** 會顯示各次執行；個別案例亦有共享測試歷史。一個 <.localized_link href="/guides/features/test-sharding/struo">託管分片執行</.localized_link> 會將每個 worker 嘅一份報告發佈到合併執行中，而唔係再次計算其診斷事件串流。
 
 ## 追蹤內容 {#what-is-tracked}
 
-- 已回報的測試目標、測試套件與個別測試案例。
-- 通過、失敗與跳過的結果，以及在執行器提供時的耗時。
-- 由執行器在託管分片報告中提供的失敗訊息。
-- 當測試先失敗後通過時，會記錄有序的重試嘗試與不穩定測試結果。
-- 由 Struo 提供的分支、提交與 CI 上下文。
+- 已回報嘅測試 target、套件同個別案例。
+- 通過、失敗同跳過嘅結果，以及 runner 提供嘅執行時間。
+- runner 喺託管分片報告中提供嘅失敗訊息。
+- 按順序排列嘅重試嘗試，以及測試失敗後又通過嘅不穩定結果。
+- Struo 提供嘅 branch、commit 同 CI 上下文。
 
-測試識別使用原生的目標、套件與案例名稱。分片批次 ID 是排程單位，並非測試名稱。
+測試識別使用原生 target、套件同案例名稱。分片 batch ID 係排程單位，唔係測試名稱。
 
-一般的 `struo test` 回報會保留結果與重試嘗試，但現時不會在共用測試歷史中包含失敗訊息。託管分片報告可以包含失敗訊息，但兩種回報途徑都不會提供原始碼位置。請保留你的 CI 日誌，以便取得 Tuist 未提供的診斷資訊。
+一般嘅 `struo test` 回報會保留結果同重試嘗試，但目前唔會喺共享測試歷史中包含失敗訊息。託管分片報告可以包含失敗訊息，但兩種回報途徑都唔會提供原始碼位置。請保留你嘅 CI 日誌，用嚟診斷 Tuist 入面冇嘅資訊。
 
-並非每個測試目標都提供相同程度的細節。部分執行器會回報個別案例，其他則只提供摘要；精確到檔案或案例層級的執行是另一項功能。在依賴逐案例分析或細粒度排程之前，請參閱[Struo 的測試生態系統覆蓋範圍](https://struo.run/docs/guide/graph/testing#understand-current-ecosystem-coverage)。
+唔係每個測試 target 都提供相同嘅詳細程度。有啲 runner 會回報個別案例，有啲只係回報摘要；準確嘅檔案或案例執行係獨立功能。請參閱 [Struo 嘅測試生態系統覆蓋範圍](https://struo.run/docs/guide/graph/testing?utm_source=tuist.dev&utm_medium=referral&utm_campaign=cross-site&utm_content=docs-test-insights#understand-current-ecosystem-coverage) ，然後先至依賴個別案例分析或精細排程。
 
 ## 不穩定測試 {#flaky-tests}
 
-Tuist 會利用已回報的重試嘗試與 CI 歷史來識別不一致的結果。回報重試嘗試不等於啟用重試：請在支援重試的執行器中設定重試。有關偵測與目前的隔離範圍，請參閱<.localized_link href="/guides/features/test-insights/flaky-tests/struo">Struo 不穩定測試</.localized_link>。
+Tuist 會使用已回報嘅嘗試同 CI 歷史嚟識別不一致嘅結果。回報嘗試唔等於啟用重試：請喺支援重試嘅 runner 入面設定重試。請參閱 <.localized_link href="/guides/features/test-insights/flaky-tests/struo">Struo 不穩定測試</.localized_link> 了解偵測機制同目前嘅隔離邊界。
 
-## 選擇與程式碼覆蓋率 {#selection-and-code-coverage}
+## 選擇同程式碼覆蓋率 {#selection-and-code-coverage}
 
-Struo 可以使用 `--changed-path` 從其本地圖譜保守地選擇測試。這是 Struo 自身的選擇機制，並非 Tuist 託管的基於覆蓋率的測試選擇：
-
-```bash
-struo test --changed-path src/library.rs
-```
-
-原生 Struo 回報現時不會將程式碼覆蓋率上傳至 Tuist。成功的測試報告或分片計劃不會填充「程式碼覆蓋率」儀表板。
+Struo 會使用 `--changed-path` 從本機圖譜中保守地篩選測試。設有 `coverage_per_test = True` 嘅測試目標，亦可以透過 `struo test --all --coverage-report` 上傳覆蓋率，並使用 `--coverage-selection` 將圖譜篩選範圍收窄至受變更影響嘅測試。請參閱 <.localized_link href="/guides/features/test-code-coverage/struo">Struo 程式碼覆蓋率</.localized_link> 及 <.localized_link href="/guides/features/selective-testing/struo">Struo 選擇性測試</.localized_link>。一般嘅測試報告或分片計劃唔會填入 Code Coverage 儀表板。
 
 ## 疑難排解 {#troubleshooting}
 
-如果缺少某次執行記錄，請確認有效的快取提供者已命名你的 Tuist 專案，並使用 `struo auth login --provider tuist` 重新驗證身份。即時回報屬盡力而為，當回報服務不可用時，不會令原本成功的測試命令變成失敗。
+如果缺少咗執行記錄，請檢查有效嘅快取提供者是否命名咗你嘅 Tuist 項目，並使用 `struo auth login --provider tuist` 重新認證。即時回報係盡力而為，當回報服務無法使用時，唔會令原本成功嘅測試指令變成失敗。
 
-執行摘要與結構化測試失敗並非完整的程序日誌。此伺服器現時不會擷取 Struo 的原始動作日誌串流；請保留你的 CI 日誌，以取得未包含在結構化結果中的輸出。
+執行摘要同結構化測試失敗唔係完整嘅處理程序日誌。呢個伺服器目前唔會接收 Struo 嘅原始動作日誌串流；請保留你嘅 CI 日誌，用嚟查看冇包含喺結構化結果入面嘅輸出。

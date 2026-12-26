@@ -1,8 +1,8 @@
-## 不安定および隔離状態のクエリ {#querying}
+## 不安定なテストおよび隔離されたテストの状態のクエリ {#querying}
 
 ### CLI {#querying-cli}
 
-`tuist test case` コマンドツリーは、Tuist がテストケースについて追跡するすべての情報を公開します:
+`tuist test case` コマンドツリーは、Tuistがテストケースについて追跡するすべての情報を公開します:
 
 ```sh
 tuist test case list --flaky                       # only flaky test cases
@@ -13,8 +13,8 @@ tuist test case run list <test_case_id>            # run history with status and
 tuist test case run show <test_case_run_id>        # single run, including failure breakdown
 ```
 
-これらすべてはスクリプト用に `--json` を受け入れます。
+これらはすべてスクリプト用途で `--json` を受け付けます。
 
 ### REST API {#querying-rest-api}
 
-同じデータは HTTP 経由で利用可能です。ルート、フィルター、レスポンスフィールドの完全なリストについては、API リファレンスの [テストケースエンドポイント](https://tuist.dev/api/docs#tag/test-cases) を参照してください。テストケースの状態を変更するには（不安定のマーク付けまたは解除、ミュート、スキップ）、`PATCH /api/projects/{account_handle}/{project_handle}/tests/test-cases/{test_case_id}` を `is_flaky` または `state` とともに送信してください。同じ変更は `tuist test case update` および `update_test_case` MCP ツールとしても利用できます。
+同じデータはHTTP経由でも利用できます。APIリファレンスの [テストケースエンドポイント](https://tuist.dev/api/docs#tag/test-cases) にある完全なルート、フィルター、およびレスポンスフィールドのリストを参照してください。テストケースの状態を変更する（不安定なテストとしてのマーク・マーク解除、ミュート、スキップ）には、`is_flaky` または `state` を含めて `PATCH /api/projects/{account_handle}/{project_handle}/tests/test-cases/{test_case_id}` を送信します。同じ変更は `tuist test case update` および `update_test_case` MCPツールとしても利用できます。

@@ -1,3 +1,3 @@
-El comando sube el bundle a Tuist y devuelve un enlace a una vista detallada, que incluye un análisis del contenido y un desglose por módulos:
+El comando carga el paquete en Tuist y devuelve un enlace a una vista general detallada, que incluye un análisis del contenido y un desglose de módulos:
 
-![Bundle analizado](/images/guides/features/bundle-size/analyzed-bundle.png)
+![Paquete analizado](/images/guides/features/bundle-size/analyzed-bundle.png)

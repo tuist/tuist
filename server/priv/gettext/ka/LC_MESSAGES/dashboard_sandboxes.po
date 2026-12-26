@@ -1,163 +1,133 @@
-## This file is a PO Template file.
-##
-## "msgid"s here are often extracted from source code.
-## Add new messages manually only if they're dynamic
-## messages that can't be statically extracted.
-##
-## Run "mix gettext.extract" to bring this file up to
-## date. Leave "msgstr"s empty as changing them here has no
-## effect: edit them in PO (.po) files instead.
+#  This file is a PO Template file.
 #
+#  "msgid"s here are often extracted from source code.
+#  Add new messages manually only if they're dynamic
+#  messages that can't be statically extracted.
+#
+#  Run "mix gettext.extract" to bring this file up to
+#  date. Leave "msgstr"s empty as changing them here has no
+#  effect: edit them in PO (.po) files instead.
 msgid ""
-msgstr "Language: ka\nMIME-Version: 1.0\nContent-Type: text/plain; charset=UTF-8\nContent-Transfer-Encoding: 8bit\nPlural-Forms: nplurals=1; plural=0;\n"
+msgstr ""
+"Language: ka\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
 
-#: lib/tuist_web/live/sandbox_instances_live.ex:132
-#: lib/tuist_web/live/sandboxes_live.ex:887
+#: lib/tuist_web/live/sandbox_instances_live.ex:369 lib/tuist_web/live/sandboxes_live.ex:903
 #, elixir-autogen, elixir-format
 msgid "Active"
 msgstr "აქტიური"
 
-#: lib/tuist_web/live/sandbox_live.html.heex:165
-#: lib/tuist_web/live/sandboxes_live.html.heex:54
+#: lib/tuist_web/live/sandbox_instances_live.html.heex:159 lib/tuist_web/live/sandbox_live.html.heex:466 lib/tuist_web/live/sandbox_network_live.html.heex:412 lib/tuist_web/live/sandbox_network_live.html.heex:453 lib/tuist_web/live/simulator_live.html.heex:891 lib/tuist_web/live/simulator_live.html.heex:925 lib/tuist_web/live/simulators_live.html.heex:120
 #, elixir-autogen, elixir-format
 msgid "Cancel"
 msgstr "გაუქმება"
 
-#: lib/tuist_web/live/sandbox_instances_live.ex:170
-#: lib/tuist_web/live/sandbox_live.html.heex:121
-#: lib/tuist_web/live/sandboxes_live.ex:861
-#: lib/tuist_web/live/sandboxes_live.html.heex:295
+#: lib/tuist_web/live/sandbox_instances_live.ex:407 lib/tuist_web/live/sandbox_live.html.heex:153 lib/tuist_web/live/sandboxes_live.ex:876 lib/tuist_web/live/sandboxes_live.html.heex:286 lib/tuist_web/live/simulator_live.html.heex:145 lib/tuist_web/live/simulators_live.html.heex:179
 #, elixir-autogen, elixir-format
 msgid "Created"
-msgstr "შეიქმნა"
+msgstr "შექმნილია"
 
-#: lib/tuist_web/live/sandbox_live.html.heex:72
+#: lib/tuist_web/live/sandbox_live.html.heex:72 lib/tuist_web/live/sandbox_network_live.html.heex:149 lib/tuist_web/live/simulator_live.html.heex:69 lib/tuist_web/live/simulator_live.html.heex:97
 #, elixir-autogen, elixir-format
 msgid "Delete"
 msgstr "წაშლა"
 
-#: lib/tuist_web/live/sandbox_live.html.heex:150
-#: lib/tuist_web/live/sandbox_live.html.heex:173
+#: lib/tuist_web/live/sandbox_live.html.heex:451 lib/tuist_web/live/sandbox_live.html.heex:474
 #, elixir-autogen, elixir-format
 msgid "Delete sandbox"
 msgstr "სენდბოქსის წაშლა"
 
-#: lib/tuist_web/live/sandboxes_live.ex:895
+#: lib/tuist_web/live/sandboxes_live.ex:911
 #, elixir-autogen, elixir-format
 msgid "Deleting"
 msgstr "იშლება"
 
-#: lib/tuist_web/live/sandbox_live.html.heex:71
+#: lib/tuist_web/live/sandbox_live.html.heex:71 lib/tuist_web/live/simulator_live.html.heex:80 lib/tuist_web/live/simulator_live.html.heex:96
 #, elixir-autogen, elixir-format
 msgid "Deleting…"
 msgstr "იშლება…"
 
-#: lib/tuist_web/live/sandbox_live.html.heex:117
-#: lib/tuist_web/live/sandboxes_live.ex:845
+#: lib/tuist_web/live/sandbox_live.html.heex:149 lib/tuist_web/live/sandboxes_live.ex:860
 #, elixir-autogen, elixir-format
 msgid "Disk"
 msgstr "დისკი"
 
-#: lib/tuist_web/live/sandbox_instances_live.ex:138
-#: lib/tuist_web/live/sandboxes_live.ex:894
+#: lib/tuist_web/live/prebuilds_live.ex:319 lib/tuist_web/live/prebuilds_live.ex:382 lib/tuist_web/live/sandbox_instances_live.ex:375 lib/tuist_web/live/sandboxes_live.ex:910 lib/tuist_web/live/simulator_live/network.ex:532 lib/tuist_web/live/simulator_live/network.ex:547 lib/tuist_web/live/simulators_live.ex:156
 #, elixir-autogen, elixir-format
 msgid "Failed"
-msgstr "შეცდომა"
+msgstr "წარუმატებელი"
 
-#: lib/tuist_web/live/sandbox_instances_live.ex:133
-#: lib/tuist_web/live/sandboxes_live.ex:889
+#: lib/tuist_web/live/sandbox_instances_live.ex:370 lib/tuist_web/live/sandboxes_live.ex:905
 #, elixir-autogen, elixir-format
 msgid "Idle"
-msgstr "უქმად"
+msgstr "უმოქმედო"
 
-#: lib/tuist_web/live/sandbox_instances_live.ex:171
-#: lib/tuist_web/live/sandbox_live.html.heex:127
-#: lib/tuist_web/live/sandboxes_live.ex:850
+#: lib/tuist_web/live/sandbox_instances_live.ex:408 lib/tuist_web/live/sandbox_live.html.heex:159 lib/tuist_web/live/sandboxes_live.ex:865 lib/tuist_web/live/simulator_live.html.heex:151 lib/tuist_web/live/simulators_live.html.heex:173
 #, elixir-autogen, elixir-format
 msgid "Last active"
 msgstr "ბოლო აქტივობა"
 
-#: lib/tuist_web/live/sandbox_live.html.heex:113
-#: lib/tuist_web/live/sandboxes_live.ex:171
-#: lib/tuist_web/live/sandboxes_live.ex:842
+#: lib/tuist_web/live/sandbox_live.html.heex:145 lib/tuist_web/live/sandboxes_live.ex:857
 #, elixir-autogen, elixir-format
 msgid "Memory"
 msgstr "მეხსიერება"
 
-#: lib/tuist_web/live/sandbox_live.html.heex:27
+#: lib/tuist_web/live/sandbox_live.html.heex:27 lib/tuist_web/live/simulator_live.html.heex:56 lib/tuist_web/live/simulator_live.html.heex:82
 #, elixir-autogen, elixir-format
 msgid "Pause"
 msgstr "პაუზა"
 
-#: lib/tuist_web/live/sandbox_instances_live.ex:136
-#: lib/tuist_web/live/sandbox_live.html.heex:133
-#: lib/tuist_web/live/sandboxes_live.ex:892
+#: lib/tuist_web/live/sandbox_instances_live.ex:373 lib/tuist_web/live/sandbox_live.html.heex:165 lib/tuist_web/live/sandboxes_live.ex:908 lib/tuist_web/live/simulator_live.html.heex:335 lib/tuist_web/live/simulator_live/network.ex:253 lib/tuist_web/live/simulators_live.ex:160
 #, elixir-autogen, elixir-format
 msgid "Paused"
-msgstr "შეჩერებულია"
+msgstr "შეჩერებული"
 
-#: lib/tuist_web/live/sandbox_live.html.heex:26
+#: lib/tuist_web/live/sandbox_live.html.heex:26 lib/tuist_web/live/simulator_live.html.heex:81
 #, elixir-autogen, elixir-format
 msgid "Pausing…"
-msgstr "იჩერდება…"
+msgstr "შეჩერება…"
 
-#: lib/tuist_web/live/sandbox_live.html.heex:42
+#: lib/tuist_web/live/sandbox_live.html.heex:42 lib/tuist_web/live/simulator_live.html.heex:57
 #, elixir-autogen, elixir-format
 msgid "Resume"
-msgstr "განახლება"
+msgstr "გაგრძელება"
 
-#: lib/tuist_web/live/sandbox_instances_live.ex:135
-#: lib/tuist_web/live/sandboxes_live.ex:891
+#: lib/tuist_web/live/sandbox_instances_live.ex:372 lib/tuist_web/live/sandboxes_live.ex:907
 #, elixir-autogen, elixir-format
 msgid "Resuming"
-msgstr "აღდგენა"
-
-#: lib/tuist_web/live/sandbox_live.ex:140
-#, elixir-autogen, elixir-format
-msgid "Resuming would exceed this account's vCPU or memory limit."
-msgstr "აღდგენა გადააჭარბებს ამ ანგარიშის vCPU-ს ან მეხსიერების ლიმიტს."
+msgstr "გაგრძელება"
 
 #: lib/tuist_web/live/sandbox_live.html.heex:41
 #, elixir-autogen, elixir-format
 msgid "Resuming…"
-msgstr "აღდგენა…"
+msgstr "გაგრძელება…"
 
 #: lib/tuist_web/live/sandboxes_live.html.heex:5
 #, elixir-autogen, elixir-format
 msgid "Run agents in sandboxes"
 msgstr "აგენტების გაშვება სენდბოქსებში"
 
-#: lib/tuist_web/live/sandbox_live.html.heex:101
+#: lib/tuist_web/live/sandbox_live.html.heex:125
 #, elixir-autogen, elixir-format
 msgid "Sandbox ID"
 msgstr "სენდბოქსის ID"
 
-#: lib/tuist_web/live/sandbox_live.ex:77
-#, elixir-autogen, elixir-format
-msgid "Sandbox deleted."
-msgstr "სენდბოქსი წაიშალა."
-
-#: lib/tuist_web/components/dashboard_navigation.ex:43
-#: lib/tuist_web/live/sandbox_live.ex:41
-#: lib/tuist_web/live/sandboxes_live.ex:32
+#: lib/tuist_web/components/dashboard_navigation.ex:53 lib/tuist_web/live/sandbox_live.ex:54 lib/tuist_web/live/sandbox_network_destination_live.html.heex:65 lib/tuist_web/live/sandbox_network_destination_live.html.heex:115 lib/tuist_web/live/sandbox_network_destination_live.html.heex:195 lib/tuist_web/live/sandbox_network_live.ex:389 lib/tuist_web/live/sandbox_network_live.html.heex:275 lib/tuist_web/live/sandboxes_live.ex:32
 #, elixir-autogen, elixir-format
 msgid "Sandboxes"
 msgstr "სენდბოქსები"
 
-#: lib/tuist_web/live/sandbox_live.ex:112
-#: lib/tuist_web/live/sandbox_live.ex:145
+#: lib/tuist_web/live/sandbox_live.ex:236 lib/tuist_web/live/sandbox_live.ex:307 lib/tuist_web/live/simulator_live.ex:1244
 #, elixir-autogen, elixir-format
 msgid "Something went wrong. Please retry."
-msgstr "რაღაც არასწორად წავიდა. გთხოვთ, სცადოთ ხელახლა."
+msgstr "დაფიქსირდა შეცდომა. გთხოვთ, სცადოთ ხელახლა."
 
-#: lib/tuist_web/live/sandbox_instances_live.ex:134
-#: lib/tuist_web/live/sandboxes_live.ex:890
+#: lib/tuist_web/live/sandbox_instances_live.ex:371 lib/tuist_web/live/sandboxes_live.ex:906
 #, elixir-autogen, elixir-format
 msgid "Starting"
 msgstr "იწყება"
 
-#: lib/tuist_web/live/sandbox_instances_live.ex:128
-#: lib/tuist_web/live/sandboxes_live.ex:832
+#: lib/tuist_web/live/prebuilds_live.ex:221 lib/tuist_web/live/prebuilds_live.html.heex:247 lib/tuist_web/live/sandbox_instances_live.ex:364 lib/tuist_web/live/sandboxes_live.ex:847 lib/tuist_web/live/simulators_live.html.heex:166
 #, elixir-autogen, elixir-format
 msgid "Status"
 msgstr "სტატუსი"
@@ -165,297 +135,282 @@ msgstr "სტატუსი"
 #: lib/tuist_web/live/sandbox_live.html.heex:93
 #, elixir-autogen, elixir-format
 msgid "The machine running it reported an error."
-msgstr "მანქანამ, რომელიც მას აწარმოებს, შეცდომა დააფიქსირა."
+msgstr "აღმასრულებელმა მანქანამ შეცდომა დააფიქსირა."
 
-#: lib/tuist_web/live/sandbox_live.ex:143
+#: lib/tuist_web/live/sandbox_live.ex:305
 #, elixir-autogen, elixir-format
 msgid "The machine running this sandbox is unreachable. Please retry."
-msgstr "ამ სენდბოქსის გამშვები მანქანა მიუწვდომელია. გთხოვთ, სცადოთ ხელახლა."
+msgstr "ამ სენდბოქსის აღმასრულებელი მანქანა მიუწვდომელია. გთხოვთ, სცადოთ ხელახლა."
 
-#: lib/tuist_web/live/sandbox_live.ex:137
+#: lib/tuist_web/live/sandbox_live.ex:286
 #, elixir-autogen, elixir-format
 msgid "The sandbox changed state in the meantime. Please retry."
-msgstr "სენდბოქსის მდგომარეობა ამ დროისთვის შეიცვალა. გთხოვთ, სცადოთ ხელახლა."
+msgstr "სენდბოქსის მდგომარეობა ამავდროულად შეიცვალა. გთხოვთ, სცადოთ ხელახლა."
 
-#: lib/tuist_web/live/sandbox_live.ex:85
+#: lib/tuist_web/live/sandbox_live.ex:209
 #, elixir-autogen, elixir-format
 msgid "The sandbox is busy with an agent task and was not paused."
 msgstr "სენდბოქსი დაკავებულია აგენტის ამოცანით და არ შეჩერებულა."
 
-#: lib/tuist_web/live/sandbox_live.html.heex:152
+#: lib/tuist_web/live/sandbox_live.html.heex:453
 #, elixir-autogen, elixir-format
 msgid "The sandbox stops and its disk is discarded. Work that was not pushed is lost."
-msgstr "სენდბოქსი ჩერდება და მისი დისკი იშლება. სამუშაო, რომელიც არ აიტვირთა, დაიკარგება."
+msgstr "სენდბოქსი ჩერდება და მისი დისკი წაიშლება. სამუშაო, რომელიც არ იყო push-ით გაგზავნილი, დაკარგულია."
 
 #: lib/tuist_web/live/sandbox_live.html.heex:90
 #, elixir-autogen, elixir-format
 msgid "This sandbox failed"
 msgstr "ეს სენდბოქსი ვერ შესრულდა"
 
-#: lib/tuist_web/live/sandbox_live.ex:154
+#: lib/tuist_web/live/sandbox_live.ex:316
 #, elixir-autogen, elixir-format
 msgid "This sandbox was deleted."
 msgstr "ეს სენდბოქსი წაიშალა."
 
-#: lib/tuist_web/live/sandbox_instances_live.ex:146
-#: lib/tuist_web/live/sandbox_live.html.heex:109
-#: lib/tuist_web/live/sandboxes_live.ex:159
-#: lib/tuist_web/live/sandboxes_live.ex:839
+#: lib/tuist_web/live/sandbox_instances_live.ex:383 lib/tuist_web/live/sandbox_live.html.heex:141 lib/tuist_web/live/sandboxes_live.ex:854
 #, elixir-autogen, elixir-format
 msgid "vCPUs"
-msgstr "vCPU"
+msgstr "vCPU-ები"
 
-#: lib/tuist_web/live/sandbox_instances_live.ex:137
-#: lib/tuist_web/live/sandbox_live.html.heex:139
-#: lib/tuist_web/live/sandboxes_live.ex:893
+#: lib/tuist_web/live/sandbox_instances_live.ex:374 lib/tuist_web/live/sandbox_live.html.heex:171 lib/tuist_web/live/sandboxes_live.ex:909
 #, elixir-autogen, elixir-format
 msgid "Archived"
 msgstr "დაარქივებული"
 
-#: lib/tuist_web/live/sandboxes_live.ex:161
-#: lib/tuist_web/live/sandboxes_live.ex:173
+#: lib/tuist_web/live/sandboxes_live.ex:162 lib/tuist_web/live/sandboxes_live.ex:174 lib/tuist_web/live/sandboxes_live.ex:186
 #, elixir-autogen, elixir-format
 msgid "%{count} of %{limit} in use now"
-msgstr "ახლა გამოყენებულია %{count} %{limit}-დან"
+msgstr "%{count} %{limit}-დან ამჟამად გამოყენებულია"
 
-#: lib/tuist_web/live/sandboxes_live.html.heex:77
+#: lib/tuist_web/live/prebuilds_live.html.heex:45 lib/tuist_web/live/sandboxes_live.html.heex:68
 #, elixir-autogen, elixir-format
 msgid "Analytics"
 msgstr "ანალიტიკა"
 
-#: lib/tuist_web/live/sandboxes_live.html.heex:63
+#: lib/tuist_web/live/prebuilds_live.html.heex:31 lib/tuist_web/live/sandbox_live.html.heex:245 lib/tuist_web/live/sandbox_network_destination_live.html.heex:27 lib/tuist_web/live/sandbox_network_live.html.heex:50 lib/tuist_web/live/sandbox_network_live.html.heex:194 lib/tuist_web/live/sandboxes_live.html.heex:54
 #, elixir-autogen, elixir-format
 msgid "Apply"
 msgstr "გამოყენება"
 
-#: lib/tuist_web/live/sandboxes_live.html.heex:106
+#: lib/tuist_web/live/sandboxes_live.html.heex:97
 #, elixir-autogen, elixir-format
 msgid "Avg. session duration"
 msgstr "სესიის საშუალო ხანგრძლივობა"
 
-#: lib/tuist_web/live/sandboxes_live.html.heex:306
+#: lib/tuist_web/live/sandboxes_live.html.heex:297
 #, elixir-autogen, elixir-format
 msgid "Concurrency"
 msgstr "პარალელურობა"
 
-#: lib/tuist_web/live/sandboxes_live.html.heex:45
+#: lib/tuist_web/live/prebuilds_live.html.heex:22 lib/tuist_web/live/sandbox_network_live.ex:357 lib/tuist_web/live/sandboxes_live.html.heex:45
 #, elixir-autogen, elixir-format
 msgid "Custom"
 msgstr "მორგებული"
 
-#: lib/tuist_web/live/sandboxes_live.html.heex:110
+#: lib/tuist_web/live/sandboxes_live.html.heex:101
 #, elixir-autogen, elixir-format
 msgid "How long a sandbox runs before it is paused, archived, deleted or fails."
-msgstr "რამდენ ხანს მუშაობს სენდბოქსი, სანამ შეჩერდება, არქივირდება, წაიშლება ან ჩავარდება."
+msgstr "რამდენი ხანი მუშაობს სენდბოქსი მისი შეჩერებამდე, დაარქივებამდე, წაშლამდე ან შეცდომამდე."
 
 #: lib/tuist_web/live/sandboxes_live.html.heex:42
 #, elixir-autogen, elixir-format
 msgid "Last 12 months"
 msgstr "ბოლო 12 თვე"
 
-#: lib/tuist_web/live/sandboxes_live.html.heex:27
+#: lib/tuist_web/live/prebuilds_live.html.heex:9 lib/tuist_web/live/sandbox_network_live.ex:354 lib/tuist_web/live/sandboxes_live.html.heex:27
 #, elixir-autogen, elixir-format
 msgid "Last 24 hours"
 msgstr "ბოლო 24 საათი"
 
-#: lib/tuist_web/live/sandboxes_live.html.heex:37
+#: lib/tuist_web/live/prebuilds_live.html.heex:19 lib/tuist_web/live/sandbox_network_live.ex:356 lib/tuist_web/live/sandboxes_live.html.heex:37
 #, elixir-autogen, elixir-format
 msgid "Last 30 days"
 msgstr "ბოლო 30 დღე"
 
-#: lib/tuist_web/live/sandboxes_live.html.heex:32
+#: lib/tuist_web/live/prebuilds_live.html.heex:14 lib/tuist_web/live/sandbox_network_live.ex:355 lib/tuist_web/live/sandboxes_live.html.heex:32
 #, elixir-autogen, elixir-format
 msgid "Last 7 days"
 msgstr "ბოლო 7 დღე"
 
-#: lib/tuist_web/live/sandboxes_live.ex:199
+#: lib/tuist_web/live/sandboxes_live.ex:212
 #, elixir-autogen, elixir-format
 msgid "Limit"
 msgstr "ლიმიტი"
 
-#: lib/tuist_web/live/sandboxes_live.ex:179
+#: lib/tuist_web/live/sandboxes_live.ex:180
 #, elixir-autogen, elixir-format
 msgid "Peak memory (GB)"
-msgstr "პიკური მეხსიერება (GB)"
+msgstr "პიკური მეხსიერება (გბ)"
 
-#: lib/tuist_web/live/sandboxes_live.ex:167
+#: lib/tuist_web/live/sandboxes_live.ex:168
 #, elixir-autogen, elixir-format
 msgid "Peak vCPUs"
 msgstr "პიკური vCPU-ები"
 
-#: lib/tuist_web/live/sandboxes_live.html.heex:87
+#: lib/tuist_web/live/sandboxes_live.html.heex:78
 #, elixir-autogen, elixir-format
 msgid "Sandboxes agents started in the selected window."
-msgstr "არჩეულ ფანჯარაში გაშვებული Sandbox-ის აგენტები."
+msgstr "სანდბოქსების აგენტები გაშვებულია არჩეულ დროის შუალედში."
 
-#: lib/tuist_web/live/sandboxes_live.html.heex:84
+#: lib/tuist_web/live/sandboxes_live.html.heex:75
 #, elixir-autogen, elixir-format
 msgid "Sandboxes created"
-msgstr "შექმნილი Sandbox-ები"
+msgstr "შექმნილი სანდბოქსები"
 
-#: lib/tuist_web/live/sandboxes_live.html.heex:105
+#: lib/tuist_web/live/sandboxes_live.html.heex:96
 #, elixir-autogen, elixir-format
 msgid "p50 session duration"
-msgstr "სესიის ხანგრძლივობა (p50)"
+msgstr "p50 სესიის ხანგრძლივობა"
 
-#: lib/tuist_web/live/sandboxes_live.html.heex:104
+#: lib/tuist_web/live/sandboxes_live.html.heex:95
 #, elixir-autogen, elixir-format
 msgid "p90 session duration"
-msgstr "სესიის ხანგრძლივობა (p90)"
+msgstr "p90 სესიის ხანგრძლივობა"
 
-#: lib/tuist_web/live/sandboxes_live.html.heex:103
+#: lib/tuist_web/live/sandboxes_live.html.heex:94
 #, elixir-autogen, elixir-format
 msgid "p99 session duration"
-msgstr "სესიის ხანგრძლივობა (p99)"
+msgstr "p99 სესიის ხანგრძლივობა"
 
 #: lib/tuist_web/live/sandboxes_live.ex:129
 #, elixir-autogen, elixir-format
 msgid "since last month"
-msgstr "გასული თვის შემდეგ"
+msgstr "გასულ თვეში"
 
-#: lib/tuist_web/live/sandboxes_live.ex:128
+#: lib/tuist_web/live/sandboxes_live.ex:128 lib/tuist_web/live/sandboxes_live.ex:130
 #, elixir-autogen, elixir-format
 msgid "since last period"
-msgstr "გასული პერიოდის შემდეგ"
+msgstr "წინა პერიოდში"
 
 #: lib/tuist_web/live/sandboxes_live.ex:126
 #, elixir-autogen, elixir-format
 msgid "since last week"
-msgstr "ბოლო კვირის განმავლობაში"
+msgstr "გასულ კვირაში"
 
 #: lib/tuist_web/live/sandboxes_live.ex:127
 #, elixir-autogen, elixir-format
 msgid "since last year"
-msgstr "ბოლო წლის განმავლობაში"
+msgstr "გასული წლიდან"
 
 #: lib/tuist_web/live/sandboxes_live.ex:125
 #, elixir-autogen, elixir-format
 msgid "since yesterday"
-msgstr "გუშინდელი დღიდან"
+msgstr "გუშინდან"
 
-#: lib/tuist_web/live/sandboxes_live.html.heex:203
+#: lib/tuist_web/live/sandboxes_live.html.heex:194
 #, elixir-autogen, elixir-format
 msgid "How long Tuist takes to boot a sandbox, whether from the template, from a project snapshot or by restoring it from an archive. Setup isn't included."
-msgstr "რამდენ ხანს სჭირდება Tuist-ს სენდბოქსის გაშვება, იქნება ეს შაბლონიდან, პროექტის სნეპშოტიდან თუ არქივიდან აღდგენით. Setup ამ დროში არ შედის."
+msgstr "რამდენი დრო სჭირდება Tuist-ს სენდბოქსის ჩასატვირთად, იქნება ეს შაბლონიდან, პროექტის სნეპშოტიდან თუ არქივიდან აღდგენა. Setup-ის დრო არ შედის."
 
-#: lib/tuist_web/live/sandboxes_live.html.heex:161
+#: lib/tuist_web/live/sandboxes_live.html.heex:152
 #, elixir-autogen, elixir-format
 msgid "How long your project's .agents/setup takes in an Amp Orb started from the template. Orbs started from a project snapshot skip it, so this is where your own setup work shows."
-msgstr "რამდენ ხანს გრძელდება თქვენი პროექტის .agents/setup Amp Orb-ში, რომელიც შაბლონიდან გაეშვა. პროექტის სნეპშოტიდან გაშვებული Orbs ამ ეტაპს ტოვებენ, ამიტომ აქ ჩანს თქვენი პირადი setup სამუშაო."
+msgstr "რამდენი დრო სჭირდება თქვენი პროექტის .agents/setup-ს Amp Orb-ში, რომელიც შაბლონიდანაა გაშვებული. პროექტის სნეპშოტიდან გაშვებული Orb-ები ამას გამოტოვებენ, ასე რომ აქ ჩანს თქვენი საკუთარი Setup-ის სამუშაო."
 
-#: lib/tuist_web/live/sandboxes_live.html.heex:156
+#: lib/tuist_web/live/sandboxes_live.html.heex:147
 #, elixir-autogen, elixir-format
 msgid "Avg. Setup"
 msgstr "საშუალო Setup"
 
-#: lib/tuist_web/live/sandboxes_live.html.heex:198
+#: lib/tuist_web/live/sandboxes_live.html.heex:189
 #, elixir-autogen, elixir-format
 msgid "Avg. Time to start"
-msgstr "საშუალო დრო გაშვებამდე"
+msgstr "საშუალო გაშვების დრო"
 
-#: lib/tuist_web/live/sandboxes_live.html.heex:157
+#: lib/tuist_web/live/sandboxes_live.html.heex:148
 #, elixir-autogen, elixir-format
 msgid "p50 Setup"
 msgstr "p50 Setup"
 
-#: lib/tuist_web/live/sandboxes_live.html.heex:199
+#: lib/tuist_web/live/sandboxes_live.html.heex:190
 #, elixir-autogen, elixir-format
 msgid "p50 Time to start"
-msgstr "p50 გაშვებამდე დრო"
+msgstr "p50 გაშვების დრო"
 
-#: lib/tuist_web/live/sandboxes_live.html.heex:155
+#: lib/tuist_web/live/sandboxes_live.html.heex:146
 #, elixir-autogen, elixir-format
 msgid "p90 Setup"
-msgstr "p90 გარემოს მომზადება"
+msgstr "p90 Setup"
 
-#: lib/tuist_web/live/sandboxes_live.html.heex:197
+#: lib/tuist_web/live/sandboxes_live.html.heex:188
 #, elixir-autogen, elixir-format
 msgid "p90 Time to start"
-msgstr "p90 გაშვებამდე დრო"
+msgstr "p90 გაშვების დრო"
 
-#: lib/tuist_web/live/sandboxes_live.html.heex:154
+#: lib/tuist_web/live/sandboxes_live.html.heex:145
 #, elixir-autogen, elixir-format
 msgid "p99 Setup"
-msgstr "p99 გარემოს მომზადება"
+msgstr "p99 Setup"
 
-#: lib/tuist_web/live/sandboxes_live.html.heex:196
+#: lib/tuist_web/live/sandboxes_live.html.heex:187
 #, elixir-autogen, elixir-format
 msgid "p99 Time to start"
-msgstr "p99 გაშვებამდე დრო"
+msgstr "p99 გაშვების დრო"
 
-#: lib/tuist_web/live/sandbox_instances_live.html.heex:80
+#: lib/tuist_web/live/prebuilds_live.html.heex:300 lib/tuist_web/live/sandbox_instances_live.html.heex:254 lib/tuist_web/live/sandbox_live.html.heex:368 lib/tuist_web/live/sandbox_network_destination_live.html.heex:160 lib/tuist_web/live/sandbox_network_destination_live.html.heex:213 lib/tuist_web/live/sandbox_network_live.html.heex:310
 #, elixir-autogen, elixir-format
 msgid "Next"
 msgstr "შემდეგი"
 
-#: lib/tuist_web/live/sandbox_instances_live.html.heex:73
-#, elixir-autogen, elixir-format
-msgid "Page %{page} of %{total}"
-msgstr "გვერდი %{page} %{total}-დან"
-
-#: lib/tuist_web/live/sandbox_instances_live.html.heex:66
+#: lib/tuist_web/live/prebuilds_live.html.heex:292 lib/tuist_web/live/sandbox_instances_live.html.heex:246 lib/tuist_web/live/sandbox_live.html.heex:360 lib/tuist_web/live/sandbox_network_destination_live.html.heex:152 lib/tuist_web/live/sandbox_network_destination_live.html.heex:205 lib/tuist_web/live/sandbox_network_live.html.heex:302
 #, elixir-autogen, elixir-format
 msgid "Prev"
 msgstr "წინა"
 
-#: lib/tuist_web/live/sandboxes_live.html.heex:347
+#: lib/tuist_web/live/sandboxes_live.html.heex:338
 #, elixir-autogen, elixir-format
 msgid "Recent sandboxes"
-msgstr "ბოლოდროინდელი სენდბოქსები"
+msgstr "ბოლო სენდბოქსები"
 
-#: lib/tuist_web/live/sandboxes_live.html.heex:355
+#: lib/tuist_web/live/sandboxes_live.html.heex:346
 #, elixir-autogen, elixir-format
 msgid "View more"
 msgstr "მეტის ნახვა"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:46
-#: lib/tuist_web/live/sandbox_instances_live.ex:27
-#: lib/tuist_web/live/sandbox_instances_live.html.heex:3
-#: lib/tuist_web/live/sandbox_instances_live.html.heex:12
-#: lib/tuist_web/live/sandbox_live.html.heex:6
+#: lib/tuist_web/components/dashboard_navigation.ex:57 lib/tuist_web/live/sandbox_instances_live.ex:39 lib/tuist_web/live/sandbox_instances_live.html.heex:3 lib/tuist_web/live/sandbox_instances_live.html.heex:189 lib/tuist_web/live/sandbox_live.html.heex:6
 #, elixir-autogen, elixir-format
 msgid "Instances"
-msgstr "ექზემპლარები"
+msgstr "ინსტანსები"
 
 #: lib/tuist_web/live/sandbox_instances_live.html.heex:5
 #, elixir-autogen, elixir-format
 msgid "Every sandbox in the account."
-msgstr "ყველა სენდბოქსი ანგარიშში."
+msgstr "ანგარიშის ყველა სენდბოქსი."
 
-#: lib/tuist_web/live/sandbox_instances_live.html.heex:32
+#: lib/tuist_web/live/prebuilds_live.html.heex:210 lib/tuist_web/live/sandbox_instances_live.html.heex:209 lib/tuist_web/live/sandbox_live.html.heex:279 lib/tuist_web/live/sandbox_network_live.html.heex:220
 #, elixir-autogen, elixir-format
 msgid "Filter"
 msgstr "ფილტრი"
 
-#: lib/tuist_web/live/sandboxes_live.ex:870
+#: lib/tuist_web/live/sandboxes_live.ex:885
 #, elixir-autogen, elixir-format
 msgid "No sandboxes found"
 msgstr "სენდბოქსები ვერ მოიძებნა"
 
-#: lib/tuist_web/live/sandbox_instances_live.html.heex:39
+#: lib/tuist_web/live/prebuilds_live.html.heex:218 lib/tuist_web/live/sandbox_instances_live.html.heex:217 lib/tuist_web/live/sandbox_live.html.heex:287 lib/tuist_web/live/sandbox_network_live.html.heex:228
 #, elixir-autogen, elixir-format
 msgid "Sort by:"
 msgstr "დალაგება:"
 
-#: lib/tuist_web/live/sandboxes_live.ex:871
+#: lib/tuist_web/live/prebuilds_live.html.heex:279 lib/tuist_web/live/sandboxes_live.ex:886
 #, elixir-autogen, elixir-format
 msgid "Try a different search or filter."
-msgstr "ცადეთ სხვა საძიებო ფრაზა ან ფილტრი."
+msgstr "სცადეთ სხვა ძიება ან ფილტრი."
 
-#: lib/tuist_web/live/sandbox_live.html.heex:97
+#: lib/tuist_web/live/sandbox_live.html.heex:119
 #, elixir-autogen, elixir-format
 msgid "Sandbox details"
-msgstr "სენდბოქსის დეტალები"
+msgstr "სანდბოქსის დეტალები"
 
 #: lib/tuist_web/live/sandbox_live.html.heex:57
 #, elixir-autogen, elixir-format
 msgid "Archive"
-msgstr "არქივირება"
+msgstr "არქივი"
 
-#: lib/tuist_web/live/sandbox_live.ex:95
+#: lib/tuist_web/live/sandbox_live.ex:219
 #, elixir-autogen, elixir-format
 msgid "Archiving started. The sandbox shows as archived once its disks are uploaded."
-msgstr "არქივირება დაწყებულია. სენდბოქსი არქივირებულად გამოჩნდება მას შემდეგ, რაც მისი დისკები აიტვირთება."
+msgstr "არქივირება დაიწყო. სენდბოქსი არქივირებულად გამოჩნდება მისი დისკების ატვირთვის შემდეგ."
 
 #: lib/tuist_web/live/sandbox_live.html.heex:56
 #, elixir-autogen, elixir-format
@@ -465,21 +420,1814 @@ msgstr "არქივირება…"
 #: lib/tuist_web/live/sandboxes_live.html.heex:7
 #, elixir-autogen, elixir-format
 msgid "Start your first sandbox from your terminal by running:"
-msgstr "დაიწყეთ თქვენი პირველი სენდბოქსი ტერმინალიდან შემდეგი ბრძანების გაშვებით:"
+msgstr "ტერმინალიდან თქვენი პირველი სენდბოქსის დასაწყებად გაუშვით:"
 
-#: lib/tuist_web/live/sandbox_live.html.heex:105
-#: lib/tuist_web/live/sandboxes_live.ex:836
+#: lib/tuist_web/live/sandbox_live.html.heex:137 lib/tuist_web/live/sandboxes_live.ex:851 lib/tuist_web/live/simulator_live.html.heex:115 lib/tuist_web/live/simulators_live.html.heex:170
 #, elixir-autogen, elixir-format
 msgid "Created by"
-msgstr "შექმნილია"
+msgstr "შემქმნელი"
 
-#: lib/tuist_web/live/sandbox_instances_live.ex:172
-#: lib/tuist_web/live/sandboxes_live.ex:826
+#: lib/tuist_web/live/sandbox_instances_live.ex:409 lib/tuist_web/live/sandboxes_live.ex:841
 #, elixir-autogen, elixir-format
 msgid "Instance"
 msgstr "ინსტანსი"
 
-#: lib/tuist_web/live/sandbox_instances_live.html.heex:23
+#: lib/tuist_web/live/sandbox_instances_live.html.heex:200
 #, elixir-autogen, elixir-format
 msgid "Search by instance..."
-msgstr "მოძებნეთ ინსტანსით..."
+msgstr "ძიება ინსტანსით..."
+
+#: lib/tuist_web/live/sandboxes_live.ex:172
+#, elixir-autogen, elixir-format
+msgid "Linux memory"
+msgstr "Linux მეხსიერება"
+
+#: lib/tuist_web/live/sandboxes_live.ex:160
+#, elixir-autogen, elixir-format
+msgid "Linux vCPUs"
+msgstr "Linux vCPU"
+
+#: lib/tuist_web/live/sandboxes_live.ex:192
+#, elixir-autogen, elixir-format
+msgid "Peak macOS vCPUs"
+msgstr "macOS vCPU პიკი"
+
+#: lib/tuist_web/live/sandbox_live.ex:289
+#, elixir-autogen, elixir-format
+msgid "Resuming would exceed this account's Linux vCPU or memory limit."
+msgstr "გაგრძელება გადააჭარბებს ამ ანგარიშის Linux vCPU ან მეხსიერების ლიმიტს."
+
+#: lib/tuist_web/live/sandbox_live.ex:292
+#, elixir-autogen, elixir-format
+msgid "Resuming would exceed this account's macOS vCPU limit."
+msgstr "გაგრძელება გადააჭარბებდა ამ ანგარიშის macOS vCPU-ების ლიმიტს."
+
+#: lib/tuist_web/live/sandboxes_live.ex:184
+#, elixir-autogen, elixir-format
+msgid "macOS vCPUs"
+msgstr "macOS vCPU-ები"
+
+#: lib/tuist_web/live/prebuilds_live.ex:320
+#, elixir-autogen, elixir-format
+msgid "Building"
+msgstr "აგება"
+
+#: lib/tuist_web/live/prebuilds_live.ex:321
+#, elixir-autogen, elixir-format
+msgid "Cancelled"
+msgstr "გაუქმებულია"
+
+#: lib/tuist_web/live/prebuilds_live.ex:245 lib/tuist_web/live/prebuilds_live.html.heex:259 lib/tuist_web/live/prebuilds_live.html.heex:384
+#, elixir-autogen, elixir-format
+msgid "Duration"
+msgstr "ხანგრძლივობა"
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:250 lib/tuist_web/live/prebuilds_live.html.heex:359 lib/tuist_web/live/sandbox_instances_live.html.heex:57 lib/tuist_web/live/simulators_live.html.heex:43 lib/tuist_web/live/simulators_live.html.heex:47
+#, elixir-autogen, elixir-format
+msgid "Platform"
+msgstr "პლატფორმა"
+
+#: lib/tuist_web/live/prebuilds_live.ex:318 lib/tuist_web/live/prebuilds_live.ex:381 lib/tuist_web/live/simulators_live.ex:152
+#, elixir-autogen, elixir-format
+msgid "Ready"
+msgstr "მზადაა"
+
+#: lib/tuist_web/live/prebuilds_live.ex:232 lib/tuist_web/live/prebuilds_live.html.heex:244
+#, elixir-autogen, elixir-format
+msgid "Repository"
+msgstr "რეპოზიტორია"
+
+#: lib/tuist_web/live/prebuilds_live.ex:244 lib/tuist_web/live/prebuilds_live.html.heex:267 lib/tuist_web/live/prebuilds_live.html.heex:368
+#, elixir-autogen, elixir-format
+msgid "Started"
+msgstr "დაწყებულია"
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:106
+#, elixir-autogen, elixir-format
+msgid "How long a prebuild ran, from booting the builder Mac to saving the snapshot."
+msgstr "რამდენი ხანი გაგრძელდა prebuild-ის მუშაობა, Mac-ის ჩატვირთვიდან სნეპშოტის შენახვამდე."
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:351
+#, elixir-autogen, elixir-format
+msgid "Prebuild ID"
+msgstr "Prebuild-ის ID"
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:344
+#, elixir-autogen, elixir-format
+msgid "Prebuild details"
+msgstr "Prebuild-ის დეტალები"
+
+#: lib/tuist_web/components/dashboard_navigation.ex:60 lib/tuist_web/live/prebuilds_live.ex:34 lib/tuist_web/live/prebuilds_live.html.heex:52 lib/tuist_web/live/prebuilds_live.html.heex:190 lib/tuist_web/live/prebuilds_live.html.heex:316
+#, elixir-autogen, elixir-format
+msgid "Prebuilds"
+msgstr "წინასწარი აგებები"
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:55
+#, elixir-autogen, elixir-format
+msgid "Prebuilds started in the selected window, for a first Mac, a schedule, a changed prebuild script or an explicit request. Each is billed as sandbox minutes."
+msgstr "არჩეულ დროის მონაკვეთში დაწყებული წინასწარი აგებები პირველი Mac-ისთვის, განრიგისთვის, შეცვლილი პრიბილდის სკრიპტისთვის ან ცალსახა მოთხოვნისთვის. თითოეული ანაზღაურდება სენდბოქსის წუთების სახით."
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:355
+#, elixir-autogen, elixir-format
+msgid "Script"
+msgstr "სკრიპტი"
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:102
+#, elixir-autogen, elixir-format
+msgid "Avg. prebuild duration"
+msgstr "წინასწარი აგების საშუალო ხანგრძლივობა"
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:101
+#, elixir-autogen, elixir-format
+msgid "p50 prebuild duration"
+msgstr "p50 წინასწარი აგების ხანგრძლივობა"
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:100
+#, elixir-autogen, elixir-format
+msgid "p90 prebuild duration"
+msgstr "p90 წინასწარი აგების ხანგრძლივობა"
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:99
+#, elixir-autogen, elixir-format
+msgid "p99 prebuild duration"
+msgstr "p99 წინასწარი აგების ხანგრძლივობა"
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:82
+#, elixir-autogen, elixir-format
+msgid "%{percentage}%"
+msgstr "%{percentage}%"
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:72
+#, elixir-autogen, elixir-format
+msgid "Prebuild success rate"
+msgstr "წინასწარი აგების წარმატების მაჩვენებელი"
+
+#: lib/tuist_web/live/prebuilds_live.ex:359
+#, elixir-autogen, elixir-format
+msgid "Success rate"
+msgstr "წარმატების მაჩვენებელი"
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:75
+#, elixir-autogen, elixir-format
+msgid "The percentage of finished prebuilds that produced a snapshot. When one fails, a repository's Macs keep booting from its last ready prebuild."
+msgstr "დასრულებული წინასწარი აგებების პროცენტი, რომლებმაც შექმნეს სნეპშოტი. როდესაც ერთი ვერ შესრულდება, რეპოზიტორიის Mac-ები აგრძელებენ ჩატვირთვას ბოლო მზა წინასწარი აგებიდან."
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:276
+#, elixir-autogen, elixir-format
+msgid "No prebuilds found"
+msgstr "წინასწარი აგებები ვერ მოიძებნა"
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:201
+#, elixir-autogen, elixir-format
+msgid "Search by repository..."
+msgstr "რეპოზიტორიით ძიება..."
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:281
+#, elixir-autogen, elixir-format
+msgid "Start one from CI with tuist sandbox prebuilds create --wait."
+msgstr "დაიწყეთ ერთი CI-დან ბრძანებით tuist sandbox prebuilds create --wait."
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:451
+#, elixir-autogen, elixir-format
+msgid "Load earlier lines"
+msgstr "ადრეული ხაზების ჩატვირთვა"
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:331 lib/tuist_web/live/sandbox_live.html.heex:99 lib/tuist_web/live/sandbox_network_destination_live.html.heex:58 lib/tuist_web/live/sandbox_network_live.html.heex:17
+#, elixir-autogen, elixir-format
+msgid "Overview"
+msgstr "მიმოხილვა"
+
+#: lib/tuist_web/live/prebuilds_live.ex:303
+#, elixir-autogen, elixir-format
+msgid "The prebuild script printed nothing."
+msgstr "პრიბილდ სკრიპტმა არაფერი გამოიტანა."
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:336 lib/tuist_web/live/prebuilds_live.html.heex:393 lib/tuist_web/live/simulator_live.html.heex:193
+#, elixir-autogen, elixir-format
+msgid "Logs"
+msgstr "ლოგები"
+
+#: lib/tuist_web/live/prebuilds_live.ex:298
+#, elixir-autogen, elixir-format
+msgid "Logs appear here once the builder Mac starts running the prebuild script."
+msgstr "ლოგები აქ გამოჩნდება, როგორც კი builder Mac დაიწყებს პრიბილდ სკრიპტის შესრულებას."
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:399
+#, elixir-autogen, elixir-format
+msgid "Logs truncated: the last 1 MiB of each stream is retained."
+msgstr "ლოგები შეკვეცილია: შენარჩუნებულია თითოეული ნაკადის ბოლო 1 მიბ."
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:454
+#, elixir-autogen, elixir-format
+msgid "No log lines match your search."
+msgstr "თქვენს ძიებას არ ემთხვევა ლოგების არცერთი ხაზი."
+
+#: lib/tuist_web/live/prebuilds_live.ex:301
+#, elixir-autogen, elixir-format
+msgid "No logs were collected: the builder Mac could not be reached."
+msgstr "ლოგები არ შეგროვებულა: builder Mac-თან დაკავშირება ვერ მოხერხდა."
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:409
+#, elixir-autogen, elixir-format
+msgid "Only partial logs could be collected before the builder Mac became unavailable."
+msgstr "შეგროვდა მხოლოდ ლოგების ნაწილი, სანამ builder Mac ხელმიუწვდომელი გახდებოდა."
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:429 lib/tuist_web/live/simulator_live.html.heex:632
+#, elixir-autogen, elixir-format
+msgid "Search logs..."
+msgstr "ლოგებში ძიება..."
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:376
+#, elixir-autogen, elixir-format
+msgid "Finished"
+msgstr "დასრულებული"
+
+#: lib/tuist_web/live/sandbox_live.ex:295
+#, elixir-autogen, elixir-format
+msgid "Its creator is already running as many sandboxes as each member may."
+msgstr "მისი შემქმნელი უკვე უშვებს იმდენ სენდბოქსს, რამდენიც თითოეულ წევრს შეუძლია."
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:233 lib/tuist_web/live/sandbox_instances_live.html.heex:232 lib/tuist_web/live/sandbox_live.html.heex:302 lib/tuist_web/live/sandbox_network_live.html.heex:243
+#, elixir-autogen, elixir-format
+msgid "Clear filters"
+msgstr "ფილტრების გასუფთავება"
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:211 lib/tuist_web/live/sandbox_instances_live.html.heex:210 lib/tuist_web/live/sandbox_live.html.heex:280 lib/tuist_web/live/sandbox_network_live.html.heex:221
+#, elixir-autogen, elixir-format
+msgid "All filters in use"
+msgstr "ყველა ფილტრი გამოყენებულია"
+
+#: lib/tuist_web/live/sandbox_live.html.heex:129
+#, elixir-autogen, elixir-format
+msgid "Labels"
+msgstr "ლეიბლები"
+
+#: lib/tuist_web/live/simulator_live.ex:1030
+#, elixir-autogen, elixir-format
+msgid "Home"
+msgstr "მთავარი"
+
+#: lib/tuist_web/live/sandbox_live.ex:274 lib/tuist_web/live/simulator_live.ex:1266
+#, elixir-autogen, elixir-format
+msgid "Live view is not available on this server."
+msgstr "პირდაპირი ხედი ამ სერვერზე მიუწვდომელია."
+
+#: lib/tuist_web/live/simulator_live.ex:1054
+#, elixir-autogen, elixir-format
+msgid "Lock"
+msgstr "ჩაკეტვა"
+
+#: lib/tuist_web/live/sandbox_live.html.heex:430 lib/tuist_web/live/simulator_live.html.heex:323
+#, elixir-autogen, elixir-format
+msgid "Reconnecting…"
+msgstr "ხელახლა დაკავშირება…"
+
+#: lib/tuist_web/components/dashboard_navigation.ex:68 lib/tuist_web/live/simulator_live.ex:104 lib/tuist_web/live/simulator_live.ex:126 lib/tuist_web/live/simulator_live.html.heex:6 lib/tuist_web/live/simulators_live.ex:38 lib/tuist_web/live/simulators_live.html.heex:3 lib/tuist_web/live/simulators_live.html.heex:15
+#, elixir-autogen, elixir-format
+msgid "Simulators"
+msgstr "სიმულატორები"
+
+#: lib/tuist_web/live/sandbox_live.html.heex:429 lib/tuist_web/live/sandbox_live.html.heex:442 lib/tuist_web/live/simulator_live.html.heex:321 lib/tuist_web/live/simulator_live.html.heex:350
+#, elixir-autogen, elixir-format
+msgid "Starting the stream…"
+msgstr "ნაკადის დაწყება…"
+
+#: lib/tuist_web/live/simulator_live.ex:1269
+#, elixir-autogen, elixir-format
+msgid "The live view could not start. Reload the page to retry."
+msgstr "პირდაპირი ხედი ვერ გაეშვა. გადატვირთეთ გვერდი ხელახლა ცდისთვის."
+
+#: lib/tuist_web/live/simulator_live.ex:1257
+#, elixir-autogen, elixir-format
+msgid "The simulator is still booting. Reload the page in a moment."
+msgstr "სიმულატორი ჯერ კიდევ ირთვება. გადატვირთეთ გვერდი ცოტა ხანში."
+
+#: lib/tuist_web/live/sandbox_live.html.heex:432 lib/tuist_web/live/simulator_live.html.heex:325
+#, elixir-autogen, elixir-format
+msgid "This browser can't decode the stream. Use a current Chrome, Edge or Safari."
+msgstr "ეს ბრაუზერი ვერ ახდენს ნაკადის დეკოდირებას. გამოიყენეთ Chrome-ის, Edge-ის ან Safari-ის უახლესი ვერსია."
+
+#: lib/tuist_web/live/simulator_live.ex:1260 lib/tuist_web/live/simulator_live/network.ex:316
+#, elixir-autogen, elixir-format
+msgid "You don't have access to this simulator's Mac."
+msgstr "ამ სიმულატორის Mac-ზე წვდომა არ გაქვთ."
+
+#: lib/tuist_web/live/simulator_live.html.heex:19 lib/tuist_web/live/simulators_live.ex:150 lib/tuist_web/live/simulators_live.html.heex:53
+#, elixir-autogen, elixir-format
+msgid "iOS simulator"
+msgstr "iOS სიმულატორი"
+
+#: lib/tuist_web/live/simulator_live.html.heex:584
+#, elixir-autogen, elixir-format
+msgid "App log"
+msgstr "აპლიკაციის ლოგი"
+
+#: lib/tuist_web/live/simulator_live.html.heex:229 lib/tuist_web/live/simulator_live.html.heex:330
+#, elixir-autogen, elixir-format
+msgid "Connecting"
+msgstr "დაკავშირება"
+
+#: lib/tuist_web/live/simulators_live.html.heex:65 lib/tuist_web/live/simulators_live.html.heex:81 lib/tuist_web/live/simulators_live.html.heex:155
+#, elixir-autogen, elixir-format
+msgid "Device"
+msgstr "მოწყობილობა"
+
+#: lib/tuist_web/live/simulator_live.html.heex:704
+#, elixir-autogen, elixir-format
+msgid "Enter the app's bundle ID."
+msgstr "შეიყვანეთ აპლიკაციის Bundle ID."
+
+#: lib/tuist_web/live/sandbox_live.html.heex:396 lib/tuist_web/live/simulator_live.html.heex:241
+#, elixir-autogen, elixir-format
+msgid "Exit full screen"
+msgstr "სრული ეკრანიდან გამოსვლა"
+
+#: lib/tuist_web/live/sandbox_live.html.heex:391 lib/tuist_web/live/sandbox_live.html.heex:392 lib/tuist_web/live/sandbox_live.html.heex:395 lib/tuist_web/live/simulator_live.html.heex:236 lib/tuist_web/live/simulator_live.html.heex:237 lib/tuist_web/live/simulator_live.html.heex:240
+#, elixir-autogen, elixir-format
+msgid "Full screen"
+msgstr "სრული ეკრანი"
+
+#: lib/tuist_web/live/simulator_live.html.heex:331
+#, elixir-autogen, elixir-format
+msgid "Live"
+msgstr "პირდაპირ"
+
+#: lib/tuist_web/live/simulator_live.html.heex:186 lib/tuist_web/live/simulator_live.html.heex:216
+#, elixir-autogen, elixir-format
+msgid "Live view"
+msgstr "პირდაპირი ხედი"
+
+#: lib/tuist_web/live/simulator_live.html.heex:136
+#, elixir-autogen, elixir-format
+msgid "Mac"
+msgstr "Mac"
+
+#: lib/tuist_web/live/simulator_live.html.heex:370
+#, elixir-autogen, elixir-format
+msgid "Paste"
+msgstr "ჩასმა"
+
+#: lib/tuist_web/live/simulator_live.html.heex:332
+#, elixir-autogen, elixir-format
+msgid "Reconnecting"
+msgstr "ხელახლა დაკავშირება"
+
+#: lib/tuist_web/live/simulator_live.html.heex:128 lib/tuist_web/live/simulators_live.html.heex:94 lib/tuist_web/live/simulators_live.html.heex:106
+#, elixir-autogen, elixir-format
+msgid "Runtime"
+msgstr "გაშვების გარემო"
+
+#: lib/tuist_web/live/simulator_live.ex:1057
+#, elixir-autogen, elixir-format
+msgid "Save screenshot"
+msgstr "სკრინშოტის შენახვა"
+
+#: lib/tuist_web/live/simulator_live.html.heex:111
+#, elixir-autogen, elixir-format
+msgid "Simulator ID"
+msgstr "სიმულატორის ID"
+
+#: lib/tuist_web/live/simulator_live.html.heex:364
+#, elixir-autogen, elixir-format
+msgid "Swipe"
+msgstr "გადასმა"
+
+#: lib/tuist_web/live/simulator_live.html.heex:362
+#, elixir-autogen, elixir-format
+msgid "Tap"
+msgstr "შეხება"
+
+#: lib/tuist_web/live/simulator_live.html.heex:367
+#, elixir-autogen, elixir-format
+msgid "Two fingers"
+msgstr "ორი თითი"
+
+#: lib/tuist_web/live/simulator_live.html.heex:333
+#, elixir-autogen, elixir-format
+msgid "Unavailable"
+msgstr "მიუწვდომელი"
+
+#: lib/tuist_web/live/simulator_live.ex:1033
+#, elixir-autogen, elixir-format
+msgid "App switcher"
+msgstr "აპების გადამრთველი"
+
+#: lib/tuist_web/live/simulator_live.html.heex:615
+#, elixir-autogen, elixir-format
+msgid "Bundle ID"
+msgstr "ბანდლის ID"
+
+#: lib/tuist_web/live/simulator_live.html.heex:683
+#, elixir-autogen, elixir-format
+msgid "Follow"
+msgstr "მიყოლა"
+
+#: lib/tuist_web/live/simulator_live.html.heex:374
+#, elixir-autogen, elixir-format
+msgid "Rotate"
+msgstr "დატრიალება"
+
+#: lib/tuist_web/live/simulator_live.ex:1039
+#, elixir-autogen, elixir-format
+msgid "Rotate left"
+msgstr "მარცხნივ დატრიალება"
+
+#: lib/tuist_web/live/simulator_live.ex:1044
+#, elixir-autogen, elixir-format
+msgid "Rotate right"
+msgstr "მარჯვნივ დატრიალება"
+
+#: lib/tuist_web/live/simulator_live.ex:1049
+#, elixir-autogen, elixir-format
+msgid "Shake"
+msgstr "შერხევა"
+
+#: lib/tuist_web/live/simulator_live.html.heex:655 lib/tuist_web/live/simulator_live.html.heex:684
+#, elixir-autogen, elixir-format
+msgid "Stop"
+msgstr "გაჩერება"
+
+#: lib/tuist_web/live/simulator_live.html.heex:699
+#, elixir-autogen, elixir-format
+msgid "The log stopped. Follow it again to resume."
+msgstr "ლოგი გაჩერდა. გასაგრძელებლად ისევ მიყევით."
+
+#: lib/tuist_web/live/simulator_live.html.heex:693
+#, elixir-autogen, elixir-format
+msgid "Waiting for the live view before following the log."
+msgstr "ლოგზე მიყოლამდე ველოდებით ცოცხალ ხედს."
+
+#: lib/tuist_web/live/simulator_live.html.heex:18 lib/tuist_web/live/simulators_live.ex:149 lib/tuist_web/live/simulators_live.html.heex:58
+#, elixir-autogen, elixir-format
+msgid "Android emulator"
+msgstr "Android ემულატორი"
+
+#: lib/tuist_web/live/simulator_live.ex:1027
+#, elixir-autogen, elixir-format
+msgid "Back"
+msgstr "უკან"
+
+#: lib/tuist_web/live/simulator_live.html.heex:703
+#, elixir-autogen, elixir-format
+msgid "Enter the app's package name."
+msgstr "შეიყვანეთ აპის პაკეტის სახელი."
+
+#: lib/tuist_web/live/simulator_live.html.heex:135
+#, elixir-autogen, elixir-format
+msgid "Host"
+msgstr "ჰოსტი"
+
+#: lib/tuist_web/live/simulator_live.html.heex:614
+#, elixir-autogen, elixir-format
+msgid "Package name"
+msgstr "პაკეტის სახელი"
+
+#: lib/tuist_web/live/simulator_live.ex:1263
+#, elixir-autogen, elixir-format
+msgid "This simulator's host predates live view. Create a new simulator to watch it."
+msgstr "ამ სიმულატორის ჰოსტი live view-ის ფუნქციამდეა შექმნილი. შექმენით ახალი სიმულატორი მის სანახავად."
+
+#: lib/tuist_web/live/sandbox_live.html.heex:407
+#, elixir-autogen, elixir-format
+msgid "Retry"
+msgstr "ხელახლა ცდა"
+
+#: lib/tuist_web/live/sandbox_live.html.heex:111 lib/tuist_web/live/sandbox_live.html.heex:381
+#, elixir-autogen, elixir-format
+msgid "Screen"
+msgstr "ეკრანი"
+
+#: lib/tuist_web/live/sandbox_live.html.heex:408
+#, elixir-autogen, elixir-format
+msgid "Start live view"
+msgstr "Live view-ის დაწყება"
+
+#: lib/tuist_web/live/sandbox_live.ex:277
+#, elixir-autogen, elixir-format
+msgid "The live view could not start. Retry in a moment."
+msgstr "Live view ვერ გაეშვა. სცადეთ ხელახლა მოკლე ხანში."
+
+#: lib/tuist_web/live/sandbox_live.ex:268
+#, elixir-autogen, elixir-format
+msgid "This sandbox's image predates live view. Sandboxes created after the next image update show it."
+msgstr "ამ სენდბოქსის იმიჯი live view-ის ფუნქციამდეა შექმნილი. სენდბოქსები, რომლებიც იმიჯის შემდეგი განახლების შემდეგ შეიქმნება, მას აჩვენებენ."
+
+#: lib/tuist_web/live/sandbox_live.ex:264
+#, elixir-autogen, elixir-format
+msgid "You don't have access to this sandbox's screen."
+msgstr "თქვენ არ გაქვთ ამ სენდბოქსის ეკრანთან წვდომა."
+
+#: lib/tuist_web/live/simulator_live.html.heex:594
+#, elixir-autogen, elixir-format
+msgid "Choose an app"
+msgstr "აირჩიეთ აპი"
+
+#: lib/tuist_web/live/simulator_live.html.heex:667 lib/tuist_web/live/simulator_live/network.ex:276 lib/tuist_web/live/simulator_live/network.ex:277
+#, elixir-autogen, elixir-format
+msgid "Clear"
+msgstr "გასუფთავება"
+
+#: lib/tuist_web/live/simulator_live.ex:1222
+#, elixir-autogen, elixir-format
+msgid "Other bundle ID…"
+msgstr "სხვა Bundle ID…"
+
+#: lib/tuist_web/live/simulator_live.ex:1220
+#, elixir-autogen, elixir-format
+msgid "Other package name…"
+msgstr "სხვა პაკეტის სახელი…"
+
+#: lib/tuist_web/live/simulator_live.ex:1242
+#, elixir-autogen, elixir-format
+msgid "Pick an app to follow its log live."
+msgstr "აირჩიეთ აპი, რომ თვალყური ადევნოთ მის ლოგს რეალურ დროში."
+
+#: lib/tuist_web/live/simulator_live.html.heex:687
+#, elixir-autogen, elixir-format
+msgid "Following %{app}"
+msgstr "%{app}-ის თვალთვალი"
+
+#: lib/tuist_web/live/simulator_live.html.heex:690
+#, elixir-autogen, elixir-format
+msgid "Stopped following %{app}"
+msgstr "%{app}-ის თვალთვალი შეწყდა"
+
+#: lib/tuist_web/live/simulator_live.html.heex:709
+#, elixir-autogen, elixir-format
+msgid "The app's log lines appear here as it writes them."
+msgstr "აპის ლოგის სტრიქონები აქ ჩნდება მათი ჩაწერისთანავე."
+
+#: lib/tuist_web/live/simulator_live.html.heex:642
+#, elixir-autogen, elixir-format
+msgid "Timestamps"
+msgstr "დროის შტამპები"
+
+#: lib/tuist_web/live/simulator_live.html.heex:252
+#, elixir-autogen, elixir-format
+msgid "Device controls"
+msgstr "მოწყობილობის მართვა"
+
+#: lib/tuist_web/live/simulators_live.ex:154
+#, elixir-autogen, elixir-format
+msgid "Booting"
+msgstr "ჩატვირთვა"
+
+#: lib/tuist_web/live/simulators_live.html.heex:188
+#, elixir-autogen, elixir-format
+msgid "No simulators yet"
+msgstr "სიმულატორები ჯერ არ არის"
+
+#: lib/tuist_web/live/simulators_live.html.heex:5
+#, elixir-autogen, elixir-format
+msgid "The account's cloud iOS simulators and Android emulators. Open one to use it in the browser."
+msgstr "ანგარიშის ღრუბლოვანი iOS სიმულატორები და Android ემულატორები. გახსენით ერთ-ერთი ბრაუზერში გამოსაყენებლად."
+
+#: lib/tuist_web/live/sandbox_live.html.heex:417
+#, elixir-autogen, elixir-format
+msgid "Watch and use the sandbox's whole screen live in your browser. Starting it resumes a paused sandbox; it stops five minutes after you leave this tab."
+msgstr "უყურეთ და გამოიყენეთ სენდბოქსის მთელი ეკრანი რეალურ დროში თქვენს ბრაუზერში. მისი გაშვება აჩერებულ სენდბოქსს აღადგენს; ის ჩერდება ამ ჩანართის დატოვებიდან ხუთი წუთის შემდეგ."
+
+#: lib/tuist_web/live/simulators_live.html.heex:132
+#, elixir-autogen, elixir-format
+msgid "Create"
+msgstr "შექმნა"
+
+#: lib/tuist_web/live/simulators_live.html.heex:190
+#, elixir-autogen, elixir-format
+msgid "Create one here or with tuist simulator create --device \"iPhone 18 Pro\"."
+msgstr "შექმენით ერთი აქ ან tuist simulator create --device \"iPhone 18 Pro\" ბრძანებით."
+
+#: lib/tuist_web/live/simulators_live.html.heex:22 lib/tuist_web/live/simulators_live.html.heex:31
+#, elixir-autogen, elixir-format
+msgid "Create simulator"
+msgstr "სიმულატორის შექმნა"
+
+#: lib/tuist_web/live/sandbox_instances_live.html.heex:171 lib/tuist_web/live/simulators_live.html.heex:131
+#, elixir-autogen, elixir-format
+msgid "Creating…"
+msgstr "მიმდინარეობს შექმნა…"
+
+#: lib/tuist_web/live/simulator_live.html.heex:910 lib/tuist_web/live/simulator_live.html.heex:933
+#, elixir-autogen, elixir-format
+msgid "Delete simulator"
+msgstr "სიმულატორის წაშლა"
+
+#: lib/tuist_web/live/simulator_live.html.heex:728
+#, elixir-autogen, elixir-format
+msgid "The account's newest previews with an Android build."
+msgstr "ანგარიშის უახლესი პრევიუები Android-ის ბილდით."
+
+#: lib/tuist_web/live/simulator_live.html.heex:730
+#, elixir-autogen, elixir-format
+msgid "The account's newest previews with an iOS simulator build."
+msgstr "ანგარიშის უახლესი პრევიუები iOS სიმულატორის ბილდით."
+
+#: lib/tuist_web/live/simulator_live.html.heex:912
+#, elixir-autogen, elixir-format
+msgid "The device and the apps on it are deleted. Anyone watching it loses the live view."
+msgstr "მოწყობილობა და მასზე არსებული აპები იშლება. ყველა, ვინც მას უყურებს, კარგავს ცოცხალ ხედს."
+
+#: lib/tuist_web/live/simulators_live.ex:174
+#, elixir-autogen, elixir-format
+msgid "The simulator could not be created. Please retry."
+msgstr "სიმულატორის შექმნა ვერ მოხერხდა. გთხოვთ, სცადოთ ხელახლა."
+
+#: lib/tuist_web/live/simulator_live.ex:720
+#, elixir-autogen, elixir-format
+msgid "The simulator could not boot and was removed."
+msgstr "სიმულატორი ვერ ჩაიტვირთა და წაიშალა."
+
+#: lib/tuist_web/live/simulator_live.ex:752
+#, elixir-autogen, elixir-format
+msgid "The simulator could not boot."
+msgstr "სიმულატორი ვერ ჩაიტვირთა."
+
+#: lib/tuist_web/live/simulators_live.html.heex:24
+#, elixir-autogen, elixir-format
+msgid "Boots a device on Tuist's Macs or Android hosts."
+msgstr "ტვირთავს მოწყობილობას Tuist-ის Mac-ებზე ან Android ჰოსტებზე."
+
+#: lib/tuist_web/live/simulators_live.html.heex:68
+#, elixir-autogen, elixir-format
+msgid "The Android hardware profile to boot."
+msgstr "ჩასატვირთი Android-ის აპარატურული პროფილი."
+
+#: lib/tuist_web/live/simulators_live.html.heex:70
+#, elixir-autogen, elixir-format
+msgid "The iPhone or iPad to boot, on the newest iOS the Macs have."
+msgstr "ჩასატვირთი iPhone ან iPad, Mac-ებზე ხელმისაწვდომ უახლეს iOS-ზე."
+
+#: lib/tuist_web/live/simulator_live.html.heex:408 lib/tuist_web/live/simulator_live.html.heex:450 lib/tuist_web/live/simulator_live.html.heex:549 lib/tuist_web/live/simulator_live.html.heex:550
+#, elixir-autogen, elixir-format
+msgid "Activity"
+msgstr "აქტივობა"
+
+#: lib/tuist_web/live/simulator_live.ex:1148
+#, elixir-autogen, elixir-format
+msgid "Changed a privacy permission"
+msgstr "კონფიდენციალურობის ნებართვა შეიცვალა"
+
+#: lib/tuist_web/live/simulator_live.ex:1141
+#, elixir-autogen, elixir-format
+msgid "Changed settings"
+msgstr "პარამეტრები შეიცვალა"
+
+#: lib/tuist_web/live/simulator_live.ex:1142
+#, elixir-autogen, elixir-format
+msgid "Changed the status bar"
+msgstr "სტატუსის ზოლი შეიცვალა"
+
+#: lib/tuist_web/live/simulator_live.ex:1081
+#, elixir-autogen, elixir-format
+msgid "Created %{device}"
+msgstr "შეიქმნა %{device}"
+
+#: lib/tuist_web/live/simulator_live.ex:1083
+#, elixir-autogen, elixir-format
+msgid "Created the simulator"
+msgstr "სიმულატორი შეიქმნა"
+
+#: lib/tuist_web/live/simulator_live.ex:1204
+#, elixir-autogen, elixir-format
+msgid "Dashboard"
+msgstr "დაშბორდი"
+
+#: lib/tuist_web/live/simulator_live.html.heex:482
+#, elixir-autogen, elixir-format
+msgid "Failed: %{code}"
+msgstr "შეცდომა: %{code}"
+
+#: lib/tuist_web/live/simulator_live.ex:1109
+#, elixir-autogen, elixir-format
+msgid "Filled a text field"
+msgstr "შეივსო ტექსტური ველი"
+
+#: lib/tuist_web/live/simulator_live.ex:1110
+#, elixir-autogen, elixir-format
+msgid "Filled “%{element}”"
+msgstr "შეივსო “%{element}”"
+
+#: lib/tuist_web/live/simulator_live.ex:1087
+#, elixir-autogen, elixir-format
+msgid "Installed %{app}"
+msgstr "დაინსტალირდა %{app}"
+
+#: lib/tuist_web/live/simulator_live.ex:1089
+#, elixir-autogen, elixir-format
+msgid "Installed an app"
+msgstr "დაინსტალირდა აპი"
+
+#: lib/tuist_web/live/simulator_live.ex:1091
+#, elixir-autogen, elixir-format
+msgid "Launched %{app}"
+msgstr "გაეშვა %{app}"
+
+#: lib/tuist_web/live/simulator_live.ex:1093
+#, elixir-autogen, elixir-format
+msgid "Launched an app"
+msgstr "გაეშვა აპი"
+
+#: lib/tuist_web/live/simulator_live.html.heex:455
+#, elixir-autogen, elixir-format
+msgid "Nothing yet. What agents and people do to this simulator through the CLI, MCP, the API or this page shows up here."
+msgstr "ჯერ არაფერია. აგენტები და ადამიანები ამ სიმულატორთან CLI-ით, MCP-ით, API-ით ან ამ გვერდის საშუალებით რასაც აკეთებენ, აქ აისახება."
+
+#: lib/tuist_web/live/simulator_live.ex:1096
+#, elixir-autogen, elixir-format
+msgid "Opened %{url}"
+msgstr "გაიხსნა %{url}"
+
+#: lib/tuist_web/live/simulator_live.ex:1098
+#, elixir-autogen, elixir-format
+msgid "Opened a URL"
+msgstr "გაიხსნა URL"
+
+#: lib/tuist_web/live/simulator_live.ex:1131
+#, elixir-autogen, elixir-format
+msgid "Opened the app switcher"
+msgstr "გაიხსნა აპების გადამრთველი"
+
+#: lib/tuist_web/live/simulator_live.ex:1085
+#, elixir-autogen, elixir-format
+msgid "Opened the live view"
+msgstr "გაიხსნა ცოცხალი ხედი"
+
+#: lib/tuist_web/live/simulator_live.ex:1116
+#, elixir-autogen, elixir-format
+msgid "Pasted text"
+msgstr "ჩაისვა ტექსტი"
+
+#: lib/tuist_web/live/simulator_live.ex:1126
+#, elixir-autogen, elixir-format
+msgid "Pinched"
+msgstr "შეკუმშვა"
+
+#: lib/tuist_web/live/simulator_live.ex:1123
+#, elixir-autogen, elixir-format
+msgid "Pressed %{button}"
+msgstr "დააჭირა %{button}"
+
+#: lib/tuist_web/live/simulator_live.ex:1125
+#, elixir-autogen, elixir-format
+msgid "Pressed a button"
+msgstr "დააჭირა ღილაკს"
+
+#: lib/tuist_web/live/simulator_live.ex:1120
+#, elixir-autogen, elixir-format
+msgid "Pressed a key"
+msgstr "დააჭირა ღილაკს"
+
+#: lib/tuist_web/live/simulator_live.ex:1118
+#, elixir-autogen, elixir-format
+msgid "Pressed key %{key}"
+msgstr "დააჭირა ღილაკს %{key}"
+
+#: lib/tuist_web/live/simulator_live.ex:1146
+#, elixir-autogen, elixir-format
+msgid "Privacy: %{action} %{service}"
+msgstr "კონფიდენციალურობა: %{action} %{service}"
+
+#: lib/tuist_web/live/simulator_live.ex:1127
+#, elixir-autogen, elixir-format
+msgid "Rotated left"
+msgstr "მობრუნდა მარცხნივ"
+
+#: lib/tuist_web/live/simulator_live.ex:1128
+#, elixir-autogen, elixir-format
+msgid "Rotated right"
+msgstr "მობრუნდა მარჯვნივ"
+
+#: lib/tuist_web/live/simulator_live.ex:1129
+#, elixir-autogen, elixir-format
+msgid "Rotated the device"
+msgstr "მოაბრუნა მოწყობილობა"
+
+#: lib/tuist_web/live/simulator_live.ex:1140
+#, elixir-autogen, elixir-format
+msgid "Sent a notification"
+msgstr "გაგზავნა შეტყობინება"
+
+#: lib/tuist_web/live/simulator_live.ex:1138
+#, elixir-autogen, elixir-format
+msgid "Sent a notification to %{app}"
+msgstr "გაგზავნა შეტყობინება %{app}-ისთვის"
+
+#: lib/tuist_web/live/simulator_live.ex:1143
+#, elixir-autogen, elixir-format
+msgid "Set the clipboard"
+msgstr "ბუფერი დააყენა"
+
+#: lib/tuist_web/live/simulator_live.ex:1130
+#, elixir-autogen, elixir-format
+msgid "Shook the device"
+msgstr "შეარხია მოწყობილობა"
+
+#: lib/tuist_web/live/simulator_live.html.heex:524 lib/tuist_web/live/simulator_live/network.ex:506
+#, elixir-autogen, elixir-format
+msgid "Show more"
+msgstr "მეტის ჩვენება"
+
+#: lib/tuist_web/live/simulator_live.ex:1135
+#, elixir-autogen, elixir-format
+msgid "Simulated a location"
+msgstr "მდებარეობის სიმულაცია"
+
+#: lib/tuist_web/live/simulator_live.ex:1133
+#, elixir-autogen, elixir-format
+msgid "Started recording"
+msgstr "დაიწყო ჩაწერა"
+
+#: lib/tuist_web/live/simulator_live.ex:1134
+#, elixir-autogen, elixir-format
+msgid "Stopped recording"
+msgstr "ჩაწერა შეჩერდა"
+
+#: lib/tuist_web/live/simulator_live.ex:1114
+#, elixir-autogen, elixir-format
+msgid "Swiped"
+msgstr "გადასვა"
+
+#: lib/tuist_web/live/simulator_live.ex:1102
+#, elixir-autogen, elixir-format
+msgid "Tapped"
+msgstr "შეეხო"
+
+#: lib/tuist_web/live/simulator_live.ex:1103
+#, elixir-autogen, elixir-format
+msgid "Tapped “%{element}”"
+msgstr "შეეხო “%{element}”-ს"
+
+#: lib/tuist_web/live/simulator_live.ex:1132
+#, elixir-autogen, elixir-format
+msgid "Took a screenshot"
+msgstr "სკრინშოტი გადაიღო"
+
+#: lib/tuist_web/live/simulator_live.ex:1115
+#, elixir-autogen, elixir-format
+msgid "Typed text"
+msgstr "ტექსტი აკრიფა"
+
+#: lib/tuist_web/live/simulator_live.html.heex:724
+#, elixir-autogen, elixir-format
+msgid "Launch a preview"
+msgstr "Preview-ს გაშვება"
+
+#: lib/tuist_web/live/simulator_live.html.heex:39
+#, elixir-autogen, elixir-format
+msgid "Launch preview"
+msgstr "Preview-ს გაშვება"
+
+#: lib/tuist_web/live/simulator_live.html.heex:779
+#, elixir-autogen, elixir-format
+msgid "No previews to launch yet. Share one with tuist share, then launch it here."
+msgstr "ჯერ არ არის გასაშვები Preview-ები. გააზიარეთ ერთი tuist share-ით, შემდეგ კი აქ გაუშვით."
+
+#: lib/tuist_web/live/simulator_live.ex:1249
+#, elixir-autogen, elixir-format
+msgid "The simulator's Mac is busy right now. Macs are shared with CI jobs and usually free up within minutes; try again shortly."
+msgstr "სიმულატორის Mac-ი ამჟამად დაკავებულია. Mac-ები გაზიარებულია CI დავალებებთან და ჩვეულებრივ რამდენიმე წუთში თავისუფლდება; სცადეთ ხელახლა ცოტა ხანში."
+
+#: lib/tuist_web/live/sandbox_instances_live.ex:233
+#, elixir-autogen, elixir-format
+msgid "%{memory} GB · %{count} guaranteed vCPU"
+msgid_plural "%{memory} GB · %{count} guaranteed vCPUs"
+msgstr[0] "%{memory} GB · %{count} გარანტირებული vCPU"
+
+#: lib/tuist_web/live/sandbox_instances_live.ex:229
+#, elixir-autogen, elixir-format
+msgid "%{vcpus} vCPUs · %{memory} GB"
+msgstr "%{vcpus} vCPU · %{memory} გბ"
+
+#: lib/tuist_web/live/sandbox_instances_live.ex:275
+#, elixir-autogen, elixir-format
+msgid "Another sandbox is already named %{name}."
+msgstr "სხვა სენდბოქსს უკვე ჰქვია %{name}."
+
+#: lib/tuist_web/live/sandbox_instances_live.html.heex:172
+#, elixir-autogen, elixir-format
+msgid "Create sandbox"
+msgstr "სენდბოქსის შექმნა"
+
+#: lib/tuist_web/live/sandbox_instances_live.html.heex:113
+#, elixir-autogen, elixir-format
+msgid "Every Linux sandbox can use up to %{vcpus} vCPUs when its host has them free."
+msgstr "ყოველ Linux სენდბოქსს შეუძლია გამოიყენოს %{vcpus}-მდე vCPU, როდესაც მის ჰოსტს ისინი თავისუფალი აქვს."
+
+#: lib/tuist_web/live/sandbox_instances_live.ex:281
+#, elixir-autogen, elixir-format
+msgid "Every sandbox host is busy right now. Macs are shared with CI jobs, which usually free up within minutes."
+msgstr "ყველა სენდბოქსის ჰოსტი ამჟამად დაკავებულია. Mac-ები გაზიარებულია CI დავალებებთან, რომლებიც ჩვეულებრივ რამდენიმე წუთში თავისუფლდება."
+
+#: lib/tuist_web/live/sandbox_instances_live.ex:299
+#, elixir-autogen, elixir-format
+msgid "Linux sandboxes are not enabled for this account yet."
+msgstr "Linux სენდბოქსები ამ ანგარიშისთვის ჯერ არ არის ჩართული."
+
+#: lib/tuist_web/live/sandbox_instances_live.html.heex:44 lib/tuist_web/live/sandbox_network_live.html.heex:102 lib/tuist_web/live/sandbox_network_live.html.heex:351
+#, elixir-autogen, elixir-format
+msgid "Name"
+msgstr "სახელი"
+
+#: lib/tuist_web/live/sandbox_instances_live.html.heex:10 lib/tuist_web/live/sandbox_instances_live.html.heex:16
+#, elixir-autogen, elixir-format
+msgid "New sandbox"
+msgstr "ახალი სენდბოქსი"
+
+#: lib/tuist_web/live/sandbox_instances_live.html.heex:46
+#, elixir-autogen, elixir-format
+msgid "Optional. Letters, digits, dots, dashes and underscores. Leave it empty for a generated name."
+msgstr "არასავალდებულო. ასოები, ციფრები, წერტილები, დეფისები და ქვედა ტირეები. დატოვეთ ცარიელი გენერირებული სახელისთვის."
+
+#: lib/tuist_web/live/sandbox_instances_live.html.heex:142
+#, elixir-autogen, elixir-format
+msgid "Persistent"
+msgstr "მუდმივი"
+
+#: lib/tuist_web/live/sandbox_instances_live.html.heex:109
+#, elixir-autogen, elixir-format
+msgid "Resources"
+msgstr "რესურსები"
+
+#: lib/tuist_web/live/sandbox_instances_live.html.heex:144
+#, elixir-autogen, elixir-format
+msgid "Runs without a lifetime: it sleeps when idle, wakes on the next command and is never deleted for inactivity. Otherwise it is paused after 2 hours."
+msgstr "მუშაობს ლიმიტის გარეშე: იძინებს, როდესაც უქმია, იღვიძებს შემდეგი ბრძანებისას და არასდროს იშლება უქმობის გამო. სხვა შემთხვევაში ის ჩერდება 2 საათის შემდეგ."
+
+#: lib/tuist_web/live/sandbox_instances_live.ex:303
+#, elixir-autogen, elixir-format
+msgid "The account has used this month's free runner minutes, which sandboxes share. Upgrade the plan to keep creating sandboxes."
+msgstr "ანგარიშმა ამ თვის უფასო runner-ის წუთები ამოწურა, რომლებსაც sandbox-ები იყოფენ. განაახლეთ ტარიფი sandbox-ების შექმნის გასაგრძელებლად."
+
+#: lib/tuist_web/live/sandbox_instances_live.ex:290
+#, elixir-autogen, elixir-format
+msgid "The account is running all the Macs its macOS sandbox limit allows."
+msgstr "ანგარიში აშვებს ყველა Mac-ს, რასაც მისი macOS sandbox-ების ლიმიტი იძლევა."
+
+#: lib/tuist_web/live/sandbox_instances_live.ex:287
+#, elixir-autogen, elixir-format
+msgid "The account is using all of its Linux sandbox CPU or memory."
+msgstr "ანგარიში სრულად იყენებს თავისი Linux sandbox-ის CPU-ს ან მეხსიერებას."
+
+#: lib/tuist_web/live/sandbox_instances_live.ex:318
+#, elixir-autogen, elixir-format
+msgid "The sandbox could not be created. Please retry."
+msgstr "sandbox-ის შექმნა ვერ მოხერხდა. გთხოვთ, სცადოთ ხელახლა."
+
+#: lib/tuist_web/live/sandbox_instances_live.ex:310
+#, elixir-autogen, elixir-format
+msgid "Too many sandboxes were created in the last minute. Retry in %{seconds} seconds."
+msgstr "ბოლო წუთში შეიქმნა ძალიან ბევრი sandbox. სცადეთ ხელახლა %{seconds} წამში."
+
+#: lib/tuist_web/live/sandbox_instances_live.html.heex:89
+#, elixir-autogen, elixir-format
+msgid "Xcode version"
+msgstr "Xcode-ის ვერსია"
+
+#: lib/tuist_web/live/sandbox_instances_live.ex:293
+#, elixir-autogen, elixir-format
+msgid "You are running as many sandboxes as each member may."
+msgstr "თქვენ აშვებთ იმდენ sandbox-ს, რამდენის გაშვებაც თითოეულ წევრს შეუძლია."
+
+#: lib/tuist_web/live/sandbox_instances_live.ex:315
+#, elixir-autogen, elixir-format
+msgid "You don't have permission to create sandboxes in this account."
+msgstr "თქვენ არ გაქვთ ამ ანგარიშში sandbox-ების შექმნის ნებართვა."
+
+#: lib/tuist_web/live/sandbox_instances_live.ex:296
+#, elixir-autogen, elixir-format
+msgid "macOS sandboxes are not enabled for this account yet."
+msgstr "macOS sandbox-ები ამ ანგარიშისთვის ჯერ არ არის ჩართული."
+
+#: lib/tuist_web/live/sandbox_instances_live.html.heex:73
+#, elixir-autogen, elixir-format
+msgid "macOS version"
+msgstr "macOS-ის ვერსია"
+
+#: lib/tuist_web/live/simulator_live.ex:945
+#, elixir-autogen, elixir-format
+msgid "Installing it on the simulator…"
+msgstr "მიმდინარეობს მისი ინსტალაცია სიმულატორზე…"
+
+#: lib/tuist_web/live/simulator_live.html.heex:293
+#, elixir-autogen, elixir-format
+msgid "Launching %{name}"
+msgstr "%{name}-ის გაშვება"
+
+#: lib/tuist_web/live/simulator_live.html.heex:296
+#, elixir-autogen, elixir-format
+msgid "Launching the preview"
+msgstr "პრევიუს გაშვება"
+
+#: lib/tuist_web/live/simulator_live.ex:713
+#, elixir-autogen, elixir-format
+msgid "Booting the simulator… %{seconds} s"
+msgstr "სიმულატორის ჩატვირთვა… %{seconds} წმ"
+
+#: lib/tuist_web/live/simulator_live.html.heex:846
+#, elixir-autogen, elixir-format
+msgid "Run"
+msgstr "გაშვება"
+
+#: lib/tuist_web/live/simulator_live.html.heex:848
+#, elixir-autogen, elixir-format
+msgid "Run %{name}"
+msgstr "%{name}-ის გაშვება"
+
+#: lib/tuist_web/live/simulator_live.html.heex:748
+#, elixir-autogen, elixir-format
+msgid "All projects"
+msgstr "ყველა პროექტი"
+
+#: lib/tuist_web/live/simulator_live.html.heex:744
+#, elixir-autogen, elixir-format
+msgid "Apps in"
+msgstr "აპები"
+
+#: lib/tuist_web/live/simulator_live.html.heex:788
+#, elixir-autogen, elixir-format
+msgid "No previews match. Try another project or search."
+msgstr "პრევიუები არ ემთხვევა. სცადეთ სხვა პროექტი ან ძიება."
+
+#: lib/tuist_web/live/simulator_live.html.heex:768
+#, elixir-autogen, elixir-format
+msgid "Search previews…"
+msgstr "პრევიუების ძიება…"
+
+#: lib/tuist_web/live/simulator_live.html.heex:864
+#, elixir-autogen, elixir-format
+msgid "Loading more previews…"
+msgstr "მეტი პრევიუს ჩატვირთვა…"
+
+#: lib/tuist_web/live/simulators_live.html.heex:96
+#, elixir-autogen, elixir-format
+msgid "The iOS version to run. It starts on the newest the Macs have."
+msgstr "iOS-ის ვერსია გასაშვებად. იწყება უახლესი ვერსიით, რომელიც Mac-ებს აქვთ."
+
+#: lib/tuist_web/live/simulator_live.ex:939
+#, elixir-autogen, elixir-format
+msgid "Downloading %{downloaded} of %{total}"
+msgstr "იტვირთება %{downloaded} %{total}-დან"
+
+#: lib/tuist_web/live/simulator_live.ex:936
+#, elixir-autogen, elixir-format
+msgid "Preparing the download…"
+msgstr "ჩამოტვირთვის მომზება…"
+
+#: lib/tuist_web/live/sandbox_live.ex:488
+#, elixir-autogen, elixir-format
+msgid "%{count} allowed destination"
+msgid_plural "%{count} allowed destinations"
+msgstr[0] "%{count} ნებადართული დანიშნულება"
+
+#: lib/tuist_web/live/sandbox_network_live.ex:311
+#, elixir-autogen, elixir-format
+msgid "%{count} destination"
+msgid_plural "%{count} destinations"
+msgstr[0] "%{count} დანიშნულება"
+
+#: lib/tuist_web/live/sandbox_network_live.html.heex:164
+#, elixir-autogen, elixir-format
+msgid "A policy names the destinations sandboxes may reach. Pick one when you create a sandbox, or make one the default."
+msgstr "პოლიტიკა განსაზღვრავს დანიშნულებებს, რომლებთანაც სენდბოქსებს შეუძლიათ წვდომა. აირჩიეთ ერთი სენდბოქსის შექმნისას ან გახადეთ ერთი ნაგულისხმევი."
+
+#: lib/tuist_web/live/sandbox_network_destination_live.html.heex:182
+#, elixir-autogen, elixir-format
+msgid "Address"
+msgstr "მისამართი"
+
+#: lib/tuist_web/live/sandbox_live.html.heex:202 lib/tuist_web/live/sandbox_network_live.html.heex:121 lib/tuist_web/live/sandbox_network_live.html.heex:384
+#, elixir-autogen, elixir-format
+msgid "Allow and log"
+msgstr "დაშვება და ჟურნალში ჩაწერა"
+
+#: lib/tuist_web/live/sandbox_live.ex:491
+#, elixir-autogen, elixir-format
+msgid "Allowed"
+msgstr "დაშვებულია"
+
+#: lib/tuist_web/live/sandbox_network_live.html.heex:359
+#, elixir-autogen, elixir-format
+msgid "Allowed destinations"
+msgstr "დაშვებული დანიშნულებები"
+
+#: lib/tuist_web/live/sandbox_network_live.html.heex:114
+#, elixir-autogen, elixir-format
+msgid "Allows"
+msgstr "უშვებს"
+
+#: lib/tuist_web/live/sandbox_network_live.ex:292
+#, elixir-autogen, elixir-format
+msgid "An account can have at most %{count} policies. Delete one first."
+msgstr "ანგარიშს შეიძლება ჰქონდეს მაქსიმუმ %{count} პოლიტიკა. ჯერ წაშალეთ ერთი."
+
+#: lib/tuist_web/live/sandbox_network_destination_live.html.heex:83 lib/tuist_web/live/sandbox_network_destination_live.html.heex:134 lib/tuist_web/live/sandbox_network_live.ex:388 lib/tuist_web/live/sandbox_network_live.html.heex:278
+#, elixir-autogen, elixir-format
+msgid "Attempts"
+msgstr "მცდელობები"
+
+#: lib/tuist_web/live/sandbox_network_destination_live.html.heex:48
+#, elixir-autogen, elixir-format
+msgid "Attempts count each lookup of the name, or each new connection to an address no lookup named."
+msgstr "მცდელობები ითვლის სახელის თითოეულ ძიებას ან მისამართზე თითოეულ ახალ მიერთებას, რომელიც ძიების გარეშე ხდება."
+
+#: lib/tuist_web/live/sandbox_network_destination_live.ex:122
+#, elixir-autogen, elixir-format
+msgid "Attempts the egress policy allowed."
+msgstr "მცდელობები, რომლებიც egress პოლიტიკამ დაუშვა."
+
+#: lib/tuist_web/live/sandbox_network_destination_live.ex:113
+#, elixir-autogen, elixir-format
+msgid "Attempts the egress policy refused."
+msgstr "ცდები, რომლებიც egress პოლიტიკამ უარყო."
+
+#: lib/tuist_web/live/sandbox_network_destination_live.ex:117
+#, elixir-autogen, elixir-format
+msgid "Attempts the policy would refuse, let through because the sandbox is in observe mode."
+msgstr "ცდები, რომლებსაც პოლიტიკა უარყოფდა, მაგრამ გატარებულია, რადგან სენდბოქსი დაკვირვების რეჟიმშია."
+
+#: lib/tuist_web/live/sandbox_network_live.html.heex:122 lib/tuist_web/live/sandbox_network_live.html.heex:381 lib/tuist_web/live/sandbox_network_live.html.heex:383
+#, elixir-autogen, elixir-format
+msgid "Block"
+msgstr "ბლოკირება"
+
+#: lib/tuist_web/live/sandbox_live.ex:492
+#, elixir-autogen, elixir-format
+msgid "Blocked"
+msgstr "დაბლოკილი"
+
+#: lib/tuist_web/live/sandbox_network_live.html.heex:401
+#, elixir-autogen, elixir-format
+msgid "Changes apply to sandboxes created afterwards. Tuist, the cache, port URLs and SSH always work."
+msgstr "ცვლილებები ეხება მოგვიანებით შექმნილ სენდბოქსებს. Tuist, ქეში, პორტების URL-ები და SSH ყოველთვის მუშაობს."
+
+#: lib/tuist_web/live/sandbox_network_destination_live.html.heex:73 lib/tuist_web/live/sandbox_network_destination_live.html.heex:173 lib/tuist_web/live/sandbox_network_destination_live.html.heex:192
+#, elixir-autogen, elixir-format
+msgid "Connections"
+msgstr "კავშირები"
+
+#: lib/tuist_web/live/sandbox_network_live.html.heex:425
+#, elixir-autogen, elixir-format
+msgid "Create policy"
+msgstr "პოლიტიკის შექმნა"
+
+#: lib/tuist_web/live/sandbox_network_live.html.heex:107
+#, elixir-autogen, elixir-format
+msgid "Default"
+msgstr "ნაგულისხმევი"
+
+#: lib/tuist_web/live/sandbox_network_live.html.heex:392
+#, elixir-autogen, elixir-format
+msgid "Default for new sandboxes"
+msgstr "ნაგულისხმევი ახალი სენდბოქსებისთვის"
+
+#: lib/tuist_web/live/sandbox_network_live.html.heex:439
+#, elixir-autogen, elixir-format
+msgid "Delete %{name}? Sandboxes and snapshots that use it keep their current rules."
+msgstr "წაიშალოს %{name}? სენდბოქსები და სნეპშოტები, რომლებიც მას იყენებენ, შეინარჩუნებენ მიმდინარე წესებს."
+
+#: lib/tuist_web/live/sandbox_network_live.html.heex:437 lib/tuist_web/live/sandbox_network_live.html.heex:461
+#, elixir-autogen, elixir-format
+msgid "Delete policy"
+msgstr "პოლიტიკის წაშლა"
+
+#: lib/tuist_web/live/sandbox_live.ex:388 lib/tuist_web/live/sandbox_live.html.heex:310 lib/tuist_web/live/sandbox_network_live.ex:392 lib/tuist_web/live/sandbox_network_live.html.heex:252
+#, elixir-autogen, elixir-format
+msgid "Destination"
+msgstr "დანიშნულება"
+
+#: lib/tuist_web/live/sandbox_network_live.html.heex:24 lib/tuist_web/live/sandbox_network_live.html.heex:178
+#, elixir-autogen, elixir-format
+msgid "Destinations"
+msgstr "დანიშნულებები"
+
+#: lib/tuist_web/live/sandbox_network_live.html.heex:141
+#, elixir-autogen, elixir-format
+msgid "Edit"
+msgstr "რედაქტირება"
+
+#: lib/tuist_web/live/sandbox_network_live.html.heex:325
+#, elixir-autogen, elixir-format
+msgid "Edit policy"
+msgstr "პოლიტიკის რედაქტირება"
+
+#: lib/tuist_web/live/sandbox_network_destination_live.html.heex:137 lib/tuist_web/live/sandbox_network_destination_live.html.heex:198 lib/tuist_web/live/sandbox_network_live.ex:390 lib/tuist_web/live/sandbox_network_live.html.heex:281
+#, elixir-autogen, elixir-format
+msgid "Last seen"
+msgstr "ბოლოს ნანახი"
+
+#: lib/tuist_web/live/sandbox_live.ex:473
+#, elixir-autogen, elixir-format
+msgid "Logging all traffic (no internet once enforced)"
+msgstr "მთელი ტრაფიკის აღრიცხვა (ძალაში შესვლის შემდეგ ინტერნეტი აღარ იქნება)"
+
+#: lib/tuist_web/live/sandbox_live.ex:418 lib/tuist_web/live/sandbox_live.ex:507
+#, elixir-autogen, elixir-format
+msgid "Lookup"
+msgstr "ძიება"
+
+#: lib/tuist_web/live/sandbox_live.ex:458
+#, elixir-autogen, elixir-format
+msgid "Lookups and connections show up here about 15 seconds after they happen."
+msgstr "ძიებები და კავშირები აქ გამოჩნდება მათი განხორციელებიდან დაახლოებით 15 წამის შემდეგ."
+
+#: lib/tuist_web/components/dashboard_navigation.ex:58 lib/tuist_web/live/sandbox_live.html.heex:105 lib/tuist_web/live/sandbox_network_destination_live.ex:33 lib/tuist_web/live/sandbox_network_destination_live.html.heex:6 lib/tuist_web/live/sandbox_network_live.ex:43 lib/tuist_web/live/sandbox_network_live.html.heex:3 lib/tuist_web/live/simulator_live.html.heex:416 lib/tuist_web/live/simulator_live.html.heex:562 lib/tuist_web/live/simulator_live.html.heex:563
+#, elixir-autogen, elixir-format
+msgid "Network"
+msgstr "ქსელი"
+
+#: lib/tuist_web/live/sandbox_network_live.html.heex:94 lib/tuist_web/live/sandbox_network_live.html.heex:326
+#, elixir-autogen, elixir-format
+msgid "New policy"
+msgstr "ახალი პოლიტიკა"
+
+#: lib/tuist_web/live/sandbox_live.ex:474 lib/tuist_web/live/sandbox_network_live.ex:307
+#, elixir-autogen, elixir-format
+msgid "No internet"
+msgstr "ინტერნეტის გარეშე"
+
+#: lib/tuist_web/live/sandbox_network_live.html.heex:162
+#, elixir-autogen, elixir-format
+msgid "No policies yet"
+msgstr "პოლიტიკები ჯერ არ არის"
+
+#: lib/tuist_web/live/sandbox_live.ex:452 lib/tuist_web/live/sandbox_live.ex:457 lib/tuist_web/live/sandbox_network_destination_live.html.heex:142 lib/tuist_web/live/sandbox_network_live.html.heex:73 lib/tuist_web/live/sandbox_network_live.html.heex:289
+#, elixir-autogen, elixir-format
+msgid "No traffic in this period"
+msgstr "ამ პერიოდში ტრაფიკი არ ყოფილა"
+
+#: lib/tuist_web/live/sandbox_live.ex:482
+#, elixir-autogen, elixir-format
+msgid "Observing %{count} allowed destination"
+msgid_plural "Observing %{count} allowed destinations"
+msgstr[0] "დაკვირვება %{count} ნებადართულ დანიშნულებაზე"
+
+#: lib/tuist_web/live/sandbox_network_live.html.heex:361
+#, elixir-autogen, elixir-format
+msgid "One per line: api.github.com, *.githubusercontent.com or 203.0.113.0/24. Leave it empty to turn the internet off."
+msgstr "თითოეული ცალკე ხაზზე: api.github.com, *.githubusercontent.com ან 203.0.113.0/24. დატოვეთ ცარიელი ინტერნეტის გამოსართავად."
+
+#: lib/tuist_web/live/sandbox_live.ex:468
+#, elixir-autogen, elixir-format
+msgid "Open to the internet"
+msgstr "ინტერნეტისთვის ღია"
+
+#: lib/tuist_web/live/sandbox_live.ex:401 lib/tuist_web/live/sandbox_live.html.heex:332 lib/tuist_web/live/sandbox_network_destination_live.html.heex:130 lib/tuist_web/live/sandbox_network_destination_live.html.heex:188 lib/tuist_web/live/sandbox_network_live.ex:440
+#, elixir-autogen, elixir-format
+msgid "Outcome"
+msgstr "შედეგი"
+
+#: lib/tuist_web/live/sandbox_network_live.html.heex:264
+#, elixir-autogen, elixir-format
+msgid "Outcomes"
+msgstr "შედეგები"
+
+#: lib/tuist_web/live/sandbox_network_live.html.heex:117 lib/tuist_web/live/sandbox_network_live.html.heex:374
+#, elixir-autogen, elixir-format
+msgid "Outside the list"
+msgstr "სიის გარეთ"
+
+#: lib/tuist_web/live/sandbox_network_destination_live.html.heex:144
+#, elixir-autogen, elixir-format
+msgid "Pick a longer period to see older traffic."
+msgstr "აირჩიეთ უფრო გრძელი პერიოდი ძველი ტრაფიკის სანახავად."
+
+#: lib/tuist_web/live/sandbox_network_live.html.heex:87
+#, elixir-autogen, elixir-format
+msgid "Policies"
+msgstr "პოლიტიკები"
+
+#: lib/tuist_web/live/sandbox_network_live.ex:174
+#, elixir-autogen, elixir-format
+msgid "Policy saved. Sandboxes created from now on follow it."
+msgstr "პოლიტიკა შენახულია. ამიერიდან შექმნილი სენდბოქსები მას მიჰყვებიან."
+
+#: lib/tuist_web/live/sandbox_live.html.heex:192
+#, elixir-autogen, elixir-format
+msgid "Policy: %{name}"
+msgstr "პოლიტიკა: %{name}"
+
+#: lib/tuist_web/live/sandbox_network_destination_live.html.heex:185
+#, elixir-autogen, elixir-format
+msgid "Protocol"
+msgstr "პროტოკოლი"
+
+#: lib/tuist_web/live/sandbox_network_destination_live.html.heex:127
+#, elixir-autogen, elixir-format
+msgid "Sandbox"
+msgstr "სენდბოქსი"
+
+#: lib/tuist_web/live/sandbox_network_live.html.heex:75 lib/tuist_web/live/sandbox_network_live.html.heex:291
+#, elixir-autogen, elixir-format
+msgid "Sandboxes show up here once they have an egress policy. Pick Allow and log to log traffic without blocking anything."
+msgstr "სენდბოქსები აქ გამოჩნდება, როგორც კი ეგრესის პოლიტიკა ექნებათ. აირჩიეთ ნების დართვა და ჩაწერა, რათა ტრაფიკი ჩაიწეროს ბლოკირების გარეშე."
+
+#: lib/tuist_web/live/sandbox_network_live.html.heex:424
+#, elixir-autogen, elixir-format
+msgid "Save changes"
+msgstr "ცვლილებების შენახვა"
+
+#: lib/tuist_web/live/sandbox_live.html.heex:270 lib/tuist_web/live/sandbox_network_live.html.heex:211
+#, elixir-autogen, elixir-format
+msgid "Search destinations..."
+msgstr "დანიშნულების ადგილების ძიება..."
+
+#: lib/tuist_web/live/sandbox_network_live.html.heex:5
+#, elixir-autogen, elixir-format
+msgid "The policies that set what your Linux sandboxes may reach, and what they looked up and connected to."
+msgstr "პოლიტიკები, რომლებიც განსაზღვრავს, რას შეიძლება მიუწვდებოდეს თქვენი Linux სენდბოქსები და რას მოძებნიან და დაუკავშირდებიან ისინი."
+
+#: lib/tuist_web/live/sandbox_live.html.heex:228 lib/tuist_web/live/sandbox_network_live.html.heex:34
+#, elixir-autogen, elixir-format
+msgid "Traffic"
+msgstr "ტრაფიკი"
+
+#: lib/tuist_web/live/sandbox_live.ex:413 lib/tuist_web/live/sandbox_live.html.heex:329
+#, elixir-autogen, elixir-format
+msgid "Type"
+msgstr "ტიპი"
+
+#: lib/tuist_web/live/sandbox_network_live.html.heex:132
+#, elixir-autogen, elixir-format
+msgid "Updated"
+msgstr "განახლდა"
+
+#: lib/tuist_web/live/sandbox_live.ex:493
+#, elixir-autogen, elixir-format
+msgid "Would block"
+msgstr "ბლოკავდა"
+
+#: lib/tuist_web/live/sandbox_network_live.ex:241
+#, elixir-autogen, elixir-format
+msgid "You are not authorized to perform this action."
+msgstr "თქვენ არ გაქვთ ამ მოქმედების შესრულების უფლება."
+
+#: lib/tuist_web/live/sandbox_live.ex:299
+#, elixir-autogen, elixir-format
+msgid "The account has used this month's free runner minutes, which sandboxes share. Upgrade the plan to resume this sandbox, or wait until next month."
+msgstr "ანგარიშმა გამოიყენა ამ თვის უფასო რანერის წუთები, რომლებსაც სენდბოქსები იყოფენ. განაახლეთ გეგმა ამ სენდბოქსის გასაგრძელებლად, ან მოიცადეთ მომდევნო თვემდე."
+
+#: lib/tuist_web/live/simulator_live.html.heex:199 lib/tuist_web/live/simulator_live/artifacts.ex:35 lib/tuist_web/live/simulator_live/artifacts.ex:36
+#, elixir-autogen, elixir-format
+msgid "Artifacts"
+msgstr "არტეფაქტები"
+
+#: lib/tuist_web/live/simulator_live.html.heex:28
+#, elixir-autogen, elixir-format
+msgid "Deleted"
+msgstr "წაშლილია"
+
+#: lib/tuist_web/live/simulator_live/artifacts.ex:101 lib/tuist_web/live/simulator_live/artifacts.ex:102 lib/tuist_web/live/simulator_live/artifacts.ex:103 lib/tuist_web/live/simulator_live/network.ex:761
+#, elixir-autogen, elixir-format
+msgid "Download"
+msgstr "ჩამოტვირთვა"
+
+#: lib/tuist_web/live/simulator_live/artifacts.ex:118
+#, elixir-autogen, elixir-format
+msgid "Load more"
+msgstr "მეტი ჩატვირთვა"
+
+#: lib/tuist_web/live/simulator_live/artifacts.ex:45
+#, elixir-autogen, elixir-format
+msgid "No artifacts yet"
+msgstr "არტეფაქტები ჯერ არ არის"
+
+#: lib/tuist_web/live/simulator_live/artifacts.ex:127
+#, elixir-autogen, elixir-format
+msgid "Recording"
+msgstr "ჩანაწერი"
+
+#: lib/tuist_web/live/simulator_live/artifacts.ex:70 lib/tuist_web/live/simulator_live/artifacts.ex:126
+#, elixir-autogen, elixir-format
+msgid "Screenshot"
+msgstr "ეკრანის ანაბეჭდი"
+
+#: lib/tuist_web/live/simulator_live/artifacts.ex:47
+#, elixir-autogen, elixir-format
+msgid "Screenshots and recordings taken with tuist simulator screenshot and record, the API or MCP, or Save screenshot here appear here."
+msgstr "სკრინშოტები და ჩანაწერები, გადაღებული tuist simulator screenshot და record, API-ის, MCP-ის ან Save screenshot here-ის გამოყენებით, აქ გამოჩნდება."
+
+#: lib/tuist_web/live/simulator_live.ex:545
+#, elixir-autogen, elixir-format
+msgid "The screenshot could not be kept. Try again in a moment."
+msgstr "სკრინშოტის შენახვა ვერ მოხერხდა. სცადეთ ხელახლა წამში."
+
+#: lib/tuist_web/live/sandbox_network_live.ex:298
+#, elixir-autogen, elixir-format
+msgid "This account changed its sandboxes' network access too often. Retry in %{count} minute."
+msgid_plural "This account changed its sandboxes' network access too often. Retry in %{count} minutes."
+msgstr[0] "ეს ანგარიში სენდბოქსების ქსელურ წვდომას ძალიან ხშირად ცვლის. სცადეთ %{count} წუთში."
+
+#: lib/tuist_web/live/simulator_live.ex:1084
+#, elixir-autogen, elixir-format
+msgid "Paused the simulator"
+msgstr "სიმულატორი დაპაუზდა"
+
+#: lib/tuist_web/live/simulator_live.ex:843
+#, elixir-autogen, elixir-format
+msgid "Paused. Its apps and data are saved."
+msgstr "დაპაუზებულია. მისი აპები და მონაცემები შენახულია."
+
+#: lib/tuist_web/live/simulator_live.html.heex:334
+#, elixir-autogen, elixir-format
+msgid "Pausing"
+msgstr "დაპაუზება"
+
+#: lib/tuist_web/live/simulators_live.ex:162
+#, elixir-autogen, elixir-format
+msgid "Restoring"
+msgstr "აღდგენა"
+
+#: lib/tuist_web/live/simulator_live.ex:875
+#, elixir-autogen, elixir-format
+msgid "Restoring the simulator… %{seconds} s"
+msgstr "სიმულატორის აღდგენა… %{seconds} წმ"
+
+#: lib/tuist_web/live/simulator_live.ex:872
+#, elixir-autogen, elixir-format
+msgid "Saving the simulator before restoring it…"
+msgstr "სიმულატორის შენახვა აღდგენამდე…"
+
+#: lib/tuist_web/live/simulator_live.ex:784
+#, elixir-autogen, elixir-format
+msgid "Saving the simulator's apps and data…"
+msgstr "სიმულატორის აპებისა და მონაცემების შენახვა…"
+
+#: lib/tuist_web/live/simulator_live.ex:798
+#, elixir-autogen, elixir-format
+msgid "The simulator could not be paused and is still running. Please retry."
+msgstr "სიმულატორის დაპაუზება ვერ მოხერხდა და ის ჯერ კიდევ მუშაობს. გთხოვთ, სცადოთ ხელახლა."
+
+#: lib/tuist_web/live/simulator_live.ex:849
+#, elixir-autogen, elixir-format
+msgid "The simulator could not be restored on a Mac right now. It stays paused with its apps and data; reload the page to try again."
+msgstr "სიმულატორის აღდგენა Mac-ზე ამჟამად ვერ ხერხდება. ის დაპაუზებული რჩება აპებითა და მონაცემებით; სცადეთ გვერდის ხელახლა ჩატვირთვა."
+
+#: lib/tuist_web/live/simulator_live.ex:245 lib/tuist_web/live/simulator_live.ex:745 lib/tuist_web/live/simulator_live.ex:806
+#, elixir-autogen, elixir-format
+msgid "The simulator was deleted."
+msgstr "სიმულატორი წაიშალა."
+
+#: lib/tuist_web/live/simulator_live.ex:865
+#, elixir-autogen, elixir-format
+msgid "This simulator's Mac reached the end of its day, so the simulator was saved and is moving to another Mac. Its apps restart from their launch screen with their data. %{seconds} s"
+msgstr "ამ სიმულატორის Mac-მა დღის ბოლოს მიაღწია, ამიტომ სიმულატორი შეინახა და გადადის სხვა Mac-ზე. მისი აპები თავიდან იწყებენ ლაუნჩის ეკრანიდან თავიანთი მონაცემებით. %{seconds} წმ"
+
+#: lib/tuist_web/live/simulator_live.ex:856
+#, elixir-autogen, elixir-format
+msgid "Your account already runs %{limit} simulators, as many as its limit allows. It stays paused with its apps and data; delete a simulator or wait until one is paused, then reload the page."
+msgstr "თქვენს ანგარიშს უკვე გაუშვებული აქვს %{limit} სიმულატორი, რაც მისი ლიმიტის მაქსიმუმია. ის დაპაუზებული რჩება აპებითა და მონაცემებით; წაშალეთ ერთ-ერთი სიმულატორი ან დაელოდეთ რომელიმეს დაპაუზებას, შემდეგ კი ხელახლა ჩატვირთეთ გვერდი."
+
+#: lib/tuist_web/live/simulator_live/network.ex:529
+#, elixir-autogen, elixir-format
+msgid "API"
+msgstr "API"
+
+#: lib/tuist_web/live/simulator_live/network.ex:347
+#, elixir-autogen, elixir-format
+msgid "About recording headers and bodies"
+msgstr "თავსართებისა და სხეულების ჩაწერის შესახებ"
+
+#: lib/tuist_web/live/simulator_live/network.ex:528
+#, elixir-autogen, elixir-format
+msgid "All"
+msgstr "ყველა"
+
+#: lib/tuist_web/live/simulator_live/network.ex:592
+#, elixir-autogen, elixir-format
+msgid "All requests"
+msgstr "ყველა მოთხოვნა"
+
+#: lib/tuist_web/live/simulator_live/network.ex:743
+#, elixir-autogen, elixir-format
+msgid "Binary body, %{size}. Download the HAR file to see it."
+msgstr "ბინარული სხეული, %{size}. ჩამოტვირთეთ HAR ფაილი სანახავად."
+
+#: lib/tuist_web/live/simulator_live/network.ex:254
+#, elixir-autogen, elixir-format
+msgid "Capturing"
+msgstr "ჩაწერა"
+
+#: lib/tuist_web/live/simulator_live/network.ex:757
+#, elixir-autogen, elixir-format
+msgid "Connect"
+msgstr "დაკავშირება"
+
+#: lib/tuist_web/live/simulator_live/network.ex:602
+#, elixir-autogen, elixir-format
+msgid "Copy as cURL"
+msgstr "cURL-ად კოპირება"
+
+#: lib/tuist_web/live/simulator_live.ex:627
+#, elixir-autogen, elixir-format
+msgid "Couldn't export the requests. Try again."
+msgstr "მოთხოვნების ექსპორტი ვერ მოხერხდა. სცადეთ ხელახლა."
+
+#: lib/tuist_web/live/simulator_live/network.ex:319
+#, elixir-autogen, elixir-format
+msgid "Couldn't read the requests. Trying again…"
+msgstr "მოთხოვნების წაკითხვა ვერ მოხერხდა. ხელახლა ცდა…"
+
+#: lib/tuist_web/live/simulator_live/network.ex:531
+#, elixir-autogen, elixir-format
+msgid "Doc"
+msgstr "დოკუმენტი"
+
+#: lib/tuist_web/live/simulator_live/network.ex:394
+#, elixir-autogen, elixir-format
+msgid "Double-click the timeline or press Home to show everything"
+msgstr "ორმაგი დაწკაპუნება დროის ხაზზე ან დააჭირეთ Home-ს ყველაფრის საჩვენებლად"
+
+#: lib/tuist_web/live/simulator_live/network.ex:263 lib/tuist_web/live/simulator_live/network.ex:264
+#, elixir-autogen, elixir-format
+msgid "Download HAR"
+msgstr "HAR-ის ჩამოტვირთვა"
+
+#: lib/tuist_web/live/simulator_live/network.ex:408
+#, elixir-autogen, elixir-format
+msgid "Drag to zoom into a time range"
+msgstr "გადაათრიეთ დროის დიაპაზონში გასადიდებლად"
+
+#: lib/tuist_web/live/simulator_live/network.ex:367
+#, elixir-autogen, elixir-format
+msgid "Filter by URL"
+msgstr "ფილტრაცია URL-ით"
+
+#: lib/tuist_web/live/simulator_live/network.ex:337
+#, elixir-autogen, elixir-format
+msgid "For new requests, besides method, URL, status, timing and size. Authorization and cookies stay hidden."
+msgstr "ახალი მოთხოვნებისთვის, მეთოდის, URL-ის, სტატუსის, დროისა და ზომის გარდა. ავტორიზაცია და ქუქი-ფაილები ფარული რჩება."
+
+#: lib/tuist_web/live/simulator_live/network.ex:687
+#, elixir-autogen, elixir-format
+msgid "Headers"
+msgstr "ჰედერები"
+
+#: lib/tuist_web/live/simulator_live/network.ex:667
+#, elixir-autogen, elixir-format
+msgid "Headers and bodies weren't recorded."
+msgstr "ჰედერები და სხეულები არ ჩაწერილა."
+
+#: lib/tuist_web/live/simulator_live/network.ex:704
+#, elixir-autogen, elixir-format
+msgid "Hidden"
+msgstr "ფარული"
+
+#: lib/tuist_web/live/simulator_live.html.heex:398 lib/tuist_web/live/simulator_live.html.heex:399
+#, elixir-autogen, elixir-format
+msgid "Hide panel"
+msgstr "პანელის დამალვა"
+
+#: lib/tuist_web/live/simulator_live/network.ex:530
+#, elixir-autogen, elixir-format
+msgid "Img"
+msgstr "Img"
+
+#: lib/tuist_web/live/simulator_live/network.ex:307
+#, elixir-autogen, elixir-format
+msgid "Loading requests…"
+msgstr "მოთხოვნების ჩატვირთვა…"
+
+#: lib/tuist_web/live/simulator_live/network.ex:580
+#, elixir-autogen, elixir-format
+msgid "Loading the request…"
+msgstr "მოთხოვნის ჩატვირთვა…"
+
+#: lib/tuist_web/live/simulator_live/network.ex:723
+#, elixir-autogen, elixir-format
+msgid "No body."
+msgstr "სხეული არ არის."
+
+#: lib/tuist_web/live/simulator_live/network.ex:465
+#, elixir-autogen, elixir-format
+msgid "No requests yet. Requests the simulator's apps make through URLSession show up here as they happen."
+msgstr "მოთხოვნები ჯერ არ არის. სიმულატორის აპების მიერ URLSession-ის საშუალებით გაგზავნილი მოთხოვნები აქ გამოჩნდება მათი წარმოქმნისთანავე."
+
+#: lib/tuist_web/live/simulator_live/network.ex:787
+#, elixir-autogen, elixir-format
+msgid "No timing: the request reused a connection or got no response."
+msgstr "დრო არ არის: მოთხოვნამ ხელახლა გამოიყენა კავშირი ან პასუხი არ მიუღია."
+
+#: lib/tuist_web/live/simulator_live/network.ex:714
+#, elixir-autogen, elixir-format
+msgid "None."
+msgstr "არაფერი."
+
+#: lib/tuist_web/live/simulator_live.html.heex:536
+#, elixir-autogen, elixir-format
+msgid "Panel"
+msgstr "პანელი"
+
+#: lib/tuist_web/live/simulator_live/network.ex:292 lib/tuist_web/live/simulator_live/network.ex:297
+#, elixir-autogen, elixir-format
+msgid "Pause capture"
+msgstr "ჩაწერის შეჩერება"
+
+#: lib/tuist_web/live/simulator_live/network.ex:539
+#, elixir-autogen, elixir-format
+msgid "Pending"
+msgstr "მოლოდინში"
+
+#: lib/tuist_web/live/simulator_live/network.ex:328 lib/tuist_web/live/simulator_live/network.ex:335
+#, elixir-autogen, elixir-format
+msgid "Record headers and bodies"
+msgstr "ჰედერებისა და სხეულების ჩაწერა"
+
+#: lib/tuist_web/live/simulator_live/network.ex:463
+#, elixir-autogen, elixir-format
+msgid "Recording is paused."
+msgstr "ჩაწერა შეჩერებულია."
+
+#: lib/tuist_web/live/simulator_live/network.ex:688
+#, elixir-autogen, elixir-format
+msgid "Request"
+msgstr "მოთხოვნა"
+
+#: lib/tuist_web/live/simulator_live/network.ex:656
+#, elixir-autogen, elixir-format
+msgid "Request headers"
+msgstr "მოთხოვნის ჰედერები"
+
+#: lib/tuist_web/live/simulator_live/network.ex:412
+#, elixir-autogen, elixir-format
+msgid "Request timeline. Drag across a time range to focus. Press Escape to cancel a drag, and Home or double-click to reset."
+msgstr "მოთხოვნის დროის ხაზი. გადაათრიეთ დროის დიაპაზონზე ფოკუსირებისთვის. დააჭირეთ Escape-ს გადათრევის გასაუქმებლად, და Home-ს ან ორჯერ დააწკაპუნეთ გადასატვირთად."
+
+#: lib/tuist_web/live/simulator_live/network.ex:244
+#, elixir-autogen, elixir-format
+msgid "Requests"
+msgstr "მოთხოვნები"
+
+#: lib/tuist_web/live/simulator_live.html.heex:388
+#, elixir-autogen, elixir-format
+msgid "Resize panel"
+msgstr "პანელის ზომის შეცვლა"
+
+#: lib/tuist_web/live/simulator_live/network.ex:689
+#, elixir-autogen, elixir-format
+msgid "Response"
+msgstr "პასუხი"
+
+#: lib/tuist_web/live/simulator_live/network.ex:658
+#, elixir-autogen, elixir-format
+msgid "Response headers"
+msgstr "პასუხის თავსართები"
+
+#: lib/tuist_web/live/simulator_live/network.ex:291 lib/tuist_web/live/simulator_live/network.ex:296
+#, elixir-autogen, elixir-format
+msgid "Resume capture"
+msgstr "ჩაწერის გაგრძელება"
+
+#: lib/tuist_web/live/simulator_live/network.ex:759
+#, elixir-autogen, elixir-format
+msgid "Send"
+msgstr "გაგზავნა"
+
+#: lib/tuist_web/live/simulator_live.html.heex:540 lib/tuist_web/live/simulator_live.html.heex:541
+#, elixir-autogen, elixir-format
+msgid "Show panel"
+msgstr "პანელის ჩვენება"
+
+#: lib/tuist_web/live/simulator_live/network.ex:516
+#, elixir-autogen, elixir-format
+msgid "Showing the latest 1,000 requests"
+msgstr "ნაჩვენებია ბოლო 1,000 მოთხოვნა"
+
+#: lib/tuist_web/live/simulator_live/network.ex:735
+#, elixir-autogen, elixir-format
+msgid "Showing the start of a %{size} body. The HAR file has up to 1 MB of it."
+msgstr "ნაჩვენებია %{size} ზომის სხეულის დასაწყისი. HAR ფაილი მისგან მაქსიმუმ 1 მბ-ს ინახავს."
+
+#: lib/tuist_web/live/simulator_live/network.ex:310
+#, elixir-autogen, elixir-format
+msgid "This simulator doesn't record network requests. iOS simulators created on an up-to-date host do; Android emulators don't yet."
+msgstr "ეს სიმულატორი ქსელურ მოთხოვნებს არ ჩაიწერს. განახლებულ ჰოსტზე შექმნილი iOS სიმულატორები ჩაიწერენ; Android ემულატორები ჯერ არა."
+
+#: lib/tuist_web/live/simulator_live/network.ex:662 lib/tuist_web/live/simulator_live/network.ex:690
+#, elixir-autogen, elixir-format
+msgid "Timing"
+msgstr "ტაიმინგი"
+
+#: lib/tuist_web/live/simulator_live/network.ex:675
+#, elixir-autogen, elixir-format
+msgid "Turn on"
+msgstr "ჩართვა"
+
+#: lib/tuist_web/live/simulator_live/network.ex:668
+#, elixir-autogen, elixir-format
+msgid "Turn on recording to keep them for new requests."
+msgstr "ჩართეთ ჩაწერა, რომ ახალი მოთხოვნები შეინახოთ."
+
+#: lib/tuist_web/live/simulator_live/network.ex:760
+#, elixir-autogen, elixir-format
+msgid "Waiting"
+msgstr "ლოდინი"
+
+#: lib/tuist_web/live/simulator_live.ex:1158
+#, elixir-autogen, elixir-format
+msgid "Changed network capture"
+msgstr "ქსელური ტრაფიკის ჩაწერა შეიცვალა"
+
+#: lib/tuist_web/live/simulator_live.ex:1159
+#, elixir-autogen, elixir-format
+msgid "Cleared the network requests"
+msgstr "ქსელის მოთხოვნები გასუფთავდა"
+
+#: lib/tuist_web/live/simulator_live.ex:1149
+#, elixir-autogen, elixir-format
+msgid "Paused network capture"
+msgstr "ქსელის დაჭერა შეჩერდა"
+
+#: lib/tuist_web/live/simulator_live.ex:1150
+#, elixir-autogen, elixir-format
+msgid "Resumed network capture"
+msgstr "ქსელის დაჭერა განახლდა"
+
+#: lib/tuist_web/live/simulator_live.ex:1156
+#, elixir-autogen, elixir-format
+msgid "Turned off headers and bodies"
+msgstr "ჰედერები და სხეულები გამორთულია"
+
+#: lib/tuist_web/live/simulator_live.ex:1153
+#, elixir-autogen, elixir-format
+msgid "Turned on headers and bodies"
+msgstr "ჰედერები და სხეულები ჩართულია"
+
+#: lib/tuist_web/live/simulator_live.html.heex:899
+#, elixir-autogen, elixir-format
+msgid "Launch"
+msgstr "გაშვება"
+
+#: lib/tuist_web/live/simulator_live.html.heex:874
+#, elixir-autogen, elixir-format
+msgid "Launch this preview?"
+msgstr "გავუშვათ ეს პრევიუ?"
+
+#: lib/tuist_web/live/simulator_live.html.heex:876
+#, elixir-autogen, elixir-format
+msgid "The link you opened installs and launches %{name} from %{project} on this simulator. You did not create the simulator, so this may interrupt what someone else is doing on it."
+msgstr "ბმული, რომელიც გახსენით, აყენებს და უშვებს %{name}-ს %{project}-დან ამ სიმულატორზე. რადგან სიმულატორი თქვენ არ შეგიქმნიათ, ამან შეიძლება შეუწყვიტოს მუშაობა სხვა მომხმარებელს, რომელიც მას იყენებს."
+
+#: lib/tuist_web/live/sandbox_network_live.html.heex:394
+#, elixir-autogen, elixir-format
+msgid "New Linux sandboxes get this policy unless they set their own. Agent sessions and Amp orbs also reach the hosts their agent needs."
+msgstr "ახალი Linux სენდბოქსები იღებენ ამ პოლიტიკას, თუ საკუთარს არ მიუთითებენ. აგენტის სესიები და Amp orbs ასევე აღწევენ იმ ჰოსტებამდე, რომლებიც აგენტს სჭირდება."
+
+#: lib/tuist_web/live/sandbox_live.ex:448
+#, elixir-autogen, elixir-format
+msgid "Change the search, the filters or the period to see more."
+msgstr "შეცვალეთ ძიება, ფილტრები ან პერიოდი, რომ მეტი ნახოთ."
+
+#: lib/tuist_web/live/sandbox_network_live.ex:391 lib/tuist_web/live/sandbox_network_live.ex:453 lib/tuist_web/live/sandbox_network_live.html.heex:284
+#, elixir-autogen, elixir-format
+msgid "First reached"
+msgstr "პირველად მიღწეული"
+
+#: lib/tuist_web/live/sandbox_network_destination_live.html.heex:38
+#, elixir-autogen, elixir-format
+msgid "First reached %{when} by"
+msgstr "პირველად მიღწეული %{when} -ის მიერ"
+
+#: lib/tuist_web/live/sandbox_network_live.ex:457
+#, elixir-autogen, elixir-format
+msgid "In the last 7 days"
+msgstr "ბოლო 7 დღის განმავლობაში"
+
+#: lib/tuist_web/live/sandbox_live.html.heex:183
+#, elixir-autogen, elixir-format
+msgid "Network policy"
+msgstr "ქსელის პოლიტიკა"
+
+#: lib/tuist_web/live/sandbox_live.html.heex:322 lib/tuist_web/live/sandbox_network_live.html.heex:257
+#, elixir-autogen, elixir-format
+msgid "New"
+msgstr "ახალი"
+
+#: lib/tuist_web/live/sandbox_live.ex:447
+#, elixir-autogen, elixir-format
+msgid "No matching traffic"
+msgstr "შესაბამისი ტრაფიკი არ არის"
+
+#: lib/tuist_web/live/sandbox_live.html.heex:257
+#, elixir-autogen, elixir-format
+msgid "Only people who can run commands in this sandbox can see its traffic."
+msgstr "მხოლოდ იმ პირებს, ვისაც ამ სენდბოქსში ბრძანებების გაშვება შეუძლიათ, შეუძლიათ მისი ტრაფიკის ნახვა."
+
+#: lib/tuist_web/live/sandbox_live.ex:387 lib/tuist_web/live/sandbox_live.html.heex:336
+#, elixir-autogen, elixir-format
+msgid "Requested at"
+msgstr "მოთხოვნის დრო"
+
+#: lib/tuist_web/live/sandbox_live.ex:453
+#, elixir-autogen, elixir-format
+msgid "Traffic is logged only while the sandbox has a network policy."
+msgstr "ტრაფიკი აღირიცხება მხოლოდ მაშინ, როდესაც სენდბოქსს აქვს ქსელის პოლიტიკა."
+
+#: lib/tuist_web/live/simulator_live.html.heex:174
+#, elixir-autogen, elixir-format
+msgid "This account has used %{percent}% of this month's free minutes. When they run out, its running iOS simulators are paused. Upgrade the plan in billing settings to keep using them."
+msgstr "ამ ანგარიშმა ამ თვის უფასო წუთების %{percent}% უკვე გამოიყენა. როცა ისინი ამოიწურება, გაშვებული iOS სიმულატორები შეჩერდება. მათი გამოყენების გასაგრძელებლად განაახლეთ ტარიფი გადახდის პარამეტრებში."
+
+#: lib/tuist_web/live/simulator_live.html.heex:169
+#, elixir-autogen, elixir-format
+msgid "This account has used this month's free minutes, so its running iOS simulators are paused. Upgrade the plan in billing settings to keep using them."
+msgstr "ამ ანგარიშმა ამ თვის უფასო წუთები სრულად გამოიყენა, ამიტომ გაშვებული iOS სიმულატორები შეჩერდება. მათი გამოყენების გასაგრძელებლად განაახლეთ ტარიფი გადახდის პარამეტრებში."

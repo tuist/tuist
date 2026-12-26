@@ -1,0 +1,62 @@
+{
+  "hash": "0d8c81b377bccf66222570caceab85738e9bffa5f2f4e857f859a88b87b2f5ae",
+  "source_path": "server/priv/docs/en/guides/features/simulators.md",
+  "output_path": "server/priv/docs/ko/guides/features/simulators.md",
+  "output_hash": "f06e2253de2aace2ef71e36b8ca779765a04dd3dcd002902909c9f7dbe764b62",
+  "hash_tree": {
+    "root": {
+      "kind": "translation_input",
+      "label": "server/priv/docs/en/guides/features/simulators.md",
+      "metadata": {},
+      "children": [
+        {
+          "kind": "source",
+          "label": "server/priv/docs/en/guides/features/simulators.md",
+          "metadata": {
+            "content_hash": "528973aa8ce89287fd420b66c75a6a08537914054b19d53a0a171dec19f8b9d6"
+          },
+          "children": [],
+          "hash": "33ed262e905dd6881364f7ff59fbd5f3bb01dc67fb8c613f36d73071527c4538"
+        },
+        {
+          "kind": "translation_config",
+          "label": "generation",
+          "metadata": {
+            "engine": "l10n-rust",
+            "engine_version": 1,
+            "provider": "openai-compatible",
+            "endpoint": "https://atlas.tuist.dev/inference/v1",
+            "model": "Translator",
+            "source_language": "en",
+            "language": "Korean",
+            "locale": "ko",
+            "frontmatter_mode": "translate",
+            "retries": 2,
+            "validation": [],
+            "validator_hashes": []
+          },
+          "children": [],
+          "hash": "8fa72fb8be665e0621e8ff1f768f0e81335f613a8593f7a13761939b893104d9"
+        },
+        {
+          "kind": "context_bundle",
+          "label": "context",
+          "metadata": {
+            "content_hash": "e76ad1436ece50f940896345c14e54f946f4bb5956fb8b15326eb03426600254"
+          },
+          "children": [],
+          "hash": "239be4d529ac9fea3963388c3e92f19e6012fb06b3b7196187d6315d1622584a"
+        }
+      ],
+      "hash": "0d8c81b377bccf66222570caceab85738e9bffa5f2f4e857f859a88b87b2f5ae"
+    }
+  },
+  "baseline_schema_version": 1,
+  "model": "Translator",
+  "protection_state": "recorded",
+  "provider": "openai-compatible",
+  "server_context": null,
+  "source_commit_sha": "6ed6a4b19504c545c9a78c1004c8ba4940de9c21",
+  "translated_at": "2026-12-26T18:44:08Z",
+  "translation_session_id": null
+}

@@ -7,9 +7,9 @@
 ---
 # Crear un nuevo proyecto {#create-a-new-project}
 
-La forma más sencilla de iniciar un nuevo proyecto con Tuist es usar el comando `tuist init`. Este comando inicia una CLI interactiva que te guía en la configuración de tu proyecto. Cuando se te solicite, asegúrate de seleccionar la opción para crear un "proyecto generado".
+La forma más sencilla de iniciar un nuevo proyecto con Tuist es usar el comando `tuist init`. Este comando lanza una CLI interactiva que te guía en la configuración de tu proyecto. Cuando se te solicite, asegúrate de seleccionar la opción para crear un "proyecto generado".
 
-A continuación, puedes <.localized_link href="/guides/features/projects/editing">editar el proyecto</.localized_link> ejecutando `tuist edit`, y Xcode abrirá un proyecto donde podrás editarlo. Uno de los archivos generados es `Project.swift`, que contiene la definición de tu proyecto. Si estás familiarizado con Swift Package Manager, considéralo como el `Package.swift`, pero con la terminología de los proyectos de Xcode.
+Luego puedes <.localized_link href="/guides/features/projects/editing">editar el proyecto</.localized_link> ejecutando `tuist edit`, y Xcode abrirá un proyecto que podrás editar. Uno de los archivos generados es `Project.swift`, que contiene la definición de tu proyecto. Si conoces Swift Package Manager, puedes considerarlo como el `Package.swift`, pero usando la terminología de los proyectos de Xcode.
 
 ::: code-group
 ```swift [Project.swift]
@@ -52,19 +52,19 @@ let project = Project(
 :::
 
 > [!NOTE]
-> Mantenemos intencionadamente corta la lista de plantillas disponibles para minimizar la sobrecarga de mantenimiento. Si quieres crear un proyecto que no sea una aplicación, por ejemplo un framework, puedes usar `tuist init` como punto de partida y luego modificar el proyecto generado según tus necesidades.
+> Mantenemos intencionadamente corta la lista de plantillas disponibles para minimizar la sobrecarga de mantenimiento. Si quieres crear un proyecto que no represente una aplicación, por ejemplo un framework, puedes usar `tuist init` como punto de partida y luego modificar el proyecto generado para adaptarlo a tus necesidades.
 
 
 ## Crear un proyecto manualmente {#manually-creating-a-project}
 
-Como alternativa, puedes crear el proyecto manualmente. Recomendamos hacerlo solo si ya estás familiarizado con Tuist y sus conceptos. Lo primero que debes hacer es crear directorios adicionales para la estructura del proyecto:
+Como alternativa, puedes crear el proyecto manualmente. Recomendamos hacer esto solo si ya estás familiarizado con Tuist y sus conceptos. Lo primero que tendrás que hacer es crear directorios adicionales para la estructura del proyecto:
 
 ```bash
 mkdir MyFramework
 cd MyFramework
 ```
 
-Luego crea un archivo `Tuist.swift`, que configurará Tuist y lo usa para determinar el directorio raíz del proyecto, y un `Project.swift`, donde se declarará tu proyecto:
+Luego crea un archivo `Tuist.swift`, que configurará Tuist y se utiliza para determinar el directorio raíz del proyecto, y un archivo `Project.swift`, donde se declarará tu proyecto:
 
 ::: code-group
 ```swift [Project.swift]
@@ -93,4 +93,5 @@ let tuist = Tuist()
 :::
 
 > [!WARNING]
-> Tuist usa el directorio `Tuist/` para determinar la raíz de tu proyecto y, a partir de ahí, busca otros archivos de manifiesto recorriendo los directorios. Recomendamos crear esos archivos con tu editor preferido y, a partir de ese momento, puedes usar `tuist edit` para editar el proyecto con Xcode.
+> Tuist usa el directorio `Tuist/` para determinar la raíz de tu proyecto, y desde allí busca otros archivos de manifiesto recorriendo los directorios. Recomendamos crear esos archivos con tu editor preferido y, a partir de ese momento, puedes usar `tuist edit` para editar el proyecto con Xcode.
+

@@ -1,25 +1,25 @@
 ---
 {
-  "title": "Manifest",
+  "title": "Manifests",
   "titleTemplate": ":title · 專案 · 功能 · 指南 · Tuist",
-  "description": "定義 Tuist 專案、工作區同生成設定嘅 Manifest 檔案。"
+  "description": "定義 Tuist 專案、workspace 同生成設定嘅 Manifest 檔案。"
 }
 ---
 # Manifests {#manifests}
 
-Tuist 預設使用 Swift 檔案作為定義專案、工作區及設定產生流程的主要方式。整份文件將這些檔案稱為 **manifest 檔案**。
+Tuist 預設使用 Swift 檔案作為定義專案同 workspace，以及設定生成過程嘅主要方式。呢啲檔案喺文件中被稱為 **manifest 檔案** 喺成份文件中。
 
-採用 Swift 的決定受 [Swift Package Manager](https://www.swift.org/documentation/package-manager/) 啟發，後者同樣使用 Swift 檔案來定義套件。得益於使用 Swift，我們可以利用編譯器驗證內容的正確性，並在不同 manifest 檔案之間重用程式碼；同時，Xcode 能透過語法突顯、自動完成及驗證提供一流的編輯體驗。
+使用 Swift 嘅決定係受到 [Swift Package Manager](https://www.swift.org/documentation/package-manager/)啟發，佢同樣使用 Swift 檔案嚟定義 packages。藉助 Swift，我哋可以利用編譯器驗證內容嘅正確性，並喺唔同嘅 manifest 檔案之間重用代碼，同時利用 Xcode 提供一流嘅編輯體驗，包括語法高亮、自動完成同驗證。
 
 > [!NOTE]
 > **快取**
 >
-> 由於 manifest 檔案是需要編譯的 Swift 檔案，Tuist 會快取編譯結果以加快解析過程。因此，你會發現首次執行 Tuist 時，產生專案可能需要較長時間。後續執行則會更快。
+> 由於 manifest 檔案係需要編譯嘅 Swift 檔案，Tuist 會快取編譯結果以加快解析過程。因此，你會留意到第一次執行 Tuist 時，生成專案可能需要耐少少。之後嘅執行會快好多。
 
 
 ## Project.swift {#projectswift}
 
-[`Project.swift`](https://projectdescription.tuist.dev/documentation/projectdescription/project) manifest 宣告一個 Xcode 專案。該專案會在 manifest 檔案所在的同一目錄中產生，名稱由 `name` 屬性指定。
+呢個 [`Project.swift`](https://projectdescription.tuist.dev/documentation/projectdescription/project) manifest 會宣告一個 Xcode 專案。專案會喺 manifest 檔案所在嘅同一個目錄中生成，名稱由 `name` 屬性指定。
 
 ```swift
 // Project.swift
@@ -33,14 +33,14 @@ let project = Project(
 
 
 > [!WARNING]
-> **根層級變數**
+> **Root 變數**
 >
-> manifest 根層級唯一應存在的變數是 `let project = Project(...)`。如果你需要在 manifest 的不同部分重用程式碼，可以使用 Swift 函式。
+> manifest root 層級唯一應該有嘅變數係 `let project = Project(...)`。如果你需要喺 manifest 嘅唔同部分重用代碼，可以使用 Swift 函數。
 
 
 ## Workspace.swift {#workspaceswift}
 
-預設情況下，Tuist 會產生一個包含正在產生的專案及其依賴專案的 [Xcode Workspace](https://developer.apple.com/documentation/xcode/projects-and-workspaces)。如果出於任何原因你想自訂工作區以加入額外專案或包含檔案與群組，可以透過定義 [`Workspace.swift`](https://projectdescription.tuist.dev/documentation/projectdescription/workspace) manifest 來達成。
+預設情況下，Tuist 會生成一個 [Xcode Workspace](https://developer.apple.com/documentation/xcode/projects-and-workspaces) ，入面包含正在生成嘅專案同佢依賴嘅專案。如果出於任何原因你想自訂 workspace 以加入額外專案或包含檔案同群組，你可以透過定義一個 [`Workspace.swift`](https://projectdescription.tuist.dev/documentation/projectdescription/workspace) manifest 嚟做到。
 
 ```swift
 // Workspace.swift
@@ -55,18 +55,18 @@ let workspace = Workspace(
 ```
 
 > [!NOTE]
-> Tuist 會解析依賴圖並將依賴專案納入工作區。你無須手動加入它們。這對於建置系統正確解析依賴關係是必要的。
+> Tuist 會解析依賴圖並將依賴嘅專案包含喺 workspace 中。你唔需要手動加入佢哋。呢個係建置系統正確解析依賴所必需嘅。
 
 
-### 多專案或單一專案 {#multi-or-monoproject}
+### 多專案定單專案 {#multi-or-monoproject}
 
-常見的一個問題是：應該在工作區中使用單一專案還是多個專案。在沒有 Tuist 的世界裡，單一專案設定往往會導致頻繁的 Git 衝突，因此鼓勵使用工作區。然而，由於我們不建議將 Tuist 產生的 Xcode 專案納入 Git 儲存庫，Git 衝突並非問題。因此，選擇在工作區中使用單一專案或多個專案取決於你。
+一個常見嘅問題係喺 workspace 中使用單個專案定多個專案。喺冇 Tuist 嘅世界入面，單專案設定會導致頻繁嘅 Git 衝突，所以鼓勵使用 workspace。不過，由於我哋唔建議將 Tuist 生成嘅 Xcode 專案包含喺 Git repository 入面，Git 衝突就唔係問題。因此，喺 workspace 中使用單個專案定多個專案嘅決定由你話事。
 
-在 Tuist 專案中，我們傾向使用單一專案，因為冷啟動產生時間更快（需要編譯的 manifest 檔案較少），並且我們利用 <.localized_link href="/guides/features/projects/code-sharing">project description helpers</.localized_link> 作為封裝單元。不過，你可能希望使用 Xcode 專案作為封裝單元來代表應用程式的不同領域，這更貼近 Xcode 建議的專案結構。
+喺 Tuist 專案入面，我哋傾向使用單專案，因為冷啟動生成時間更快（需要編譯嘅 manifest 檔案較少），而且我哋利用 <.localized_link href="/guides/features/projects/code-sharing">專案描述 helper</.localized_link> 作為封裝單位。不過，你可能想使用 Xcode 專案作為封裝單位嚟代表應用程式嘅唔同領域，呢個更符合 Xcode 推薦嘅專案結構。
 
 ## Tuist.swift {#tuistswift}
 
-Tuist 提供 <.localized_link href="/contributors/principles#default-to-conventions">合理的預設值</.localized_link> 以簡化專案設定。不過，你可以透過在專案根目錄定義 [`Tuist.swift`](https://projectdescription.tuist.dev/documentation/projectdescription/tuist) 來自訂設定，Tuist 會用它來確定專案的根目錄。
+Tuist 提供 <.localized_link href="/contributors/principles#default-to-conventions">合理嘅預設值</.localized_link> 嚟簡化專案設定。不過，你可以透過定義一個 [`Tuist.swift`](https://projectdescription.tuist.dev/documentation/projectdescription/tuist) 喺專案 root，Tuist 會用佢嚟判斷專案嘅 root。
 
 ```swift
 import ProjectDescription

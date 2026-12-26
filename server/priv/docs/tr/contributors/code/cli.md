@@ -1,7 +1,7 @@
 ---
 {
   "title": "CLI",
-  "titleTemplate": ":title · Kod · Katkıda Bulunanlar · Tuist",
+  "titleTemplate": ":title · Kod · Katkıcılar · Tuist",
   "description": "Tuist CLI'ye katkıda bulunun."
 }
 ---
@@ -11,7 +11,7 @@ Kaynak: [github.com/tuist/tuist/tree/main/Tuist](https://github.com/tuist/tuist/
 
 ## Ne işe yarar {#what-it-is-for}
 
-CLI, Tuist’in kalbidir. Proje oluşturma, otomasyon iş akışlarını (test, çalıştırma, grafik ve inceleme) yönetir ve kimlik doğrulama, önbellek, içgörüler, önizlemeler, kayıt defteri ve seçici test gibi özellikler için Tuist sunucusuna arayüz sağlar.
+CLI, Tuist'in kalbidir. Proje oluşturmayı, otomasyon iş akışlarını (test, run, graph ve inspect) yönetir ve kimlik doğrulama, önbellek, Insights, Previews, Registry ve seçici test gibi özellikler için Tuist sunucusuna arayüz sağlar.
 
 ## Nasıl katkıda bulunulur {#how-to-contribute}
 
@@ -20,31 +20,31 @@ CLI, Tuist’in kalbidir. Proje oluşturma, otomasyon iş akışlarını (test, 
 - macOS 14.0+
 - Xcode 26+
 
-### Yerel kurulum {#set-up-locally}
+### Yerel olarak kurulum {#set-up-locally}
 
 - Depoyu klonlayın: `git clone git@github.com:tuist/tuist.git`
-- Mise’yi [resmi kurulum betiği](https://mise.jdx.dev/getting-started.html) ile (Homebrew değil) kurun ve `mise install` komutunu çalıştırın
+- Mise'ı şununla kurun: [resmi kurulum betiğini](https://mise.jdx.dev/getting-started.html) (Homebrew değil) ve şunu çalıştırın: `mise install`
 - Tuist bağımlılıklarını kurun: `tuist install`
 - Çalışma alanını oluşturun: `tuist generate`
 
-Oluşturulan proje otomatik olarak açılır. Daha sonra yeniden açmanız gerekirse `open Tuist.xcworkspace` komutunu çalıştırın.
+Oluşturulan proje otomatik olarak açılır. Daha sonra yeniden açmanız gerekirse şunu çalıştırın: `open Tuist.xcworkspace`.
 
 > [!NOTE]
 > **`xed .`**
 >
-> Projeyi `xed .` kullanarak açmaya çalışırsanız, paket açılır; Tuist tarafından oluşturulan çalışma alanı değil. `Tuist.xcworkspace` kullanın.
+> Projeyi şunu kullanarak açmaya çalışırsanız `xed .`, Tuist tarafından oluşturulan çalışma alanı yerine paketi açar. Şunu kullanın: `Tuist.xcworkspace`.
 
 
-### Tuist’i çalıştırma {#run-tuist}
+### Tuist'i Çalıştır {#run-tuist}
 
-#### Xcode’dan {#from-xcode}
+#### Xcode'dan {#from-xcode}
 
-`tuist` şemasını düzenleyin ve `generate --no-open` gibi argümanlar ayarlayın. Çalışma dizinini proje köküne ayarlayın (veya `--path` kullanın).
+Düzenleyin `tuist` şemasını ve şu gibi argümanları ayarlayın `generate --no-open`. Çalışma dizinini proje kök dizinine ayarlayın (veya şunu kullanın: `--path`).
 
 > [!WARNING]
 > **ProjectDescription derlemesi**
 >
-> CLI, `ProjectDescription` derlenmesine bağlıdır. Çalıştırma başarısız olursa önce `Tuist-Workspace` şemasını derleyin.
+> CLI,  `ProjectDescription` derlenmesine bağımlıdır. Çalıştırılamazsa `Tuist-Workspace` şemasını öncelikle derleyin.
 
 
 #### Terminalden {#from-the-terminal}
@@ -55,7 +55,7 @@ Oluşturulan proje otomatik olarak açılır. Daha sonra yeniden açmanız gerek
 tuist generate --no-open
 ```
 
-Ardından `tuist` yürütülebilir dosyasını Xcode ile derleyin ve DerivedData’dan çalıştırın:
+Ardından `tuist` yürütülebilir dosyasını Xcode ile derleyin ve DerivedData'dan çalıştırın:
 
 ```bash
 tuist_build_dir="$(xcodebuild -workspace Tuist.xcworkspace -scheme tuist -configuration Debug -destination 'platform=macOS' -showBuildSettings | awk -F' = ' '/BUILT_PRODUCTS_DIR/{print $2; exit}')"

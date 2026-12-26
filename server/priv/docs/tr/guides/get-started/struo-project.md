@@ -1,8 +1,8 @@
 ---
 {
   "title": "Struo projesi",
-  "titleTemplate": ":title · Başlangıç · Kılavuzlar · Tuist",
-  "description": "Paylaşımlı önbellekleme, canlı derleme ve test içgörülerinden yararlanmak, testleri parçalara ayırmak ve uygulama ön izlemelerini kullanmak için Struo'yu Tuist ile entegre edin."
+  "titleTemplate": ":title · Başlarken · Kılavuzlar · Tuist",
+  "description": "Paylaşımlı önbellek, canlı derleme ve test içgörüleri, test parçalama ve uygulama önizlemeleri için Struo'yu Tuist'e bağlayın."
 }
 ---
 # Struo projesi {#struo-project}
@@ -18,76 +18,83 @@ https://tuist.dev/en/docs/guides/get-started/struo-project
 
 :::
 
-[Struo](https://struo.run), önbelleklenebilir betikleri ve derleme grafiklerini çalıştırır. Önbelleğe alınmış işleri makineler arasında paylaşmak, çalışmaları canlı izlemek ve ekibinizin denemesi için uygulamaları yayınlamak üzere Tuist ile entegre edin. Mevcut proje kaynaklarınızı ve derleme tanımlarınızı koruyun; entegrasyon `struo.toml` içinde yer alır.
+[Struo](https://struo.run/?utm_source=tuist.dev&utm_medium=referral&utm_campaign=cross-site&utm_content=docs-get-started) Önbelleğe alınabilir betikleri ve derleme grafiklerini çalıştırır. Makineler arasında önbelleğe alınmış işleri paylaşmak, çalıştırmaları canlı olarak takip etmek ve ekibinizin denemesi için uygulamalar yayınlamak için onu Tuist'e bağlayın. Mevcut proje kaynaklarınızı ve derleme tanımlarınızı koruyun; entegrasyon `struo.star` dosyasında, deponuzun kök dizininde yer alır.
 
-## Önkoşullar
+## Gereksinimler
 
-- [Struo 1.0.0](https://github.com/tuist/struo/releases/tag/1.0.0) veya sonraki bir sürümün kurulu olması ve bir çalışma alanı ya da önbelleklenebilir betik gerekir. [Kurulum kılavuzunu](https://struo.run/docs/guide/getting-started) takip edin veya mise ile sabitleyin:
+- [Struo 4.4.0](https://github.com/tuist/struo/releases/tag/4.4.0) veya daha yeni bir sürümün kurulu olması ve bir çalışma alanı veya önbelleklenebilir bir komut dosyası gerekir. Şu kılavuzu izleyin: [kurulum kılavuzu](https://struo.run/docs/guide/getting-started?utm_source=tuist.dev&utm_medium=referral&utm_campaign=cross-site&utm_content=docs-get-started), veya mise ile sabitleyin:
 
   ```bash
-  mise use -g github:tuist/struo@1.0.0
+  mise use -g github:tuist/struo@4.4.0
   ```
 
 - Bir Tuist hesabı. Struo entegrasyonu için Tuist CLI gerekli değildir.
 
-## Once’ten yükseltme {#upgrading-from-once}
+## struo.toml dosyasından yükseltme {#upgrading-from-struo-toml}
 
-Struo, Once’in yeni adıdır. `once.toml` dosyalarını `struo.toml` olarak yeniden adlandırın, mise sabitlemelerini `github:tuist/once` değerinden `github:tuist/struo` değerine güncelleyin ve `once` komutlarını `struo` ile değiştirin. Betik başlıklarını `# once` değerinden `# struo` değerine ve shebang satırlarını `#!/usr/bin/env -S struo exec -- bash` değerine güncelleyin. `ONCE_*` ortam değişkenlerini `STRUO_*` olarak yeniden adlandırın; örneğin `STRUO_CACHE_PROVIDER`. Tuist kimlik bilgileri hâlâ `TUIST_TOKEN` kullanır.
+Struo 4.4.0, `struo.toml` dosyasının yerini deponun kök dizinindeki tek bir `struo.star` dosyasıyla değiştirdi. Uyarı vermeden `struo.toml` dosyalarını yok sayar, bu nedenle hala bu dosyalara sahip olan bir proje güncellendiğinde Tuist bağlantısını kaybeder. Güncelleme yapmadan önce, her `struo.toml` dosyasındaki ayarları ve hedefleri kök dizindeki `struo.star` dosyasına taşıyın. Bkz. [Tüm depo için tek bir struo.star](https://struo.run/changelog/2026-12-24-one-struo-star?utm_source=tuist.dev&utm_medium=referral&utm_campaign=cross-site&utm_content=docs-get-started) alt klasörlerde hedeflerin nasıl tanımlanacağını görmek için.
 
-Yoksayma dosyalarındaki `.once/` girdilerini `.struo/` olarak değiştirin. Çıktılar artık `.struo/out/` altında bulunur ve paylaşılan yerel içerik önbelleği `$XDG_CACHE_HOME/struo/cas` kullanır (varsayılan olarak `~/.cache/struo/cas`). Önbellek anahtarları ve yerel depolama yeni adı kullandığından, eski önbellek girdilerini taşımak yerine yükseltmeden sonra soğuk bir yerel önbellek bekleyin. `struo auth login --provider tuist` ile tekrar oturum açın.
+## Once'dan Yükseltme {#upgrading-from-once}
 
-Yeniden adlandırma, Tuist’in uyumluluk uç noktalarını değiştirmez: canlı raporlama hâlâ `once.events.v1` kullanır ve mevcut `/api/.../once` rotaları desteklenmeye devam eder. [Upstream yeniden adlandırma kılavuzuna](https://struo.run/changelog/2026-11-18-once-is-now-struo) bakın.
+Struo, Once'ın yeni adıdır. `once.toml` dosyalarınızdaki ayarları ve hedefleri deponun kök dizinindeki tek bir `struo.star` dosyasına taşıyın, mise pinlerini `github:tuist/once` yerine `github:tuist/struo` olarak güncelleyin ve `once` komutlarını `struo` ile değiştirin. Betik başlıklarını `# once` yerine `# struo` olarak ve shebang'leri `#!/usr/bin/env -S struo exec -- bash` olarak güncelleyin. `ONCE_*` ortam değişkenlerini `STRUO_CACHE_PROVIDER` gibi `STRUO_*` olarak yeniden adlandırın; Tuist kimlik bilgileri hala `TUIST_TOKEN` kullanır..
+
+Yoksayma dosyalarındaki `.once/` girdilerini `.struo/` olarak değiştirin. Çıktılar artık `.struo/out/` altında bulunur ve paylaşımlı yerel içerik önbelleği `$XDG_CACHE_HOME/struo/cas` (varsayılan olarak `~/.cache/struo/cas`) kullanır. Önbellek anahtarları ve yerel depolama yeni adı kullandığından, eski önbellek girdilerini taşımak yerine yükseltme sonrası boş bir yerel önbellekle karşılaşmayı bekleyin. `struo auth login --provider tuist` komutuyla tekrar oturum açın.
+
+Yeniden adlandırma Tuist'in uyumluluk uç noktalarını değiştirmez: canlı raporlama hala `once.events.v1` kullanır ve mevcut `/api/.../once` rotaları desteklenmeye devam eder. Şu kılavuza bakın: [yukarı akış yeniden adlandırma kılavuzu](https://struo.run/changelog/2026-11-18-once-is-now-struo?utm_source=tuist.dev&utm_medium=referral&utm_campaign=cross-site&utm_content=docs-get-started).
 
 ## Projeyi bağlama {#connect-the-project}
 
-Depo kök dizininizden şunu çalıştırın:
+Ajan odaklı bir kurulum için <.localized_link href="/guides/get-started#account-and-project">MCP hesap ve proje oluşturma</.localized_link> adımlarını `build_system: "once"` (Struo'nun uyumluluk değeri) ile izleyin, ardından aşağıdaki manuel sağlayıcı bağlamasını kullanın. Yetkili bir `TUIST_TOKEN` veya Struo'nun desteklediği başsız OIDC kimlik doğrulamasını sağlayın. MCP kimlik doğrulaması Struo'da oturum açmaz; derleme kimlik bilgileri zaten mevcutsa tarayıcı veya Tuist CLI gerekmez.
+
+Bunun yerine etkileşimli bir kurulum için depo kök dizininden şu komutu çalıştırın:
 
 ```bash
 struo connect --provider tuist --create
 ```
 
-Struo gerektiğinde sizi oturum açtırır, kişisel hesabınız altında bir Tuist projesi oluşturur ve sağlayıcı bağlantısını `struo.toml` dosyasına yazar. Başka bir hesap veya mevcut bir proje seçmek için [Bir projeyi bağla](https://struo.run/docs/guide/infrastructure/connect) bölümüne bakın.
+Struo gerektiğinde sizin adınıza oturum açar, kişisel hesabınızın altında bir Tuist projesi oluşturur ve sağlayıcı bağlamasını `struo.star` dosyasına yazar. Bkz. [Bir proje bağlama](https://struo.run/docs/guide/infrastructure/connect?utm_source=tuist.dev&utm_medium=referral&utm_campaign=cross-site&utm_content=docs-get-started) farklı bir hesap veya mevcut bir proje seçmek için.
 
-Mevcut bir Tuist projesi için sağlayıcı ve önbellek bağlantısını kendiniz yapılandırın:
+Mevcut bir Tuist projesi için sağlayıcıyı ve önbellek bağlamasını kendiniz yapılandırın:
 
-```toml
-[infrastructures.tuist]
-kind = "tuist"
-account = "acme"
-project = "app"
-# url = "https://your-tuist-server.example.com"
+```python
+infrastructure(
+    name = "tuist",
+    kind = "tuist",
+    account = "acme",
+    project = "app",
+    # url = "https://your-tuist-server.example.com",
+)
 
-[infrastructure.cache]
-provider = "tuist"
+use_infrastructure(cache = {"provider": "tuist"})
 ```
 
-`acme` ve `app` değerlerini kendi hesap ve proje tanıtıcılarınızla değiştirin, ardından kimlik doğrulaması yapın:
+`acme` ve `app` değerlerini kendi hesap ve proje tanıtıcılarınızla değiştirin. Yetkili derleme kimlik bilgileri sağlanmışsa komutlarınızı doğrudan çalıştırın; aksi takdirde etkileşimli olarak kimlik doğrulaması yapın:
 
 ```bash
 struo auth login --provider tuist
 ```
 
-Kimlik bilgilerinizi değil, hedefi ekip arkadaşlarınız ve CI ile paylaşmanız için `struo.toml` dosyasını commit edin. Her geliştirici kendi makinesinde oturum açar.
+`struo.star` dosyasını commit'leyin, böylece ekip arkadaşlarınız ve CI kimlik bilgilerinizi değil, hedefi paylaşır. Her geliştirici kendi makinesinde oturum açar.
 
-## Paylaşılan önbellek
+## Paylaşımlı önbellek
 
-Yerel önbellek yalnızca onu dolduran makineye yardımcı olur. Tuist yapılandırıldığında, Struo aynı işi tekrar çalıştırmak yerine başka bir geliştirici veya CI tarafından üretilen eşleşen sonuçları geri yükleyebilir.
+Yerel bir önbellek yalnızca onu dolduran makineye yardımcı olur. Tuist yapılandırıldığında, Struo aynı işi tekrar çalıştırmak yerine başka bir geliştirici veya CI tarafından üretilen eşleşen sonuçları geri yükleyebilir.
 
-Önbelleklenebilir betiğinizi veya bir grafik hedefini her zamanki gibi çalıştırın:
+Önbelleklenebilir komut dosyanızı veya bir grafik hedefini her zamanki gibi çalıştırın:
 
 ```bash
 struo build MyApplication
 ```
 
-Uzak önbellek etkinliğini incelemek için panoda **Struo Cache** öğesini açın. Kurulum ve makineler arası yeniden kullanım kontrolü için <.localized_link href="/guides/features/cache/struo">Struo önbelleği</.localized_link> bölümüne bakın.
+Açın **Struo Önbelleği** panosunda uzak önbellek etkinliğini incelemek için. Kurulum ve makineler arası yeniden kullanım kontrolü için <.localized_link href="/guides/features/cache/struo">Struo önbelleği</.localized_link> kılavuzuna bakın.
 
-## Derleme içgörüler
+## Derleme içgörüleri
 
-Struo, bir çalışma başladığında pano bağlantısını yazdırır. Çalışma ilerlerken grafiği, eylem durumunu ve önbellek kararlarını takip etmek için bu bağlantıyı açın. Yerel ve CI performansını karşılaştırmak ve başarısız eylemleri araştırmak için **Builds** öğesini kullanın. Tam süreç çıktısı için CI günlüklerini saklayın; ham eylem günlüğü alımı şu anda kullanılamamaktadır.
+Struo, bir çalıştırma başladığında bir pano bağlantısı yazdırır. Çalıştırma ilerlerken grafiği, eylem durumunu ve önbellek kararlarını takip etmek için bu bağlantıyı açın. Yerel ve CI performansını karşılaştırmak ve başarısız eylemleri incelemek için **Derlemeler** sekmesini kullanın. Tam işlem çıktısı için CI günlüklerini saklayın; ham eylem günlüğü alımı şu anda kullanılamamaktadır.
 
-Nelerin kaydedildiğini ve kodlama ajanlarından veya Grafana’dan buna nasıl erişileceğini öğrenmek için <.localized_link href="/guides/features/build-insights/struo">Struo derleme içgörülerine</.localized_link> bakın.
+Nelerin kaydedildiği ve kodlama ajanları veya Grafana üzerinden bunlara nasıl erişileceği hakkında bilgi için <.localized_link href="/guides/features/build-insights/struo">Struo derleme içgörüleri</.localized_link> kılavuzuna bakın.
 
-## Test içgörüler ve parçalara ayırma
+## Test içgörüleri ve parçalama
 
 Struo test hedeflerinizi çalıştırın:
 
@@ -95,30 +102,32 @@ Struo test hedeflerinizi çalıştırın:
 struo test
 ```
 
-Bildirilen test paketlerini, senaryoları, süreleri ve hataları incelemek için **Tests** öğesini açın. Sonuçlar, test hedefinin raporlama yeteneklerine bağlıdır; bir test sürecini çalıştıran bir eylem otomatik olarak senaryo bazlı bir test raporu oluşturmaz.
+Açın **Testler** raporlanan test setlerini, senaryoları, süreleri ve başarısızlıkları incelemek için. Sonuçlar, test hedefinin raporlama yeteneklerine bağlıdır; bir test sürecini çalıştıran eylem, otomatik olarak senaryo bazlı bir test raporu değildir.
 
-Test paketi tek bir makinenin kapasitesini aştığında, barındırılan bir parçalama planı oluşturun ve partilerini CI çalışanlarına dağıtın. <.localized_link href="/guides/features/test-insights/struo">Struo test içgörülerine</.localized_link> ve <.localized_link href="/guides/features/test-sharding/struo">Struo test parçalamaya</.localized_link> bakın.
+Test seti tek bir makinenin kapasitesini aştığında, barındırılan bir parçalama planı oluşturun ve partileri CI çalışanları arasında dağıtın. <.localized_link href="/guides/features/test-insights/struo">Struo test içgörüleri</.localized_link> ve <.localized_link href="/guides/features/test-sharding/struo">Struo test parçalama</.localized_link> sayfalarına bakın..
 
 ## Önizlemeler ve paket boyutu
 
-Desteklenen Android, Apple simülatör ve macOS uygulamalarını yayınlamak için aynı sağlayıcıya bir yapıt bağlantısı ekleyin:
+Desteklenen Android, Apple simülatör ve macOS uygulamalarını yayınlamak için aynı sağlayıcıya bir artifact bağlaması ekleyin. Struo tek bir `use_infrastructure` çağrısını kabul eder, bu nedenle mevcut çağrıya `artifacts` ekleyin:
 
-```toml
-[infrastructure.artifacts]
-name = "tuist"
+```python
+use_infrastructure(
+    cache = {"provider": "tuist"},
+    artifacts = {"provider": "tuist"},
+)
 ```
 
 ```bash
 struo artifact publish MyApplication --track review
 ```
 
-Dönen bağlantı projenizin önizlemelerini açar; işleme biraz zaman alabilir. İmzalama gereksinimleri ve derlemeler sonrası isteğe bağlı yayınlama için <.localized_link href="/guides/features/previews/struo">Struo önizlemelerine</.localized_link> bakın.
+Döndürülen bağlantı projenizin önizlemelerini açar; işleme biraz zaman alabilir. İmzalama gereksinimleri ve derlemelerden sonra isteğe bağlı yayınlama için <.localized_link href="/guides/features/previews/struo">Struo önizlemeleri</.localized_link> sayfasına bakın.
 
-Paket boyutunu izlemek için Tuist CLI’yi ayrı olarak derlenmiş bir `.app`, `.ipa`, `.xcarchive`, `.apk` veya `.aab` üzerinde kullanın. <.localized_link href="/guides/features/bundle-insights">Apple veya Android paket içgörüleri kılavuzunu</.localized_link> takip edin; bir Struo yapıtı yayınlamak otomatik olarak bir paket boyutu raporu yüklemez.
+Paket boyutunu izlemek için derlenmiş bir `.app` üzerinde Tuist CLI'ı ayrı olarak kullanın, `.ipa`, `.xcarchive`, `.apk` veya `.aab`. <.localized_link href="/guides/features/bundle-insights">Apple veya Android paket içgörüleri kılavuzunu</.localized_link> izleyin; bir Struo yapıtını yayınlamak otomatik olarak bir paket boyutu raporu yüklemez.
 
 ## Sürekli entegrasyon
 
-Projenin işlemleri için yetkilendirilmiş bir hesap jetonunu `TUIST_TOKEN` içinde kullanın veya desteklenen bir CI sağlayıcısının OpenID Connect kimliği üzerinden kimlik doğrulaması yapın:
+Proje işlemleri için yetkilendirilmiş bir hesap belirtecini `TUIST_TOKEN` değişkeninde kullanın veya desteklenen bir CI sağlayıcısının OpenID Connect kimliği ile kimlik doğrulaması yapın:
 
 ```bash
 struo auth login --provider tuist --no-browser
@@ -126,8 +135,8 @@ struo build MyApplication
 struo test
 ```
 
-GitHub Actions’da işe `id-token: write` ve `contents: read` izinlerini verin. Örnek için <.localized_link href="/guides/integrations/continuous-integration#struo">Sürekli entegrasyonda Struo</.localized_link> bölümünü takip edin. Kişisel bir geliştirici oturumu bir CI kimlik bilgisi değildir.
+GitHub Actions'ta, iş için `id-token: write` ve `contents: read` yetkilerini verin. Örnek için <.localized_link href="/guides/integrations/continuous-integration#struo">Sürekli entegrasyonda Struo</.localized_link> sayfasını izleyin. Kişisel geliştirici oturum açma bilgileri bir CI kimlik bilgisi değildir.
 
-## Uzaktan yürütme
+## Uzak yürütme
 
-Uzaktan yürütme etkinleştirilmiş hesaplar, uygun grafik komut eylemlerini Tuist’in Linux çalışanlarında da çalıştırabilir. Bu, önbelleğe alınmış sonuçları paylaşmaktan ve tüm bir CI iş akışını çalıştırmaktan ayrıdır. Çalışan gereksinimleri ve kurulumu için <.localized_link href="/guides/features/runners/struo">Struo uzaktan yürütme</.localized_link> bölümüne bakın.
+Uzak yürütme etkinleştirilmiş hesaplar, Tuist'in Linux çalışanlarında uygun grafik komut eylemlerini de çalıştırabilir. Bu, önbelleğe alınmış sonuçları paylaşmaktan ve tüm bir CI iş akışını çalıştırmaktan ayrıdır. Çalışan gereksinimleri ve kurulumu için <.localized_link href="/guides/features/runners/struo">Struo uzak yürütme</.localized_link> sayfasına bakın.

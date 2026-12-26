@@ -1,61 +1,61 @@
 ---
 {
-  "title": "Bazel 構建洞察",
-  "titleTemplate": ":title · 構建洞察 · 功能 · 指南 · Tuist",
-  "description": "在 Tuist 儀表板中追蹤 Bazel 命令持續時間、快取總數及關鍵路徑診斷。"
+  "title": "Bazel 建構洞察",
+  "titleTemplate": ":title · 建構洞察 · 功能 · 指南 · Tuist",
+  "description": "喺 Tuist dashboard 追蹤 Bazel 指令執行時間、快取總量同關鍵路徑診斷。"
 }
 ---
-# Bazel 構建洞察 {#bazel-build-insights}
+# Bazel 建構洞察 {#bazel-build-insights}
 
-每次完成的 `build`、`test` 及其他 Bazel 指令都會顯示在專案的 **調用** 儀表板上：包括指令類型、退出狀態、開始與結束時間、持續時間，以及 Bazel 歸因於該次調用的快取命中、未命中、下載和上傳。
+每個完成嘅 `build`, `test`，同其他 Bazel 指令都會顯示喺專案嘅 **調用** dashboard：指令類型、結束狀態、開始同結束時間、執行時間，以及 Bazel 歸因於同一調用嘅快取命中、未命中、下載同上傳。
 
-調用數據透過 Bazel 的 [Build Event Protocol](https://bazel.build/remote/bep) 傳送。當你執行 `tuist bazel setup` 時，設定會自動為你連接；無需額外旗標即可開始查看調用。
+調用數據係透過 Bazel 嘅 [Build Event Protocol](https://bazel.build/remote/bep)。當你執行 `tuist bazel setup`；唔需要額外 flag 就可以開始睇到調用記錄。
 
-## 儀表板顯示內容 {#what-the-dashboard-shows}
+## Dashboard 顯示嘅內容 {#what-the-dashboard-shows}
 
-每次調用會記錄：
+每次調用都會記錄：
 
-- Bazel 執行的指令、其退出代碼、開始與結束時間，以及總持續時間。
-- 動作、目標和套件數量。
-- 有限的構建時間軸和關鍵路徑摘要。
-- 歸因於該調用的快取命中、未命中、下載和上傳。
-- 按執行順序捕獲的運行期間進度日誌行。
-- Bazel 版本、Bazel 報告時的 git 分支和提交，以及運行是否在 CI 上發生。
+- Bazel 執行嘅指令、其結束代碼、開始同結束時間，以及總執行時間。
+- Action、target 同 package 嘅數量。
+- 有界建構時間線同關鍵路徑摘要。
+- 歸因於該調用嘅快取命中、未命中、下載同上傳。
+- 執行期間捕獲嘅進度日誌行，按執行順序排列。
+- Bazel 版本、Bazel 報告嘅 git branch 同 commit，以及執行係咪喺 CI 上進行。
 
-Bazel 無法歸因於已完成調用的快取活動（例如指令在運行中途被中斷），仍會以原始遠端快取觀察的形式出現在專案 **概覽** 中。這不被視為指令成功、持續時間或測試結果的證據。
+Bazel 無法歸因於已完成調用嘅快取活動（例如指令喺執行中途被中斷），仍然會顯示喺專案嘅 **概覽** 頁面，作為原始 remote-cache 觀察記錄。佢唔會被視為指令成功、執行時間或測試結果嘅證據。
 
 ## 自訂元數據 {#custom-metadata}
 
-將鍵值數據附加到調用以比較來自不同團隊、硬體或工作流程的運行。數值會顯示在每個調用的詳細頁面，並可透過應用程式介面和 Model Context Protocol 工具存取。
+將 key-value 數據附加到調用，以便比較來自唔同團隊、硬件或工作流嘅執行。數值會顯示喺每次調用嘅詳細頁面，以及透過 application programming interface 同 Model Context Protocol 工具提供。
 
-使用 Bazel 內建的 `--build_metadata` 旗標設定元數據：
+使用 Bazel 內建嘅 `--build_metadata` flag：
 
 ```bash
 bazel build --build_metadata=TICKET=TUIST-123 --build_metadata=RUNNER=macos-14 //...
 ```
 
-或在你的 `.bazelrc` 中為每個 lane 設定一次：
+或者喺你嘅 `.bazelrc`:
 
 ```text
 build:ci --build_metadata=RUNNER=macos-14
 ```
 
-每次調用最多可攜帶 20 個自訂條目。鍵最多可包含 50 個字符，值最多可包含 500 個字符。超出這些限制的條目會在儲存調用前被丟棄，因此無效條目不會阻止其餘報告被記錄。
+每次調用最多可以攜帶 20 個自訂條目。Key 最多可以包含 50 個字元，value 最多 500 個字元。超出呢啲限制嘅條目會喺儲存調用前被丟棄，因此無效條目唔會阻止報告嘅其餘部分被記錄。
 
-Tuist 從構建環境衍生的上下文鍵（例如 `CI`、`GIT_BRANCH` 和 `GIT_COMMIT`）不會作為自訂值儲存，因為它們已填充調用的首要欄位。
+Tuist 從建構環境推導出嘅 context key，例如 `CI`, `GIT_BRANCH`同 `GIT_COMMIT`，唔會儲存為自訂值，因為佢哋已經填充咗調用上嘅一等欄位。
 
-自訂元數據對專案成員在儀表板中可見，並可透過應用程式介面和 Model Context Protocol 工具存取。請勿將其用於憑證、存取令牌或其他敏感數據。
+自訂元數據喺 dashboard 入面以及透過 application programming interface 同 Model Context Protocol 工具對專案成員可見。請勿將其用於憑證、存取權杖或其他敏感數據。
 
-## 選擇退出 {#opting-out}
+## 退出 {#opting-out}
 
-Build Event Protocol 串流攜帶命令行參數、環境值和指令輸出。Tuist 僅保留上述已完成指令的欄位並丟棄其餘部分，但如果你完全不想發送事件串流，請重新執行設定：
+Build Event Protocol 串流會攜帶指令列參數、環境值同指令輸出。Tuist 只會保留上面列出嘅已完成指令欄位並丟棄其餘部分，但如果你完全唔想發送事件串流，請重新執行 setup：
 
 ```bash
 tuist bazel setup --no-build-insights
 ```
 
-生成的 `.bazelrc.tuist` 隨後僅配置遠端快取。調用將不再顯示在儀表板上，而快取觀察仍保留在 **概覽** 頁面。
+生成嘅 `.bazelrc.tuist` 之後只會設定 remote cache。調用會停止喺 dashboard 顯示，而快取觀察記錄會保留喺 **概覽** 頁面。
 
 ## 數據保留 {#data-retention}
 
-Tuist 保留 Bazel 調用及其日誌 90 天。完整政策請參閱 <.localized_link href="/guides/server/data-retention">數據保留</.localized_link>。
+Tuist 會保留 Bazel 調用同其日誌 90 日。請參閱 <.localized_link href="/guides/server/data-retention">數據保留</.localized_link> 以了解完整政策。

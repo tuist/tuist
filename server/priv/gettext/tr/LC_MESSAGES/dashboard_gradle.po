@@ -1,878 +1,583 @@
-## This file is a PO Template file.
-##
-## "msgid"s here are often extracted from source code.
-## Add new messages manually only if they're dynamic
-## messages that can't be statically extracted.
-##
-## Run "mix gettext.extract" to bring this file up to
-## date. Leave "msgstr"s empty as changing them here has no
-## effect: edit them in PO (.po) files instead.
+#  This file is a PO Template file.
 #
+#  "msgid"s here are often extracted from source code.
+#  Add new messages manually only if they're dynamic
+#  messages that can't be statically extracted.
+#
+#  Run "mix gettext.extract" to bring this file up to
+#  date. Leave "msgstr"s empty as changing them here has no
+#  effect: edit them in PO (.po) files instead.
 msgid ""
-msgstr "Language: tr\nMIME-Version: 1.0\nContent-Type: text/plain; charset=UTF-8\nContent-Transfer-Encoding: 8bit\nPlural-Forms: nplurals=2; plural=(n>1);\n"
+msgstr ""
+"Language: tr\n"
+"Plural-Forms: nplurals=2; plural=(n>1);\n"
 
-#: lib/tuist_web/live/gradle_build_runs_live.html.heex:144
-#: lib/tuist_web/live/gradle_builds_live.html.heex:739
-#: lib/tuist_web/live/gradle_cache_live.html.heex:674
-#: lib/tuist_web/live/gradle_overview_live.html.heex:133
-#: lib/tuist_web/live/gradle_overview_live.html.heex:163
-#: lib/tuist_web/live/gradle_overview_live.html.heex:628
-#: lib/tuist_web/live/mix_builds_live.html.heex:711
-#: lib/tuist_web/live/mix_overview_live.html.heex:565
+#: lib/tuist_web/live/gradle_build_runs_live.html.heex:143 lib/tuist_web/live/gradle_builds_live.html.heex:716 lib/tuist_web/live/gradle_cache_live.html.heex:659 lib/tuist_web/live/gradle_overview_live.html.heex:120 lib/tuist_web/live/gradle_overview_live.html.heex:150 lib/tuist_web/live/gradle_overview_live.html.heex:602 lib/tuist_web/live/mix_builds_live.html.heex:684 lib/tuist_web/live/mix_overview_live.html.heex:539
 #, elixir-autogen, elixir-format
 msgid "%{duration}s"
-msgstr "%{duration} sn"
+msgstr "%{duration}s"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:879
-#: lib/tuist_web/live/gradle_build_runs_live.html.heex:161
-#: lib/tuist_web/live/gradle_cache_live.html.heex:164
-#: lib/tuist_web/live/gradle_cache_live.html.heex:181
-#: lib/tuist_web/live/gradle_cache_live.html.heex:188
-#: lib/tuist_web/live/gradle_cache_live.html.heex:195
-#: lib/tuist_web/live/gradle_cache_live.html.heex:202
-#: lib/tuist_web/live/gradle_cache_live.html.heex:584
-#: lib/tuist_web/live/gradle_cache_live.html.heex:660
-#: lib/tuist_web/live/gradle_overview_live.html.heex:102
-#: lib/tuist_web/live/gradle_overview_live.html.heex:204
+#: lib/tuist_web/live/gradle_build_live.html.heex:882 lib/tuist_web/live/gradle_build_runs_live.html.heex:160 lib/tuist_web/live/gradle_cache_live.html.heex:149 lib/tuist_web/live/gradle_cache_live.html.heex:166 lib/tuist_web/live/gradle_cache_live.html.heex:173 lib/tuist_web/live/gradle_cache_live.html.heex:180 lib/tuist_web/live/gradle_cache_live.html.heex:187 lib/tuist_web/live/gradle_cache_live.html.heex:569 lib/tuist_web/live/gradle_cache_live.html.heex:645 lib/tuist_web/live/gradle_overview_live.html.heex:89 lib/tuist_web/live/gradle_overview_live.html.heex:191
 #, elixir-autogen, elixir-format
 msgid "%{hit_rate}%"
 msgstr "%{hit_rate}%"
 
-#: lib/tuist_web/live/gradle_builds_live.html.heex:129
-#: lib/tuist_web/live/mix_builds_live.html.heex:118
+#: lib/tuist_web/live/gradle_builds_live.html.heex:114 lib/tuist_web/live/mix_builds_live.html.heex:103
 #, elixir-autogen, elixir-format
 msgid "%{percentage}%"
 msgstr "%{percentage}%"
 
-#: lib/tuist_web/live/gradle_cache_live.html.heex:131
-#: lib/tuist_web/live/gradle_overview_live.html.heex:5
-#: lib/tuist_web/live/gradle_tasks_live.html.heex:100
-#: lib/tuist_web/live/mix_overview_live.html.heex:3
+#: lib/tuist_web/live/gradle_cache_live.html.heex:116 lib/tuist_web/live/gradle_overview_live.html.heex:5 lib/tuist_web/live/gradle_tasks_live.html.heex:93 lib/tuist_web/live/mix_overview_live.html.heex:3
 #, elixir-autogen, elixir-format
 msgid "Analytics"
-msgstr "Analitikler"
+msgstr "Analitik"
 
-#: lib/tuist_web/helpers/mix_analytics.ex:32
-#: lib/tuist_web/live/gradle_builds_live.ex:184
-#: lib/tuist_web/live/gradle_builds_live.html.heex:10
-#: lib/tuist_web/live/gradle_cache_live.ex:215
-#: lib/tuist_web/live/gradle_cache_live.html.heex:46
-#: lib/tuist_web/live/gradle_overview_live.ex:167
-#: lib/tuist_web/live/gradle_overview_live.ex:171
-#: lib/tuist_web/live/gradle_overview_live.html.heex:17
-#: lib/tuist_web/live/gradle_overview_live.html.heex:436
-#: lib/tuist_web/live/gradle_tasks_live.ex:169
-#: lib/tuist_web/live/mix_builds_live.html.heex:10
-#: lib/tuist_web/live/mix_overview_live.html.heex:15
-#: lib/tuist_web/live/mix_overview_live.html.heex:378
+#: lib/tuist_web/helpers/mix_analytics.ex:32 lib/tuist_web/live/gradle_builds_live.ex:184 lib/tuist_web/live/gradle_builds_live.html.heex:10 lib/tuist_web/live/gradle_cache_live.ex:215 lib/tuist_web/live/gradle_cache_live.html.heex:46 lib/tuist_web/live/gradle_overview_live.ex:173 lib/tuist_web/live/gradle_overview_live.ex:177 lib/tuist_web/live/gradle_overview_live.html.heex:17 lib/tuist_web/live/gradle_overview_live.html.heex:423 lib/tuist_web/live/gradle_tasks_live.ex:174 lib/tuist_web/live/mix_builds_live.html.heex:10 lib/tuist_web/live/mix_overview_live.html.heex:15 lib/tuist_web/live/mix_overview_live.html.heex:365
 #, elixir-autogen, elixir-format
 msgid "Any"
-msgstr "Herhangi biri"
+msgstr "Tümü"
 
-#: lib/tuist_web/live/gradle_builds_live.html.heex:80
-#: lib/tuist_web/live/gradle_cache_live.html.heex:111
-#: lib/tuist_web/live/gradle_overview_live.html.heex:80
-#: lib/tuist_web/live/gradle_overview_live.html.heex:499
-#: lib/tuist_web/live/gradle_tasks_live.html.heex:75
-#: lib/tuist_web/live/mix_builds_live.html.heex:80
-#: lib/tuist_web/live/mix_overview_live.html.heex:78
-#: lib/tuist_web/live/mix_overview_live.html.heex:441
+#: lib/tuist_web/live/gradle_builds_live.html.heex:65 lib/tuist_web/live/gradle_cache_live.html.heex:96 lib/tuist_web/live/gradle_overview_live.html.heex:67 lib/tuist_web/live/gradle_overview_live.html.heex:473 lib/tuist_web/live/gradle_tasks_live.html.heex:68 lib/tuist_web/live/mix_builds_live.html.heex:65 lib/tuist_web/live/mix_overview_live.html.heex:65 lib/tuist_web/live/mix_overview_live.html.heex:415
 #, elixir-autogen, elixir-format
 msgid "Apply"
 msgstr "Uygula"
 
-#: lib/tuist_web/live/gradle_build_live.ex:615
-#: lib/tuist_web/live/gradle_build_live.ex:690
-#: lib/tuist_web/live/gradle_build_live.html.heex:719
-#: lib/tuist_web/live/gradle_build_live.html.heex:773
+#: lib/tuist_web/live/gradle_build_live.ex:619 lib/tuist_web/live/gradle_build_live.ex:698 lib/tuist_web/live/gradle_build_live.html.heex:723 lib/tuist_web/live/gradle_build_live.html.heex:776
 #, elixir-autogen, elixir-format
 msgid "Artifact"
-msgstr "Yapı Çıktısı"
+msgstr "Artefakt"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:664
+#: lib/tuist_web/live/gradle_build_live.html.heex:670
 #, elixir-autogen, elixir-format
 msgid "Artifact Transforms"
-msgstr "Yapı Çıktısı Dönüşümleri"
+msgstr "Artefakt Dönüşümleri"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:672
+#: lib/tuist_web/live/gradle_build_live.html.heex:678
 #, elixir-autogen, elixir-format
 msgid "Artifact transforms recorded for this build."
-msgstr "Bu derleme için kaydedilen yapıt dönüşümleri."
+msgstr "Bu derleme için artifact dönüşümleri kaydedildi."
 
-#: lib/tuist_web/live/gradle_builds_live.html.heex:329
-#: lib/tuist_web/live/gradle_cache_live.html.heex:399
-#: lib/tuist_web/live/mix_builds_live.html.heex:310
+#: lib/tuist_web/live/gradle_builds_live.html.heex:314 lib/tuist_web/live/gradle_cache_live.html.heex:384 lib/tuist_web/live/mix_builds_live.html.heex:295
 #, elixir-autogen, elixir-format
 msgid "Average"
 msgstr "Ortalama"
 
-#: lib/tuist_web/live/gradle_overview_live.html.heex:123
-#: lib/tuist_web/live/gradle_overview_live.html.heex:626
-#: lib/tuist_web/live/gradle_overview_live.html.heex:698
-#: lib/tuist_web/live/mix_overview_live.html.heex:563
-#: lib/tuist_web/live/mix_overview_live.html.heex:629
+#: lib/tuist_web/live/gradle_overview_live.html.heex:110 lib/tuist_web/live/gradle_overview_live.html.heex:600 lib/tuist_web/live/gradle_overview_live.html.heex:672 lib/tuist_web/live/mix_overview_live.html.heex:537 lib/tuist_web/live/mix_overview_live.html.heex:603
 #, elixir-autogen, elixir-format
 msgid "Average build time"
 msgstr "Ortalama derleme süresi"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:1046
+#: lib/tuist_web/live/gradle_build_live.html.heex:1049
 #, elixir-autogen, elixir-format
 msgid "Average download throughput in megabits per second."
-msgstr "Saniyede megabit cinsinden ortalama indirme hızı."
+msgstr "Saniye başına megabit cinsinden ortalama indirme hızı."
 
-#: lib/tuist_web/live/gradle_overview_live.html.heex:153
+#: lib/tuist_web/live/gradle_overview_live.html.heex:140
 #, elixir-autogen, elixir-format
 msgid "Average test time"
 msgstr "Ortalama test süresi"
 
-#: lib/tuist_web/live/gradle_overview_live.html.heex:125
+#: lib/tuist_web/live/gradle_overview_live.html.heex:112
 #, elixir-autogen, elixir-format
 msgid "Average time it takes to complete a Gradle build during the selected period."
-msgstr "Seçilen dönemde bir Gradle derlemesinin tamamlanması için geçen ortalama süre."
+msgstr "Seçilen dönemde bir Gradle derlemesini tamamlamanın ortalama süresi."
 
-#: lib/tuist_web/live/gradle_overview_live.html.heex:155
+#: lib/tuist_web/live/gradle_overview_live.html.heex:142
 #, elixir-autogen, elixir-format
 msgid "Average time it takes to run tests during the selected period."
-msgstr "Seçilen dönemde testlerin çalıştırılması için geçen ortalama süre."
+msgstr "Seçilen dönemde testleri çalıştırmanın ortalama süresi."
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:1064
+#: lib/tuist_web/live/gradle_build_live.html.heex:1067
 #, elixir-autogen, elixir-format
 msgid "Average upload throughput in megabits per second."
-msgstr "Saniyede megabit cinsinden ortalama yükleme hızı."
+msgstr "Saniye başına megabit cinsinden ortalama yükleme hızı."
 
-#: lib/tuist_web/live/gradle_builds_live.html.heex:165
-#: lib/tuist_web/live/mix_builds_live.html.heex:156
+#: lib/tuist_web/live/gradle_builds_live.html.heex:150 lib/tuist_web/live/mix_builds_live.html.heex:141
 #, elixir-autogen, elixir-format
 msgid "Avg. build duration"
 msgstr "Ort. derleme süresi"
 
-#: lib/tuist_web/live/gradle_cache_live.html.heex:141
+#: lib/tuist_web/live/gradle_cache_live.html.heex:126
 #, elixir-autogen, elixir-format
 msgid "Avg. cache hit rate"
-msgstr "Ort. önbellek isabeti oranı"
+msgstr "Ort. önbellek isabet oranı"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:160
-#: lib/tuist_web/live/gradle_build_runs_live.ex:249
-#: lib/tuist_web/live/gradle_build_runs_live.html.heex:106
-#: lib/tuist_web/live/gradle_task_execution_live.html.heex:62
-#: lib/tuist_web/live/gradle_tasks_live.ex:151
-#: lib/tuist_web/live/gradle_tasks_live.html.heex:444
+#: lib/tuist_web/live/gradle_build_live.html.heex:165 lib/tuist_web/live/gradle_build_runs_live.ex:251 lib/tuist_web/live/gradle_build_runs_live.html.heex:105 lib/tuist_web/live/gradle_task_execution_live.html.heex:62 lib/tuist_web/live/gradle_tasks_live.ex:155 lib/tuist_web/live/gradle_tasks_live.html.heex:443
 #, elixir-autogen, elixir-format
 msgid "Branch"
 msgstr "Dal"
 
-#: lib/tuist_web/live/gradle_build_live.ex:651
-#: lib/tuist_web/live/gradle_build_live.ex:818
-#: lib/tuist_web/live/gradle_builds_live.html.heex:692
-#: lib/tuist_web/live/mix_builds_live.html.heex:664
+#: lib/tuist_web/live/gradle_build_live.ex:656 lib/tuist_web/live/gradle_build_live.ex:831 lib/tuist_web/live/gradle_builds_live.html.heex:669 lib/tuist_web/live/mix_builds_live.html.heex:637
 #, elixir-autogen, elixir-format
 msgid "Build"
 msgstr "Derleme"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:109
+#: lib/tuist_web/live/gradle_build_live.html.heex:114
 #, elixir-autogen, elixir-format
 msgid "Build Details"
 msgstr "Derleme Ayrıntıları"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:3
-#: lib/tuist_web/live/gradle_build_runs_live.html.heex:3
+#: lib/tuist_web/live/gradle_build_live.html.heex:3 lib/tuist_web/live/gradle_build_runs_live.html.heex:3
 #, elixir-autogen, elixir-format
 msgid "Build Runs"
 msgstr "Derleme Çalıştırmaları"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:88
+#: lib/tuist_web/live/gradle_build_live.html.heex:93
 #, elixir-autogen, elixir-format
 msgid "Build Setup"
 msgstr "Derleme Kurulumu"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:145
-#: lib/tuist_web/live/gradle_builds_live.html.heex:539
-#: lib/tuist_web/live/gradle_builds_live.html.heex:589
-#: lib/tuist_web/live/mix_builds_live.html.heex:512
-#: lib/tuist_web/live/mix_builds_live.html.heex:562
+#: lib/tuist_web/live/gradle_build_live.html.heex:150 lib/tuist_web/live/gradle_builds_live.html.heex:516 lib/tuist_web/live/gradle_builds_live.html.heex:566 lib/tuist_web/live/mix_builds_live.html.heex:485 lib/tuist_web/live/mix_builds_live.html.heex:535
 #, elixir-autogen, elixir-format
 msgid "Build duration"
 msgstr "Derleme süresi"
 
-#: lib/tuist_web/live/gradle_build_live.ex:33
-#: lib/tuist_web/live/gradle_build_live.ex:37
+#: lib/tuist_web/live/gradle_build_live.ex:35 lib/tuist_web/live/gradle_build_live.ex:39
 #, elixir-autogen, elixir-format
 msgid "Build not found."
 msgstr "Derleme bulunamadı."
 
-#: lib/tuist_web/live/gradle_builds_live.ex:179
-#: lib/tuist_web/live/gradle_builds_live.html.heex:124
-#: lib/tuist_web/live/mix_builds_live.ex:157
-#: lib/tuist_web/live/mix_builds_live.html.heex:113
+#: lib/tuist_web/live/gradle_builds_live.ex:179 lib/tuist_web/live/gradle_builds_live.html.heex:109 lib/tuist_web/live/mix_builds_live.ex:157 lib/tuist_web/live/mix_builds_live.html.heex:98
 #, elixir-autogen, elixir-format
 msgid "Build success rate"
 msgstr "Derleme başarı oranı"
 
-#: lib/tuist_web/live/gradle_builds_live.ex:151
-#: lib/tuist_web/live/gradle_builds_live.html.heex:102
-#: lib/tuist_web/live/gradle_overview_live.html.heex:424
-#: lib/tuist_web/live/mix_builds_live.ex:129
-#: lib/tuist_web/live/mix_builds_live.html.heex:91
-#: lib/tuist_web/live/mix_overview_live.html.heex:366
+#: lib/tuist_web/live/gradle_builds_live.ex:151 lib/tuist_web/live/gradle_builds_live.html.heex:87 lib/tuist_web/live/gradle_overview_live.html.heex:411 lib/tuist_web/live/mix_builds_live.ex:129 lib/tuist_web/live/mix_builds_live.html.heex:76 lib/tuist_web/live/mix_overview_live.html.heex:353
 #, elixir-autogen, elixir-format
 msgid "Builds"
 msgstr "Derlemeler"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:152
+#: lib/tuist_web/live/gradle_build_live.html.heex:157
 #, elixir-autogen, elixir-format
 msgid "Built at"
 msgstr "Derlenme zamanı"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:141
-#: lib/tuist_web/live/gradle_build_runs_live.html.heex:130
-#: lib/tuist_web/live/gradle_builds_live.html.heex:733
-#: lib/tuist_web/live/gradle_cache_live.html.heex:668
-#: lib/tuist_web/live/mix_builds_live.html.heex:705
+#: lib/tuist_web/live/gradle_build_live.html.heex:146 lib/tuist_web/live/gradle_build_runs_live.html.heex:129 lib/tuist_web/live/gradle_builds_live.html.heex:710 lib/tuist_web/live/gradle_cache_live.html.heex:653 lib/tuist_web/live/mix_builds_live.html.heex:678
 #, elixir-autogen, elixir-format
 msgid "Built by"
 msgstr "Derleyen"
 
-#: lib/tuist_web/helpers/mix_analytics.ex:31
-#: lib/tuist_web/live/gradle_build_runs_live.ex:269
-#: lib/tuist_web/live/gradle_builds_live.ex:186
-#: lib/tuist_web/live/gradle_builds_live.html.heex:26
-#: lib/tuist_web/live/gradle_cache_live.ex:217
-#: lib/tuist_web/live/gradle_cache_live.ex:218
-#: lib/tuist_web/live/gradle_cache_live.html.heex:62
-#: lib/tuist_web/live/gradle_overview_live.ex:169
-#: lib/tuist_web/live/gradle_overview_live.ex:173
-#: lib/tuist_web/live/gradle_overview_live.html.heex:25
-#: lib/tuist_web/live/gradle_overview_live.html.heex:444
-#: lib/tuist_web/live/gradle_tasks_live.ex:167
-#: lib/tuist_web/live/mix_builds_live.html.heex:26
-#: lib/tuist_web/live/mix_overview_live.html.heex:23
-#: lib/tuist_web/live/mix_overview_live.html.heex:386
+#: lib/tuist_web/helpers/mix_analytics.ex:31 lib/tuist_web/live/gradle_build_runs_live.ex:274 lib/tuist_web/live/gradle_builds_live.ex:186 lib/tuist_web/live/gradle_builds_live.html.heex:22 lib/tuist_web/live/gradle_cache_live.ex:217 lib/tuist_web/live/gradle_cache_live.ex:218 lib/tuist_web/live/gradle_cache_live.html.heex:58 lib/tuist_web/live/gradle_overview_live.ex:175 lib/tuist_web/live/gradle_overview_live.ex:179 lib/tuist_web/live/gradle_overview_live.html.heex:23 lib/tuist_web/live/gradle_overview_live.html.heex:429 lib/tuist_web/live/gradle_tasks_live.ex:172 lib/tuist_web/live/mix_builds_live.html.heex:22 lib/tuist_web/live/mix_overview_live.html.heex:21 lib/tuist_web/live/mix_overview_live.html.heex:371
 #, elixir-autogen, elixir-format
 msgid "CI"
 msgstr "CI"
 
-#: lib/tuist_web/live/gradle_build_runs_live.html.heex:154
-#: lib/tuist_web/live/gradle_cache_live.html.heex:632
+#: lib/tuist_web/live/gradle_build_runs_live.html.heex:153 lib/tuist_web/live/gradle_cache_live.html.heex:617
 #, elixir-autogen, elixir-format
 msgid "Cache Hit Rate"
 msgstr "Önbellek İsabet Oranı"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:847
+#: lib/tuist_web/live/gradle_build_live.html.heex:850
 #, elixir-autogen, elixir-format
 msgid "Cache Summary"
 msgstr "Önbellek Özeti"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:884
-#: lib/tuist_web/live/gradle_cache_live.ex:201
-#: lib/tuist_web/live/gradle_cache_live.html.heex:231
+#: lib/tuist_web/live/gradle_build_live.html.heex:887 lib/tuist_web/live/gradle_cache_live.ex:201 lib/tuist_web/live/gradle_cache_live.html.heex:216
 #, elixir-autogen, elixir-format
 msgid "Cache downloads"
 msgstr "Önbellek indirmeleri"
 
-#: lib/tuist_web/live/gradle_cache_live.html.heex:234
+#: lib/tuist_web/live/gradle_cache_live.html.heex:219
 #, elixir-autogen, elixir-format
 msgid "Cache downloads represents the total size of cache artifacts downloaded from remote storage during the given period."
-msgstr "Önbellek indirmeleri, belirtilen dönemde uzak depolamadan indirilen önbellek yapıtlarının toplam boyutunu temsil eder."
+msgstr "Önbellek indirmeleri, belirtilen dönemde uzak depolamadan indirilen önbellek artefaktlarının toplam boyutunu temsil eder."
 
-#: lib/tuist_web/live/gradle_cache_live.ex:210
-#: lib/tuist_web/live/gradle_cache_live.html.heex:145
-#: lib/tuist_web/live/gradle_cache_live.html.heex:582
-#: lib/tuist_web/live/gradle_overview_live.html.heex:92
-#: lib/tuist_web/live/gradle_overview_live.html.heex:202
-#: lib/tuist_web/live/gradle_overview_live.html.heex:268
-#: lib/tuist_web/live/gradle_tasks_live.ex:362
+#: lib/tuist_web/live/gradle_cache_live.ex:210 lib/tuist_web/live/gradle_cache_live.html.heex:130 lib/tuist_web/live/gradle_cache_live.html.heex:567 lib/tuist_web/live/gradle_overview_live.html.heex:79 lib/tuist_web/live/gradle_overview_live.html.heex:189 lib/tuist_web/live/gradle_overview_live.html.heex:255 lib/tuist_web/live/gradle_tasks_live.ex:367
 #, elixir-autogen, elixir-format
 msgid "Cache hit rate"
-msgstr "Önbellek isabeti oranı"
+msgstr "Önbellek isabet oranı"
 
-#: lib/tuist_web/live/gradle_cache_live.html.heex:157
-#: lib/tuist_web/live/gradle_overview_live.html.heex:94
+#: lib/tuist_web/live/gradle_cache_live.html.heex:142 lib/tuist_web/live/gradle_overview_live.html.heex:81
 #, elixir-autogen, elixir-format
 msgid "Cache hit rate represents the percentage of cacheable tasks that were resolved from cache rather than being executed."
-msgstr "Önbellek isabeti oranı, yürütülmek yerine önbellekten çözümlenen önbelleklenebilir görevlerin yüzdesini temsil eder."
+msgstr "Önbellek isabet oranı, çalıştırılmak yerine önbellekten çözümlenen önbelleğe alınabilir görevlerin yüzdesini temsil eder."
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:1212
-#: lib/tuist_web/live/gradle_task_execution_live.html.heex:107
+#: lib/tuist_web/live/gradle_build_live.html.heex:1216 lib/tuist_web/live/gradle_task_execution_live.html.heex:107
 #, elixir-autogen, elixir-format
 msgid "Cache key"
 msgstr "Önbellek anahtarı"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:895
-#: lib/tuist_web/live/gradle_cache_live.ex:192
-#: lib/tuist_web/live/gradle_cache_live.html.heex:254
+#: lib/tuist_web/live/gradle_build_live.html.heex:898 lib/tuist_web/live/gradle_cache_live.ex:192 lib/tuist_web/live/gradle_cache_live.html.heex:239
 #, elixir-autogen, elixir-format
 msgid "Cache uploads"
 msgstr "Önbellek yüklemeleri"
 
-#: lib/tuist_web/live/gradle_cache_live.html.heex:257
+#: lib/tuist_web/live/gradle_cache_live.html.heex:242
 #, elixir-autogen, elixir-format
 msgid "Cache uploads represents the total size of cache artifacts uploaded to remote storage during the given period."
-msgstr "Önbellek yüklemeleri, belirtilen dönemde uzak depolamaya yüklenen önbellek yapıtlarının toplam boyutunu temsil eder."
+msgstr "Önbellek yüklemeleri, belirtilen dönemde uzak depolamaya yüklenen önbellek artefaktlarının toplam boyutunu temsil eder."
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:908
+#: lib/tuist_web/live/gradle_build_live.html.heex:911
 #, elixir-autogen, elixir-format
 msgid "Cacheable Tasks"
-msgstr "Önbelleklenebilir Görevler"
+msgstr "Önbelleğe alınabilir görevler"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:967
+#: lib/tuist_web/live/gradle_build_live.html.heex:970
 #, elixir-autogen, elixir-format
 msgid "Cacheable tasks"
-msgstr "Önbelleklenebilir görevler"
+msgstr "Önbelleğe alınabilir görevler"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:866
+#: lib/tuist_web/live/gradle_build_live.html.heex:869
 #, elixir-autogen, elixir-format
 msgid "Cacheable tasks that were not found in cache."
 msgstr "Önbellekte bulunamayan önbelleklenebilir görevler."
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:855
+#: lib/tuist_web/live/gradle_build_live.html.heex:858
 #, elixir-autogen, elixir-format
 msgid "Cacheable tasks that were retrieved from cache (local + remote)."
 msgstr "Önbellekten (yerel + uzak) alınan önbelleklenebilir görevler."
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:919
+#: lib/tuist_web/live/gradle_build_live.html.heex:922
 #, elixir-autogen, elixir-format
 msgid "Cacheable tasks:"
 msgstr "Önbelleklenebilir görevler:"
 
-#: lib/tuist_web/live/gradle_builds_live.html.heex:71
-#: lib/tuist_web/live/gradle_cache_live.html.heex:102
-#: lib/tuist_web/live/gradle_overview_live.html.heex:73
-#: lib/tuist_web/live/gradle_overview_live.html.heex:492
-#: lib/tuist_web/live/gradle_tasks_live.html.heex:70
-#: lib/tuist_web/live/mix_builds_live.html.heex:71
-#: lib/tuist_web/live/mix_overview_live.html.heex:71
-#: lib/tuist_web/live/mix_overview_live.html.heex:434
-#, elixir-autogen, elixir-format
-msgid "Cancel"
-msgstr "İptal et"
-
-#: lib/tuist_web/live/gradle_build_live.html.heex:134
-#: lib/tuist_web/live/gradle_build_runs_live.ex:233
-#: lib/tuist_web/live/gradle_build_runs_live.html.heex:102
-#: lib/tuist_web/live/gradle_builds_live.html.heex:729
-#: lib/tuist_web/live/mix_builds_live.html.heex:701
+#: lib/tuist_web/live/gradle_build_live.html.heex:139 lib/tuist_web/live/gradle_build_runs_live.ex:234 lib/tuist_web/live/gradle_build_runs_live.html.heex:101 lib/tuist_web/live/gradle_builds_live.html.heex:706 lib/tuist_web/live/mix_builds_live.html.heex:674
 #, elixir-autogen, elixir-format
 msgid "Cancelled"
 msgstr "İptal edildi"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:167
-#: lib/tuist_web/live/gradle_task_execution_live.html.heex:70
+#: lib/tuist_web/live/gradle_build_live.html.heex:172 lib/tuist_web/live/gradle_task_execution_live.html.heex:70
 #, elixir-autogen, elixir-format
 msgid "Commit"
 msgstr "Commit"
 
-#: lib/tuist_web/live/gradle_build_runs_live.html.heex:112
+#: lib/tuist_web/live/gradle_build_runs_live.html.heex:111
 #, elixir-autogen, elixir-format
 msgid "Commit SHA"
 msgstr "Commit SHA"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:378
+#: lib/tuist_web/live/gradle_build_live.html.heex:387
 #, elixir-autogen, elixir-format
 msgid "Configuration"
 msgstr "Yapılandırma"
 
-#: lib/tuist_web/live/gradle_builds_live.html.heex:488
-#: lib/tuist_web/live/mix_builds_live.html.heex:457
+#: lib/tuist_web/live/gradle_builds_live.html.heex:473 lib/tuist_web/live/mix_builds_live.html.heex:442
 #, elixir-autogen, elixir-format
 msgid "Configuration Insights"
 msgstr "Yapılandırma İçgörüleri"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:394
+#: lib/tuist_web/live/gradle_build_live.html.heex:403
 #, elixir-autogen, elixir-format
 msgid "Configuration cache"
 msgstr "Yapılandırma önbelleği"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:407
+#: lib/tuist_web/live/gradle_build_live.html.heex:416
 #, elixir-autogen, elixir-format
 msgid "Configuration cache load"
-msgstr "Yapılandırma önbelleği yükleme süresi"
+msgstr "Yapılandırma önbelleği yüklemesi"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:384
+#: lib/tuist_web/live/gradle_build_live.html.heex:393
 #, elixir-autogen, elixir-format
 msgid "Configuration time"
 msgstr "Yapılandırma süresi"
 
-#: lib/tuist_web/live/gradle_build_live.ex:579
-#: lib/tuist_web/live/gradle_build_live.ex:661
-#: lib/tuist_web/live/gradle_build_live.html.heex:535
-#: lib/tuist_web/live/gradle_build_live.html.heex:582
+#: lib/tuist_web/live/gradle_build_live.ex:583 lib/tuist_web/live/gradle_build_live.ex:666 lib/tuist_web/live/gradle_build_live.html.heex:538 lib/tuist_web/live/gradle_build_live.html.heex:588
 #, elixir-autogen, elixir-format
 msgid "Configured unit"
-msgstr "Yapılandırılan birim"
+msgstr "Yapılandırılmış birim"
 
-#: lib/tuist_web/live/gradle_builds_live.html.heex:62
-#: lib/tuist_web/live/gradle_cache_live.html.heex:93
-#: lib/tuist_web/live/gradle_overview_live.html.heex:64
-#: lib/tuist_web/live/gradle_overview_live.html.heex:483
-#: lib/tuist_web/live/gradle_tasks_live.html.heex:61
-#: lib/tuist_web/live/mix_builds_live.html.heex:62
-#: lib/tuist_web/live/mix_overview_live.html.heex:62
-#: lib/tuist_web/live/mix_overview_live.html.heex:425
+#: lib/tuist_web/live/gradle_builds_live.html.heex:56 lib/tuist_web/live/gradle_cache_live.html.heex:87 lib/tuist_web/live/gradle_overview_live.html.heex:58 lib/tuist_web/live/gradle_overview_live.html.heex:464 lib/tuist_web/live/gradle_tasks_live.html.heex:59 lib/tuist_web/live/mix_builds_live.html.heex:56 lib/tuist_web/live/mix_overview_live.html.heex:56 lib/tuist_web/live/mix_overview_live.html.heex:406
 #, elixir-autogen, elixir-format
 msgid "Custom"
 msgstr "Özel"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:1044
+#: lib/tuist_web/live/gradle_build_live.html.heex:1047
 #, elixir-autogen, elixir-format
 msgid "Download throughput"
-msgstr "İndirme verim hızı"
+msgstr "İndirme hızı"
 
-#: lib/tuist_web/live/gradle_build_live.ex:577
-#: lib/tuist_web/live/gradle_build_live.ex:617
-#: lib/tuist_web/live/gradle_build_live.ex:669
-#: lib/tuist_web/live/gradle_build_live.ex:706
-#: lib/tuist_web/live/gradle_build_live.html.heex:246
-#: lib/tuist_web/live/gradle_build_live.html.heex:280
-#: lib/tuist_web/live/gradle_build_live.html.heex:345
-#: lib/tuist_web/live/gradle_build_live.html.heex:519
-#: lib/tuist_web/live/gradle_build_live.html.heex:626
-#: lib/tuist_web/live/gradle_build_live.html.heex:735
-#: lib/tuist_web/live/gradle_build_live.html.heex:807
-#: lib/tuist_web/live/gradle_build_live.html.heex:1102
-#: lib/tuist_web/live/gradle_build_live.html.heex:1109
-#: lib/tuist_web/live/gradle_build_live.html.heex:1198
-#: lib/tuist_web/live/gradle_build_runs_live.html.heex:30
-#: lib/tuist_web/live/gradle_build_runs_live.html.heex:46
-#: lib/tuist_web/live/gradle_build_runs_live.html.heex:135
-#: lib/tuist_web/live/gradle_builds_live.html.heex:736
-#: lib/tuist_web/live/gradle_cache_live.html.heex:671
-#: lib/tuist_web/live/gradle_task_execution_live.html.heex:42
-#: lib/tuist_web/live/gradle_tasks_live.html.heex:395
-#: lib/tuist_web/live/gradle_tasks_live.html.heex:405
-#: lib/tuist_web/live/gradle_tasks_live.html.heex:460
-#: lib/tuist_web/live/mix_builds_live.html.heex:708
+#: lib/tuist_web/live/gradle_build_live.ex:581 lib/tuist_web/live/gradle_build_live.ex:621 lib/tuist_web/live/gradle_build_live.ex:675 lib/tuist_web/live/gradle_build_live.ex:716 lib/tuist_web/live/gradle_build_live.html.heex:256 lib/tuist_web/live/gradle_build_live.html.heex:286 lib/tuist_web/live/gradle_build_live.html.heex:354 lib/tuist_web/live/gradle_build_live.html.heex:526 lib/tuist_web/live/gradle_build_live.html.heex:632 lib/tuist_web/live/gradle_build_live.html.heex:735 lib/tuist_web/live/gradle_build_live.html.heex:810 lib/tuist_web/live/gradle_build_live.html.heex:1105 lib/tuist_web/live/gradle_build_live.html.heex:1112 lib/tuist_web/live/gradle_build_live.html.heex:1202 lib/tuist_web/live/gradle_build_runs_live.html.heex:30 lib/tuist_web/live/gradle_build_runs_live.html.heex:44 lib/tuist_web/live/gradle_build_runs_live.html.heex:134 lib/tuist_web/live/gradle_builds_live.html.heex:713 lib/tuist_web/live/gradle_cache_live.html.heex:656 lib/tuist_web/live/gradle_task_execution_live.html.heex:42 lib/tuist_web/live/gradle_tasks_live.html.heex:391 lib/tuist_web/live/gradle_tasks_live.html.heex:401 lib/tuist_web/live/gradle_tasks_live.html.heex:459 lib/tuist_web/live/mix_builds_live.html.heex:681
 #, elixir-autogen, elixir-format
 msgid "Duration"
 msgstr "Süre"
 
-#: lib/tuist_web/live/gradle_build_runs_live.ex:265
-#: lib/tuist_web/live/gradle_cache_live.ex:243
-#: lib/tuist_web/live/gradle_cache_live.html.heex:314
+#: lib/tuist_web/live/gradle_build_runs_live.ex:269 lib/tuist_web/live/gradle_cache_live.ex:243 lib/tuist_web/live/gradle_cache_live.html.heex:299
 #, elixir-autogen, elixir-format
 msgid "Environment"
 msgstr "Ortam"
 
-#: lib/tuist_web/live/gradle_builds_live.html.heex:6
-#: lib/tuist_web/live/gradle_cache_live.html.heex:42
-#: lib/tuist_web/live/gradle_overview_live.html.heex:13
-#: lib/tuist_web/live/gradle_overview_live.html.heex:432
-#: lib/tuist_web/live/gradle_tasks_live.html.heex:24
-#: lib/tuist_web/live/mix_builds_live.html.heex:6
-#: lib/tuist_web/live/mix_overview_live.html.heex:11
-#: lib/tuist_web/live/mix_overview_live.html.heex:374
+#: lib/tuist_web/live/gradle_builds_live.html.heex:6 lib/tuist_web/live/gradle_cache_live.html.heex:42 lib/tuist_web/live/gradle_overview_live.html.heex:13 lib/tuist_web/live/gradle_overview_live.html.heex:419 lib/tuist_web/live/gradle_tasks_live.html.heex:24 lib/tuist_web/live/mix_builds_live.html.heex:6 lib/tuist_web/live/mix_overview_live.html.heex:11 lib/tuist_web/live/mix_overview_live.html.heex:361
 #, elixir-autogen, elixir-format
 msgid "Environment:"
 msgstr "Ortam:"
 
-#: lib/tuist_web/live/gradle_build_live.ex:727
+#: lib/tuist_web/live/gradle_build_live.ex:739
 #, elixir-autogen, elixir-format
 msgid "Executed"
 msgstr "Çalıştırıldı"
 
-#: lib/tuist_web/helpers/gradle_task.ex:18
-#: lib/tuist_web/live/gradle_build_live.ex:728
-#: lib/tuist_web/live/gradle_build_live.html.heex:127
-#: lib/tuist_web/live/gradle_build_runs_live.ex:232
-#: lib/tuist_web/live/gradle_build_runs_live.html.heex:97
-#: lib/tuist_web/live/gradle_builds_live.html.heex:724
-#: lib/tuist_web/live/mix_builds_live.html.heex:696
+#: lib/tuist_web/helpers/gradle_task.ex:18 lib/tuist_web/live/gradle_build_live.ex:740 lib/tuist_web/live/gradle_build_live.html.heex:132 lib/tuist_web/live/gradle_build_runs_live.ex:233 lib/tuist_web/live/gradle_build_runs_live.html.heex:96 lib/tuist_web/live/gradle_builds_live.html.heex:701 lib/tuist_web/live/mix_builds_live.html.heex:669
 #, elixir-autogen, elixir-format
 msgid "Failed"
 msgstr "Başarısız"
 
-#: lib/tuist_web/live/gradle_builds_live.ex:165
-#: lib/tuist_web/live/gradle_builds_live.html.heex:144
-#: lib/tuist_web/live/gradle_builds_live.html.heex:648
-#: lib/tuist_web/live/gradle_overview_live.html.heex:529
-#: lib/tuist_web/live/mix_builds_live.ex:143
-#: lib/tuist_web/live/mix_builds_live.html.heex:135
-#: lib/tuist_web/live/mix_builds_live.html.heex:620
-#: lib/tuist_web/live/mix_overview_live.html.heex:468
+#: lib/tuist_web/live/gradle_builds_live.ex:165 lib/tuist_web/live/gradle_builds_live.html.heex:129 lib/tuist_web/live/gradle_builds_live.html.heex:625 lib/tuist_web/live/gradle_overview_live.html.heex:503 lib/tuist_web/live/mix_builds_live.ex:143 lib/tuist_web/live/mix_builds_live.html.heex:120 lib/tuist_web/live/mix_builds_live.html.heex:593 lib/tuist_web/live/mix_overview_live.html.heex:442
 #, elixir-autogen, elixir-format
 msgid "Failed builds"
 msgstr "Başarısız derlemeler"
 
-#: lib/tuist_web/live/gradle_overview_live.html.heex:338
-#: lib/tuist_web/live/mix_overview_live.html.heex:288
+#: lib/tuist_web/live/gradle_overview_live.html.heex:325 lib/tuist_web/live/mix_overview_live.html.heex:275
 #, elixir-autogen, elixir-format
 msgid "Failed runs"
 msgstr "Başarısız çalıştırmalar"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:294
-#: lib/tuist_web/live/gradle_build_live.html.heex:544
-#: lib/tuist_web/live/gradle_build_live.html.heex:744
-#: lib/tuist_web/live/gradle_build_live.html.heex:1136
-#: lib/tuist_web/live/gradle_build_runs_live.html.heex:63
-#: lib/tuist_web/live/gradle_tasks_live.html.heex:254
-#: lib/tuist_web/live/gradle_tasks_live.html.heex:418
+#: lib/tuist_web/live/gradle_build_live.html.heex:298 lib/tuist_web/live/gradle_build_live.html.heex:545 lib/tuist_web/live/gradle_build_live.html.heex:742 lib/tuist_web/live/gradle_build_live.html.heex:1135 lib/tuist_web/live/gradle_build_runs_live.html.heex:57 lib/tuist_web/live/gradle_tasks_live.html.heex:245 lib/tuist_web/live/gradle_tasks_live.html.heex:412
 #, elixir-autogen, elixir-format
 msgid "Filter"
-msgstr "Filtrele"
+msgstr "Filtre"
 
-#: lib/tuist_web/live/gradle_build_live.ex:67
+#: lib/tuist_web/live/gradle_build_live.ex:69
 #, elixir-autogen, elixir-format
 msgid "Gradle Build"
 msgstr "Gradle Derlemesi"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:82
-#: lib/tuist_web/live/gradle_cache_live.ex:30
-#: lib/tuist_web/live/gradle_cache_live.ex:33
+#: lib/tuist_web/live/gradle_build_live.html.heex:87 lib/tuist_web/live/gradle_cache_live.ex:30 lib/tuist_web/live/gradle_cache_live.ex:33
 #, elixir-autogen, elixir-format
 msgid "Gradle Cache"
 msgstr "Gradle Önbelleği"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:214
-#: lib/tuist_web/live/gradle_build_runs_live.html.heex:170
+#: lib/tuist_web/live/gradle_build_live.html.heex:219 lib/tuist_web/live/gradle_build_runs_live.html.heex:169
 #, elixir-autogen, elixir-format
 msgid "Gradle Version"
 msgstr "Gradle Sürümü"
 
-#: lib/tuist_web/live/gradle_build_runs_live.ex:278
-#: lib/tuist_web/live/gradle_builds_live.ex:254
-#: lib/tuist_web/live/gradle_builds_live.html.heex:503
+#: lib/tuist_web/live/gradle_build_runs_live.ex:283 lib/tuist_web/live/gradle_builds_live.ex:258 lib/tuist_web/live/gradle_builds_live.html.heex:488
 #, elixir-autogen, elixir-format
 msgid "Gradle version"
 msgstr "Gradle sürümü"
 
-#: lib/tuist_web/live/gradle_cache_live.html.heex:658
+#: lib/tuist_web/live/gradle_cache_live.html.heex:643
 #, elixir-autogen, elixir-format
 msgid "Hit Rate"
 msgstr "İsabet Oranı"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:872
-#: lib/tuist_web/live/gradle_tasks_live.ex:516
-#: lib/tuist_web/live/gradle_tasks_live.html.heex:316
+#: lib/tuist_web/live/gradle_build_live.html.heex:875 lib/tuist_web/live/gradle_tasks_live.ex:521 lib/tuist_web/live/gradle_tasks_live.html.heex:312
 #, elixir-autogen, elixir-format
 msgid "Hit rate"
 msgstr "İsabet oranı"
 
-#: lib/tuist_web/live/gradle_build_live.ex:815
+#: lib/tuist_web/live/gradle_build_live.ex:828
 #, elixir-autogen, elixir-format
 msgid "Invalid"
 msgstr "Geçersiz"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:429
+#: lib/tuist_web/live/gradle_build_live.html.heex:438
 #, elixir-autogen, elixir-format
 msgid "Invalidation reasons"
 msgstr "Geçersiz kılma nedenleri"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:215
+#: lib/tuist_web/live/gradle_build_live.html.heex:220
 #, elixir-autogen, elixir-format
 msgid "Java Version"
 msgstr "Java Sürümü"
 
-#: lib/tuist_web/live/gradle_build_runs_live.ex:286
-#: lib/tuist_web/live/gradle_builds_live.ex:253
-#: lib/tuist_web/live/gradle_builds_live.html.heex:513
+#: lib/tuist_web/live/gradle_build_runs_live.ex:292 lib/tuist_web/live/gradle_builds_live.ex:257 lib/tuist_web/live/gradle_builds_live.html.heex:494
 #, elixir-autogen, elixir-format
 msgid "Java version"
 msgstr "Java sürümü"
 
-#: lib/tuist_web/live/gradle_builds_live.html.heex:59
-#: lib/tuist_web/live/gradle_cache_live.html.heex:90
-#: lib/tuist_web/live/gradle_overview_live.html.heex:61
-#: lib/tuist_web/live/gradle_overview_live.html.heex:480
-#: lib/tuist_web/live/mix_builds_live.html.heex:59
-#: lib/tuist_web/live/mix_overview_live.html.heex:59
-#: lib/tuist_web/live/mix_overview_live.html.heex:422
+#: lib/tuist_web/live/gradle_builds_live.html.heex:53 lib/tuist_web/live/gradle_cache_live.html.heex:84 lib/tuist_web/live/gradle_overview_live.html.heex:55 lib/tuist_web/live/gradle_overview_live.html.heex:461 lib/tuist_web/live/mix_builds_live.html.heex:53 lib/tuist_web/live/mix_overview_live.html.heex:53 lib/tuist_web/live/mix_overview_live.html.heex:403
 #, elixir-autogen, elixir-format
 msgid "Last 12 months"
 msgstr "Son 12 ay"
 
-#: lib/tuist_web/live/gradle_builds_live.html.heex:44
-#: lib/tuist_web/live/gradle_cache_live.html.heex:75
-#: lib/tuist_web/live/gradle_overview_live.html.heex:46
-#: lib/tuist_web/live/gradle_overview_live.html.heex:465
-#: lib/tuist_web/live/gradle_tasks_live.html.heex:48
-#: lib/tuist_web/live/mix_builds_live.html.heex:44
-#: lib/tuist_web/live/mix_overview_live.html.heex:44
-#: lib/tuist_web/live/mix_overview_live.html.heex:407
+#: lib/tuist_web/live/gradle_builds_live.html.heex:38 lib/tuist_web/live/gradle_cache_live.html.heex:69 lib/tuist_web/live/gradle_overview_live.html.heex:40 lib/tuist_web/live/gradle_overview_live.html.heex:446 lib/tuist_web/live/gradle_tasks_live.html.heex:46 lib/tuist_web/live/mix_builds_live.html.heex:38 lib/tuist_web/live/mix_overview_live.html.heex:38 lib/tuist_web/live/mix_overview_live.html.heex:388
 #, elixir-autogen, elixir-format
 msgid "Last 24 hours"
 msgstr "Son 24 saat"
 
-#: lib/tuist_web/live/gradle_builds_live.html.heex:54
-#: lib/tuist_web/live/gradle_cache_live.html.heex:85
-#: lib/tuist_web/live/gradle_overview_live.html.heex:56
-#: lib/tuist_web/live/gradle_overview_live.html.heex:475
-#: lib/tuist_web/live/gradle_tasks_live.html.heex:58
-#: lib/tuist_web/live/mix_builds_live.html.heex:54
-#: lib/tuist_web/live/mix_overview_live.html.heex:54
-#: lib/tuist_web/live/mix_overview_live.html.heex:417
+#: lib/tuist_web/live/gradle_builds_live.html.heex:48 lib/tuist_web/live/gradle_cache_live.html.heex:79 lib/tuist_web/live/gradle_overview_live.html.heex:50 lib/tuist_web/live/gradle_overview_live.html.heex:456 lib/tuist_web/live/gradle_tasks_live.html.heex:56 lib/tuist_web/live/mix_builds_live.html.heex:48 lib/tuist_web/live/mix_overview_live.html.heex:48 lib/tuist_web/live/mix_overview_live.html.heex:398
 #, elixir-autogen, elixir-format
 msgid "Last 30 days"
 msgstr "Son 30 gün"
 
-#: lib/tuist_web/live/gradle_overview_live.html.heex:581
-#: lib/tuist_web/live/mix_overview_live.html.heex:520
+#: lib/tuist_web/live/gradle_overview_live.html.heex:555 lib/tuist_web/live/mix_overview_live.html.heex:494
 #, elixir-autogen, elixir-format
 msgid "Last 30 runs"
-msgstr "Son 30 çalışma"
+msgstr "Son 30 çalıştırma"
 
-#: lib/tuist_web/live/gradle_overview_live.html.heex:391
-#: lib/tuist_web/live/mix_overview_live.html.heex:341
+#: lib/tuist_web/live/gradle_overview_live.html.heex:378 lib/tuist_web/live/mix_overview_live.html.heex:328
 #, elixir-autogen, elixir-format
 msgid "Last 40 runs"
-msgstr "Son 40 çalışma"
+msgstr "Son 40 çalıştırma"
 
-#: lib/tuist_web/live/gradle_builds_live.html.heex:49
-#: lib/tuist_web/live/gradle_cache_live.html.heex:80
-#: lib/tuist_web/live/gradle_overview_live.html.heex:51
-#: lib/tuist_web/live/gradle_overview_live.html.heex:470
-#: lib/tuist_web/live/gradle_tasks_live.html.heex:53
-#: lib/tuist_web/live/mix_builds_live.html.heex:49
-#: lib/tuist_web/live/mix_overview_live.html.heex:49
-#: lib/tuist_web/live/mix_overview_live.html.heex:412
+#: lib/tuist_web/live/gradle_builds_live.html.heex:43 lib/tuist_web/live/gradle_cache_live.html.heex:74 lib/tuist_web/live/gradle_overview_live.html.heex:45 lib/tuist_web/live/gradle_overview_live.html.heex:451 lib/tuist_web/live/gradle_tasks_live.html.heex:51 lib/tuist_web/live/mix_builds_live.html.heex:43 lib/tuist_web/live/mix_overview_live.html.heex:43 lib/tuist_web/live/mix_overview_live.html.heex:393
 #, elixir-autogen, elixir-format
 msgid "Last 7 days"
 msgstr "Son 7 gün"
 
-#: lib/tuist_web/helpers/mix_analytics.ex:30
-#: lib/tuist_web/live/gradle_build_live.ex:768
-#: lib/tuist_web/live/gradle_build_live.html.heex:982
-#: lib/tuist_web/live/gradle_build_live.html.heex:1162
-#: lib/tuist_web/live/gradle_build_runs_live.ex:270
-#: lib/tuist_web/live/gradle_builds_live.ex:185
-#: lib/tuist_web/live/gradle_builds_live.html.heex:18
-#: lib/tuist_web/live/gradle_cache_live.ex:216
-#: lib/tuist_web/live/gradle_cache_live.ex:219
-#: lib/tuist_web/live/gradle_cache_live.html.heex:54
-#: lib/tuist_web/live/gradle_overview_live.ex:168
-#: lib/tuist_web/live/gradle_overview_live.ex:172
-#: lib/tuist_web/live/gradle_overview_live.html.heex:33
-#: lib/tuist_web/live/gradle_overview_live.html.heex:452
-#: lib/tuist_web/live/gradle_tasks_live.ex:168
-#: lib/tuist_web/live/mix_builds_live.html.heex:18
-#: lib/tuist_web/live/mix_overview_live.html.heex:31
-#: lib/tuist_web/live/mix_overview_live.html.heex:394
+#: lib/tuist_web/helpers/mix_analytics.ex:30 lib/tuist_web/live/gradle_build_live.ex:781 lib/tuist_web/live/gradle_build_live.html.heex:985 lib/tuist_web/live/gradle_build_live.html.heex:1166 lib/tuist_web/live/gradle_build_runs_live.ex:275 lib/tuist_web/live/gradle_builds_live.ex:185 lib/tuist_web/live/gradle_builds_live.html.heex:16 lib/tuist_web/live/gradle_cache_live.ex:216 lib/tuist_web/live/gradle_cache_live.ex:219 lib/tuist_web/live/gradle_cache_live.html.heex:52 lib/tuist_web/live/gradle_overview_live.ex:174 lib/tuist_web/live/gradle_overview_live.ex:178 lib/tuist_web/live/gradle_overview_live.html.heex:29 lib/tuist_web/live/gradle_overview_live.html.heex:435 lib/tuist_web/live/gradle_tasks_live.ex:173 lib/tuist_web/live/mix_builds_live.html.heex:16 lib/tuist_web/live/mix_overview_live.html.heex:27 lib/tuist_web/live/mix_overview_live.html.heex:377
 #, elixir-autogen, elixir-format
 msgid "Local"
 msgstr "Yerel"
 
-#: lib/tuist_web/helpers/gradle_task.ex:13
-#: lib/tuist_web/live/gradle_build_live.ex:723
-#: lib/tuist_web/live/gradle_task_execution_live.ex:47
+#: lib/tuist_web/helpers/gradle_task.ex:13 lib/tuist_web/live/gradle_build_live.ex:735 lib/tuist_web/live/gradle_task_execution_live.ex:47
 #, elixir-autogen, elixir-format
 msgid "Local hit"
 msgstr "Yerel isabet"
 
-#: lib/tuist_web/live/gradle_build_live.ex:771
-#: lib/tuist_web/live/gradle_build_live.html.heex:1020
-#: lib/tuist_web/live/gradle_build_live.html.heex:1174
+#: lib/tuist_web/live/gradle_build_live.ex:784 lib/tuist_web/live/gradle_build_live.html.heex:1023 lib/tuist_web/live/gradle_build_live.html.heex:1178
 #, elixir-autogen, elixir-format
 msgid "Missed"
-msgstr "Isabet yok"
+msgstr "Iskalanan"
 
-#: lib/tuist_web/live/gradle_build_runs_live.html.heex:158
+#: lib/tuist_web/live/gradle_build_runs_live.html.heex:157
 #, elixir-autogen, elixir-format
 msgid "N/A"
-msgstr "Yok"
+msgstr "N/A"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:825
+#: lib/tuist_web/live/gradle_build_live.html.heex:828
 #, elixir-autogen, elixir-format
 msgid "No artifact transforms"
 msgstr "Artifact dönüşümü yok"
 
-#: lib/tuist_web/live/gradle_overview_live.html.heex:713
-#: lib/tuist_web/live/mix_overview_live.html.heex:644
+#: lib/tuist_web/live/gradle_overview_live.html.heex:687 lib/tuist_web/live/mix_overview_live.html.heex:618
 #, elixir-autogen, elixir-format
 msgid "No builds yet"
 msgstr "Henüz derleme yok"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:1218
+#: lib/tuist_web/live/gradle_build_live.html.heex:1222
 #, elixir-autogen, elixir-format
 msgid "No cacheable tasks"
-msgstr "Önbelleklenebilir görev yok"
+msgstr "Önbelleğe alınabilir görev yok"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:645
+#: lib/tuist_web/live/gradle_build_live.html.heex:651
 #, elixir-autogen, elixir-format
 msgid "No configuration operations"
 msgstr "Yapılandırma işlemi yok"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:391
-#: lib/tuist_web/live/gradle_build_live.html.heex:421
-#: lib/tuist_web/live/gradle_build_live.html.heex:1059
-#: lib/tuist_web/live/gradle_build_live.html.heex:1077
+#: lib/tuist_web/live/gradle_build_live.html.heex:400 lib/tuist_web/live/gradle_build_live.html.heex:430 lib/tuist_web/live/gradle_build_live.html.heex:1062 lib/tuist_web/live/gradle_build_live.html.heex:1080
 #, elixir-autogen, elixir-format
 msgid "No data"
 msgstr "Veri yok"
 
-#: lib/tuist_web/live/gradle_build_runs_live.html.heex:203
-#: lib/tuist_web/live/gradle_builds_live.html.heex:466
-#: lib/tuist_web/live/gradle_builds_live.html.heex:605
-#: lib/tuist_web/live/gradle_builds_live.html.heex:756
-#: lib/tuist_web/live/gradle_cache_live.html.heex:545
-#: lib/tuist_web/live/gradle_cache_live.html.heex:692
-#: lib/tuist_web/live/gradle_overview_live.html.heex:281
-#: lib/tuist_web/live/mix_builds_live.html.heex:438
-#: lib/tuist_web/live/mix_builds_live.html.heex:578
-#: lib/tuist_web/live/mix_builds_live.html.heex:728
+#: lib/tuist_web/live/gradle_build_runs_live.html.heex:202 lib/tuist_web/live/gradle_builds_live.html.heex:451 lib/tuist_web/live/gradle_builds_live.html.heex:582 lib/tuist_web/live/gradle_builds_live.html.heex:733 lib/tuist_web/live/gradle_cache_live.html.heex:530 lib/tuist_web/live/gradle_cache_live.html.heex:677 lib/tuist_web/live/gradle_overview_live.html.heex:268 lib/tuist_web/live/mix_builds_live.html.heex:423 lib/tuist_web/live/mix_builds_live.html.heex:551 lib/tuist_web/live/mix_builds_live.html.heex:701
 #, elixir-autogen, elixir-format
 msgid "No data yet"
 msgstr "Henüz veri yok"
 
-#: lib/tuist_web/live/gradle_build_live.ex:813
+#: lib/tuist_web/live/gradle_build_live.ex:826
 #, elixir-autogen, elixir-format
 msgid "No entry"
 msgstr "Giriş yok"
 
-#: lib/tuist_web/live/gradle_overview_live.html.heex:586
-#: lib/tuist_web/live/mix_overview_live.html.heex:525
+#: lib/tuist_web/live/gradle_overview_live.html.heex:560 lib/tuist_web/live/mix_overview_live.html.heex:499
 #, elixir-autogen, elixir-format
 msgid "No recent builds yet"
-msgstr "Henüz son derleme yok"
+msgstr "Henüz son derlemeler yok"
 
-#: lib/tuist_web/live/gradle_build_live.ex:806
+#: lib/tuist_web/live/gradle_build_live.ex:819
 #, elixir-autogen, elixir-format
 msgid "No remote entry"
 msgstr "Uzak giriş yok"
 
-#: lib/tuist_web/live/gradle_build_live.ex:802
+#: lib/tuist_web/live/gradle_build_live.ex:815
 #, elixir-autogen, elixir-format
 msgid "No remote entry, then stored"
 msgstr "Uzak giriş yok, ardından depolandı"
 
-#: lib/tuist_web/helpers/gradle_task.ex:20
-#: lib/tuist_web/live/gradle_build_live.ex:730
+#: lib/tuist_web/helpers/gradle_task.ex:20 lib/tuist_web/live/gradle_build_live.ex:742
 #, elixir-autogen, elixir-format
 msgid "No source"
 msgstr "Kaynak yok"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:357
+#: lib/tuist_web/live/gradle_build_live.html.heex:366
 #, elixir-autogen, elixir-format
 msgid "No tasks"
 msgstr "Görev yok"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:404
+#: lib/tuist_web/live/gradle_build_live.html.heex:413
 #, elixir-autogen, elixir-format
 msgid "Not requested"
 msgstr "İstenmedi"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:477
+#: lib/tuist_web/live/gradle_build_live.html.heex:486
 #, elixir-autogen, elixir-format
 msgid "Operations can overlap. Build timing includes its settings and project configuration."
-msgstr "İşlemler çakışabilir. Derleme süresi, ayarları ve proje yapılandırmasını içerir."
+msgstr "İşlemler çakışabilir. Derleme zamanlaması, ayarlarını ve proje yapılandırmasını içerir."
 
-#: lib/tuist_web/live/gradle_build_live.ex:719
-#: lib/tuist_web/live/gradle_build_live.html.heex:325
-#: lib/tuist_web/live/gradle_tasks_live.html.heex:437
+#: lib/tuist_web/live/gradle_build_live.ex:730 lib/tuist_web/live/gradle_build_live.html.heex:334 lib/tuist_web/live/gradle_tasks_live.html.heex:436
 #, elixir-autogen, elixir-format
 msgid "Outcome"
 msgstr "Sonuç"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:70
+#: lib/tuist_web/live/gradle_build_live.html.heex:75
 #, elixir-autogen, elixir-format
 msgid "Overview"
 msgstr "Genel Bakış"
 
-#: lib/tuist_web/live/gradle_build_live.ex:814
+#: lib/tuist_web/live/gradle_build_live.ex:827
 #, elixir-autogen, elixir-format
 msgid "Partially invalid"
 msgstr "Kısmen geçersiz"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:120
-#: lib/tuist_web/live/gradle_build_runs_live.ex:231
-#: lib/tuist_web/live/gradle_build_runs_live.html.heex:92
-#: lib/tuist_web/live/gradle_builds_live.html.heex:719
-#: lib/tuist_web/live/mix_builds_live.html.heex:691
+#: lib/tuist_web/live/gradle_build_live.html.heex:125 lib/tuist_web/live/gradle_build_runs_live.ex:232 lib/tuist_web/live/gradle_build_runs_live.html.heex:91 lib/tuist_web/live/gradle_builds_live.html.heex:696 lib/tuist_web/live/mix_builds_live.html.heex:664
 #, elixir-autogen, elixir-format
 msgid "Passed"
-msgstr "Geçti"
+msgstr "Başarılı"
 
-#: lib/tuist_web/live/gradle_overview_live.html.heex:524
-#: lib/tuist_web/live/mix_overview_live.html.heex:463
+#: lib/tuist_web/live/gradle_overview_live.html.heex:498 lib/tuist_web/live/mix_overview_live.html.heex:437
 #, elixir-autogen, elixir-format
 msgid "Passed builds"
-msgstr "Geçen derlemeler"
+msgstr "Başarılı derlemeler"
 
-#: lib/tuist_web/live/gradle_overview_live.html.heex:333
-#: lib/tuist_web/live/mix_overview_live.html.heex:283
+#: lib/tuist_web/live/gradle_overview_live.html.heex:320 lib/tuist_web/live/mix_overview_live.html.heex:270
 #, elixir-autogen, elixir-format
 msgid "Passed runs"
-msgstr "Geçen çalıştırmalar"
+msgstr "Başarılı çalıştırmalar"
 
-#: lib/tuist_web/live/gradle_build_live.ex:578
-#: lib/tuist_web/live/gradle_build_live.ex:647
-#: lib/tuist_web/live/gradle_build_live.html.heex:527
-#: lib/tuist_web/live/gradle_build_live.html.heex:564
+#: lib/tuist_web/live/gradle_build_live.ex:582 lib/tuist_web/live/gradle_build_live.ex:651 lib/tuist_web/live/gradle_build_live.html.heex:532 lib/tuist_web/live/gradle_build_live.html.heex:570
 #, elixir-autogen, elixir-format
 msgid "Phase"
 msgstr "Aşama"
 
-#: lib/tuist_web/live/gradle_build_live.ex:653
-#: lib/tuist_web/live/gradle_build_live.ex:820
-#: lib/tuist_web/live/gradle_build_runs_live.html.heex:83
-#: lib/tuist_web/live/gradle_builds_live.html.heex:713
-#: lib/tuist_web/live/gradle_cache_live.ex:242
-#: lib/tuist_web/live/gradle_cache_live.html.heex:313
-#: lib/tuist_web/live/gradle_cache_live.html.heex:655
-#: lib/tuist_web/live/gradle_tasks_live.html.heex:431
+#: lib/tuist_web/live/gradle_build_live.ex:658 lib/tuist_web/live/gradle_build_live.ex:833 lib/tuist_web/live/gradle_build_runs_live.html.heex:82 lib/tuist_web/live/gradle_builds_live.html.heex:690 lib/tuist_web/live/gradle_cache_live.ex:242 lib/tuist_web/live/gradle_cache_live.html.heex:298 lib/tuist_web/live/gradle_cache_live.html.heex:640 lib/tuist_web/live/gradle_tasks_live.html.heex:430
 #, elixir-autogen, elixir-format
 msgid "Project"
 msgstr "Proje"
 
-#: lib/tuist_web/live/gradle_build_runs_live.html.heex:31
-#: lib/tuist_web/live/gradle_build_runs_live.html.heex:54
-#: lib/tuist_web/live/gradle_build_runs_live.html.heex:180
-#: lib/tuist_web/live/gradle_builds_live.html.heex:749
-#: lib/tuist_web/live/gradle_cache_live.html.heex:684
-#: lib/tuist_web/live/gradle_task_execution_live.html.heex:48
-#: lib/tuist_web/live/gradle_tasks_live.html.heex:396
-#: lib/tuist_web/live/gradle_tasks_live.html.heex:404
-#: lib/tuist_web/live/gradle_tasks_live.html.heex:468
-#: lib/tuist_web/live/mix_builds_live.html.heex:721
+#: lib/tuist_web/live/gradle_build_runs_live.html.heex:31 lib/tuist_web/live/gradle_build_runs_live.html.heex:50 lib/tuist_web/live/gradle_build_runs_live.html.heex:179 lib/tuist_web/live/gradle_builds_live.html.heex:726 lib/tuist_web/live/gradle_cache_live.html.heex:669 lib/tuist_web/live/gradle_task_execution_live.html.heex:48 lib/tuist_web/live/gradle_tasks_live.html.heex:392 lib/tuist_web/live/gradle_tasks_live.html.heex:400 lib/tuist_web/live/gradle_tasks_live.html.heex:467 lib/tuist_web/live/mix_builds_live.html.heex:694
 #, elixir-autogen, elixir-format
 msgid "Ran at"
 msgstr "Çalıştırılma zamanı"
 
-#: lib/tuist_web/live/gradle_build_runs_live.ex:303
-#: lib/tuist_web/live/gradle_task_execution_live.html.heex:45
-#: lib/tuist_web/live/gradle_tasks_live.html.heex:455
+#: lib/tuist_web/live/gradle_build_runs_live.ex:310 lib/tuist_web/live/gradle_task_execution_live.html.heex:45 lib/tuist_web/live/gradle_tasks_live.html.heex:454
 #, elixir-autogen, elixir-format
 msgid "Ran by"
 msgstr "Çalıştıran"
 
-#: lib/tuist_web/live/gradle_builds_live.html.heex:626
-#: lib/tuist_web/live/gradle_cache_live.html.heex:565
-#: lib/tuist_web/live/mix_builds_live.html.heex:598
+#: lib/tuist_web/live/gradle_builds_live.html.heex:603 lib/tuist_web/live/gradle_cache_live.html.heex:550 lib/tuist_web/live/mix_builds_live.html.heex:571
 #, elixir-autogen, elixir-format
 msgid "Recent Builds"
 msgstr "Son Derlemeler"
 
-#: lib/tuist_web/live/gradle_build_live.ex:770
-#: lib/tuist_web/live/gradle_build_live.html.heex:999
-#: lib/tuist_web/live/gradle_build_live.html.heex:1168
+#: lib/tuist_web/live/gradle_build_live.ex:783 lib/tuist_web/live/gradle_build_live.html.heex:1002 lib/tuist_web/live/gradle_build_live.html.heex:1172
 #, elixir-autogen, elixir-format
 msgid "Remote"
 msgstr "Uzak"
 
-#: lib/tuist_web/helpers/gradle_task.ex:15
-#: lib/tuist_web/live/gradle_build_live.ex:725
+#: lib/tuist_web/helpers/gradle_task.ex:15 lib/tuist_web/live/gradle_build_live.ex:737
 #, elixir-autogen, elixir-format
 msgid "Remote hit"
-msgstr "Uzak önbellek isabeti"
+msgstr "Uzak isabet"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:178
-#: lib/tuist_web/live/gradle_build_runs_live.ex:257
-#: lib/tuist_web/live/gradle_build_runs_live.html.heex:115
+#: lib/tuist_web/live/gradle_build_live.html.heex:183 lib/tuist_web/live/gradle_build_runs_live.ex:260 lib/tuist_web/live/gradle_build_runs_live.html.heex:114
 #, elixir-autogen, elixir-format
 msgid "Requested tasks"
 msgstr "İstenen görevler"
 
-#: lib/tuist_web/live/gradle_build_live.ex:811
+#: lib/tuist_web/live/gradle_build_live.ex:824
 #, elixir-autogen, elixir-format
 msgid "Reused"
 msgstr "Yeniden kullanıldı"
 
-#: lib/tuist_web/live/gradle_build_live.ex:563
-#: lib/tuist_web/live/gradle_build_live.html.heex:599
-#: lib/tuist_web/live/gradle_task_execution_live.html.heex:82
+#: lib/tuist_web/live/gradle_build_live.ex:567 lib/tuist_web/live/gradle_build_live.html.heex:605 lib/tuist_web/live/gradle_task_execution_live.html.heex:82
 #, elixir-autogen, elixir-format
 msgid "Root build"
 msgstr "Kök derleme"
 
-#: lib/tuist_web/live/gradle_overview_live.html.heex:396
-#: lib/tuist_web/live/mix_overview_live.html.heex:346
+#: lib/tuist_web/live/gradle_overview_live.html.heex:383 lib/tuist_web/live/mix_overview_live.html.heex:333
 #, elixir-autogen, elixir-format
 msgid "Runs: no data yet"
 msgstr "Çalıştırmalar: henüz veri yok"
@@ -880,13 +585,9 @@ msgstr "Çalıştırmalar: henüz veri yok"
 #: lib/tuist_web/live/gradle_build_runs_live.html.heex:19
 #, elixir-autogen, elixir-format
 msgid "Search project..."
-msgstr "Projeyi ara..."
+msgstr "Projede ara..."
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:235
-#: lib/tuist_web/live/gradle_build_live.html.heex:498
-#: lib/tuist_web/live/gradle_build_live.html.heex:698
-#: lib/tuist_web/live/gradle_build_live.html.heex:1091
-#: lib/tuist_web/live/gradle_tasks_live.html.heex:386
+#: lib/tuist_web/live/gradle_build_live.html.heex:245 lib/tuist_web/live/gradle_build_live.html.heex:507 lib/tuist_web/live/gradle_build_live.html.heex:704 lib/tuist_web/live/gradle_build_live.html.heex:1094 lib/tuist_web/live/gradle_tasks_live.html.heex:382
 #, elixir-autogen, elixir-format
 msgid "Search..."
 msgstr "Ara..."
@@ -894,214 +595,174 @@ msgstr "Ara..."
 #: lib/tuist_web/live/gradle_cache_live.html.heex:5
 #, elixir-autogen, elixir-format
 msgid "Set up Gradle cache for your project"
-msgstr "Projeniz için Gradle önbelleğini yapılandırın"
+msgstr "Projeniz için Gradle önbelleğini ayarlayın"
 
-#: lib/tuist_web/live/gradle_build_live.ex:652
-#: lib/tuist_web/live/gradle_build_live.ex:819
+#: lib/tuist_web/live/gradle_build_live.ex:657 lib/tuist_web/live/gradle_build_live.ex:832
 #, elixir-autogen, elixir-format
 msgid "Settings"
 msgstr "Ayarlar"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:1101
-#: lib/tuist_web/live/gradle_build_live.html.heex:1122
-#: lib/tuist_web/live/gradle_build_live.html.heex:1181
+#: lib/tuist_web/live/gradle_build_live.html.heex:1104 lib/tuist_web/live/gradle_build_live.html.heex:1123 lib/tuist_web/live/gradle_build_live.html.heex:1185
 #, elixir-autogen, elixir-format
 msgid "Size"
 msgstr "Boyut"
 
-#: lib/tuist_web/helpers/gradle_task.ex:19
-#: lib/tuist_web/live/gradle_build_live.ex:729
+#: lib/tuist_web/helpers/gradle_task.ex:19 lib/tuist_web/live/gradle_build_live.ex:741
 #, elixir-autogen, elixir-format
 msgid "Skipped"
 msgstr "Atlandı"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:250
-#: lib/tuist_web/live/gradle_build_live.html.heex:507
-#: lib/tuist_web/live/gradle_build_live.html.heex:707
-#: lib/tuist_web/live/gradle_build_live.html.heex:1105
-#: lib/tuist_web/live/gradle_build_runs_live.html.heex:34
-#: lib/tuist_web/live/gradle_tasks_live.html.heex:240
-#: lib/tuist_web/live/gradle_tasks_live.html.heex:399
+#: lib/tuist_web/live/gradle_build_live.html.heex:260 lib/tuist_web/live/gradle_build_live.html.heex:516 lib/tuist_web/live/gradle_build_live.html.heex:713 lib/tuist_web/live/gradle_build_live.html.heex:1108 lib/tuist_web/live/gradle_build_runs_live.html.heex:34 lib/tuist_web/live/gradle_tasks_live.html.heex:233 lib/tuist_web/live/gradle_tasks_live.html.heex:395
 #, elixir-autogen, elixir-format
 msgid "Sort by:"
-msgstr "Sırala:"
+msgstr "Sıralama ölçütü:"
 
-#: lib/tuist_web/live/gradle_build_live.ex:580
-#: lib/tuist_web/live/gradle_build_live.html.heex:247
-#: lib/tuist_web/live/gradle_build_live.html.heex:254
-#: lib/tuist_web/live/gradle_build_live.html.heex:334
-#: lib/tuist_web/live/gradle_build_live.html.heex:511
-#: lib/tuist_web/live/gradle_build_live.html.heex:608
+#: lib/tuist_web/live/gradle_build_live.ex:584 lib/tuist_web/live/gradle_build_live.html.heex:257 lib/tuist_web/live/gradle_build_live.html.heex:264 lib/tuist_web/live/gradle_build_live.html.heex:343 lib/tuist_web/live/gradle_build_live.html.heex:520 lib/tuist_web/live/gradle_build_live.html.heex:614
 #, elixir-autogen, elixir-format
 msgid "Started after"
-msgstr "Sonra başlatıldı"
+msgstr "Şundan sonra başlatıldı"
 
-#: lib/tuist_web/live/gradle_build_live.ex:764
-#: lib/tuist_web/live/gradle_build_live.html.heex:117
-#: lib/tuist_web/live/gradle_build_live.html.heex:1159
-#: lib/tuist_web/live/gradle_build_runs_live.ex:227
-#: lib/tuist_web/live/gradle_build_runs_live.html.heex:89
+#: lib/tuist_web/live/gradle_build_live.ex:776 lib/tuist_web/live/gradle_build_live.html.heex:122 lib/tuist_web/live/gradle_build_live.html.heex:1163 lib/tuist_web/live/gradle_build_runs_live.ex:227 lib/tuist_web/live/gradle_build_runs_live.html.heex:88
 #, elixir-autogen, elixir-format
 msgid "Status"
 msgstr "Durum"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:396
+#: lib/tuist_web/live/gradle_build_live.html.heex:405
 #, elixir-autogen, elixir-format
 msgid "Status of Gradle's configuration cache for this build."
 msgstr "Bu derleme için Gradle yapılandırma önbelleğinin durumu."
 
-#: lib/tuist_web/live/gradle_build_live.ex:616
-#: lib/tuist_web/live/gradle_build_live.ex:698
-#: lib/tuist_web/live/gradle_build_live.html.heex:727
-#: lib/tuist_web/live/gradle_build_live.html.heex:790
+#: lib/tuist_web/live/gradle_build_live.ex:620 lib/tuist_web/live/gradle_build_live.ex:707 lib/tuist_web/live/gradle_build_live.html.heex:729 lib/tuist_web/live/gradle_build_live.html.heex:793
 #, elixir-autogen, elixir-format
 msgid "Subject"
 msgstr "Konu"
 
-#: lib/tuist_web/live/gradle_builds_live.html.heex:643
-#: lib/tuist_web/live/mix_builds_live.html.heex:615
+#: lib/tuist_web/live/gradle_builds_live.html.heex:620 lib/tuist_web/live/mix_builds_live.html.heex:588
 #, elixir-autogen, elixir-format
 msgid "Successful builds"
 msgstr "Başarılı derlemeler"
 
-#: lib/tuist_web/live/gradle_build_runs_live.ex:328
+#: lib/tuist_web/live/gradle_build_runs_live.ex:335
 #, elixir-autogen, elixir-format
 msgid "Tags"
 msgstr "Etiketler"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:245
-#: lib/tuist_web/live/gradle_build_live.html.heex:267
-#: lib/tuist_web/live/gradle_build_live.html.heex:316
-#: lib/tuist_web/live/gradle_build_live.html.heex:1156
-#: lib/tuist_web/live/gradle_tasks_live.html.heex:290
+#: lib/tuist_web/live/gradle_build_live.html.heex:255 lib/tuist_web/live/gradle_build_live.html.heex:275 lib/tuist_web/live/gradle_build_live.html.heex:325 lib/tuist_web/live/gradle_build_live.html.heex:1160 lib/tuist_web/live/gradle_tasks_live.html.heex:286
 #, elixir-autogen, elixir-format
 msgid "Task"
 msgstr "Görev"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:853
+#: lib/tuist_web/live/gradle_build_live.html.heex:856
 #, elixir-autogen, elixir-format
 msgid "Task hits"
 msgstr "Görev isabetleri"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:864
+#: lib/tuist_web/live/gradle_build_live.html.heex:867
 #, elixir-autogen, elixir-format
 msgid "Task misses"
 msgstr "Görev ıskalamaları"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:219
-#: lib/tuist_web/live/gradle_tasks_live.ex:45
-#: lib/tuist_web/live/gradle_tasks_live.ex:344
-#: lib/tuist_web/live/gradle_tasks_live.html.heex:8
-#: lib/tuist_web/live/gradle_tasks_live.html.heex:220
+#: lib/tuist_web/live/gradle_build_live.html.heex:229 lib/tuist_web/live/gradle_tasks_live.ex:45 lib/tuist_web/live/gradle_tasks_live.ex:349 lib/tuist_web/live/gradle_tasks_live.html.heex:8 lib/tuist_web/live/gradle_tasks_live.html.heex:213
 #, elixir-autogen, elixir-format
 msgid "Tasks"
 msgstr "Görevler"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:53
+#: lib/tuist_web/live/gradle_build_live.html.heex:58
 #, elixir-autogen, elixir-format
 msgid "Test: %{scheme}"
 msgstr "Test: %{scheme}"
 
-#: lib/tuist_web/live/gradle_overview_live.html.heex:305
-#: lib/tuist_web/live/mix_overview_live.html.heex:260
+#: lib/tuist_web/live/gradle_overview_live.html.heex:292 lib/tuist_web/live/mix_overview_live.html.heex:247
 #, elixir-autogen, elixir-format
 msgid "Tests"
 msgstr "Testler"
 
-#: lib/tuist_web/live/gradle_cache_live.html.heex:454
+#: lib/tuist_web/live/gradle_cache_live.html.heex:439
 #, elixir-autogen, elixir-format
 msgid "The 10,000 entry limit has been reached, data is only included up to %{date}. Try filtering to narrow down the dataset."
-msgstr "10.000 giriş limiti aşıldı, veriler yalnızca %{date} tarihine kadar dahil edilmiştir. Veri kümesini daraltmak için filtrelemeyi deneyin."
+msgstr "10.000 giriş sınırına ulaşıldı, veriler yalnızca %{date} tarihine kadar dahil edilmiştir. Veri kümesini daraltmak için filtrelemeyi deneyin."
 
-#: lib/tuist_web/live/gradle_builds_live.html.heex:177
-#: lib/tuist_web/live/mix_builds_live.html.heex:168
+#: lib/tuist_web/live/gradle_builds_live.html.heex:162 lib/tuist_web/live/mix_builds_live.html.heex:153
 #, elixir-autogen, elixir-format
 msgid "The average build duration with individual percentile intervals."
-msgstr "Tek tek yüzdelik dilim aralıklarıyla ortalama derleme süresi."
+msgstr "Yüzdelik dilim aralıklarıyla ortalama derleme süresi."
 
-#: lib/tuist_web/live/gradle_builds_live.html.heex:146
-#: lib/tuist_web/live/mix_builds_live.html.heex:137
+#: lib/tuist_web/live/gradle_builds_live.html.heex:131 lib/tuist_web/live/mix_builds_live.html.heex:122
 #, elixir-autogen, elixir-format
 msgid "The number of builds that failed."
 msgstr "Başarısız olan derleme sayısı."
 
-#: lib/tuist_web/live/gradle_builds_live.html.heex:126
-#: lib/tuist_web/live/mix_builds_live.html.heex:115
+#: lib/tuist_web/live/gradle_builds_live.html.heex:111 lib/tuist_web/live/mix_builds_live.html.heex:100
 #, elixir-autogen, elixir-format
 msgid "The percentage of builds that succeeded."
 msgstr "Başarılı olan derlemelerin yüzdesi."
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:874
+#: lib/tuist_web/live/gradle_build_live.html.heex:877
 #, elixir-autogen, elixir-format
 msgid "The percentage of cacheable tasks that were cache hits (local + remote)."
-msgstr "Önbelleklenebilir görevlerden önbellek isabeti (yerel + uzak) olanların yüzdesi."
+msgstr "Önbellek isabeti (yerel + uzak) olan önbelleğe alınabilir görevlerin yüzdesi."
 
-#: lib/tuist_web/live/gradle_builds_live.html.heex:111
+#: lib/tuist_web/live/gradle_builds_live.html.heex:96
 #, elixir-autogen, elixir-format
 msgid "The total number of Gradle builds."
 msgstr "Toplam Gradle derleme sayısı."
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:1219
+#: lib/tuist_web/live/gradle_build_live.html.heex:1223
 #, elixir-autogen, elixir-format
 msgid "This build has no cacheable task data."
-msgstr "Bu derlemenin önbelleklenebilir görev verisi yok."
+msgstr "Bu derlemede önbelleğe alınabilir görev verisi yok."
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:358
+#: lib/tuist_web/live/gradle_build_live.html.heex:367
 #, elixir-autogen, elixir-format
 msgid "This build has no task data."
-msgstr "Bu derlemenin görev verisi yok."
+msgstr "Bu derlemede görev verisi yok."
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:386
+#: lib/tuist_web/live/gradle_build_live.html.heex:395
 #, elixir-autogen, elixir-format
 msgid "Time Gradle spent configuring this build."
 msgstr "Gradle'ın bu derlemeyi yapılandırmak için harcadığı süre."
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:409
+#: lib/tuist_web/live/gradle_build_live.html.heex:418
 #, elixir-autogen, elixir-format
 msgid "Time spent loading a reused configuration cache entry."
-msgstr "Yeniden kullanılan bir yapılandırma önbelleği girdisinin yüklenmesi için geçen süre."
+msgstr "Yeniden kullanılan bir yapılandırma önbellek girdisinin yüklenmesi için harcanan süre."
 
-#: lib/tuist_web/live/gradle_builds_live.html.heex:109
-#: lib/tuist_web/live/mix_builds_live.html.heex:98
+#: lib/tuist_web/live/gradle_builds_live.html.heex:94 lib/tuist_web/live/mix_builds_live.html.heex:83
 #, elixir-autogen, elixir-format
 msgid "Total builds"
-msgstr "Toplam derleme sayısı"
+msgstr "Toplam derleme"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:886
+#: lib/tuist_web/live/gradle_build_live.html.heex:889
 #, elixir-autogen, elixir-format
 msgid "Total size of cache artifacts downloaded from remote cache."
 msgstr "Uzak önbellekten indirilen önbellek yapıtlarının toplam boyutu."
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:897
+#: lib/tuist_web/live/gradle_build_live.html.heex:900
 #, elixir-autogen, elixir-format
 msgid "Total size of cache artifacts uploaded to remote cache."
 msgstr "Uzak önbelleğe yüklenen önbellek yapıtlarının toplam boyutu."
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:680
+#: lib/tuist_web/live/gradle_build_live.html.heex:686
 #, elixir-autogen, elixir-format
 msgid "Total time spent in recorded artifact transforms."
-msgstr "Kaydedilen yapıt dönüşümlerinde harcanan toplam süre."
+msgstr "Kayıtlı artifact dönüşümlerinde harcanan toplam süre."
 
-#: lib/tuist_web/live/gradle_build_live.ex:614
-#: lib/tuist_web/live/gradle_build_live.ex:682
-#: lib/tuist_web/live/gradle_build_live.html.heex:711
-#: lib/tuist_web/live/gradle_build_live.html.heex:755
+#: lib/tuist_web/live/gradle_build_live.ex:618 lib/tuist_web/live/gradle_build_live.ex:689 lib/tuist_web/live/gradle_build_live.html.heex:717 lib/tuist_web/live/gradle_build_live.html.heex:758
 #, elixir-autogen, elixir-format
 msgid "Transform"
-msgstr "Dönüşüm"
+msgstr "Dönüştür"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:678
+#: lib/tuist_web/live/gradle_build_live.html.heex:684
 #, elixir-autogen, elixir-format
 msgid "Transform time"
-msgstr "Dönüşüm süresi"
+msgstr "Dönüştürme süresi"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:670
+#: lib/tuist_web/live/gradle_build_live.html.heex:676
 #, elixir-autogen, elixir-format
 msgid "Transforms"
-msgstr "Dönüşümler"
+msgstr "Dönüştürmeler"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:646
-#: lib/tuist_web/live/gradle_build_live.html.heex:826
+#: lib/tuist_web/live/gradle_build_live.html.heex:652 lib/tuist_web/live/gradle_build_live.html.heex:829
 #, elixir-autogen, elixir-format
 msgid "Try adjusting your search or filters."
 msgstr "Aramanızı veya filtrelerinizi değiştirmeyi deneyin."
@@ -1111,183 +772,132 @@ msgstr "Aramanızı veya filtrelerinizi değiştirmeyi deneyin."
 msgid "Tuist documentation"
 msgstr "Tuist belgeleri"
 
-#: lib/tuist_web/live/gradle_builds_live.html.heex:499
-#: lib/tuist_web/live/mix_builds_live.html.heex:465
+#: lib/tuist_web/live/gradle_builds_live.html.heex:484 lib/tuist_web/live/mix_builds_live.html.heex:450
 #, elixir-autogen, elixir-format
 msgid "Type:"
 msgstr "Tür:"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:56
-#: lib/tuist_web/live/gradle_build_runs_live.html.heex:119
-#: lib/tuist_web/live/gradle_build_runs_live.html.heex:173
-#: lib/tuist_web/live/gradle_cache_live.ex:247
-#: lib/tuist_web/live/gradle_tasks_live.html.heex:449
+#: lib/tuist_web/live/gradle_build_live.html.heex:61 lib/tuist_web/live/gradle_build_runs_live.html.heex:118 lib/tuist_web/live/gradle_build_runs_live.html.heex:172 lib/tuist_web/live/gradle_cache_live.ex:247 lib/tuist_web/live/gradle_tasks_live.html.heex:448
 #, elixir-autogen, elixir-format
 msgid "Unknown"
 msgstr "Bilinmiyor"
 
-#: lib/tuist_web/helpers/gradle_task.ex:16
-#: lib/tuist_web/live/gradle_build_live.ex:726
+#: lib/tuist_web/helpers/gradle_task.ex:16 lib/tuist_web/live/gradle_build_live.ex:738
 #, elixir-autogen, elixir-format
 msgid "Up-to-date"
 msgstr "Güncel"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:1062
+#: lib/tuist_web/live/gradle_build_live.html.heex:1065
 #, elixir-autogen, elixir-format
 msgid "Upload throughput"
-msgstr "Yükleme verimliliği"
+msgstr "Yükleme hızı"
 
-#: lib/tuist_web/live/gradle_build_live.ex:812
+#: lib/tuist_web/live/gradle_build_live.ex:825
 #, elixir-autogen, elixir-format
 msgid "Valid"
 msgstr "Geçerli"
 
-#: lib/tuist_web/live/gradle_builds_live.html.heex:633
-#: lib/tuist_web/live/gradle_cache_live.html.heex:572
-#: lib/tuist_web/live/gradle_overview_live.html.heex:311
-#: lib/tuist_web/live/gradle_overview_live.html.heex:617
-#: lib/tuist_web/live/mix_builds_live.html.heex:605
-#: lib/tuist_web/live/mix_overview_live.html.heex:264
-#: lib/tuist_web/live/mix_overview_live.html.heex:554
+#: lib/tuist_web/live/gradle_builds_live.html.heex:610 lib/tuist_web/live/gradle_cache_live.html.heex:557 lib/tuist_web/live/gradle_overview_live.html.heex:298 lib/tuist_web/live/gradle_overview_live.html.heex:591 lib/tuist_web/live/mix_builds_live.html.heex:578 lib/tuist_web/live/mix_overview_live.html.heex:251 lib/tuist_web/live/mix_overview_live.html.heex:528
 #, elixir-autogen, elixir-format
 msgid "View more"
-msgstr "Daha fazla görüntüle"
+msgstr "Daha fazlasını görüntüle"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:1209
+#: lib/tuist_web/live/gradle_build_live.html.heex:1213
 #, elixir-autogen, elixir-format
 msgid "Why it missed"
-msgstr "Neden isabet etmedi"
+msgstr "Neden ıskaladı"
 
 #: lib/tuist_web/live/gradle_cache_live.html.heex:7
 #, elixir-autogen, elixir-format
 msgid "You can set up the Gradle cache for your project by running:"
-msgstr "Gradle önbelleğini projeniz için şu komutu çalıştırarak kurabilirsiniz:"
+msgstr "Projeniz için Gradle önbelleğini şu komutu çalıştırarak ayarlayabilirsiniz:"
 
-#: lib/tuist_web/live/gradle_builds_live.html.heex:371
-#: lib/tuist_web/live/gradle_cache_live.html.heex:438
-#: lib/tuist_web/live/gradle_tasks_live.ex:434
-#: lib/tuist_web/live/mix_builds_live.html.heex:334
+#: lib/tuist_web/live/gradle_builds_live.html.heex:356 lib/tuist_web/live/gradle_cache_live.html.heex:423 lib/tuist_web/live/gradle_tasks_live.ex:439 lib/tuist_web/live/mix_builds_live.html.heex:319
 #, elixir-autogen, elixir-format
 msgid "p50"
 msgstr "p50"
 
-#: lib/tuist_web/live/gradle_builds_live.html.heex:164
-#: lib/tuist_web/live/mix_builds_live.html.heex:155
+#: lib/tuist_web/live/gradle_builds_live.html.heex:149 lib/tuist_web/live/mix_builds_live.html.heex:140
 #, elixir-autogen, elixir-format
 msgid "p50 build duration"
 msgstr "p50 derleme süresi"
 
-#: lib/tuist_web/live/gradle_cache_live.html.heex:144
+#: lib/tuist_web/live/gradle_cache_live.html.heex:129
 #, elixir-autogen, elixir-format
 msgid "p50 cache hit rate"
-msgstr "p50 önbellek isabeti oranı"
+msgstr "p50 önbellek isabet oranı"
 
-#: lib/tuist_web/live/gradle_builds_live.html.heex:357
-#: lib/tuist_web/live/gradle_cache_live.html.heex:425
-#: lib/tuist_web/live/gradle_tasks_live.ex:433
-#: lib/tuist_web/live/mix_builds_live.html.heex:326
+#: lib/tuist_web/live/gradle_builds_live.html.heex:342 lib/tuist_web/live/gradle_cache_live.html.heex:410 lib/tuist_web/live/gradle_tasks_live.ex:438 lib/tuist_web/live/mix_builds_live.html.heex:311
 #, elixir-autogen, elixir-format
 msgid "p90"
 msgstr "p90"
 
-#: lib/tuist_web/live/gradle_builds_live.html.heex:163
-#: lib/tuist_web/live/mix_builds_live.html.heex:154
+#: lib/tuist_web/live/gradle_builds_live.html.heex:148 lib/tuist_web/live/mix_builds_live.html.heex:139
 #, elixir-autogen, elixir-format
 msgid "p90 build duration"
 msgstr "p90 derleme süresi"
 
-#: lib/tuist_web/live/gradle_cache_live.html.heex:143
+#: lib/tuist_web/live/gradle_cache_live.html.heex:128
 #, elixir-autogen, elixir-format
 msgid "p90 cache hit rate"
-msgstr "p90 önbellek isabeti oranı"
+msgstr "p90 önbellek isabet oranı"
 
-#: lib/tuist_web/live/gradle_builds_live.html.heex:343
-#: lib/tuist_web/live/gradle_cache_live.html.heex:412
-#: lib/tuist_web/live/gradle_tasks_live.ex:432
-#: lib/tuist_web/live/mix_builds_live.html.heex:318
+#: lib/tuist_web/live/gradle_builds_live.html.heex:328 lib/tuist_web/live/gradle_cache_live.html.heex:397 lib/tuist_web/live/gradle_tasks_live.ex:437 lib/tuist_web/live/mix_builds_live.html.heex:303
 #, elixir-autogen, elixir-format
 msgid "p99"
 msgstr "p99"
 
-#: lib/tuist_web/live/gradle_builds_live.html.heex:162
-#: lib/tuist_web/live/mix_builds_live.html.heex:153
+#: lib/tuist_web/live/gradle_builds_live.html.heex:147 lib/tuist_web/live/mix_builds_live.html.heex:138
 #, elixir-autogen, elixir-format
 msgid "p99 build duration"
 msgstr "p99 derleme süresi"
 
-#: lib/tuist_web/live/gradle_cache_live.html.heex:142
+#: lib/tuist_web/live/gradle_cache_live.html.heex:127
 #, elixir-autogen, elixir-format
 msgid "p99 cache hit rate"
-msgstr "p99 önbellek isabeti oranı"
+msgstr "p99 önbellek isabet oranı"
 
-#: lib/tuist_web/helpers/mix_analytics.ex:38
-#: lib/tuist_web/live/gradle_builds_live.ex:192
-#: lib/tuist_web/live/gradle_cache_live.ex:254
-#: lib/tuist_web/live/gradle_overview_live.ex:165
-#: lib/tuist_web/live/gradle_tasks_live.ex:91
+#: lib/tuist_web/helpers/mix_analytics.ex:40 lib/tuist_web/live/gradle_builds_live.ex:194 lib/tuist_web/live/gradle_cache_live.ex:256 lib/tuist_web/live/gradle_overview_live.ex:169 lib/tuist_web/live/gradle_tasks_live.ex:93
 #, elixir-autogen, elixir-format
 msgid "since last month"
 msgstr "geçen aydan beri"
 
-#: lib/tuist_web/helpers/mix_analytics.ex:37
-#: lib/tuist_web/live/gradle_builds_live.ex:191
-#: lib/tuist_web/live/gradle_cache_live.ex:253
-#: lib/tuist_web/live/gradle_overview_live.ex:164
-#: lib/tuist_web/live/gradle_tasks_live.ex:90
+#: lib/tuist_web/helpers/mix_analytics.ex:37 lib/tuist_web/helpers/mix_analytics.ex:42 lib/tuist_web/live/gradle_builds_live.ex:191 lib/tuist_web/live/gradle_builds_live.ex:196 lib/tuist_web/live/gradle_cache_live.ex:253 lib/tuist_web/live/gradle_cache_live.ex:258 lib/tuist_web/live/gradle_overview_live.ex:166 lib/tuist_web/live/gradle_overview_live.ex:171 lib/tuist_web/live/gradle_tasks_live.ex:90 lib/tuist_web/live/gradle_tasks_live.ex:95
 #, elixir-autogen, elixir-format
 msgid "since last period"
 msgstr "geçen dönemden beri"
 
-#: lib/tuist_web/helpers/mix_analytics.ex:35
-#: lib/tuist_web/live/gradle_builds_live.ex:189
-#: lib/tuist_web/live/gradle_cache_live.ex:251
-#: lib/tuist_web/live/gradle_overview_live.ex:162
-#: lib/tuist_web/live/gradle_tasks_live.ex:88
+#: lib/tuist_web/helpers/mix_analytics.ex:35 lib/tuist_web/live/gradle_builds_live.ex:189 lib/tuist_web/live/gradle_cache_live.ex:251 lib/tuist_web/live/gradle_overview_live.ex:164 lib/tuist_web/live/gradle_tasks_live.ex:88
 #, elixir-autogen, elixir-format
 msgid "since last week"
 msgstr "geçen haftadan beri"
 
-#: lib/tuist_web/helpers/mix_analytics.ex:36
-#: lib/tuist_web/live/gradle_builds_live.ex:190
-#: lib/tuist_web/live/gradle_cache_live.ex:252
-#: lib/tuist_web/live/gradle_overview_live.ex:163
-#: lib/tuist_web/live/gradle_tasks_live.ex:89
+#: lib/tuist_web/helpers/mix_analytics.ex:36 lib/tuist_web/live/gradle_builds_live.ex:190 lib/tuist_web/live/gradle_cache_live.ex:252 lib/tuist_web/live/gradle_overview_live.ex:165 lib/tuist_web/live/gradle_tasks_live.ex:89
 #, elixir-autogen, elixir-format
 msgid "since last year"
 msgstr "geçen yıldan beri"
 
-#: lib/tuist_web/helpers/mix_analytics.ex:34
-#: lib/tuist_web/live/gradle_builds_live.ex:188
-#: lib/tuist_web/live/gradle_cache_live.ex:250
-#: lib/tuist_web/live/gradle_overview_live.ex:161
-#: lib/tuist_web/live/gradle_tasks_live.ex:87
+#: lib/tuist_web/helpers/mix_analytics.ex:34 lib/tuist_web/live/gradle_builds_live.ex:188 lib/tuist_web/live/gradle_cache_live.ex:250 lib/tuist_web/live/gradle_overview_live.ex:163 lib/tuist_web/live/gradle_tasks_live.ex:87
 #, elixir-autogen, elixir-format
 msgid "since yesterday"
 msgstr "dünden beri"
 
-#: lib/tuist_web/live/gradle_build_live.ex:809
-#: lib/tuist_web/live/gradle_build_live.ex:832
-#: lib/tuist_web/live/gradle_build_live.html.heex:417
-#: lib/tuist_web/live/gradle_build_live.html.heex:1193
-#: lib/tuist_web/live/gradle_build_live.html.heex:1213
+#: lib/tuist_web/live/gradle_build_live.ex:822 lib/tuist_web/live/gradle_build_live.ex:845 lib/tuist_web/live/gradle_build_live.html.heex:426 lib/tuist_web/live/gradle_build_live.html.heex:1197 lib/tuist_web/live/gradle_build_live.html.heex:1217
 #, elixir-autogen, elixir-format
 msgid "—"
-msgstr "—"
+msgstr "-"
 
-#: lib/tuist_web/live/gradle_tasks_live.html.heex:89
+#: lib/tuist_web/live/gradle_tasks_live.html.heex:82
 #, elixir-autogen, elixir-format
 msgid "Analytics could not be loaded"
-msgstr "Analizler yüklenemedi"
+msgstr "Analitikler yüklenemedi"
 
-#: lib/tuist_web/live/gradle_tasks_live.ex:513
-#: lib/tuist_web/live/gradle_tasks_live.html.heex:345
+#: lib/tuist_web/live/gradle_tasks_live.ex:518 lib/tuist_web/live/gradle_tasks_live.html.heex:341
 #, elixir-autogen, elixir-format
 msgid "Cumulative time"
 msgstr "Kümülatif süre"
 
-#: lib/tuist_web/live/gradle_tasks_live.ex:355
-#: lib/tuist_web/live/gradle_tasks_live.ex:514
-#: lib/tuist_web/live/gradle_tasks_live.html.heex:300
+#: lib/tuist_web/live/gradle_tasks_live.ex:360 lib/tuist_web/live/gradle_tasks_live.ex:519 lib/tuist_web/live/gradle_tasks_live.html.heex:296
 #, elixir-autogen, elixir-format
 msgid "Executions"
 msgstr "Çalıştırmalar"
@@ -1297,125 +907,122 @@ msgstr "Çalıştırmalar"
 msgid "Incremental"
 msgstr "Artımlı"
 
-#: lib/tuist_web/live/gradle_tasks_live.html.heex:276
+#: lib/tuist_web/live/gradle_tasks_live.html.heex:272
 #, elixir-autogen, elixir-format
 msgid "No builds in this period"
 msgstr "Bu dönemde derleme yok"
 
-#: lib/tuist_web/live/gradle_tasks_live.html.heex:275
+#: lib/tuist_web/live/gradle_tasks_live.html.heex:271
 #, elixir-autogen, elixir-format
 msgid "No matching paths"
-msgstr "Eşleşen yol bulunamadı"
+msgstr "Eşleşen yol yok"
 
-#: lib/tuist_web/live/gradle_tasks_live.html.heex:93
+#: lib/tuist_web/live/gradle_tasks_live.html.heex:86
 #, elixir-autogen, elixir-format
 msgid "Refresh the page to try again."
 msgstr "Tekrar denemek için sayfayı yenileyin."
 
-#: lib/tuist_web/live/gradle_tasks_live.html.heex:232
+#: lib/tuist_web/live/gradle_tasks_live.html.heex:225
 #, elixir-autogen, elixir-format
 msgid "Search by path"
 msgstr "Yola göre ara"
 
-#: lib/tuist_web/live/gradle_tasks_live.html.heex:265
+#: lib/tuist_web/live/gradle_tasks_live.html.heex:261
 #, elixir-autogen, elixir-format
 msgid "Showing the 10,000 entities with the most execution time. Narrow the filters to see more."
-msgstr "En çok yürütme süresine sahip 10.000 varlık gösteriliyor. Daha fazlasını görmek için filtreleri daraltın."
+msgstr "En fazla yürütme süresine sahip 10.000 varlık gösteriliyor. Daha fazlasını görmek için filtreleri daraltın."
 
-#: lib/tuist_web/live/gradle_tasks_live.ex:356
+#: lib/tuist_web/live/gradle_tasks_live.ex:361
 #, elixir-autogen, elixir-format
 msgid "Tasks that ran instead of reusing outputs."
-msgstr "Çıktıları yeniden kullanmak yerine çalışan görevler."
+msgstr "Çıktıları yeniden kullanmak yerine çalıştırılan görevler."
 
-#: lib/tuist_web/live/gradle_tasks_live.html.heex:279
+#: lib/tuist_web/live/gradle_tasks_live.html.heex:275
 #, elixir-autogen, elixir-format
 msgid "Try a different date range or adjust the filters."
 msgstr "Farklı bir tarih aralığı deneyin veya filtreleri ayarlayın."
 
-#: lib/tuist_web/live/gradle_tasks_live.ex:346
+#: lib/tuist_web/live/gradle_tasks_live.ex:351
 #, elixir-autogen, elixir-format
 msgid "Distinct tasks observed in matching builds. Each chart point counts distinct tasks in that interval."
-msgstr "Eşleşen yapımlarda gözlemlenen benzersiz görevler. Her grafik noktası, o aralıktaki benzersiz görev sayısını temsil eder."
+msgstr "Eşleşen derlemelerde gözlemlenen benzersiz görevler. Grafikteki her nokta, o aralıktaki benzersiz görev sayısını gösterir."
 
-#: lib/tuist_web/live/gradle_tasks_live.html.heex:198
+#: lib/tuist_web/live/gradle_tasks_live.html.heex:191
 #, elixir-autogen, elixir-format
 msgid "No data in this period"
 msgstr "Bu dönemde veri yok"
 
-#: lib/tuist_web/live/gradle_task_execution_live.ex:45
-#: lib/tuist_web/live/gradle_tasks_live.ex:523
+#: lib/tuist_web/live/gradle_task_execution_live.ex:45 lib/tuist_web/live/gradle_tasks_live.ex:528
 #, elixir-autogen, elixir-format
 msgid "Not cacheable"
-msgstr "Önbelleklenemez"
+msgstr "Önbelleğe alınamaz"
 
-#: lib/tuist_web/live/gradle_task_execution_live.ex:57
-#: lib/tuist_web/live/gradle_tasks_live.ex:524
+#: lib/tuist_web/live/gradle_task_execution_live.ex:57 lib/tuist_web/live/gradle_tasks_live.ex:529
 #, elixir-autogen, elixir-format
 msgid "Unknown cacheability"
 msgstr "Bilinmeyen önbelleklenebilirlik"
 
-#: lib/tuist_web/live/gradle_tasks_live.ex:517
+#: lib/tuist_web/live/gradle_tasks_live.ex:522
 #, elixir-autogen, elixir-format
 msgid "p50 duration"
 msgstr "p50 süre"
 
-#: lib/tuist_web/live/gradle_tasks_live.ex:518
+#: lib/tuist_web/live/gradle_tasks_live.ex:523
 #, elixir-autogen, elixir-format
 msgid "p90 duration"
-msgstr "p90 süre"
+msgstr "p90 süresi"
 
-#: lib/tuist_web/live/gradle_tasks_live.ex:519
+#: lib/tuist_web/live/gradle_tasks_live.ex:524
 #, elixir-autogen, elixir-format
 msgid "p99 duration"
-msgstr "p99 süre"
+msgstr "p99 süresi"
 
-#: lib/tuist_web/live/gradle_tasks_live.ex:515
-#: lib/tuist_web/live/gradle_tasks_live.html.heex:308
+#: lib/tuist_web/live/gradle_tasks_live.ex:520 lib/tuist_web/live/gradle_tasks_live.html.heex:304
 #, elixir-autogen, elixir-format
 msgid "Misses"
-msgstr "Kaçırmalar"
+msgstr "Iskalamalar"
 
-#: lib/tuist_web/live/gradle_tasks_live.ex:392
+#: lib/tuist_web/live/gradle_tasks_live.ex:397
 #, elixir-autogen, elixir-format
 msgid "Task duration percentile across executions in the selected period."
-msgstr "Seçilen dönemdeki yürütmeler genelinde görev süresi yüzdeliği."
+msgstr "Seçili dönemdeki çalıştırmalara göre görev süresi yüzdelik dilimi."
 
-#: lib/tuist_web/live/gradle_tasks_live.ex:379
+#: lib/tuist_web/live/gradle_tasks_live.ex:384
 #, elixir-autogen, elixir-format
 msgid "p50 task duration"
 msgstr "p50 görev süresi"
 
-#: lib/tuist_web/live/gradle_tasks_live.ex:378
+#: lib/tuist_web/live/gradle_tasks_live.ex:383
 #, elixir-autogen, elixir-format
 msgid "p90 task duration"
 msgstr "p90 görev süresi"
 
-#: lib/tuist_web/live/gradle_tasks_live.ex:380
+#: lib/tuist_web/live/gradle_tasks_live.ex:385
 #, elixir-autogen, elixir-format
 msgid "p99 task duration"
 msgstr "p99 görev süresi"
 
-#: lib/tuist_web/live/gradle_tasks_live.ex:391
+#: lib/tuist_web/live/gradle_tasks_live.ex:396
 #, elixir-autogen, elixir-format
 msgid "Average task duration across executions in the selected period."
-msgstr "Seçilen dönemdeki yürütmeler genelinde ortalama görev süresi."
+msgstr "Seçili dönemdeki çalıştırmalara göre ortalama görev süresi."
 
-#: lib/tuist_web/live/gradle_tasks_live.ex:377
+#: lib/tuist_web/live/gradle_tasks_live.ex:382
 #, elixir-autogen, elixir-format
 msgid "Avg. task duration"
 msgstr "Ort. görev süresi"
 
-#: lib/tuist_web/live/gradle_tasks_live.html.heex:477
+#: lib/tuist_web/live/gradle_tasks_live.html.heex:476
 #, elixir-autogen, elixir-format
 msgid "No task executions found"
-msgstr "Görev yürütmesi bulunamadı"
+msgstr "Görev çalıştırması bulunamadı"
 
-#: lib/tuist_web/live/gradle_tasks_live.html.heex:370
+#: lib/tuist_web/live/gradle_tasks_live.html.heex:366
 #, elixir-autogen, elixir-format
 msgid "Task executions"
-msgstr "Görev yürütmeleri"
+msgstr "Görev çalıştırmaları"
 
-#: lib/tuist_web/live/gradle_tasks_live.html.heex:478
+#: lib/tuist_web/live/gradle_tasks_live.html.heex:477
 #, elixir-autogen, elixir-format
 msgid "Try updating your search"
 msgstr "Aramanızı güncellemeyi deneyin"
@@ -1423,32 +1030,32 @@ msgstr "Aramanızı güncellemeyi deneyin"
 #: lib/tuist_web/helpers/gradle_task.ex:17
 #, elixir-autogen, elixir-format
 msgid "Succeeded"
-msgstr "Başarılı oldu"
+msgstr "Başarılı"
 
-#: lib/tuist_web/live/gradle_tasks_live.ex:415
+#: lib/tuist_web/live/gradle_tasks_live.ex:420
 #, elixir-autogen, elixir-format
 msgid "%{change} pp"
 msgstr "%{change} pp"
 
-#: lib/tuist_web/live/gradle_tasks_live.html.heex:179
+#: lib/tuist_web/live/gradle_tasks_live.html.heex:172
 #, elixir-autogen, elixir-format
 msgid "Cache hit rate does not apply to this task."
-msgstr "Önbellek isabet oranı bu görev için geçerli değildir."
+msgstr "Önbellek isabet oranı bu görev için geçerli değil."
 
-#: lib/tuist_web/live/gradle_tasks_live.ex:364
+#: lib/tuist_web/live/gradle_tasks_live.ex:369
 #, elixir-autogen, elixir-format
 msgid "Remote cache hits divided by hits and confirmed misses. Local cache hits and up-to-date tasks are excluded."
-msgstr "Uzak önbellek isabetlerinin, isabetler ve doğrulanmış ıskalamaların toplamına bölümü. Yerel önbellek isabetleri ve güncel görevler hariçtir."
+msgstr "Uzak önbellek isabetlerinin, isabetler ve doğrulanmış ıskalamalar toplamına oranı. Yerel önbellek isabetleri ve güncel görevler hariçtir."
 
-#: lib/tuist_web/live/gradle_tasks_live.html.heex:181
+#: lib/tuist_web/live/gradle_tasks_live.html.heex:174
 #, elixir-autogen, elixir-format
 msgid "These builds did not report enough cache information to calculate a hit rate."
-msgstr "Bu derlemeler, isabet oranını hesaplamak için yeterli önbellek bilgisi bildirmedi."
+msgstr "Bu derlemeler, isabet oranı hesaplamak için yeterli önbellek bilgisi bildirmedi."
 
 #: lib/tuist_web/live/gradle_task_execution_live.html.heex:101
 #, elixir-autogen, elixir-format
 msgid "Artifact size"
-msgstr "Yapıt boyutu"
+msgstr "Yapı boyutu"
 
 #: lib/tuist_web/live/gradle_task_execution_live.html.heex:79
 #, elixir-autogen, elixir-format
@@ -1460,16 +1067,15 @@ msgstr "Derleme yolu"
 msgid "Cache"
 msgstr "Önbellek"
 
-#: lib/tuist_web/live/gradle_task_execution_live.ex:55
-#: lib/tuist_web/live/gradle_task_execution_live.ex:56
+#: lib/tuist_web/live/gradle_task_execution_live.ex:55 lib/tuist_web/live/gradle_task_execution_live.ex:56
 #, elixir-autogen, elixir-format
 msgid "Cacheable"
-msgstr "Önbellenebilir"
+msgstr "Önbelleğe alınabilir"
 
 #: lib/tuist_web/live/gradle_task_execution_live.html.heex:39
 #, elixir-autogen, elixir-format
 msgid "Execution details"
-msgstr "Çalıştırma detayları"
+msgstr "Çalıştırma ayrıntıları"
 
 #: lib/tuist_web/live/gradle_task_execution_live.ex:48
 #, elixir-autogen, elixir-format
@@ -1479,7 +1085,7 @@ msgstr "İsabet"
 #: lib/tuist_web/live/gradle_task_execution_live.ex:49
 #, elixir-autogen, elixir-format
 msgid "Miss"
-msgstr "Isırmama"
+msgstr "Iskalama"
 
 #: lib/tuist_web/live/gradle_task_execution_live.html.heex:97
 #, elixir-autogen, elixir-format
@@ -1511,20 +1117,17 @@ msgstr "Hata"
 msgid "Task: %{name}"
 msgstr "Görev: %{name}"
 
-#: lib/tuist_web/helpers/gradle_task.ex:14
-#: lib/tuist_web/live/gradle_build_live.ex:724
-#: lib/tuist_web/live/gradle_build_live.ex:769
+#: lib/tuist_web/helpers/gradle_task.ex:14 lib/tuist_web/live/gradle_build_live.ex:736 lib/tuist_web/live/gradle_build_live.ex:782
 #, elixir-autogen, elixir-format
 msgid "Cache hit"
 msgstr "Önbellek isabeti"
 
-#: lib/tuist_web/live/mix_builds_live.html.heex:100
+#: lib/tuist_web/live/mix_builds_live.html.heex:85
 #, elixir-autogen, elixir-format
 msgid "The total number of mix compile runs."
-msgstr "Mix derleme çalıştırmalarının toplam sayısı."
+msgstr "Toplam mix derleme çalıştırma sayısı."
 
-#: lib/tuist_web/components/build_health.ex:49
-#: lib/tuist_web/live/gradle_build_live.html.heex:200
+#: lib/tuist_web/components/build_health.ex:49 lib/tuist_web/live/gradle_build_live.html.heex:205
 #, elixir-autogen, elixir-format
 msgid "Not reported"
 msgstr "Raporlanmadı"
@@ -1532,36 +1135,89 @@ msgstr "Raporlanmadı"
 #: lib/tuist_web/components/build_health.ex:34
 #, elixir-autogen, elixir-format
 msgid "Estimated task execution time saved by cache hits. Parallel tasks can overlap, so this is not elapsed build time saved. Only builds with a reported estimate are included."
-msgstr "Önbellek isabetleriyle tahmini olarak kazanılan görev yürütme süresi. Paralel görevler çakışabileceğinden bu, geçen derleme süresindeki tasarruf değildir. Yalnızca tahmini süre raporlanan derlemeler dahil edilir."
+msgstr "Önbellek isabetleriyle tahmini olarak tasarruf edilen görev yürütme süresi. Paralel görevler çakışabileceğinden bu, kaydedilen geçen derleme süresi değildir. Yalnızca tahmini bir değer raporlanan derlemeler dahildir."
 
 #: lib/tuist_web/components/build_health.ex:133
 #, elixir-autogen, elixir-format
 msgid "No task time estimates reported for this period."
-msgstr "Bu dönem için herhangi bir görev süresi tahmini raporlanmadı."
+msgstr "Bu dönem için raporlanan görev süresi tahmini yok."
 
-#: lib/tuist_web/components/build_health.ex:31
-#: lib/tuist_web/components/build_health.ex:112
-#: lib/tuist_web/live/gradle_build_live.html.heex:186
+#: lib/tuist_web/components/build_health.ex:31 lib/tuist_web/components/build_health.ex:112 lib/tuist_web/live/gradle_build_live.html.heex:191
 #, elixir-autogen, elixir-format
 msgid "Cumulative task time saved"
-msgstr "Birikimli kazanılan görev süresi"
+msgstr "Kümülatif olarak tasarruf edilen görev süresi"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:192
+#: lib/tuist_web/live/gradle_build_live.html.heex:197
 #, elixir-autogen, elixir-format
 msgid "Estimated task execution time saved by cache hits. Parallel tasks can overlap, so this is not elapsed build time saved."
-msgstr "Önbellek isabetleriyle tahmini olarak kazanılan görev yürütme süresi. Paralel görevler çakışabileceğinden bu, geçen derleme süresindeki tasarruf değildir."
+msgstr "Önbellek isabetleriyle tahmini olarak kazanılan görev yürütme süresi. Paralel görevler çakışabileceğinden, bu değer geçen derleme süresinden tasarruf edilen süreyi ifade etmez."
 
 #: lib/tuist_web/components/build_health.ex:66
 #, elixir-autogen, elixir-format
 msgid "No comparison available"
 msgstr "Karşılaştırma mevcut değil"
 
-#: lib/tuist_web/live/gradle_build_runs_live.ex:241
+#: lib/tuist_web/live/gradle_build_runs_live.ex:242
 #, elixir-autogen, elixir-format
 msgid "Reported name"
-msgstr "Raporlanan ad"
+msgstr "Bildirilen ad"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:213
+#: lib/tuist_web/live/gradle_build_live.html.heex:218
 #, elixir-autogen, elixir-format
 msgid "Tuist Gradle plugin version"
 msgstr "Tuist Gradle eklenti sürümü"
+
+#: lib/tuist_web/live/gradle_build_live.html.heex:311 lib/tuist_web/live/gradle_build_live.html.heex:561 lib/tuist_web/live/gradle_build_live.html.heex:752 lib/tuist_web/live/gradle_build_live.html.heex:1148 lib/tuist_web/live/gradle_build_runs_live.html.heex:67 lib/tuist_web/live/gradle_tasks_live.html.heex:255 lib/tuist_web/live/gradle_tasks_live.html.heex:422
+#, elixir-autogen, elixir-format
+msgid "Clear filters"
+msgstr "Filtreleri temizle"
+
+#: lib/tuist_web/live/gradle_build_live.html.heex:299 lib/tuist_web/live/gradle_build_live.html.heex:546 lib/tuist_web/live/gradle_build_live.html.heex:743 lib/tuist_web/live/gradle_build_live.html.heex:1136 lib/tuist_web/live/gradle_build_runs_live.html.heex:58 lib/tuist_web/live/gradle_tasks_live.html.heex:246 lib/tuist_web/live/gradle_tasks_live.html.heex:413
+#, elixir-autogen, elixir-format
+msgid "All filters in use"
+msgstr "Tüm filtreler kullanımda"
+
+#: lib/tuist_web/live/gradle_build_runs_live.ex:284
+#, elixir-autogen, elixir-format
+msgid "Enter Gradle version"
+msgstr "Gradle sürümünü girin"
+
+#: lib/tuist_web/live/gradle_build_runs_live.ex:293
+#, elixir-autogen, elixir-format
+msgid "Enter Java version"
+msgstr "Java sürümünü girin"
+
+#: lib/tuist_web/live/gradle_build_live.ex:699
+#, elixir-autogen, elixir-format
+msgid "Enter artifact"
+msgstr "Artefaktı girin"
+
+#: lib/tuist_web/live/gradle_build_runs_live.ex:252 lib/tuist_web/live/gradle_tasks_live.ex:156
+#, elixir-autogen, elixir-format
+msgid "Enter branch"
+msgstr "Dalı girin"
+
+#: lib/tuist_web/live/gradle_build_live.ex:667
+#, elixir-autogen, elixir-format
+msgid "Enter configured unit"
+msgstr "Yapılandırılmış birimi girin"
+
+#: lib/tuist_web/live/gradle_build_runs_live.ex:243
+#, elixir-autogen, elixir-format
+msgid "Enter reported name"
+msgstr "Bildirilen adı girin"
+
+#: lib/tuist_web/live/gradle_build_runs_live.ex:261
+#, elixir-autogen, elixir-format
+msgid "Enter requested tasks"
+msgstr "İstenen görevleri girin"
+
+#: lib/tuist_web/live/gradle_build_live.ex:708
+#, elixir-autogen, elixir-format
+msgid "Enter subject"
+msgstr "Konuyu girin"
+
+#: lib/tuist_web/live/gradle_build_live.ex:690
+#, elixir-autogen, elixir-format
+msgid "Enter transform"
+msgstr "Dönüşümü girin"

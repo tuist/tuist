@@ -1,19 +1,18 @@
-## This file is a PO Template file.
-##
-## "msgid"s here are often extracted from source code.
-## Add new messages manually only if they're dynamic
-## messages that can't be statically extracted.
-##
-## Run "mix gettext.extract" to bring this file up to
-## date. Leave "msgstr"s empty as changing them here has no
-## effect: edit them in PO (.po) files instead.
+#  This file is a PO Template file.
 #
+#  "msgid"s here are often extracted from source code.
+#  Add new messages manually only if they're dynamic
+#  messages that can't be statically extracted.
+#
+#  Run "mix gettext.extract" to bring this file up to
+#  date. Leave "msgstr"s empty as changing them here has no
+#  effect: edit them in PO (.po) files instead.
 msgid ""
-msgstr "Language: ka\nMIME-Version: 1.0\nContent-Type: text/plain; charset=UTF-8\nContent-Transfer-Encoding: 8bit\nPlural-Forms: nplurals=1; plural=0;\n"
+msgstr ""
+"Language: ka\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
 
-#: lib/tuist_web/live/snapshot_build_live.ex:447
-#: lib/tuist_web/live/snapshot_build_live.ex:528
-#: lib/tuist_web/live/snapshot_history_live.ex:204
+#: lib/tuist_web/live/snapshot_build_live.ex:447 lib/tuist_web/live/snapshot_build_live.ex:528 lib/tuist_web/live/snapshot_history_live.ex:205
 #, elixir-autogen, elixir-format
 msgid "%{percentage}% of pixels changed"
 msgstr "პიქსელების %{percentage}% შეიცვალა"
@@ -21,105 +20,84 @@ msgstr "პიქსელების %{percentage}% შეიცვალა"
 #: lib/tuist_web/live/snapshot_build_live.ex:452
 #, elixir-autogen, elixir-format
 msgid "%{percentage}% of pixels differ, within the %{threshold}% threshold"
-msgstr "პიქსელების %{percentage}% განსხვავდება, რაც ჯდება %{threshold}% ზღვარში"
+msgstr "პიქსელების %{percentage}% განსხვავდება, %{threshold}% ზღვარში"
 
-#: lib/tuist_web/live/snapshot_build_live.ex:838
+#: lib/tuist_web/live/snapshot_build_live.ex:871
 #, elixir-autogen, elixir-format
 msgid "Added"
-msgstr "დამატებულია"
+msgstr "დამატებული"
 
-#: lib/tuist_web/live/snapshot_commit_live.ex:220
-#: lib/tuist_web/live/snapshot_commit_live.ex:226
-#: lib/tuist_web/live/snapshots_live.html.heex:217
-#: lib/tuist_web/live/snapshots_live.html.heex:223
-#: lib/tuist_web/live/snapshots_live.html.heex:235
-#: lib/tuist_web/live/snapshots_live.html.heex:247
+#: lib/tuist_web/live/snapshot_commit_live.ex:260 lib/tuist_web/live/snapshot_commit_live.ex:266 lib/tuist_web/live/snapshots_live.html.heex:208 lib/tuist_web/live/snapshots_live.html.heex:214 lib/tuist_web/live/snapshots_live.html.heex:224 lib/tuist_web/live/snapshots_live.html.heex:236
 #, elixir-autogen, elixir-format
 msgid "All"
 msgstr "ყველა"
 
-#: lib/tuist_web/live/snapshots_live.html.heex:109
+#: lib/tuist_web/live/snapshots_live.html.heex:100
 #, elixir-autogen, elixir-format
 msgid "Analytics"
 msgstr "ანალიტიკა"
 
-#: lib/tuist_web/live/snapshots_live.html.heex:97
+#: lib/tuist_web/live/snapshots_live.html.heex:88
 #, elixir-autogen, elixir-format
 msgid "Apply"
 msgstr "გამოყენება"
 
-#: lib/tuist_web/live/snapshot_build_live.ex:213
-#: lib/tuist_web/live/snapshot_commit_live.ex:130
+#: lib/tuist_web/live/snapshot_build_live.ex:213 lib/tuist_web/live/snapshot_commit_live.ex:148
 #, elixir-autogen, elixir-format
 msgid "Approve changes"
-msgstr "ცვლილებების დადასტურება"
+msgstr "ცვლილებების დამტკიცება"
 
-#: lib/tuist_web/live/snapshot_build_live.ex:758
-#: lib/tuist_web/live/snapshot_build_live.ex:873
+#: lib/tuist_web/live/snapshot_build_live.ex:775 lib/tuist_web/live/snapshot_build_live.ex:906
 #, elixir-autogen, elixir-format
 msgid "Approved"
-msgstr "დადასტურებულია"
+msgstr "დამტკიცებული"
 
-#: lib/tuist_web/live/snapshot_build_live.ex:249
-#: lib/tuist_web/live/snapshot_build_live.ex:617
-#: lib/tuist_web/live/snapshot_build_live.ex:641
-#: lib/tuist_web/live/snapshot_build_live.ex:663
-#: lib/tuist_web/live/snapshot_build_live.ex:664
-#: lib/tuist_web/live/snapshot_build_live.ex:678
-#: lib/tuist_web/live/snapshot_build_live.ex:679
-#: lib/tuist_web/live/snapshot_build_live.ex:872
+#: lib/tuist_web/live/snapshot_build_live.ex:249 lib/tuist_web/live/snapshot_build_live.ex:617 lib/tuist_web/live/snapshot_build_live.ex:641 lib/tuist_web/live/snapshot_build_live.ex:667 lib/tuist_web/live/snapshot_build_live.ex:670 lib/tuist_web/live/snapshot_build_live.ex:690 lib/tuist_web/live/snapshot_build_live.ex:693 lib/tuist_web/live/snapshot_build_live.ex:905
 #, elixir-autogen, elixir-format
 msgid "Baseline"
-msgstr "ბაზისური ხაზი"
+msgstr "საბაზისო"
 
-#: lib/tuist_web/live/snapshot_build_live.ex:240
-#: lib/tuist_web/live/snapshot_commit_live.ex:168
+#: lib/tuist_web/live/snapshot_build_live.ex:240 lib/tuist_web/live/snapshot_commit_live.ex:190
 #, elixir-autogen, elixir-format
 msgid "Branch"
-msgstr "შტო"
+msgstr "ტოტი"
 
-#: lib/tuist_web/live/snapshot_commit_live.ex:157
+#: lib/tuist_web/live/snapshot_commit_live.ex:179
 #, elixir-autogen, elixir-format
 msgid "CI"
 msgstr "CI"
 
-#: lib/tuist_web/live/snapshots_live.ex:214
+#: lib/tuist_web/live/snapshots_live.ex:215
 #, elixir-autogen, elixir-format
 msgid "CI signalled that every job of this commit reported its snapshots."
-msgstr "CI-მ მიუთითა, რომ ამ კომიტის ყველა სამუშაომ თავისი სნეპშოტები გაგზავნა."
-
-#: lib/tuist_web/live/snapshots_live.html.heex:88
-#, elixir-autogen, elixir-format
-msgid "Cancel"
-msgstr "გაუქმება"
+msgstr "CI-მ დაადასტურა, რომ ამ კომიტის ყველა ჯობმა სნეპშოტები მოახსენა."
 
 #: lib/tuist_web/live/snapshots_live.html.heex:4
 #, elixir-autogen, elixir-format
 msgid "Catch visual regressions on every pull request"
 msgstr "ვიზუალური რეგრესიების აღმოჩენა ყოველ pull request-ზე"
 
-#: lib/tuist_web/live/snapshot_build_live.ex:837
+#: lib/tuist_web/live/snapshot_build_live.ex:870
 #, elixir-autogen, elixir-format
 msgid "Changed"
 msgstr "შეცვლილი"
 
-#: lib/tuist_web/live/snapshot_build_live.ex:244
-#: lib/tuist_web/live/snapshot_commit_live.ex:172
+#: lib/tuist_web/live/snapshot_build_live.ex:244 lib/tuist_web/live/snapshot_commit_live.ex:194
 #, elixir-autogen, elixir-format
 msgid "Commit SHA"
 msgstr "კომიტის SHA"
 
-#: lib/tuist_web/live/snapshot_commit_live.ex:180
+#: lib/tuist_web/live/snapshot_commit_live.ex:219
 #, elixir-autogen, elixir-format
 msgid "Compared with"
-msgstr "შედარებული"
+msgstr "შედარებულია"
 
-#: lib/tuist_web/live/snapshots_live.ex:206
+#: lib/tuist_web/live/snapshots_live.ex:207
 #, elixir-autogen, elixir-format
 msgid "Complete"
 msgstr "დასრულებული"
 
-#: lib/tuist_web/live/snapshot_history_live.ex:154
+#: lib/tuist_web/live/snapshot_history_live.ex:155
 #, elixir-autogen, elixir-format
 msgid "Current"
 msgstr "მიმდინარე"
@@ -129,25 +107,22 @@ msgstr "მიმდინარე"
 msgid "Custom"
 msgstr "მორგებული"
 
-#: lib/tuist_web/live/snapshot_build_live.ex:652
-#: lib/tuist_web/live/snapshot_build_live.ex:653
-#: lib/tuist_web/live/snapshot_build_live.ex:851
-#: lib/tuist_web/live/snapshot_history_live.ex:213
+#: lib/tuist_web/live/snapshot_build_live.ex:652 lib/tuist_web/live/snapshot_build_live.ex:655 lib/tuist_web/live/snapshot_build_live.ex:884 lib/tuist_web/live/snapshot_history_live.ex:214
 #, elixir-autogen, elixir-format
 msgid "Diff"
-msgstr "განსხვავება"
+msgstr "სხვაობა"
 
-#: lib/tuist_web/live/snapshot_build_live.ex:870
+#: lib/tuist_web/live/snapshot_build_live.ex:903
 #, elixir-autogen, elixir-format
 msgid "Failed"
-msgstr "ვერ მოხერხდა"
+msgstr "წარუმატებელი"
 
-#: lib/tuist_web/live/snapshot_history_live.ex:92
+#: lib/tuist_web/live/snapshot_history_live.ex:93
 #, elixir-autogen, elixir-format
 msgid "File"
 msgstr "ფაილი"
 
-#: lib/tuist_web/live/snapshot_history_live.ex:96
+#: lib/tuist_web/live/snapshot_history_live.ex:97
 #, elixir-autogen, elixir-format
 msgid "Group"
 msgstr "ჯგუფი"
@@ -157,7 +132,7 @@ msgstr "ჯგუფი"
 msgid "Images"
 msgstr "სურათები"
 
-#: lib/tuist_web/live/snapshots_live.ex:207
+#: lib/tuist_web/live/snapshots_live.ex:208
 #, elixir-autogen, elixir-format
 msgid "In progress"
 msgstr "მიმდინარეობს"
@@ -182,20 +157,17 @@ msgstr "ბოლო 30 დღე"
 msgid "Last 7 days"
 msgstr "ბოლო 7 დღე"
 
-#: lib/tuist_web/live/snapshot_commit_live.ex:203
+#: lib/tuist_web/live/snapshot_commit_live.ex:243
 #, elixir-autogen, elixir-format
 msgid "Last uploaded"
-msgstr "ბოლო ატვირთვა"
+msgstr "ბოლოს ატვირთული"
 
-#: lib/tuist_web/live/snapshot_build_live.ex:875
+#: lib/tuist_web/live/snapshot_build_live.ex:908
 #, elixir-autogen, elixir-format
 msgid "Needs review"
-msgstr "საჭიროებს გადახედვას"
+msgstr "საჭიროებს შემოწმებას"
 
-#: lib/tuist_web/live/snapshot_build_live.ex:623
-#: lib/tuist_web/live/snapshot_build_live.ex:642
-#: lib/tuist_web/live/snapshot_build_live.ex:667
-#: lib/tuist_web/live/snapshot_build_live.ex:668
+#: lib/tuist_web/live/snapshot_build_live.ex:623 lib/tuist_web/live/snapshot_build_live.ex:642 lib/tuist_web/live/snapshot_build_live.ex:675 lib/tuist_web/live/snapshot_build_live.ex:678
 #, elixir-autogen, elixir-format
 msgid "New"
 msgstr "ახალი"
@@ -203,26 +175,24 @@ msgstr "ახალი"
 #: lib/tuist_web/live/snapshot_build_live.ex:637
 #, elixir-autogen, elixir-format
 msgid "New image opacity"
-msgstr "ახალი გამოსახულების გამჭვირვალობა"
+msgstr "ახალი სურათის გაუმჭვირვალობა"
 
-#: lib/tuist_web/live/snapshot_build_live.ex:871
+#: lib/tuist_web/live/snapshot_build_live.ex:904
 #, elixir-autogen, elixir-format
 msgid "No changes"
-msgstr "ცვლილებები არ არის"
+msgstr "ცვლილებების გარეშე"
 
 #: lib/tuist_web/live/snapshot_build_live.ex:409
 #, elixir-autogen, elixir-format
 msgid "No images in this category."
-msgstr "ამ კატეგორიაში გამოსახულებები არ არის."
+msgstr "ამ კატეგორიაში სურათები არ არის."
 
-#: lib/tuist_web/live/snapshots_live.html.heex:272
+#: lib/tuist_web/live/snapshots_live.html.heex:257
 #, elixir-autogen, elixir-format
 msgid "No snapshots match this search."
-msgstr "ძებნას არცერთი სნეპშოტი არ შეესაბამება."
+msgstr "ამ ძიებას სნეპშოტები არ ემთხვევა."
 
-#: lib/tuist_web/live/snapshot_build_live.ex:241
-#: lib/tuist_web/live/snapshot_build_live.ex:724
-#: lib/tuist_web/live/snapshot_commit_live.ex:169
+#: lib/tuist_web/live/snapshot_build_live.ex:241 lib/tuist_web/live/snapshot_build_live.ex:741 lib/tuist_web/live/snapshot_commit_live.ex:191
 #, elixir-autogen, elixir-format
 msgid "None"
 msgstr "არცერთი"
@@ -230,55 +200,52 @@ msgstr "არცერთი"
 #: lib/tuist_web/live/snapshot_build_live.ex:263
 #, elixir-autogen, elixir-format
 msgid "None, first build of the set"
-msgstr "არცერთი, ნაკრების პირველი ბილდი"
+msgstr "არცერთი, სეტის პირველი ბილდი"
 
 #: lib/tuist_web/live/snapshot_build_live.ex:463
 #, elixir-autogen, elixir-format
 msgid "Not rendered in this run; carried over from the baseline"
-msgstr "ამ გაშვებაში არ განხორციელდა; გადატანილია საწყისი ვერსიიდან"
+msgstr "ამ გაშვებაში არ მოხდა რენდერი; გადატანილია საბაზისო ვერსიიდან"
 
-#: lib/tuist_web/live/snapshot_commit_live.ex:192
+#: lib/tuist_web/live/snapshot_commit_live.ex:231
 #, elixir-autogen, elixir-format
 msgid "Nothing, no earlier snapshots"
-msgstr "არაფერი, ადრეული სნეპშოტები არ არის"
+msgstr "არაფერი, ადრინდელი სნეპშოტები არ არის"
 
-#: lib/tuist_web/live/snapshot_build_live.ex:853
-#: lib/tuist_web/live/snapshot_history_live.ex:215
+#: lib/tuist_web/live/snapshot_build_live.ex:886 lib/tuist_web/live/snapshot_history_live.ex:216
 #, elixir-autogen, elixir-format
 msgid "Onion"
-msgstr "Onion"
+msgstr "ხახვი"
 
-#: lib/tuist_web/live/snapshot_build_live.ex:869
+#: lib/tuist_web/live/snapshot_build_live.ex:902
 #, elixir-autogen, elixir-format
 msgid "Processing"
 msgstr "მუშავდება"
 
-#: lib/tuist_web/live/snapshot_build_live.ex:721
+#: lib/tuist_web/live/snapshot_build_live.ex:738
 #, elixir-autogen, elixir-format
 msgid "Pull request"
 msgstr "Pull request"
 
-#: lib/tuist_web/live/snapshot_build_live.ex:222
-#: lib/tuist_web/live/snapshot_commit_live.ex:139
+#: lib/tuist_web/live/snapshot_build_live.ex:222 lib/tuist_web/live/snapshot_commit_live.ex:157
 #, elixir-autogen, elixir-format
 msgid "Reject changes"
 msgstr "ცვლილებების უარყოფა"
 
-#: lib/tuist_web/live/snapshot_build_live.ex:757
-#: lib/tuist_web/live/snapshot_build_live.ex:874
+#: lib/tuist_web/live/snapshot_build_live.ex:774 lib/tuist_web/live/snapshot_build_live.ex:907
 #, elixir-autogen, elixir-format
 msgid "Rejected"
-msgstr "უარყოფილია"
+msgstr "უარყოფილი"
 
-#: lib/tuist_web/live/snapshot_build_live.ex:839
+#: lib/tuist_web/live/snapshot_build_live.ex:872
 #, elixir-autogen, elixir-format
 msgid "Removed"
-msgstr "წაშლილია"
+msgstr "წაშლილი"
 
-#: lib/tuist_web/live/snapshot_build_live.ex:840
+#: lib/tuist_web/live/snapshot_build_live.ex:873
 #, elixir-autogen, elixir-format
 msgid "Renamed"
-msgstr "გადარქმეულია"
+msgstr "გადარქმეული"
 
 #: lib/tuist_web/live/snapshot_build_live.ex:460
 #, elixir-autogen, elixir-format
@@ -288,52 +255,39 @@ msgstr "გადარქმეულია %{name}-დან"
 #: lib/tuist_web/live/snapshot_build_live.ex:276
 #, elixir-autogen, elixir-format
 msgid "Same changes as %{commit}"
-msgstr "იგივე ცვლილებები, რაც %{commit}-ში"
+msgstr "იგივე ცვლილებები, რაც %{commit}"
 
-#: lib/tuist_web/live/snapshot_history_live.ex:88
+#: lib/tuist_web/live/snapshot_history_live.ex:89
 #, elixir-autogen, elixir-format
 msgid "Set"
-msgstr "დაყენება"
+msgstr "ნაკრები"
 
-#: lib/tuist_web/live/snapshot_commit_live.ex:221
-#: lib/tuist_web/live/snapshots_live.html.heex:218
+#: lib/tuist_web/live/snapshot_commit_live.ex:261 lib/tuist_web/live/snapshots_live.html.heex:209
 #, elixir-autogen, elixir-format
 msgid "Set:"
-msgstr "დაყენება:"
+msgstr "ნაკრები:"
 
-#: lib/tuist_web/live/snapshot_build_live.ex:850
-#: lib/tuist_web/live/snapshot_history_live.ex:212
+#: lib/tuist_web/live/snapshot_build_live.ex:883 lib/tuist_web/live/snapshot_history_live.ex:213
 #, elixir-autogen, elixir-format
 msgid "Side by side"
 msgstr "გვერდიგვერდ"
 
-#: lib/tuist_web/live/snapshot_build_live.ex:841
+#: lib/tuist_web/live/snapshot_build_live.ex:874
 #, elixir-autogen, elixir-format
 msgid "Skipped"
-msgstr "გამოტოვებულია"
+msgstr "გამოტოვებული"
 
-#: lib/tuist_web/live/snapshot_build_live.ex:48
-#: lib/tuist_web/live/snapshot_build_live.ex:201
-#: lib/tuist_web/live/snapshot_build_live.ex:290
-#: lib/tuist_web/live/snapshot_commit_live.ex:36
-#: lib/tuist_web/live/snapshot_commit_live.ex:118
-#: lib/tuist_web/live/snapshot_history_live.ex:39
-#: lib/tuist_web/live/snapshot_history_live.ex:71
-#: lib/tuist_web/live/snapshots_live.ex:28
-#: lib/tuist_web/live/snapshots_live.ex:29
-#: lib/tuist_web/live/snapshots_live.ex:157
-#: lib/tuist_web/live/snapshots_live.html.heex:202
+#: lib/tuist_web/live/snapshot_build_live.ex:48 lib/tuist_web/live/snapshot_build_live.ex:201 lib/tuist_web/live/snapshot_build_live.ex:290 lib/tuist_web/live/snapshot_commit_live.ex:36 lib/tuist_web/live/snapshot_commit_live.ex:136 lib/tuist_web/live/snapshot_history_live.ex:39 lib/tuist_web/live/snapshot_history_live.ex:71 lib/tuist_web/live/snapshots_live.ex:28 lib/tuist_web/live/snapshots_live.ex:29 lib/tuist_web/live/snapshots_live.ex:158 lib/tuist_web/live/snapshots_live.html.heex:193
 #, elixir-autogen, elixir-format
 msgid "Snapshots"
 msgstr "სნეპშოტები"
 
-#: lib/tuist_web/live/snapshots_live.ex:179
+#: lib/tuist_web/live/snapshots_live.ex:180
 #, elixir-autogen, elixir-format
 msgid "Snapshots in the latest run on the default branch, summed over snapshot sets. These are the baselines pull requests are compared with."
-msgstr "სნეპშოტები ბოლო გაშვებიდან ნაგულისხმევ შტოზე, შეჯამებული სნეპშოტების კომპლექტების მიხედვით. ეს არის საბაზისო ვერსიები, რომლებსაც pull request-ები ედარება."
+msgstr "სნეპშოტები ნაგულისხმებ ფილიალზე ბოლო გაშვებიდან, სნეპშოტების ნაკრებებში შეჯამებული. ეს არის ბაზისური ხაზები, რომლებსაც pull request-ები ადარებენ."
 
-#: lib/tuist_web/live/snapshot_build_live.ex:236
-#: lib/tuist_web/live/snapshot_commit_live.ex:153
+#: lib/tuist_web/live/snapshot_build_live.ex:236 lib/tuist_web/live/snapshot_commit_live.ex:171
 #, elixir-autogen, elixir-format
 msgid "Status"
 msgstr "სტატუსი"
@@ -341,25 +295,24 @@ msgstr "სტატუსი"
 #: lib/tuist_web/live/snapshot_build_live.ex:404
 #, elixir-autogen, elixir-format
 msgid "Still being compared with the baseline."
-msgstr "ჯერ კიდევ შედარდება საბაზისო ვერსიასთან."
+msgstr "ჯერ კიდევ მიმდინარეობს ბაზისურ ხაზთან შედარება."
 
-#: lib/tuist_web/live/snapshot_history_live.ex:107
+#: lib/tuist_web/live/snapshot_history_live.ex:108
 #, elixir-autogen, elixir-format
 msgid "Tags"
 msgstr "ტეგები"
 
-#: lib/tuist_web/live/snapshot_build_live.ex:842
+#: lib/tuist_web/live/snapshot_build_live.ex:875
 #, elixir-autogen, elixir-format
 msgid "Unchanged"
 msgstr "უცვლელი"
 
-#: lib/tuist_web/live/snapshots_live.ex:195
+#: lib/tuist_web/live/snapshots_live.ex:196
 #, elixir-autogen, elixir-format
 msgid "Unknown"
 msgstr "უცნობი"
 
-#: lib/tuist_web/live/snapshot_build_live.ex:852
-#: lib/tuist_web/live/snapshot_history_live.ex:214
+#: lib/tuist_web/live/snapshot_build_live.ex:885 lib/tuist_web/live/snapshot_history_live.ex:215
 #, elixir-autogen, elixir-format
 msgid "Wipe"
 msgstr "გასუფთავება"
@@ -367,139 +320,132 @@ msgstr "გასუფთავება"
 #: lib/tuist_web/live/snapshot_build_live.ex:636
 #, elixir-autogen, elixir-format
 msgid "Wipe position"
-msgstr "პოზიცია გასუფთავებისას"
+msgstr "პოზიციის გასუფთავება"
 
 #: lib/tuist_web/live/snapshots_live.ex:153
 #, elixir-autogen, elixir-format
 msgid "since last month"
-msgstr "ბოლო თვის შემდეგ"
+msgstr "გასული თვიდან"
 
-#: lib/tuist_web/live/snapshots_live.ex:152
+#: lib/tuist_web/live/snapshots_live.ex:152 lib/tuist_web/live/snapshots_live.ex:154
 #, elixir-autogen, elixir-format
 msgid "since last period"
-msgstr "წინა პერიოდის შემდეგ"
+msgstr "გასული პერიოდიდან"
 
 #: lib/tuist_web/live/snapshots_live.ex:150
 #, elixir-autogen, elixir-format
 msgid "since last week"
-msgstr "წინა კვირის შემდეგ"
+msgstr "გასული კვირიდან"
 
 #: lib/tuist_web/live/snapshots_live.ex:151
 #, elixir-autogen, elixir-format
 msgid "since last year"
-msgstr "წინა წლის შემდეგ"
+msgstr "გასული წლიდან"
 
 #: lib/tuist_web/live/snapshots_live.ex:149
 #, elixir-autogen, elixir-format
 msgid "since yesterday"
-msgstr "გუშინდელი დღის შემდეგ"
+msgstr "გუშინდან"
 
-#: lib/tuist_web/live/snapshots_live.html.heex:265
+#: lib/tuist_web/live/snapshots_live.html.heex:250
 #, elixir-autogen, elixir-format
 msgid "%{count} of %{total}"
 msgstr "%{count} %{total}-დან"
 
-#: lib/tuist_web/live/snapshots_live.ex:155
+#: lib/tuist_web/live/snapshots_live.ex:156
 #, elixir-autogen, elixir-format
 msgid "Snapshot runs"
 msgstr "სნეპშოტების გაშვებები"
 
-#: lib/tuist_web/live/snapshots_live.ex:165
+#: lib/tuist_web/live/snapshots_live.ex:166
 #, elixir-autogen, elixir-format
 msgid "Snapshot uploads from CI and local runs in the period. Each set, shard and rerun counts, so a sharded pull request counts once per shard."
-msgstr "CI-დან და ლოკალური გაშვებებიდან სნეპშოტების ატვირთვები მოცემულ პერიოდში. თითოეული ნაკრები, შარდი და ხელახალი გაშვება ითვლება, ამიტომ შარდული pull request ითვლება ერთხელ თითოეული შარდისთვის."
+msgstr "სნეპშოტების ატვირთვები CI-დან და ლოკალური გაშვებებიდან მოცემულ პერიოდში. თითოეული ნაკრები, შარდი და ხელახალი გაშვება ითვლება, ამიტომ დაშარდილი pull request ითვლება თითოეული შარდისთვის ერთხელ."
 
-#: lib/tuist_web/live/snapshots_live.ex:156
+#: lib/tuist_web/live/snapshots_live.ex:157
 #, elixir-autogen, elixir-format
 msgid "Visual changes"
 msgstr "ვიზუალური ცვლილებები"
 
-#: lib/tuist_web/live/snapshots_live.ex:172
+#: lib/tuist_web/live/snapshots_live.ex:173
 #, elixir-autogen, elixir-format
 msgid "Commits in which at least one snapshot looked different from its baseline or was removed. It counts commits rather than runs because a commit pools its shards and reruns: one shard alone sees the images other shards rendered as removed. New snapshots alone don't count."
-msgstr "კომიტები, სადაც მინიმუმ ერთი სნეპშოტი განსხვავდებოდა ბაზისური ვერსიისგან ან იყო წაშლილი. ითვლება კომიტები და არა გაშვებები, რადგან კომიტი აჯგუფებს თავის შარდებს და ხელახლა ასრულებს: ცალკეული შარდი ხედავს სურათებს, რომლებიც სხვა შარდებმა წაშლილად მიიჩნიეს. მხოლოდ ახალი სნეპშოტები არ ითვლება."
+msgstr "კომიტები, რომლებშიც მინიმუმ ერთი სნეპშოტი საბაზისო ვერსიისგან განსხვავებული აღმოჩნდა ან წაიშალა. ის ითვლის კომიტებს და არა გაშვებებს, რადგან კომიტი აერთიანებს თავის შარდებს და ხელახლა გაშვებებს: ცალკეული შარდი ხედავს იმ გამოსახულებებს, რომლებიც სხვა შარდებმა წაშლილად ჩათვალეს. მხოლოდ ახალი სნეპშოტები არ ითვლება."
 
-#: lib/tuist_web/live/snapshot_build_live.ex:339
-#: lib/tuist_web/live/snapshots_live.html.heex:210
+#: lib/tuist_web/live/snapshot_build_live.ex:339 lib/tuist_web/live/snapshots_live.html.heex:201
 #, elixir-autogen, elixir-format
 msgid "Search snapshots..."
-msgstr "სნეპშოტების ძებნა..."
+msgstr "სნეპშოტების ძიება..."
 
-#: lib/tuist_web/live/snapshots_live.html.heex:236
+#: lib/tuist_web/live/snapshots_live.html.heex:225
 #, elixir-autogen, elixir-format
 msgid "Group:"
 msgstr "ჯგუფი:"
 
-#: lib/tuist_web/live/snapshot_history_live.ex:124
+#: lib/tuist_web/live/snapshot_history_live.ex:125
 #, elixir-autogen, elixir-format
 msgid "Timeline"
-msgstr "ქრონოლოგია"
+msgstr "დროის ხაზი"
 
-#: lib/tuist_web/live/snapshot_history_live.ex:188
+#: lib/tuist_web/live/snapshot_history_live.ex:189
 #, elixir-autogen, elixir-format
 msgid "Show older versions"
 msgstr "ძველი ვერსიების ჩვენება"
 
-#: lib/tuist_web/live/snapshots_live.html.heex:241
+#: lib/tuist_web/live/snapshots_live.html.heex:230
 #, elixir-autogen, elixir-format
 msgid "Search groups..."
-msgstr "ჯგუფების ძებნა..."
+msgstr "ჯგუფების ძიება..."
 
 #: lib/tuist_web/live/snapshot_build_live.ex:331
 #, elixir-autogen, elixir-format
 msgid "Image statuses"
-msgstr "სურათების სტატუსები"
+msgstr "გამოსახულების სტატუსები"
 
 #: lib/tuist_web/live/snapshot_build_live.ex:410
 #, elixir-autogen, elixir-format
 msgid "No images in this category match the search."
-msgstr "ამ კატეგორიაში ძებნას არცერთი სურათი არ შეესაბამება."
+msgstr "ამ კატეგორიაში ძიებას გამოსახულებები არ ემთხვევა."
 
-#: lib/tuist_web/live/snapshot_build_live.ex:371
-#: lib/tuist_web/live/snapshot_build_live.ex:373
-#: lib/tuist_web/live/snapshot_build_live.ex:420
-#: lib/tuist_web/live/snapshot_build_live.ex:589
+#: lib/tuist_web/live/snapshot_build_live.ex:371 lib/tuist_web/live/snapshot_build_live.ex:373 lib/tuist_web/live/snapshot_build_live.ex:420 lib/tuist_web/live/snapshot_build_live.ex:589
 #, elixir-autogen, elixir-format
 msgid "Ungrouped"
-msgstr "დაჯგუფებული არაა"
+msgstr "დაუჯგუფებელი"
 
-#: lib/tuist_web/live/snapshot_build_live.ex:570
-#: lib/tuist_web/live/snapshot_build_live.ex:571
+#: lib/tuist_web/live/snapshot_build_live.ex:570 lib/tuist_web/live/snapshot_build_live.ex:571
 #, elixir-autogen, elixir-format
 msgid "Close full screen"
 msgstr "სრული ეკრანის დახურვა"
 
-#: lib/tuist_web/live/snapshot_build_live.ex:560
-#: lib/tuist_web/live/snapshot_build_live.ex:561
+#: lib/tuist_web/live/snapshot_build_live.ex:560 lib/tuist_web/live/snapshot_build_live.ex:561
 #, elixir-autogen, elixir-format
 msgid "Next image"
-msgstr "შემდეგი სურათი"
+msgstr "შემდეგი გამოსახულება"
 
 #: lib/tuist_web/live/snapshot_build_live.ex:438
 #, elixir-autogen, elixir-format
 msgid "Open %{name} full screen"
-msgstr "%{name}-ის გახსნა სრულ ეკრანზე"
+msgstr "%{name} სრულ ეკრანზე გახსნა"
 
 #: lib/tuist_web/live/snapshot_build_live.ex:442
 #, elixir-autogen, elixir-format
 msgid "Open full screen"
-msgstr "სრული ეკრანის გახსნა"
+msgstr "სრულ ეკრანზე გახსნა"
 
-#: lib/tuist_web/live/snapshot_build_live.ex:549
-#: lib/tuist_web/live/snapshot_build_live.ex:550
+#: lib/tuist_web/live/snapshot_build_live.ex:549 lib/tuist_web/live/snapshot_build_live.ex:550
 #, elixir-autogen, elixir-format
 msgid "Previous image"
 msgstr "წინა სურათი"
 
-#: lib/tuist_web/live/snapshot_build_live.ex:766
+#: lib/tuist_web/live/snapshot_build_live.ex:783
 #, elixir-autogen, elixir-format
 msgid "Not reviewed"
-msgstr "გადახედილი არაა"
+msgstr "განუხილველი"
 
-#: lib/tuist_web/live/snapshot_build_live.ex:765
+#: lib/tuist_web/live/snapshot_build_live.ex:782
 #, elixir-autogen, elixir-format
 msgid "Review"
-msgstr "გადახედვა"
+msgstr "განხილვა"
 
 #: lib/tuist_web/live/snapshot_build_live.ex:286
 #, elixir-autogen, elixir-format
@@ -509,29 +455,55 @@ msgstr "ატვირთულია"
 #: lib/tuist_web/live/snapshots_live.html.heex:7
 #, elixir-autogen, elixir-format
 msgid "Enable snapshots in the Tuist Gradle plugin, then run your tests in CI on %{branch} to set the baselines pull requests are compared with."
-msgstr "ჩართეთ სნეპშოტები Tuist Gradle პლაგინში, შემდეგ გაუშვით ტესტები CI-ზე %{branch}-ზე, რათა დააყენოთ საბაზისო ნიმუშები, რომლებსაც pull request-ები შეადარებენ."
+msgstr "ჩართეთ სნეპშოტები Tuist Gradle პლაგინში, შემდეგ გაუშვით ტესტები CI-ში %{branch}-ზე, რათა დააყენოთ საბაზისო სურათები, რომლებსაც pull request-ები შეადარებენ."
 
 #: lib/tuist_web/live/snapshots_live.html.heex:41
 #, elixir-autogen, elixir-format
 msgid "Generated project? Run"
-msgstr "დაგენერირებული პროექტი? გაუშვით"
+msgstr "გენერირებული პროექტი? გაუშვით"
 
 #: lib/tuist_web/live/snapshots_live.html.heex:45
 #, elixir-autogen, elixir-format
 msgid "Recording images another way? Upload them with"
-msgstr "იწერთ სურათებს სხვა გზით? ატვირთეთ ისინი"
+msgstr "სურათებს სხვა საშუალებით იღებთ? ატვირთეთ ისინი"
 
 #: lib/tuist_web/live/snapshots_live.html.heex:13
 #, elixir-autogen, elixir-format
 msgid "Turn your SwiftUI previews into snapshot tests with the tuist/snapshots library, then run your tests in CI on %{branch} to set the baselines pull requests are compared with."
-msgstr "გადააქციეთ თქვენი SwiftUI პრივიუები სნეპშოტ ტესტებად tuist/snapshots ბიბლიოთეკის გამოყენებით, შემდეგ გაუშვით ტესტები CI-ზე %{branch}-ზე, რათა დააყენოთ საბაზისო ნიმუშები, რომლებსაც pull request-ები შეადარებენ."
+msgstr "გარდაქმენით SwiftUI previews-ები სნეპშოტ ტესტებად tuist/snapshots ბიბლიოთეკით, შემდეგ კი გაუშვით ტესტები CI-ში %{branch}-ზე, რათა დააფიქსიროთ საბაზისო სურათები, რომლებსაც pull request-ები შეადარებენ."
 
 #: lib/tuist_web/live/snapshots_live.html.heex:36
 #, elixir-autogen, elixir-format
 msgid "Turn them on in your build first:"
 msgstr "ჯერ ჩართეთ ისინი თქვენს ბილდში:"
 
-#: lib/tuist_web/live/snapshots_live.ex:217
+#: lib/tuist_web/live/snapshots_live.ex:218
 #, elixir-autogen, elixir-format
 msgid "More sets or shards may still upload: CI hasn't signalled the commit complete, with `tuist coverage complete` or `./gradlew tuistCoverageComplete`."
-msgstr "შესაძლოა, მეტი ნაკრების ან შარდის ატვირთვა ჯერ კიდევ მიმდინარეობს: CI-მ არ დააფიქსირა კომიტის დასრულება `tuist coverage complete` ან `./gradlew tuistCoverageComplete`-ით."
+msgstr "შესაძლოა მეტი სეტი ან შარდი ჯერ კიდევ იტვირთებოდეს: CI-ს ჯერ არ გაუგზავნია სიგნალი კომიტის დასრულების შესახებ `tuist coverage complete` ან `./gradlew tuistCoverageComplete` ბრძანებებით."
+
+#: lib/tuist_web/live/snapshot_commit_live.ex:120
+#, elixir-autogen, elixir-format
+msgid "%{count} screen changed in this commit"
+msgid_plural "%{count} screens changed in this commit"
+msgstr[0] "%{count} ეკრანი შეიცვალა ამ კომიტში"
+
+#: lib/tuist_web/live/snapshot_commit_live.ex:202
+#, elixir-autogen, elixir-format
+msgid "Amp thread"
+msgstr "Amp თრედი"
+
+#: lib/tuist_web/live/snapshot_commit_live.ex:175
+#, elixir-autogen, elixir-format
+msgid "Changes"
+msgstr "ცვლილებები"
+
+#: lib/tuist_web/live/snapshot_commit_live.ex:112
+#, elixir-autogen, elixir-format
+msgid "First snapshots"
+msgstr "პირველი სნეპშოტები"
+
+#: lib/tuist_web/live/snapshot_commit_live.ex:117
+#, elixir-autogen, elixir-format
+msgid "No screens changed in this commit"
+msgstr "ამ კომიტში ეკრანები არ შეცვლილა"

@@ -1,94 +1,94 @@
 ---
 {
-  "title": "プレビュー",
+  "title": "Previews",
   "titleTemplate": ":title · 機能 · ガイド · Tuist",
-  "description": "Tuist Previews を使ってモバイルアプリ、デスクトップアプリ、コマンドラインツールを共有し、チームメンバーがローカルで再ビルドせずにビルドを試せるようにします。"
+  "description": "Tuist Previewsを使ってモバイルアプリ、デスクトップアプリ、コマンドラインツールを共有し、チームメンバーがローカルで再ビルドせずにビルドを試せるようにします。"
 }
 ---
 # Previews {#previews}
 
-Tuist Previews を使えば、チームメンバーはモバイルアプリ、デスクトップアプリ、コマンドラインツールをローカルで再ビルドすることなく試せます。ビルドを Tuist プロジェクトに公開し、そのプレビューリンクを共有してください。
+Tuist Previewsを使えば、チームメンバーはモバイルアプリ、デスクトップアプリ、コマンドラインツールをローカルで再ビルドすることなく試せます。ビルドをTuistプロジェクトに公開し、そのプレビューリンクを共有しましょう。
 
-## プレビューできるもの {#what-you-can-preview}
+## プレビュー可能なもの {#what-you-can-preview}
 
-- **モバイルアプリ:** Android APK および Apple アプリケーションバンドルまたは IPA。サポートされるデバイス、シミュレーター、署名の要件は公開ワークフローによって異なります。
-- **デスクトップアプリ:** macOS アプリケーションバンドル。
-- **コマンドラインツール:** macOS または Linux の実行ファイル。単独、または依存関係とバンドルされた状態。
+- **モバイルアプリ:** Android APKおよびAppleアプリケーションバンドルまたはIPA。サポートされるデバイス、シミュレーター、および署名の要件は公開ワークフローによって異なります。
+- **デスクトップアプリ:** macOSアプリケーションバンドル。
+- **コマンドラインツール:** macOSまたはLinuxの実行ファイル。単体、または依存関係とバンドルされたもの。
 
-パッケージ化と互換性の要件については<.localized_link href="/guides/features/previews/types">サポートされるタイプ</.localized_link>をご覧ください。アーティファクトのタイプはプレビューの実行場所を決定しますが、どのビルドシステムがそれを生成するかを規定するものではありません。
+詳細は <.localized_link href="/guides/features/previews/types">サポートされるタイプ</.localized_link> のパッケージングおよび互換性要件を参照してください。アーティファクトのタイプによってプレビューを実行できる環境が決まります。どのビルドシステムで生成されるかは問われません。
 
-## プレビューを公開する {#publish-a-preview}
+## プレビューの公開 {#publish-a-preview}
 
-セットアップおよび公開コマンド用にビルドシステムを選択してください:
+セットアップおよび公開コマンドに使用するビルドシステムを選択してください:
 
 <.home_cards>
   <.home_card
     title="Xcode"
-    details="既存の Xcode プロジェクトまたは Tuist で生成されたプロジェクトからアプリケーションを共有します。"
+    details="Share applications from existing Xcode projects or Tuist-generated projects."
     link="/guides/features/previews/xcode"
   />
   <.home_card
     title="Gradle"
-    details="Gradle プロジェクトから Android アプリとネイティブのコマンドラインツールを共有します。"
+    details="Share Android apps and native command-line tools from Gradle projects."
     link="/guides/features/previews/gradle"
   />
   <.home_card
     title="Bazel"
-    details="付随する Bazel ルールを使用して、Android アプリ、Apple アプリ、およびコマンドラインツールを共有します。"
+    details="Share Android apps, Apple apps, and command-line tools with companion Bazel rules."
     link="/guides/features/previews/bazel"
   />
   <.home_card
     title="Struo"
-    details="Struo のネイティブアーティファクトプロバイダーを使用して、対象となる Android、Apple シミュレーター、および macOS アプリケーションを公開します。"
+    details="Publish eligible Android, Apple simulator, and macOS applications with Struo's native artifact provider."
     link="/guides/features/previews/struo"
   />
 </.home_cards>
 
-すでにサポートされているビルドがある場合は、<.localized_link href="/cli/share">`tuist share`</.localized_link> を使用して、ビルドシステムの統合なしで公開できます。パッケージ化と署名の要件は引き続き適用されます。
+サポート済みのビルドがすでにある場合は、 <.localized_link href="/cli/share">`tuist share`</.localized_link> を使用してビルドシステム統合なしで公開できます。パッケージングおよび署名の要件は引き続き適用されます。
 
-## プレビューを実行する {#run-a-preview}
+## プレビューの実行 {#run-a-preview}
 
 受信者は、プレビューを生成したビルドシステムを必要としません。互換性のあるビルドへのアクセス方法を選択してください:
 
 <.home_cards>
   <.home_card
     title="CLI"
-    details="tuist run を使用して、モバイルアプリ、macOS アプリ、およびコマンドラインのプレビューを実行します。"
+    details="Run mobile apps, macOS apps, and command-line previews with tuist run."
     link="/guides/features/previews/run/cli"
   />
   <.home_card
-    title="macOS アプリ"
-    details="Tuist メニューバーアプリを通じて互換性のある Apple プレビューを実行します。"
+    title="macOS app"
+    details="Run compatible Apple previews through the Tuist menu bar app."
     link="/guides/features/previews/run/macos"
   />
   <.home_card
-    title="iPhone アプリ"
-    details="iPhone で Apple プレビューを検索してアクセスします。"
+    title="iPhone app"
+    details="Find and access your Apple previews on iPhone."
     link="/guides/features/previews/run/ios"
   />
 </.home_cards>
 
 ## 公開範囲 {#visibility}
 
-プレビューはプロジェクトのデフォルトの公開範囲を使用します。非公開のプレビューには認証とプロジェクトへのアクセス権が必要です。ビルドを誰でも共有できる場合にのみ、プロジェクト設定でプレビューを公開にしてください。公開設定にしても、プラットフォームの署名やデバイスのインストール要件が回避されるわけではありません。
+プレビューはプロジェクトのデフォルトの公開範囲を使用します。非公開のプレビューには認証とプロジェクトへのアクセスが必要です。ビルドを誰とでも共有できる場合にのみ、プロジェクト設定でプレビューを公開にしてください。公開設定にしても、プラットフォームの署名やデバイスインストールの要件は回避されません。
 
 ## トラック {#tracks}
 
-トラックは、内部テスター向けの `beta` や自動ビルド向けの `nightly` など、名前付きグループにプレビューを整理します。ワークフローに合わせて公開コマンドでトラックを指定してください。トラックは初回使用時に遅延作成されます。これらを使用して、目的別にプレビューをグループ化し、Tuist ダッシュボードでプレビューをフィルタリングできます。
+トラックは、プレビューを名前付きのグループに整理します。たとえば、内部テスター用の`beta`や、自動ビルド用の`nightly`などです。ワークフローの公開コマンドでトラックを指定します。トラックは最初に使用された際に遅延作成されます。これらを使用して、目的別にプレビューをグループ化し、Tuistダッシュボードでプレビューをフィルタリングできます。
 
-## README バッジ {#readme-badge}
+## READMEバッジ {#readme-badge}
 
-リポジトリの `README` に、最新のプレビューを指すバッジを追加します:
+リポジトリの`README`に、最新のプレビューを指すバッジを追加します:
 
 [![Tuist Preview](https://tuist.dev/Dimillian/IcySky/previews/latest/badge.svg)](https://tuist.dev/Dimillian/IcySky/previews/latest)
 
-アカウントとプロジェクトのハンドルを自分のものに置き換えてください:
+アカウントとプロジェクトのハンドルを自分のものに置き換えます:
 
 ```markdown
 [![Tuist Preview](https://tuist.dev/{account-handle}/{project-handle}/previews/latest/badge.svg)](https://tuist.dev/{account-handle}/{project-handle}/previews/latest)
 ```
 
-プロジェクトに異なるバンドル識別子を持つ複数のアプリが含まれている場合は、`bundle-id` クエリパラメータを追加してアプリを選択します:
+プロジェクトに異なるバンドル識別子を持つ複数のアプリが含まれている場合は、`bundle-id`クエリパラメータを追加してアプリを選択します:
 
 ```markdown
 [![Tuist Preview](https://tuist.dev/{account-handle}/{project-handle}/previews/latest/badge.svg)](https://tuist.dev/{account-handle}/{project-handle}/previews/latest?bundle-id=com.example.app)

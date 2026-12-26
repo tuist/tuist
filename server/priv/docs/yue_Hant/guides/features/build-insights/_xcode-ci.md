@@ -1,9 +1,9 @@
-## CI 中的構建洞察 {#continuous-integration}
+## CI 中嘅 Build Insights {#continuous-integration}
 
-要追蹤 CI 中的構建洞察，請確保 CI 已<.localized_link href="/guides/server/authentication#continuous-integration">驗證</.localized_link>。
+要喺 CI 追蹤 Build Insights，請確保 CI 已 <.localized_link href="/guides/server/authentication#continuous-integration">完成驗證</.localized_link>.
 
-對於由 Xcodebuild 驅動的 CI，你需要：
-- 在調用 `xcodebuild` 操作時使用 <.localized_link href="/cli/xcodebuild#tuist-xcodebuild">`tuist xcodebuild`</.localized_link>。
-- 將 `-resultBundlePath` 加入你的 `xcodebuild` 指令。
+對於由 Xcodebuild 驅動嘅 CI，你需要：
+- 使用 <.localized_link href="/cli/xcodebuild#tuist-xcodebuild">`tuist xcodebuild`</.localized_link> 喺執行 `xcodebuild` 動作。
+- 加入 `-resultBundlePath` 到你嘅 `xcodebuild` 指令。
 
-如果沒有 `-resultBundlePath`，就不會生成所需的活動日誌和結果包，而 `tuist inspect build` 也無法分析構建。
+如果冇 `-resultBundlePath`，就唔會產生所需嘅活動記錄同結果套件，而且 `tuist inspect build` 無法分析建構。

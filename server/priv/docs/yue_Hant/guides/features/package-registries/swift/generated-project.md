@@ -1,13 +1,13 @@
 ---
 {
-  "title": "透過 Xcode 套件整合產生專案",
+  "title": "使用 Xcode 套件整合嘅生成專案",
   "titleTemplate": ":title · Swift · Package Registries · Features · Guides · Tuist",
-  "description": "了解如何在透過 Xcode 套件整合產生的 Xcode 專案中使用 Tuist Registry。"
+  "description": "了解如何喺使用 Xcode 套件整合嘅生成 Xcode 專案入面使用 Tuist Registry。"
 }
 ---
-# 使用 Xcode 套件整合生成專案 {#generated-project-with-xcode-based-integration}
+# 使用 Xcode 套件整合嘅生成專案 {#generated-project-with-xcode-based-integration}
 
-如果你喺 Tuist Projects 入面用緊 <.localized_link href="/guides/features/projects/dependencies#xcodes-default-integration">Xcode 嘅預設套件整合</.localized_link>，新增套件時需要用註冊表識別符代替 URL：
+如果你用緊 <.localized_link href="/guides/features/projects/dependencies#xcodes-default-integration">Xcode 預設嘅整合方式</.localized_link> 嚟處理 Tuist Projects 嘅套件，加入套件時需要使用 Registry 識別碼而唔係 URL：
 ```swift
 import ProjectDescription
 
@@ -33,5 +33,5 @@ let project = Project(
 )
 ```
 
-> [!TIP]
-> 你唔使將每個套件都加上註冊表識別符。喺專案生成之後執行 `tuist registry setup`，亦會設定 Xcode 從註冊表解析以原始碼控制 URL 宣告嘅套件，而 `registryEnabled` 本身並唔會處理呢部分。詳情請參閱 <.localized_link href="/guides/features/package-registries/swift/xcode-project#resolving-source-control-packages">解析原始碼控制套件</.localized_link>。
+> [提示]
+> 你唔需要逐一使用 registry identifier 加入套件。喺專案生成後執行 `tuist registry setup`，亦會設定 Xcode 解析透過 registry source control URL 宣告嘅套件，而單靠 `registryEnabled` 係做唔到嘅。請參閱<.localized_link href="/guides/features/package-registries/swift/xcode-project#resolving-source-control-packages">解析 source control 套件</.localized_link>。.

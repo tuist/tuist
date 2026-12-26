@@ -2,36 +2,46 @@
 {
   "title": "依存関係",
   "titleTemplate": ":title · プロジェクト · 機能 · ガイド · Tuist",
-  "description": "Tuistプロジェクトで依存関係を宣言する方法を学びます。"
+  "description": "Tuistプロジェクトでの依存関係の宣言方法を学びましょう。"
 }
 ---
 # 依存関係 {#dependencies}
 
-プロジェクトが成長すると、コードの共有、境界の定義、ビルド時間の改善のために、複数のターゲットに分割するのが一般的です。複数のターゲットがあるということは、それらの間に依存関係を定義して**依存グラフ**を形成することを意味し、外部依存関係も含まれる場合があります。
+プロジェクトが成長するにつれて、コードを共有し、境界を定義し、ビルド時間を改善するために、複数のターゲットに分割するのが一般的です。
+複数のターゲットがあるということは、それらの間に依存関係を定義し、 **依存関係グラフ**, を形成することを意味し、そこには外部の依存関係も含まれる可能性があります。
 
-## XcodeProjで表現されたグラフ {#xcodeprojcodified-graphs}
+## XcodeProjでコード化されたグラフ {#xcodeprojcodified-graphs}
 
-XcodeおよびXcodeProjの設計により、依存グラフの維持は煩雑でエラーが発生しやすい作業になり得ます。遭遇する可能性のある問題の例をいくつか挙げます。
+XcodeとXcodeProjの設計上、
+依存関係グラフのメンテナンスは退屈でエラーが発生しやすい作業になり得ます。
+以下に、発生する可能性のある問題の例をいくつか示します。
 
-- Xcodeのビルドシステムはプロジェクトのすべての製品をDerived Data内の同じディレクトリに出力するため、ターゲットが本来インポートすべきではない製品をインポートできてしまう可能性があります。クリーンビルドがより一般的なCI環境や、後ほど異なる構成を使用した場合に、コンパイルが失敗することがあります。
-- ターゲットの推移的な動的依存関係は、`LD_RUNPATH_SEARCH_PATHS`ビルド設定に含まれるいずれかのディレクトリにコピーされる必要があります。そうでない場合、ターゲットは実行時にそれらを見つけることができません。グラフが小さい場合は考慮や設定が容易ですが、グラフが大きくなると問題になります。
-- ターゲットが静的な[XCFramework](https://developer.apple.com/documentation/xcode/creating-a-multi-platform-binary-framework-bundle)をリンクする場合、Xcodeがバンドルを処理し、現在のプラットフォームとアーキテクチャに適したバイナリを抽出するための追加のビルドフェーズが必要です。このビルドフェーズは自動的に追加されないため、追加し忘れることがあります。
+- Xcodeのビルドシステムはプロジェクトのすべての成果物をDerived Data内の同じディレクトリに出力するため、ターゲットが本来インポートすべきでない成果物をインポートできてしまう可能性があります。クリーンビルドがより一般的なCI環境や、後で別の設定が使用された際にコンパイルが失敗する場合があります。
+- ターゲットの推移的な動的依存関係は、`LD_RUNPATH_SEARCH_PATHS`ビルド設定に含まれるいずれかのディレクトリにコピーする必要があります。コピーされていない場合、ターゲットは実行時にそれらを見つけることができません。グラフが小さい場合は考慮や設定が簡単ですが、グラフが成長するにつれて問題になります。
+- ターゲットが静的な [XCFramework](https://developer.apple.com/documentation/xcode/creating-a-multi-platform-binary-framework-bundle)をリンクする場合、ターゲットにはXcodeがバンドルを処理し、現在のプラットフォームとアーキテクチャに適したバイナリを抽出するための追加のビルドフェーズが必要です。このビルドフェーズは自動では追加されないため、追加し忘れることがよくあります。
 
-上記はほんの一例ですが、これまでに出会った問題は他にも多数あります。依存グラフを維持し、その妥当性を確保するためにエンジニアのチームが必要だと想像してみてください。さらに悪いことに、制御やカスタマイズができないクローズドソースのビルドシステムによって、ビルド時に複雑な処理が行われる場合です。聞き覚えがありますか？これはAppleがXcodeとXcodeProjで採用し、Swift Package Managerが継承したアプローチです。
+上記はいくつかの例に過ぎませんが、これまでに出くわした問題は他にも多数あります。
+依存関係グラフをメンテナンスし、その妥当性を確保するためにエンジニアのチームが必要だと想像してみてください。
+あるいはさらに悪いことに、
+その複雑さが、制御もカスタマイズもできないクローズドソースのビルドシステムによってビルド時に解決されるとしたらどうでしょう。
+心当たりはありませんか？これはAppleがXcodeとXcodeProjで採用し、Swift Package Managerが受け継いできたアプローチです。
 
-私たちは、依存グラフは**明示的**かつ**静的**であるべきだと強く信じています。そうすることで初めて、グラフを**検証**および**最適化**できるからです。Tuistでは、何が何に依存しているかを記述することに集中すれば、残りは私たちが処理します。複雑さや実装の詳細は抽象化されています。
+私たちは依存関係グラフが **明示的** および **静的** であるべきだと強く信じています。なぜなら、そうして初めて **検証** および **最適化**.
+が可能になるからです。Tuistでは、何が何に依存しているかを記述することに集中でき、残りの処理は私たちが行います。
+複雑な部分や実装の詳細は抽象化され、意識する必要はありません。
 
 以下のセクションでは、プロジェクトで依存関係を宣言する方法を学びます。
 
 > [!TIP]
 > **グラフの検証**
 >
-> Tuistは、プロジェクトを生成する際にグラフを検証し、循環参照がないこと、すべての依存関係が有効であることを確認します。これにより、どのチームでも依存グラフを壊すことを心配せずに進化させることができます。
+> Tuistはプロジェクトの生成時にグラフを検証し、循環参照がなく、すべての依存関係が有効であることを確認します。これにより、どのチームでも依存関係グラフを壊すことを心配せずに、その進化に参加することができます。
 
 
 ## ローカル依存関係 {#local-dependencies}
 
-ターゲットは、同じプロジェクト内や異なるプロジェクト内の他のターゲット、およびバイナリに依存できます。`Target`をインスタンス化する際、`dependencies`引数に以下のいずれかのオプションを渡すことができます。
+ターゲットは、同じプロジェクトや異なるプロジェクト内の他のターゲット、およびバイナリに依存できます。
+`Target`をインスタンス化する際、`dependencies`引数に以下のいずれかのオプションを渡すことができます。
 
 - `Target`: 同じプロジェクト内のターゲットとの依存関係を宣言します。
 - `Project`: 異なるプロジェクト内のターゲットとの依存関係を宣言します。
@@ -40,29 +50,33 @@ XcodeおよびXcodeProjの設計により、依存グラフの維持は煩雑で
 - `XCFramework`: バイナリXCFrameworkとの依存関係を宣言します。
 - `SDK`: システムSDKとの依存関係を宣言します。
 - `XCTest`: XCTestとの依存関係を宣言します。
-- `Macro`: 同じプロジェクト内で定義されたSwiftマクロターゲットとの依存関係を宣言します（[Swift Macros](#swift-macros)を参照）。
+- `Macro`: 同じプロジェクト内で定義されたSwiftマクロターゲットとの依存関係を宣言します（ [外部のSwiftパッケージで定義されたマクロを使用する。](#swift-macros)).
 
 > [!NOTE]
 > **依存関係の条件**
 >
-> すべての依存関係タイプは、プラットフォームに基づいて依存関係を条件付きでリンクするための`condition`オプションを受け入れます。デフォルトでは、ターゲットがサポートするすべてのプラットフォームに対して依存関係をリンクします。
+> すべての依存関係タイプは、`condition`オプションを受け取り、プラットフォームに基づいて依存関係を条件付きでリンクできます。デフォルトでは、ターゲットがサポートするすべてのプラットフォームに対して依存関係がリンクされます。
 
 
 ## 外部依存関係 {#external-dependencies}
 
-Tuistでは、プロジェクトで外部依存関係を宣言することもできます。
+Tuistでは、プロジェクト内で外部依存関係を宣言することもできます。
 
 ### Swift Packages {#swift-packages}
 
-Swift Packagesは、プロジェクトで依存関係を宣言するための推奨方法です。TuistはSwift Package Managerを使用してそれらを解決します。ローカルパッケージによるモジュール化とTuistプロジェクトの比較については、[Swift Package Manager vs Tuist](https://tuist.dev/compare/swift-package-manager)を参照してください。Xcodeのデフォルトの統合メカニズムまたはTuistのXcodeProjベースの統合を使用して統合できます。
+Swift Packagesは、プロジェクトで依存関係を宣言するための推奨方法です。TuistはSwift Package Managerを使用してこれらを解決します。ローカルパッケージによるモジュール化とTuistプロジェクトの比較については、 [Swift Package ManagerとTuistの比較](https://tuist.dev/compare/swift-package-manager).
+Xcodeのデフォルトの統合メカニズム、またはTuistのXcodeProjベースの統合を使用して統合できます。
 
-#### TuistのXcodeProjベースの統合 {#tuists-xcodeprojbased-integration}
+#### Xcodeのデフォルトの統合 {#tuists-xcodeprojbased-integration}
 
-Xcodeのデフォルトの統合は最も便利ですが、中規模および大規模プロジェクトに必要な柔軟性と制御性に欠けます。これを克服するため、TuistはXcodeProjのターゲットを使用してSwift Packagesをプロジェクトに統合できるXcodeProjベースの統合を提供します。これにより、統合に対するより大きな制御を提供できるだけでなく、<.localized_link href="/guides/features/cache">キャッシュ</.localized_link>や<.localized_link href="/guides/features/selective-testing">選択的テスト実行</.localized_link>などのワークフローとも互換性を持たせることができます。
+Xcodeのデフォルトの統合は最も便利ですが、
+中規模および大規模プロジェクトに必要な柔軟性と制御が欠けています。
+これを克服するため、TuistはXcodeProjベースの統合を提供しており、XcodeProjのターゲットを使用してプロジェクト内のSwift Packagesを統合できます。
+これにより、統合に対するより多くの制御を提供できるだけでなく、以下のようなワークフローとも互換性を持たせることができます。 <.localized_link href="/guides/features/cache">キャッシュ</.localized_link> および <.localized_link href="/guides/features/selective-testing">選択的テスト実行</.localized_link>.
 
-XcodeProjの統合は、新しいSwift Package機能のサポートや、より多くのパッケージ構成の処理に時間がかかる傾向があります。ただし、Swift PackagesとXcodeProjターゲット間のマッピングロジックはオープンソースであり、コミュニティから貢献することができます。これは、クローズドソースでAppleによって維持されているXcodeのデフォルトの統合とは対照的です。
+XcodeProjの統合は、新しいSwift Packageの機能をサポートしたり、より多くのパッケージ構成を処理したりするのに時間がかかる可能性があります。しかし、Swift PackagesとXcodeProjターゲット間のマッピングロジックはオープンソースであり、コミュニティからコントリビュートできます。これは、クローズドソースでAppleによってメンテナンスされているXcodeのデフォルトの統合とは対照的です。
 
-外部依存関係を追加するには、`Tuist/`の下またはプロジェクトのルートに`Package.swift`を作成する必要があります。
+外部依存関係を追加するには、`Tuist/`ディレクトリ下またはプロジェクトのルートに`Package.swift`を作成する必要があります。
 
 ::: code-group
 ```swift [Tuist/Package.swift]
@@ -99,14 +113,14 @@ let package = Package(
 :::
 
 > [!TIP]
-> **パッケージ設定**
+> **パッケージの設定**
 >
-> コンパイラディレクティブで囲まれた`PackageSettings`インスタンスを使用すると、パッケージの統合方法を構成できます。例えば、上記の例では、パッケージに使用されるデフォルトの製品タイプを上書きするために使用されています。デフォルトでは、これは必要ありません。また、`expectedSignatures`を通じてSwiftPMバイナリターゲットの期待される署名を構成するためにも使用できます。
+> コンパイラディレクティブでラップされた`PackageSettings`インスタンスを使用すると、パッケージの統合方法を設定できます。たとえば、上記の例では、パッケージに使用されるデフォルトの製品タイプをオーバーライドするために使用されています。デフォルトでは、これは必要ありません。また、`expectedSignatures`を介してSwiftPMバイナリターゲットの期待される署名を設定するためにも使用できます。.
 
 
 ### バイナリターゲットの署名
 
-ローカルまたはリモートのSwiftパッケージがバイナリXCFrameworkターゲットを公開する場合、`PackageSettings.expectedSignatures`を使用して期待される署名を構成できます。
+ローカルまたはリモートのSwiftパッケージがバイナリXCFrameworkターゲットを公開している場合、`PackageSettings.expectedSignatures`を使用して期待される署名を設定できます。:
 
 ```swift
 #if TUIST
@@ -122,8 +136,8 @@ let package = Package(
 #endif
 ```
 
-> [!IMPORTANT] CUSTOM BUILD CONFIGURATIONS
-> プロジェクトがカスタムビルド構成（標準の`Debug`および`Release`以外の構成）を使用する場合、`PackageSettings`で`baseSettings`を使用してそれらを指定する必要があります。外部依存関係は、正しくビルドするためにプロジェクトの構成を知る必要があります。例:
+> [!IMPORTANT] カスタムビルド構成
+> プロジェクトでカスタムビルド構成（標準の`Debug`および`Release`以外の構成）を使用している場合は、`baseSettings`を使用して`PackageSettings`でそれらを指定する必要があります。外部依存関係が正しくビルドされるためには、プロジェクトの構成について知っている必要があります。以下に例を示します。
 >
 > ```swift
 > #if TUIST
@@ -139,9 +153,9 @@ let package = Package(
 > #endif
 > ```
 >
-> 詳細については、[#8345](https://github.com/tuist/tuist/issues/8345)を参照してください。
+> 詳細については、 [#8345](https://github.com/tuist/tuist/issues/8345) を参照してください。
 
-`Package.swift`ファイルは外部依存関係を宣言するためのインターフェースであり、それ以上のものではありません。そのため、パッケージ内にターゲットや製品を定義しません。依存関係を定義したら、次のコマンドを実行して依存関係を解決し、`Tuist/Dependencies`ディレクトリに取得できます。
+`Package.swift`ファイルは、外部依存関係を宣言するための単なるインターフェースであり、それ以外のものではありません。そのため、パッケージ内でターゲットや製品を定義することはありません。依存関係が定義されたら、次のコマンドを実行して依存関係を解決し、`Tuist/Dependencies`ディレクトリにプルできます。
 
 ```bash
 tuist install
@@ -149,9 +163,9 @@ tuist install
 # Installing Swift Package Manager dependencies.
 ```
 
-ご存知の通り、依存関係の解決は独立したコマンドとして実行される点で、[CocoaPods](https://cocoapods.org)と同様のアプローチを採用しています。これにより、ユーザーは依存関係の解決と更新のタイミングを制御でき、Xcodeでプロジェクトを開いた時点でコンパイル可能な状態にできます。プロジェクトの規模が大きくなるにつれて、AppleのSwift Package Manager統合が提供する開発者体験が低下していく領域だと私たちは考えています。
+お気づきのように、Tuistは [!WARNING](https://cocoapods.org)、依存関係の解決が独立したコマンドとして提供されます。これにより、依存関係の解決と更新のタイミングを自由に制御でき、プロジェクトをXcodeで開いてすぐにコンパイルできる状態にできます。これは、Swift Package ManagerとAppleの統合によって提供される開発者体験が、プロジェクトの成長とともに低下していく領域だと考えられます。
 
-プロジェクトのターゲットから、`TargetDependency.external`依存関係タイプを使用してこれらの依存関係を参照できます。
+プロジェクトのターゲットからは、`TargetDependency.external` 依存関係タイプを使用してこれらの依存関係を参照できます。
 
 ::: code-group
 ```swift [Project.swift]
@@ -180,14 +194,14 @@ let project = Project(
 :::
 
 > [!NOTE]
-> **外部パッケージ用のスキームは生成されません**
+> **外部パッケージに対してはスキームが生成されません**
 >
-> スキームリストを簡潔に保つため、Swift Packageプロジェクト用の**スキーム**は自動的に作成されません。XcodeのUIを通じて作成できます。
+> その **スキーム** は、スキームリストをクリーンに保つために、Swift Packageプロジェクト用に自動作成されません。XcodeのUIから作成できます。
 
 
-#### Xcodeのデフォルトの統合 {#xcodes-default-integration}
+#### 独自のマクロを定義する {#xcodes-default-integration}
 
-Xcodeのデフォルトの統合メカニズムを使用したい場合は、プロジェクトをインスタンス化する際に`packages`リストを渡します。
+Xcodeのデフォルトの統合メカニズムを使用する場合は、プロジェクトのインスタンス化時に `packages` リストを渡すことができます。
 
 ```swift
 let project = Project(name: "MyProject", packages: [
@@ -195,7 +209,7 @@ let project = Project(name: "MyProject", packages: [
 ])
 ```
 
-そして、ターゲットからそれらを参照します。
+その後、ターゲットから参照します。
 
 ```swift
 let target: Target = .target(name: "MyTarget", destinations: .iOS, product: .framework, bundleId: "dev.tuist.MyTarget", dependencies: [
@@ -203,29 +217,37 @@ let target: Target = .target(name: "MyTarget", destinations: .iOS, product: .fra
 ])
 ```
 
-Xcodeのデフォルトの統合を通じて外部Swift PackageからSwift MacroまたはBuild Tool Pluginを統合する場合、それぞれ`.macro`および`.plugin`タイプで宣言します。Macroは[TuistのXcodeProjベースの統合](#tuists-xcodeprojbased-integration)を通じて消費することもでき、パッケージから消費するのではなく独自のSwift Macroを定義したい場合は、[Swift Macros](#swift-macros)を参照してください。
+Xcodeのデフォルトの統合を通じて外部Swift PackageからSwift MacroまたはBuild Tool Pluginを統合する場合は、それぞれ `.macro` および `.plugin` タイプで宣言します。マクロは次の方法でも利用できます。 [Xcodeのデフォルトの統合](#tuists-xcodeprojbased-integration)。パッケージから利用するのではなく、独自のSwiftマクロを定義する場合は、 [外部のSwiftパッケージで定義されたマクロを使用する。](#swift-macros).
 
 > [!WARNING]
 > **SPMビルドツールプラグイン**
 >
-> SPMビルドツールプラグインは、プロジェクトの依存関係にTuistの[XcodeProjベースの統合](#tuists-xcodeprojbased-integration)を使用している場合でも、[Xcodeのデフォルトの統合](#xcodes-default-integration)メカニズムを使用して宣言する必要があります。
+> SPMビルドツールプラグインは、 [独自のマクロを定義する](#xcodes-default-integration) メカニズムを使用して宣言する必要があります。これは、Tuistの [XcodeProjベースの統合](#tuists-xcodeprojbased-integration) をプロジェクトの依存関係に使用している場合でも同様です。
 
-SPMビルドツールプラグインは、ターゲットに対して実行すべき具体的なビルドコマンドを発見するためにXcodeとSwiftPMが実行するSwiftプログラムです。これらのコマンドは、パッケージグラフ、ターゲットファイル、プラグインの作業ディレクトリ、解決されたプラグインツール、およびプラグインによって宣言された出力に依存する可能性があります。一部のプラグインは、同じターゲットビルドの一部となるファイルを生成することもあります。
+SPMビルドツールプラグインは、ターゲットに対して実行すべき具体的なビルドコマンドを発見するために、XcodeとSwiftPMによって実行されるSwiftプログラムです。
+これらのコマンドは、パッケージグラフ、ターゲットファイル、プラグインの作業ディレクトリ、解決済みのプラグインツール、およびプラグインによって宣言された出力に依存する場合があります。
+一部のプラグインは、同じターゲットのビルドの一部となるファイルを生成することもあります。
 
-TuistのXcodeProjベースの統合は、マッピングが静的である場合（ライブラリ、バイナリ、実行ファイル、マクロなど）、パッケージ製品をネイティブなXcodeターゲットにマップします。ビルドツールプラグインには、XcodeのSwiftPM統合以外に同等のネイティブなXcodeプロジェクトプリミティブが存在しません。プラグインは最終的に実行ファイルを実行できますが、通常のスクリプトビルドフェーズからその実行ファイルを呼び出すことは、プラグインを実行することと同等ではありません。TuistはまずプラグインのSwiftコードを評価し、SwiftPMのプラグインコンテキストを再現し、コマンドを発見し、宣言された入力と出力をモデル化し、Xcodeがビルドを計画する前に生成されたファイルをターゲットグラフに追加する必要があります。
+TuistのXcodeProjベースの統合は、マッピングが静的な場合、たとえばライブラリ、バイナリ、実行ファイル、およびマクロの場合、パッケージ製品をネイティブのXcodeターゲットにマッピングします。
+ビルドツールプラグインには、XcodeのSwiftPM統合の外側には、同等のネイティブXcodeプロジェクトプリミティブが存在しません。
+プラグインは最終的に実行ファイルを実行できますが、通常のスクリプトビルドフェーズからその実行ファイルを呼び出すことは、プラグインを実行することと同等ではありません。Tuistはまず、プラグインのSwiftコードを評価し、SwiftPMのプラグインコンテキストを再現し、コマンドを発見し、宣言された入力と出力をモデル化し、Xcodeがビルドを計画する前に、生成されたファイルをターゲットグラフに追加する必要があります。
 
-このため、`Tuist/Package.swift`でのみプラグインパッケージを宣言し、`.external(name:)`を通じて消費することはサポートされていません。サポートされている代替手段は、`Project.packages`でパッケージを宣言し、`.package(product:type: .plugin)`を使用してプラグイン製品を消費側ターゲットに追加することです。これにより、プラグインはSwift Package製品の依存関係として生成されたXcodeプロジェクトに接続されたままとなり、XcodeとSwiftPMはネイティブなプラグインコンテキストでそれを実行できます。
+このため、`Tuist/Package.swift` でのみプラグインパッケージを宣言し、`.external(name:)` を通じて利用することはサポートされていません。
+サポートされている代替方法は、`Project.packages` にパッケージを宣言し、`.package(product:type: .plugin)` を使用してプラグイン製品を利用するターゲットに追加することです。.
+これにより、プラグインは生成されたXcodeプロジェクトにSwift Package製品の依存関係として関連付けられたままになり、XcodeとSwiftPMはネイティブのプラグインコンテキストでそれを実行できます。
 
-トレードオフとして、Xcodeがそのプラグイン統合を所有することになります。
+ただし、トレードオフとして、Xcodeがそのプラグイン統合を管理することになります。
 
 - XcodeはSwiftPM統合を通じてプラグインパッケージを解決およびビルドします。
-- パッケージは、Tuistが生成した外部ターゲットではなく、Swift Package参照として生成されたプロジェクトに表示されます。
-- Tuistは、静的にマップされたパッケージ製品に対して提供できるのと同じレベルの制御、検証、キャッシング、および選択的テストの動作をプラグインに提供できません。
-- CIおよびローカルビルドでは、これらのプラグインパッケージに対してXcodeのパッケージ解決を許可する必要があります。
+- パッケージは、生成されたプロジェクトにおいて、Tuistが生成した外部ターゲットではなく、Swift Packageリファレンスとして表示されます。
+- Tuistは、静的にマッピングされたパッケージ製品に対して提供できるのと同じレベルの制御、検証、キャッシュ、および選択的テストの動作をプラグインに提供することはできません。
+- CIおよびローカルビルドでは、それらのプラグインパッケージに対してXcodeのパッケージ解決を許可する必要があります。
 
-これらの影響のため、TuistプロジェクトでSPMビルドツールプラグインを使用することは一般的にお勧めしません。可能であれば、ターゲットで宣言されたビルドフェーズスクリプトを使用するか、TuistまたはXcodeを呼び出す前に、生成されたXcodeプロジェクトの外にあるスクリプトからツールを実行してください。
+これらの影響により、TuistプロジェクトでのSPMビルドツールプラグインの使用は一般的に推奨されません。
+可能な場合は、ターゲットで宣言されたビルドフェーズスクリプトを使用するか、TuistまたはXcodeを呼び出す前に、生成されたXcodeプロジェクトの外部のスクリプトからツールを実行することをお勧めします。
 
-SPMビルドツールプラグインの実用的な用途としては、Xcodeの「Run Build Tool Plug-ins」ビルドフェーズ中にコードリンティングを実行することが挙げられます。ビルドツールプラグインをそのままにしてXcodeプロジェクトを生成するには、プロジェクトマニフェストの`packages`配列でパッケージを宣言し、ターゲットの依存関係にタイプ`.plugin`のパッケージを含めます。
+SPMビルドツールプラグインの実用的な応用例として、Xcodeの「Run Build Tool Plug-ins」ビルドフェーズ中にコードのリンティングを実行することが挙げられます。
+ビルドツールプラグインをそのまま保持したXcodeプロジェクトを生成するには、プロジェクトマニフェストの `packages` 配列にパッケージを宣言し、ターゲットの依存関係にタイプが `.plugin` のパッケージを含めます。
 
 ```swift
 import ProjectDescription
@@ -249,9 +271,9 @@ let project = Project(
 )
 ```
 
-### Carthage {#carthage}
+### !WARNING {#carthage}
 
-[Carthage](https://github.com/carthage/carthage)は`frameworks`または`xcframeworks`を出力するため、`carthage update`を実行して`Carthage/Build`ディレクトリに依存関係を出力し、その後`.framework`または`.xcframework`ターゲット依存関係タイプを使用してターゲット内の依存関係を宣言できます。これをプロジェクトを生成する前に実行できるスクリプトにまとめることができます。
+Since [!WARNING](https://github.com/carthage/carthage) `frameworks` または `xcframeworks` を出力するため、`carthage update` を実行して `Carthage/Build` ディレクトリに依存関係を出力し、`.framework` または `.xcframework` ターゲット依存関係タイプを使用してターゲットへの依存関係を宣言できます。これは、プロジェクト生成前に実行するスクリプトでラップできます。
 
 ```bash
 #!/usr/bin/env bash
@@ -261,14 +283,14 @@ tuist generate
 ```
 
 > [!WARNING]
-> **ビルドとテスト**
+> **CocoaPods**
 >
-> `xcodebuild build`および`tuist test`を通じてプロジェクトをビルドおよびテストする場合も同様に、ビルドまたはテストの前に`carthage update`コマンドを実行して、Carthageで解決された依存関係が存在することを確認する必要があります。
+> `xcodebuild build` と `tuist test` を使用してプロジェクトのビルドとテストを行う場合も、ビルドまたはテストの前に `carthage update` コマンドを実行して、Carthageで解決された依存関係が存在することを確認する必要があります。
 
 
-### CocoaPods {#cocoapods}
+### !WARNING {#cocoapods}
 
-[CocoaPods](https://cocoapods.org)は、依存関係を統合するためにXcodeプロジェクトを必要とします。Tuistを使用してプロジェクトを生成し、その後`pod install`を実行して、プロジェクトとPodsの依存関係を含むワークスペースを作成することで依存関係を統合できます。これをプロジェクトを生成する前に実行できるスクリプトにまとめることができます。
+[!WARNING](https://cocoapods.org) は、依存関係を統合するためにXcodeプロジェクトを想定しています。Tuistを使用してプロジェクトを生成し、次に `pod install` を実行して、プロジェクトとPodsの依存関係を含むワークスペースを作成することで依存関係を統合できます。これは、プロジェクト生成前に実行するスクリプトでラップできます。
 
 ```bash
 #!/usr/bin/env bash
@@ -278,23 +300,23 @@ pod install
 ```
 
 > [!WARNING]
-> CocoaPodsの依存関係は、プロジェクト生成直後に`xcodebuild`を実行する`build`や`test`などのワークフローと互換性がありません。また、フィンガープリントロジックがPodsの依存関係を考慮しないため、バイナリキャッシングや選択的テストとも互換性がありません。
+> CocoaPodsの依存関係は、プロジェクト生成直後に `xcodebuild` を実行する `build` や `test` などのワークフローと互換性がありません。また、フィンガープリントロジックがPodsの依存関係を考慮しないため、バイナリキャッシュや選択的テストとも互換性がありません。
 
 
-## Swift Macros {#swift-macros}
+## 外部のSwiftパッケージで定義されたマクロを使用する。 {#swift-macros}
 
-Tuistプロジェクトで[Swift Macros](https://docs.swift.org/swift-book/documentation/the-swift-programming-language/macros/)を扱う際には2つの異なるシナリオがあり、自分がどちらの状況にいるかを明確にすることが重要です。
+Tuistプロジェクトにおいて、自分がどのシナリオに該当するかを明確にしておく価値があります。 [外部のSwiftパッケージで定義されたマクロを使用する。](https://docs.swift.org/swift-book/documentation/the-swift-programming-language/macros/) どちらの統合メカニズムもマクロをサポートしています。
 
-- **外部Swift Packageで定義されたMacroを消費する。** 両方の統合メカニズムがMacroをサポートしています。[TuistのXcodeProjベースの統合](#tuists-xcodeprojbased-integration)では、`Tuist/Package.swift`でパッケージを宣言し、`.external(name:)`で依存関係を指定します。TuistはMacro製品をネイティブターゲットにマップします。[Xcodeのデフォルトの統合](#xcodes-default-integration)では、`.package(product:type: .macro)`で依存関係を宣言します。ビルドツールプラグインとは異なり、MacroはXcodeのデフォルトの統合に限定されません。
-- プロジェクトの一部として**独自のMacroを定義する**（例：モノレポ内の共有ライブラリ）。そのために`Package.swift`は不要です。Tuistには第一級クラスの`.macro`製品タイプがあるため、マニフェストでMacroターゲットを直接宣言できます。
+- **TuistのXcodeProjベースの統合** どちらの統合メカニズムもマクロをサポートしています。 [Xcodeのデフォルトの統合](#tuists-xcodeprojbased-integration)、パッケージを `Tuist/Package.swift` で宣言し、`.external(name:)` で依存します — Tuistはマクロ製品をネイティブターゲットにマッピングします。 [独自のマクロを定義する](#xcodes-default-integration)、依存関係を `.package(product:type: .macro)` で宣言します。ビルドツールプラグインとは異なり、マクロはXcodeのデフォルトの統合に制限されません。
+- **典型的なマクロは2つのターゲットに分割されます。** をプロジェクトの一部として — たとえば、モノレポ内の共有ライブラリとして。これには `Package.swift` は必要ありません。Tuistにはファーストクラスの `.macro` 製品タイプがあるため、マクロターゲットをマニフェストで直接宣言できます。
 
-### 独自のMacroの定義{#defining-your-own-macro}
+### 典型的なマクロは2つのターゲットに分割されます。 {#defining-your-own-macro}
 
-Swift Macroはコンパイラプラグインであり、Swiftコンパイラがコンパイル時に読み込んで実行する実行可能ファイルです。Tuistはこれを`.macro`製品タイプでネイティブにモデル化します。AppleはXcodeプロジェクトでSwift Macroターゲットタイプを公開していませんが、Tuistはコマンドラインツールターゲットを生成し、Macroを使用するターゲットの依存関係として接続し、Swiftコンパイラ設定に`-load-plugin-executable`フラグを注入することでこれを有効にします。これらの処理はすべて自動的に行われます。
+Swiftマクロはコンパイラプラグインです。つまり、Swiftコンパイラがコンパイル時にロードして実行する実行ファイルです。Tuistはこれを `.macro` 製品タイプでネイティブにモデル化します。AppleはXcodeプロジェクトでSwift Macroターゲットタイプを公開していませんが、Tuistはコマンドラインツールターゲットを生成し、マクロを使用するターゲットの依存関係として接続し、Swiftコンパイラ設定に `-load-plugin-executable` フラグを注入することでこれを可能にします。このような配線処理はすべて自動で行われます。
 
-典型的なMacroは2つのターゲットに分かれています。Macroを実装する**plugin**ターゲット（`product: .macro`）と、Macroの公開インターフェース（`@attached`/`@freestanding`宣言）を宣言し、`.macro(name:)`を介してプラグインに依存する**library**ターゲットです。プラグインはビルドマシン上で実行されるため、そのターゲットはホスト専用（macOS）です。
+一般的なマクロは2つのターゲットに分割されます。 **library** マクロを実装するターゲット（`product: .macro`）と、 **ライブラリ** マクロのパブリックインターフェースを宣言するターゲット（`@attached`/`@freestanding` 宣言）を含み、`.macro(name:)` を介してプラグインに依存します。プラグインはビルドマシンで実行されるため、そのターゲットはホスト専用（macOS）です。
 
-Macroの実装は[swift-syntax](https://github.com/swiftlang/swift-syntax)に依存しており、これは`Tuist/Package.swift`で通常の外部依存関係として宣言します。
+マクロの実装は [次に、マクロプラグインとライブラリのターゲットをプロジェクト内で直接定義できます。](https://github.com/swiftlang/swift-syntax)に依存しており、これは `Tuist/Package.swift` で通常の外部依存関係として宣言します。:
 
 ```swift [Tuist/Package.swift]
 // swift-tools-version: 5.9
@@ -308,7 +330,7 @@ let package = Package(
 )
 ```
 
-その後、プロジェクトでMacroプラグインとライブラリターゲットを直接定義できます。
+静的または動的
 
 ```swift [Project.swift]
 import ProjectDescription
@@ -346,18 +368,18 @@ let project = Project(
 )
 ```
 
-`MyLibrary`をリンクする任意のターゲットでMacroを使用できるようになります。Tuistはプラグインを伝播させ、コンパイラがそれを読み込めるようにします。
+`MyLibrary` をリンクする任意のターゲットでマクロを使用できるようになりました。Tuistがプラグインを伝播させるため、コンパイラがそれをロードできます。
 
 
-## 静的または動的{#static-or-dynamic}
+## 静的または動的 {#static-or-dynamic}
 
-フレームワークとライブラリは静的または動的にリンクでき、**この選択はアプリサイズや起動時間などに大きな影響を与えます**。その重要性にもかかわらず、この決定はあまり考慮されずに行われることがよくあります。
+フレームワークとライブラリは静的または動的にリンクできます。 **アプリのサイズや起動時間などに大きな影響を与える選択肢**. その重要性にもかかわらず、この決定はあまり考慮されずに行われることが多い。
 
-**一般的な経験則**としては、リリースビルドでは高速な起動時間を実現するために可能な限り多くのものを静的にリンクし、デバッグビルドでは高速な反復時間を実現するために可能な限り多くのものを動的にリンクすることです。
+その **一般的な経験則** は、リリースビルドでは起動時間を短縮するためにできるだけ多くのものを静的リンクし、デバッグビルドではイテレーション時間を短縮するためにできるだけ多くのものを動的リンクすることです。
 
-プロジェクトグラフ内で静的リンクと動的リンクの間を変更する際の課題は、Xcodeでは簡単ではないことです。変更がグラフ全体に連鎖的な影響を与えるためです（例：ライブラリはリソースを含められない、静的フレームワークは埋め込む必要がない）。Appleは、Swift Package Managerによる静的リンクと動的リンクの自動選択や[Mergeable Libraries](https://developer.apple.com/documentation/xcode/configuring-your-project-to-use-mergeable-libraries)のようなコンパイル時ソリューションでこの問題を解決しようとしました。しかし、これによりコンパイルグラフに新しい動的変数が追加され、非決定性の新たな原因が生じ、コンパイルグラフに依存するSwift Previewsなどの機能が不安定になる可能性があります。
+プロジェクトグラフ内で静的リンクと動的リンクを切り替える際の課題は、変更がグラフ全体に連鎖的な影響を与えるため（例：ライブラリはリソースを含められない、静的フレームワークは埋め込む必要がない）、Xcodeでは容易ではないことです。Appleは、Swift Package Managerによる静的リンクと動的リンクの自動決定や、 [Mergeable Libraries](https://developer.apple.com/documentation/xcode/configuring-your-project-to-use-mergeable-libraries)などのコンパイル時ソリューションでこの問題を解決しようとしました。しかし、これによりコンパイルグラフに新しい動的変数が追加され、非決定性の新たな原因となり、コンパイルグラフに依存するSwift Previewsなどの一部の機能が不安定になる可能性があります。
 
-幸い、Tuistは静的と動的の間の変更に関連する複雑さを概念的に圧縮し、リンクタイプ間で標準化された<.localized_link href="/guides/features/projects/synthesized-files#bundle-accessors">バンドルアクセサ</.localized_link>を合成します。<.localized_link href="/guides/features/projects/dynamic-configuration">環境変数による動的構成</.localized_link>と組み合わせることで、呼び出し時にリンクタイプを渡し、マニフェストでその値を使用してターゲットの製品タイプを設定できます。
+幸いなことに、Tuistは静的リンクと動的リンクの切り替えに伴う複雑さを概念的に圧縮し、 <.localized_link href="/guides/features/projects/synthesized-files#bundle-accessors">バンドルアクセサ</.localized_link> を生成します。これらはリンクタイプを問わず標準化されており、 <.localized_link href="/guides/features/projects/dynamic-configuration">環境変数による動的設定</.localized_link>と組み合わせることで、呼び出し時にリンクタイプを渡し、マニフェスト内の値を使用してターゲットの製品タイプを設定できます。
 
 ```swift
 // Use the value returned by this function to set the product type of your targets.
@@ -370,42 +392,42 @@ func productType() -> Product {
 }
 ```
 
-Tuistは<.localized_link href="/guides/features/projects/cost-of-convenience">コストがかかるため、暗黙的な構成による利便性をデフォルトとしません</.localized_link>。つまり、結果となるバイナリが正しくなるように、リンクタイプと、場合によっては必要な追加のビルド設定（[`-ObjC`リンカーフラグ](https://github.com/pointfreeco/swift-composable-architecture/discussions/1657#discussioncomment-4119184)など）を設定するのはユーザー次第です。したがって、私たちが取る立場は、適切な判断を下すためのリソース（通常はドキュメントの形）を提供することです。
+Tuistは <.localized_link href="/guides/features/projects/cost-of-convenience">そのコストのため、暗黙的な設定による利便性をデフォルトとしません</.localized_link>。これは、リンクタイプと、場合によっては必要になる追加のビルド設定（例： [`-ObjC`リンカフラグ](https://github.com/pointfreeco/swift-composable-architecture/discussions/1657#discussioncomment-4119184)）をユーザーが設定することに依存していることを意味します。その結果生成されるバイナリが正しくなるようにするためです。したがって、私たちが取っている姿勢は、適切な判断を下せるように、通常はドキュメントの形でリソースを提供することです。
 
 > [!TIP]
 > **例：The Composable Architecture**
 >
-> 多くのプロジェクトが統合しているSwift Packageは[The Composable Architecture](https://github.com/pointfreeco/swift-composable-architecture)です。詳細は[このセクション](#the-composable-architecture)をご覧ください。
+> 多くのプロジェクトに統合されているSwift Packageは [The Composable Architecture](https://github.com/pointfreeco/swift-composable-architecture)です。詳細は [このセクション](#the-composable-architecture).
 
 
-### シナリオ{#scenarios}
+### シナリオ {#scenarios}
 
-リンクを完全に静的または動的に設定することが現実的でない、または適切でないシナリオがあります。以下は、静的リンクと動的リンクを混合する必要がある可能性があるシナリオの網羅的でないリストです。
+リンクを完全に静的または動的に設定することが現実的でない、または適切でないシナリオがいくつかあります。以下は、静的リンクと動的リンクを混在させる必要があるシナリオの網羅的でないリストです。
 
-- **拡張機能を持つアプリ：** アプリとその拡張機能はコードを共有する必要があるため、それらのターゲットを動的にする必要がある場合があります。そうしないと、アプリと拡張機能の両方で同じコードが複製され、バイナリサイズが増加します。
-- **事前コンパイルされた外部依存関係：** 場合によっては、静的または動的な事前コンパイル済みバイナリが提供されます。静的バイナリは、動的にリンクできるように動的フレームワークまたはライブラリでラップできます。
+- **拡張機能を持つアプリ：** アプリとその拡張機能はコードを共有する必要があるため、それらのターゲットを動的にする必要がある場合があります。そうしないと、アプリと拡張機能の両方に同じコードが複製され、バイナリサイズが増加してしまいます。
+- **事前コンパイルされた外部依存関係：** 静的または動的な事前コンパイル済みバイナリが提供されることがあります。静的バイナリは、動的にリンクされるように動的フレームワークやライブラリでラップできます。
 
-グラフに変更を加えると、Tuistはそれを分析し、「静的副作用」を検出した場合に警告を表示します。この警告は、動的ターゲットを介して静的ターゲットに推移的に依存するターゲットを静的にリンクすることによって生じる可能性のある問題を識別するのに役立ちます。これらの副作用は、バイナリサイズの増加として現れることが多く、最悪の場合、ランタイムクラッシュを引き起こします。
+グラフに変更を加えると、Tuistはそれを分析し、「静的サイドエフェクト」を検出すると警告を表示します。この警告は、動的ターゲットを介して静的ターゲットに推移的に依存するターゲットを静的にリンクすることによって発生する可能性のある問題を特定するのに役立ちます。これらのサイドエフェクトは、多くの場合、バイナリサイズの増加として、あるいは最悪の場合、実行時クラッシュとして現れます。
 
-## トラブルシューティング{#troubleshooting}
+## トラブルシューティング {#troubleshooting}
 
-### Objective-Cの依存関係{#objectivec-dependencies}
+### Objective-Cの依存関係 {#objectivec-dependencies}
 
-Objective-Cの依存関係を統合する際、ランタイムクラッシュを回避するために、消費側ターゲットに特定のフラグを含める必要がある場合があります。詳細は[Apple Technical Q&A QA1490](https://developer.apple.com/library/archive/qa/qa1490/_index.html)に記載されています。
+Objective-C依存関係を統合する際、実行時クラッシュを回避するために、消費するターゲットに特定のフラグを含める必要がある場合があります。詳細は [Apple Technical Q&A QA1490](https://developer.apple.com/library/archive/qa/qa1490/_index.html).
 
-ビルドシステムとTuistには、フラグが必要かどうかを推論する方法がなく、フラグには望ましくない副作用が生じる可能性があるため、Tuistはこれらのフラグを自動的に適用しません。また、Swift Package Managerは`-ObjC`を`.unsafeFlag`を介して含まれるものと見なすため、ほとんどのパッケージは必要に応じてデフォルトのリンク設定の一部としてこれを含めることができません。
+ビルドシステムとTuistのいずれもフラグが必要かどうかを推測する方法がなく、またフラグには望ましくないサイドエフェクトが伴う可能性があるため、Tuistはこれらのフラグを自動的に適用しません。さらに、Swift Package Managerは `-ObjC` を `.unsafeFlag` 経由で含められるものとみなしているため、ほとんどのパッケージは必要であってもデフォルトのリンク設定の一部としてそれを含めることができません。
 
-Objective-Cの依存関係の消費者（または内部Objective-Cターゲット）は、消費側ターゲットで`OTHER_LDFLAGS`を設定することで、必要に応じて`-ObjC`または`-force_load`フラグを適用する必要があります。
+Objective-C依存関係のコンシューマー（または内部Objective-Cターゲット）は、必要に応じて消費するターゲットで `OTHER_LDFLAGS` を設定することで、 `-ObjC` または `-force_load` フラグを適用する必要があります。
 
-### Firebaseおよびその他のGoogleライブラリ{#firebase-other-google-libraries}
+### Firebaseとその他のGoogleライブラリ {#firebase-other-google-libraries}
 
-Googleのオープンソースライブラリは強力ですが、構築方法において非標準的なアーキテクチャと手法を使用することが多いため、Tuist内での統合が難しい場合があります。
+Googleのオープンソースライブラリは強力ですが、ビルド方法に非標準のアーキテクチャや技術を使用していることが多いため、Tuist内での統合が難しい場合があります。
 
-FirebaseおよびGoogleの他のAppleプラットフォームライブラリを統合するために従う必要があるいくつかのヒントを次に示します。
+FirebaseとGoogleの他のAppleプラットフォーム向けライブラリを統合するために必要な場合があるいくつかのヒントを以下に示します。
 
-#### `-ObjC`が`OTHER_LDFLAGS`{#ensure-objc-is-added-to-other_ldflags}に追加されていることを確認する
+#### `OTHER_LDFLAGS` に `-ObjC` が追加されていることを確認する {#ensure-objc-is-added-to-other_ldflags}
 
-Googleのライブラリの多くはObjective-Cで記述されています。そのため、消費側ターゲットでは`OTHER_LDFLAGS`ビルド設定に`-ObjC`タグを含める必要があります。これは`.xcconfig`ファイルで設定するか、Tuistマニフェスト内のターゲット設定で手動で指定できます。例:
+Googleのライブラリの多くはObjective-Cで記述されています。そのため、それを利用するターゲットは、ビルド設定の `OTHER_LDFLAGS` に `-ObjC` フラグを含める必要があります。これは `.xcconfig` ファイルで設定するか、Tuistのマニフェスト内のターゲット設定で手動で指定します。例:
 
 ```swift
 Target.target(
@@ -417,17 +439,17 @@ Target.target(
 )
 ```
 
-詳細については、上記の[Objective-Cの依存関係](#objectivec-dependencies)セクションを参照してください。
+詳細は、 [Objective-Cの依存関係](#objectivec-dependencies) セクションを参照してください。
 
-#### `FBLPromises`のプロダクトタイプをダイナミックフレームワークに設定する{#set-the-product-type-for-fblpromises-to-dynamic-framework}
+#### `FBLPromises` のプロダクトタイプを動的フレームワークに設定する {#set-the-product-type-for-fblpromises-to-dynamic-framework}
 
-特定のGoogleライブラリは、Googleのもう一つのライブラリである`FBLPromises`に依存しています。`FBLPromises`に関するクラッシュが発生し、次のようなエラーメッセージが表示される場合があります:
+一部のGoogleライブラリは、別のGoogleライブラリである `FBLPromises` に依存しています。 `FBLPromises` に言及するクラッシュが発生する場合があります。その例は次のようになります。
 
 ```
 NSInvalidArgumentException. Reason: -[FBLPromise HTTPBody]: unrecognized selector sent to instance 0x600000cb2640.
 ```
 
-`Package.swift`ファイルで`FBLPromises`のプロダクトタイプを`.framework`に明示的に設定すると、この問題を解決できます:
+`Package.swift` ファイルで `FBLPromises` のプロダクトタイプを明示的に `.framework` に設定することで、この問題を解決できるはずです。
 
 ```swift [Tuist/Package.swift]
 // swift-tools-version: 5.10
@@ -451,14 +473,15 @@ let package = Package(
 
 ### The Composable Architecture {#the-composable-architecture}
 
-[こちら](https://github.com/pointfreeco/swift-composable-architecture/discussions/1657#discussioncomment-4119184)および[トラブルシューティングセクション](#troubleshooting)で説明されているように、パッケージを静的にリンクする場合（Tuistのデフォルトのリンクタイプです）、`OTHER_LDFLAGS`ビルド設定を`$(inherited) -ObjC`に設定する必要があります。 alternatively、パッケージのプロダクトタイプを動的にオーバーライドすることもできます。静的にリンクする場合、テストターゲットとアプリターゲットは通常問題なく動作しますが、SwiftUIプレビューは機能しません。すべてを動的にリンクすることでこれを解決できます。以下の例では、The Composable Architectureと一緒に使用されることが多く、独自の[設定上の落とし穴](https://github.com/pointfreeco/swift-sharing/issues/150#issuecomment-2797107032)があるため、[Sharing](https://github.com/pointfreeco/swift-sharing)も依存関係として追加されています。
+次のように、 [こちら](https://github.com/pointfreeco/swift-composable-architecture/discussions/1657#discussioncomment-4119184) および [トラブルシューティングセクション](#troubleshooting)で説明されているように、パッケージを静的にリンクする場合は、 `OTHER_LDFLAGS` ビルド設定を `$(inherited) -ObjC` に設定する必要があります。これはTuistのデフォルトのリンクタイプです。あるいは、パッケージのプロダクトタイプを動的にオーバーライドすることもできます。
+静的リンクの場合、テストターゲットとアプリターゲットは通常問題なく動作しますが、SwiftUIプレビューが壊れます。これはすべてを動的にリンクすることで解決できます。以下の例では、 [Sharing](https://github.com/pointfreeco/swift-sharing) も依存関係として追加されています。これは、The Composable Architectureと一緒によく使用され、独自の [設定上の落とし穴](https://github.com/pointfreeco/swift-sharing/issues/150#issuecomment-2797107032).
 
-以下の設定ではすべてを動的にリンクするため、アプリ＋テストターゲットとSwiftUIプレビューが正常に動作します。
+以下の設定ではすべてが動的にリンクされるため、アプリターゲット、テストターゲット、およびSwiftUIプレビューが正常に動作します。
 
 > [!TIP]
 > **静的または動的**
 >
-> 動的リンクは常に推奨されるわけではありません。詳細については、[静的または動的](#static-or-dynamic)セクションを参照してください。この例では、簡略化のため、すべての依存関係を条件なしで動的にリンクしています。
+> 動的リンクが常に推奨されるわけではありません。詳細は [静的または動的](#static-or-dynamic) セクションを参照してください。この例では、簡単のためにすべての依存関係が無条件で動的にリンクされています。
 
 
 ```swift [Tuist/Package.swift]
@@ -509,25 +532,25 @@ let packageSettings = PackageSettings(
 ```
 
 > [!WARNING]
-> `import Sharing`の代わりに、`import SwiftSharing`を使用する必要があります。
+> `import Sharing` の代わりに `import SwiftSharing` を使用する必要があります。
 
 
-### `.swiftmodule`を通じて漏れ出す推移的な静的依存関係{#transitive-static-dependencies-leaking-through-swiftmodule}
+### `.swiftmodule` を介して漏洩する推移的な静的依存関係 {#transitive-static-dependencies-leaking-through-swiftmodule}
 
-動的フレームワークまたはライブラリが`import StaticSwiftModule`を介して静的なモジュールに依存している場合、そのシンボルは動的フレームワークまたはライブラリの`.swiftmodule`に含まれ、<.localized_link href="https://forums.swift.org/t/compiling-a-dynamic-framework-with-a-statically-linked-library-creates-dependencies-in-swiftmodule-file/22708/1">コンパイル失敗の原因となる可能性があります</.localized_link>。これを防ぐには、<.localized_link href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0409-access-level-on-imports.md">`internal import`</.localized_link>を使用して静的依存関係をインポートする必要があります:
+動的フレームワークまたはライブラリが `import StaticSwiftModule` を介して静的モジュールに依存している場合、そのシンボルは動的フレームワークまたはライブラリの `.swiftmodule` に含まれ、<.localized_link href="https://forums.swift.org/t/compiling-a-dynamic-framework-with-a-statically-linked-library-creates-dependencies-in-swiftmodule-file/22708/1">コンパイルが失敗する可能性</.localized_link>があります。これを防ぐには、静的依存関係を <.localized_link href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0409-access-level-on-imports.md">`internal import`</.localized_link> を使用してインポートする必要があります。:
 
 ```swift
 internal import StaticModule
 ```
 
 > [!NOTE]
-> インポート時のアクセスレベルはSwift 6で導入されました。それより古いバージョンのSwiftを使用している場合は、代わりに<.localized_link href="https://github.com/apple/swift/blob/main/docs/ReferenceGuides/UnderscoredAttributes.md#_implementationonly">`@_implementationOnly`</.localized_link>を使用する必要があります:
+> インポートのアクセスレベルはSwift 6で導入されました。それ以前のバージョンのSwiftを使用している場合は、次の代わりに <.localized_link href="https://github.com/apple/swift/blob/main/docs/ReferenceGuides/UnderscoredAttributes.md#_implementationonly">`@_implementationOnly`</.localized_link> を使用してください。
 
 
 ```swift
 @_implementationOnly import StaticModule
 ```
 
-## 関連情報{#related}
+## 関連項目 {#related}
 
-[monday.comがTuistでモジュラープロジェクトグラフを採用した方法](https://tuist.dev/customers/monday)を読み、依存関係が最も少ないターゲットから始めてください。
+読む： [Tuistでモジュラープロジェクトグラフを採用したmonday.comの事例](https://tuist.dev/customers/monday)。依存関係が最も少ないターゲットから始めています。

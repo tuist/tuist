@@ -1,6 +1,6 @@
 ### Ajusta la comparación {#tune}
 
-Para tolerar pequeñas diferencias de renderizado, como el suavizado de bordes, asigna un umbral de diferencia a una vista previa: la proporción de píxeles, de 0 a 1, que pueden diferir antes de que la imagen se considere cambiada.
+Para tolerar pequeñas diferencias de renderizado, como el antialiasing, asigna un umbral de diferencia a una vista previa: la proporción de píxeles, de 0 a 1, que pueden diferir antes de que la imagen se considere cambiada.
 
 ```swift
 import TuistSnapshots
@@ -11,7 +11,7 @@ import TuistSnapshots
 }
 ```
 
-Para excluir vistas previas, sobrescribe `includes(_:)` en tu subclase `PreviewSnapshotTestCase` .
+Para excluir vistas previas, sobrescribe `includes(_:)` en tu subclase de `PreviewSnapshotTestCase`.
 
 ### Opciones {#options}
 

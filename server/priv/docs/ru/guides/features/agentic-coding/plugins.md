@@ -1,47 +1,47 @@
 ---
 {
   "title": "Плагины",
-  "titleTemplate": ":title · Агентное программирование · Возможности · Руководства · Tuist",
-  "description": "Установите плагин Tuist для Cursor или пакет агентовых плагинов, не зависящий от поставщика."
+  "titleTemplate": ":title · Агентная разработка · Возможности · Руководства · Tuist",
+  "description": "Установите плагин Tuist для Cursor или вендор-независимый пакет Agent Plugins."
 }
 ---
 
 # Плагины
 
-Tuist упаковывает навыки агента и размещённый MCP-сервер в виде плагинов, чтобы вы могли установить их вместе. Выберите пакет, соответствующий вашему агенту для написания кода.
+Tuist оформляет навыки для агентов и размещенный MCP-сервер в виде плагинов, чтобы вы могли установить их вместе. Выберите пакет, подходящий для вашего агента программирования.
 
 ## Claude Code
 
-[Маркетплейс Tuist Claude Code](https://github.com/tuist/claude-plugin) предоставляет плагин Tuist для установки с помощью:
+Плагин [маркетплейсе Tuist Claude Code](https://github.com/tuist/claude-plugin) плагин Tuist доступен для установки вместе с:
 
 ```bash
 claude plugin marketplace add tuist/claude-plugin
 claude plugin install tuist@tuist-plugins
 ```
 
-Плагин предоставляет навыки Tuist и подключает Claude Code к размещённому MCP-серверу.
+Плагин предоставляет навыки Tuist и подключает Claude Code к размещенному MCP-серверу.
 
 ## Cursor
 
 Установите [плагин Tuist для Cursor](https://github.com/tuist/cursor-plugin) из [маркетплейса Cursor](https://cursor.com/marketplace):
 
-1. Откройте **Customize** на боковой панели Cursor.
+1. Откройте **Настроить** на боковой панели Cursor.
 2. Найдите **Tuist**.
-3. Выберите **Install**, затем укажите, устанавливать ли плагин для текущего проекта или для вашей учётной записи пользователя.
+3. Выберите **Установить**, , затем выберите, установить его для текущего проекта или для вашей учетной записи пользователя.
 
-Вы также можете ввести `/add-plugin` в Cursor, чтобы открыть тот же процесс установки. Плагин предоставляет навыки Tuist и подключает Cursor к размещённому MCP-серверу.
+Вы также можете ввести `/add-plugin` в Cursor, чтобы открыть тот же процесс установки. Плагин предоставляет навыки Tuist и подключает Cursor к размещенному MCP-серверу.
 
-Если ваша организация управляет маркетплейсами Cursor, сначала импортируйте `https://github.com/tuist/cursor-plugin` через **Settings → Plugins → Team Marketplaces → Import Marketplace**.
+Если ваша организация управляет маркетплейсами Cursor, импортируйте `https://github.com/tuist/cursor-plugin` из **Настройки → Плагины → Командные маркетплейсы → Импортировать маркетплейс** сначала.
 
-## Другие агенты для написания кода
+## Другие агенты программирования
 
-[Tuist Agent Plugin](https://github.com/tuist/agent-plugin) следует открытому, независимому от поставщика стандарту [Agent Plugins](https://agent-plugins.org/). Настройте совместимый клиент на репозиторий, следуя инструкциям этого клиента по установке или подключению директорий плагинов:
+Плагин [Tuist Agent Plugin](https://github.com/tuist/agent-plugin) соответствует открытому, независимому от вендора [Agent Plugins](https://agent-plugins.org/) стандарту. Укажите совместимому клиенту на репозиторий, следуя инструкциям этого клиента по установке или подключению каталогов плагинов:
 
 ```bash
 git clone https://github.com/tuist/agent-plugin.git
 ```
 
-Он устанавливает навыки Tuist и регистрирует `https://tuist.dev/mcp` как удалённый MCP-сервер. Для клиентов, которые ещё не поддерживают Agent Plugins, установите <.localized_link href="/guides/features/agentic-coding/skills">навыки</.localized_link> или настройте <.localized_link href="/guides/features/agentic-coding/mcp">MCP-сервер</.localized_link> отдельно.
+Он устанавливает навыки Tuist и регистрирует `https://tuist.dev/mcp` как удаленный MCP-сервер. Для клиентов, которые еще не поддерживают Agent Plugins, установите <.localized_link href="/guides/features/agentic-coding/skills">навыки</.localized_link> или настройте <.localized_link href="/guides/features/agentic-coding/mcp">MCP-сервер</.localized_link> отдельно.
 
 ## Аутентификация
 
@@ -51,4 +51,4 @@ git clone https://github.com/tuist/agent-plugin.git
 tuist auth login
 ```
 
-Размещённый MCP-сервер запрашивает собственный вход в систему при необходимости. См. <.localized_link href="/guides/features/agentic-coding/mcp">руководство по MCP</.localized_link> для получения сведений о настройке и аутентификации для конкретного клиента.
+Размещенный сервер MCP при необходимости требует отдельной аутентификации. См. <.localized_link href="/guides/features/agentic-coding/mcp">руководство по MCP</.localized_link> с подробностями по настройке и аутентификации для конкретных клиентов.

@@ -1,20 +1,20 @@
 ---
 {
   "title": "Oluşturulan Xcode projesi",
-  "titleTemplate": ":title · Anlık Görüntüler · Özellikler · Kılavuzlar · Tuist",
-  "description": "Tuist tarafından oluşturulan bir projedeki her SwiftUI önizlemesinin anlık görüntüsünü alın ve değişiklikleri Tuist'te inceleyin."
+  "titleTemplate": ":title · Snapshot'lar · Özellikler · Kılavuzlar · Tuist",
+  "description": "Tuist tarafından oluşturulan bir projenin her SwiftUI önizlemesinin snapshot'ını alın ve değişiklikleri Tuist'te inceleyin."
 }
 ---
-# Oluşturulan Xcode proje anlık görüntüleri {#generated-xcode-project-snapshots}
+# Oluşturulan Xcode projesi snapshot'ları {#generated-xcode-project-snapshots}
 
 > [!IMPORTANT]
 > **Gereksinimler**
 >
-> - Hesabınız için anlık görüntüler etkinleştirildi. Şu anda yalnızca davetiyeyle erişilebilir: Erişim talep etmek için [bize ulaşın](mailto:contact@tuist.dev) veya [topluluk Slack](https://slack.tuist.dev) kanalında bize mesaj atın.
-> - Tuist’e <.localized_link href="/guides/get-started/generated-xcode-project">bağlı bir proje</.localized_link>.
+> - Hesabınız için snapshot'lar etkinleştirildi. Şu anda yalnızca davetiye ile erişilebilir: [bize ulaşın](mailto:contact@tuist.dev) veya [Discord topluluğu](https://discord.gg/VDX5Tq8x99) erişim talep edin.
+> - Tuist'e <.localized_link href="/guides/get-started/generated-xcode-project">bağlı bir proje</.localized_link>.
 > - Önizlemeleri oluşturmak için iOS 17 veya macOS 14.
 
-[tuist/snapshots](https://github.com/tuist/snapshots) kitaplığı, uygulamanızdaki her SwiftUI önizlemesini bir görsele dönüştürür; böylece anlık görüntü testlerini elle yazmanıza gerek kalmaz. `tuist test` çalıştırmadan sonra görselleri yükler ve Tuist bunları <.localized_link href="/guides/features/snapshots#how-it-works">temel çizgi</.localized_link> ile karşılaştırır.
+Bu  [tuist/snapshots](https://github.com/tuist/snapshots) kitaplığı, uygulamanızdaki her SwiftUI önizlemesini bir görüntüye dönüştürür, böylece snapshot testlerini elle yazmanıza gerek kalmaz. `tuist test` çalıştırma sonrasında görüntüleri yükler ve Tuist bunları <.localized_link href="/guides/features/snapshots#how-it-works">temel sürümle</.localized_link> karşılaştırır..
 
 ## Kurulum {#set-up}
 
@@ -29,7 +29,7 @@ let package = Package(
 )
 ```
 
-Ardından uygulamanıza ve `TuistSnapshotsTesting` bağımlılığı olan bir birim testi hedefi ile bunu çalıştıran bir şema ekleyin. Şema, anlık görüntü kümesine ad verir:
+Ardından, uygulamanıza ve `TuistSnapshotsTesting`'e bağımlı bir birim testi hedefi ve onu çalıştıran bir şema ekleyin. Şema, snapshot kümesini adlandırır:
 
 ```swift
 import ProjectDescription
@@ -69,19 +69,19 @@ import TuistSnapshotsTesting
 final class PreviewSnapshotTests: PreviewSnapshotTestCase {}
 ```
 
-Paketi almak için `tuist install` komutunu çalıştırın.
+Paketi çekmek için `tuist install` komutunu çalıştırın.
 
 ## Çalıştırma {#run}
 
-Şemayı `tuist test` ile çalıştırın; her zaman aynı simülatörde çalıştırın çünkü farklı cihazlar farklı boyutlarda görseller oluşturur:
+Şemayı `tuist test` ile çalıştırın, her zaman aynı simülatörde çalıştırın çünkü farklı bir cihaz farklı boyutlarda görüntüler oluşturur:
 
 ```bash
 tuist test AppSnapshots --device "iPhone 17"
 ```
 
-CI ortamında, testlerin oluşturduğu görseller çalıştırmadan sonra yüklenir ve görseller değiştiğinde ancak kimse değişiklikleri onaylamadığında komut başarısız olur. Yerel çalıştırmalar hiçbir şey yüklemez çünkü işlenmemiş değişiklikleri yüklerlerdi.
+CI ortamında, testlerin oluşturduğu görüntüler çalıştırma sonrasında yüklenir ve görüntüler değiştiyse ve kimse değişiklikleri onaylamadıysa komut başarısız olur. Yerel çalıştırmalar hiçbir şey yüklemez, çünkü commit edilmemiş değişiklikleri yüklerlerdi.
 
 > [!TIP]
-> <.localized_link href="/guides/features/selective-testing">Seçici test</.localized_link> ile, bir anlık görüntü test hedefi yalnızca görselleri geçtiğinde veya onaylandığında atlanır; bu sayede değişiklikleri kimsenin incelemediği bir hedef yeniden çalıştırmada atlanamaz. Bir çalıştırma hedefleri atladığında, oluşturmadığı görseller kaldırılmış değil, atlanmış olarak sayılır.
+> <.localized_link href="/guides/features/selective-testing">Seçici test</.localized_link> ile, bir snapshot test hedefi yalnızca görüntüleri başarılı olduğunda veya onaylandığında atlanır; bu nedenle, yeniden çalıştırma, değişikliklerini kimsenin incelemediği bir hedefi atlayamaz. Bir çalıştırma hedefleri atladığında, oluşturmadığı görüntüler kaldırılmış değil, atlanmış olarak sayılır.
 
 <!-- @snippet: ./_previews-library -->

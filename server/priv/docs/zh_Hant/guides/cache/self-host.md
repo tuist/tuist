@@ -2,34 +2,34 @@
 {
   "title": "自行託管",
   "titleTemplate": ":title | 快取 | 指南 | Tuist",
-  "description": "了解如何自行託管 Tuist 快取節點，並與 Tuist 託管的網格進行複寫。"
+  "description": "了解如何自行託管 Tuist 快取節點，並與 Tuist 託管的網格進行複製。"
 }
 ---
 
-# 自託管快取 {#self-host-cache}
+# 自行託管快取 {#self-host-cache}
 
-Tuist 的快取以**節點網格**的形式運作，各節點之間會互相複製構件。你可以在自己的基礎設施上執行快取節點，讓快取靠近開發人員與 CI，縮短網路距離，避免影響快取本應提供的速度。
+Tuist 的快取以 **節點網格** 的形式運作，彼此複製產物。你可以在自己的基礎設施上執行快取節點，讓快取更靠近開發者與 CI，縮短原本會拖累快取效能的網路距離。
 
-自託管節點是單一容器 (`ghcr.io/tuist/kura`)，將構件儲存在本機磁碟；加入對等網格後，會透過內部對等連接埠與網格中的其他節點通訊。Tuist 擔任**控制平面**：負責驗證流量、配置受管快取容量，並計量用量。它不會存取你的節點內部。
+自行託管的節點是一個單一容器 (`ghcr.io/tuist/kura`)，將產物儲存在本機磁碟上，並在加入對等網格時，透過內部對等連接埠與網格中的其他節點通訊。Tuist 則作為 **控制平面**: ，負責驗證流量、配置受管快取容量以及計算使用量。它絕不會直接存取你的節點。
 
 > [!NOTE]
-> 自託管快取節點需要**Enterprise 方案**。
+> 自行託管快取節點需要 **Enterprise 方案**.
 >
-> 節點可連線至託管的 Tuist 伺服器 (`https://tuist.dev`) 或自託管的 Tuist 伺服器。自託管 Tuist 伺服器本身需要額外的伺服器授權。請參閱<.localized_link href="/guides/server/self-host/server">伺服器自託管指南</.localized_link>。
+> 節點會連線至託管的 Tuist 伺服器 (`https://tuist.dev`) 或自行託管的 Tuist 伺服器。自行託管 Tuist 伺服器本身需要額外的伺服器授權。請參閱 <.localized_link href="/guides/server/self-host/server">伺服器自行託管指南</.localized_link>.
 
-## 兩種拓撲 {#topologies}
+## 兩種拓樸 {#topologies}
 
-執行自託管節點有兩種方式，具體取決於你的帳戶是否同時執行**Tuist 受管**的快取區域。
+執行自行託管節點有兩種方式，具體取決於你的帳戶是否同時也執行 **Tuist 受管** 快取區域。
 
-### 橋接：Tuist 託管網格 + 你的節點 {#topology-bridged}
+### 橋接模式：Tuist 託管網格 + 你的節點 {#topology-bridged}
 
-你的帳號至少執行一個由 Tuist 管理的快取區域，而你自行託管的節點會**加入該網格**。對你節點的寫入會持續傳播到受管網格，且節點在加入時會從受管網格的現有快取中預熱。這能在你的執行器（負責大部分寫入）旁邊提供低延遲快取，同時將其寫入饋送到共用快取。請注意，在節點加入後於受管網格其他位置寫入的新構件，**尚未**持續傳播回該節點；這是規劃中的增強功能。
+你的帳戶至少執行一個 Tuist 受管快取區域，而你的自行託管節點會 **加入該網格**. 。寫入你節點的資料會持續複製到受管網格中，而節點在加入時會從受管網格的現有快取中預熱。這將低延遲快取放在你的執行器旁邊（執行器負責大部分寫入），同時它們的寫入也會饋入共享快取。請注意，在受管網格其他位置寫入的新產物 **在** 節點加入後，尚未持續複製回該節點；這是計畫中的增強功能。
 
-如果你希望享有本機快取的速度，又不想放棄共享且持續運作的受管快取，這就是合適的選擇。
+當你需要本機快取的速度，又不想放棄共享、隨時可用的受管快取時，這是正確的選擇。
 
-### 獨立：僅使用你的節點 {#topology-standalone}
+### 獨立模式：僅限你的節點 {#topology-standalone}
 
-你的帳戶**沒有**執行任何受管快取區域。你的節點在你的基礎設施上形成獨立的網格。Tuist 仍知道你的節點存在（因此會計量用量），但**不會與任何 Tuist 受管網格交換資料**，因為不存在這樣的網格。對等成員資格與複製完全在你的節點之間進行。
+你的帳戶 **未執行** 任何受管快取區域。你的節點會在你的基礎設施上形成自己獨立的網格。Tuist 仍然知道你的節點存在（因此會計算使用量），但 **不會與任何 Tuist 受管網格交換資料**, ，因為根本沒有這樣的網格。對等成員資格和複製完全在你自己的節點內進行。
 
 ```mermaid
 graph LR
@@ -43,60 +43,60 @@ graph LR
   end
 ```
 
-設定上的關鍵差異在於：**橋接**拓撲使用**註冊**機制，節點在啟動時產生金鑰組，由 Tuist 簽發其網格憑證；而**獨立**拓撲沒有 Tuist 簽發的網格憑證。單一獨立節點可以在停用對等 TLS 的情況下執行；多節點獨立網格則使用你提供的對等 TLS 材料。
+設定上的主要差異在於， **橋接** 拓樸使用 **註冊**, ，節點在啟動時產生金鑰對，並由 Tuist 發給其網格憑證；而 **獨立** 拓樸則沒有 Tuist 發給的網格憑證。單一個獨立節點可以在停用對等 TLS 的情況下執行；多節點獨立網格則使用你提供的對等 TLS 材料。
 
 ## 設定 CLI 端點 {#cli-endpoint}
 
-Tuist 的受管快取使用 `https://<account>.cache.tuist.dev`。使用自託管 Tuist 伺服器時，CLI 會從伺服器的 `TUIST_CACHE_ENDPOINTS` 設定中取得快取 URL。將其設為你的主要快取伺服器或負載平衡器的 URL。若包含多個 URL，則使用第一個。
+Tuist 的託管快取使用 `https://<account>.cache.tuist.dev`。使用自架 Tuist 伺服器時，CLI 會從伺服器的 `TUIST_CACHE_ENDPOINTS` 設定中擷取快取 URL。將其設定為主快取伺服器或負載平衡器的 URL。如果包含多個 URL，則使用第一個。
 
-將私有／自訂快取節點連線至**託管的 Tuist 伺服器**時，請在開發者 shell 與 CI 中設定明確的端點：
+將私人或自訂快取節點連線至 **託管的 Tuist 伺服器時**, ，請在開發者 shell 和 CI 中設定明確的端點：
 
 ```sh
 export TUIST_CACHE_ENDPOINT=https://cache.example.com
 ```
 
-此覆寫在任何伺服器類型上都具有優先權，對於自託管 Tuist 伺服器則是可選。針對 Xcode 快取守護程式，設定後請重新執行 `tuist setup cache`，讓 LaunchAgent 接收更新後的環境。若有多個節點，請使用你的負載平衡器或 DNS 路由名稱。
+此覆寫在兩種伺服器類型上均優先適用，且對於自架 Tuist 伺服器為選用。對於 Xcode 快取背景程式，請在設定後重新執行 `tuist setup cache` ，以便 LaunchAgent 接收更新後的環境。對於多個節點，請使用您的負載平衡器或 DNS 路由名稱。
 
-## 必要條件 {#prerequisites}
+## 先決條件 {#prerequisites}
 
 
-- Docker 與 Docker Compose（或任何容器執行環境）
-- 正在執行的 Tuist 伺服器（託管或自託管）
-- 快取所需的磁碟空間。橋接節點在首次加入時會拉取帳戶的**整個**網格，請據此調整資料卷的大小。
+- Docker 和 Docker Compose (或任何容器執行環境)
+- 執行中的 Tuist 伺服器 (託管或自架)
+- 快取所需的磁碟空間。橋接節點會在首次加入時提取帳號的 **完整** 網格，請據此調整資料卷的大小。
 
 ## 提供控制平面用戶端 {#control-plane-client}
 
-節點使用控制平面用戶端憑證來驗證快取請求（權杖內省）、向儀表板回報，並傳遞用量資料。這**並非**在自行託管的 Tuist 伺服器上將用戶端路由至您節點的方式（請參閱[用戶端如何連線到您的節點](#routing)）。
+節點使用控制平面用戶端憑證來驗證快取要求 (權杖檢查)、向儀表板回報並傳遞使用量。它 **並非** 用戶端在自架 Tuist 伺服器上路由至您的節點的方式 (請參閱 [客戶端如何連線到您的節點](#routing)).
 
-若要進行完全自託管部署，請產生一組**UUID 用戶端 ID**與隨機密鑰，然後在 Tuist 伺服器與每個 Kura 節點上設定相同的配對：
+對於完全自架的部署，請產生 **UUID 用戶端 ID** 和隨機密鑰，然後在 Tuist 伺服器和每個 Kura 節點上設定相同的配對：
 
 ```bash
 KURA_CONTROL_PLANE_CLIENT_ID="$(uuidgen | tr '[:upper:]' '[:lower:]')"
 KURA_CONTROL_PLANE_CLIENT_SECRET="$(openssl rand -base64 32)"
 ```
 
-在 Tuist 伺服器環境中將這些值設為 `KURA_CONTROL_PLANE_CLIENT_ID` 與 `KURA_CONTROL_PLANE_CLIENT_SECRET`，然後在下方的 Kura 設定中使用相同的值。註冊心跳包含 `KURA_TENANT_ID`（帳戶的永久快取身分識別），因此即使帳戶更名，伺服器仍能將節點關聯到正確的帳戶。
+將這些值設定為 `KURA_CONTROL_PLANE_CLIENT_ID` 和 `KURA_CONTROL_PLANE_CLIENT_SECRET` 在 Tuist 伺服器環境中，然後在下方的 Kura 設定中使用相同的值。註冊心跳包含 `KURA_TENANT_ID`，即帳號的永久快取身分，因此即使帳號重新命名，伺服器也能將節點附加到正確的帳號。
 
 > [!WARNING]
-> 用戶端 ID 必須是不含 `kura_` 前綴的 UUID。非 UUID 的 ID 會導致權杖內省失敗並回傳 HTTP `400`，即使兩項服務的憑證相符亦然。
+> 用戶端 ID 必須是不含 `kura_` 前綴的 UUID。非 UUID 的 ID 會導致權杖檢查失敗，並回傳 HTTP `400`，即使兩個服務上的憑證相符也是如此。
 
-若要連線至託管的 `tuist.dev` 伺服器，或希望取得可從 UI 輪換的每帳戶憑證，請開啟帳戶的**快取**頁面，選擇**產生憑證**，並複製 `client_id` 以及一次性 `secret`。在託管伺服器上，產生自託管節點憑證需要 Enterprise 方案。
+如果您連線至託管的 `tuist.dev` 伺服器，或者您想要可以從 UI 輪換的每個帳號憑證，請開啟帳號的 **快取** 頁面，選擇 **產生憑證**, 並複製 `client_id` 加上一次性的 `secret`。在託管伺服器上，產生自架節點憑證需要 Enterprise 方案。
 
 ## 選擇永久租戶 {#permanent-tenant}
 
-`KURA_TENANT_ID` 是永久的儲存與對等身分識別，最初衍生自帳戶的原始帳號。若帳戶從未更名，它會與目前的帳號相同。**帳戶更名後仍保留其原始值**，包括新增替換節點或將另一個節點加入同一網格時。例如，將 `original` 更名為 `renamed` 後，每個節點上的 `KURA_TENANT_ID=original` 仍保持不變。變更它會選擇不同的物件鍵命名空間；帳戶更名不會遷移已儲存的構件或對等身分識別。
+`KURA_TENANT_ID` 是永久的儲存體和對等身分，最初衍生自帳號的原始 handle。對於從未重新命名的帳號，它與目前的 handle 相符。 **帳號重新命名後保留其原始值**, 包括將取代節點或另一個節點新增至相同網格時。例如，將 `original` 至 `renamed` 會保留 `KURA_TENANT_ID=original` 在每個節點上。變更它會選擇不同的物件金鑰命名空間；重新命名帳號不會遷移已儲存的構件或對等身分。
 
-將下方範例中的 `<permanent-kura-tenant>` 替換為此值。重複使用現有正確設定節點的租戶，或使用註冊回傳的 `tenant_id`。自託管 Tuist 伺服器的營運者可檢查帳戶的 `kura_tenant_id` 資料庫欄位。請勿從更名後帳戶的 URL 推斷該值。
+將 `<permanent-kura-tenant>` 在以下範例中替換為此值。重複使用現有正確設定之節點的租戶，或 `tenant_id` 註冊時傳回的。自行託管 Tuist 伺服器的營運人員可以檢查帳號的 `kura_tenant_id` 資料庫欄位。請勿從重新命名後帳號的 URL 推斷該值。
 
-使用有效的部署層級控制平面憑證時，若節點提供的目前或保留帳號與其永久租戶不同，註冊與對等發現會回傳 **409 Conflict**，並附上 `error: "tenant_mismatch"` 與 `expected_tenant_id`。它們不會註冊該節點，也不會靜默替換為不同的儲存身分識別。無效的憑證與未知的租戶仍會回傳 **401 Unauthorized**，且不會洩露租戶資訊。若節點已使用不同的租戶寫入資料，請在變更前檢視其設定與儲存歷史記錄；錯誤回應不會執行儲存遷移。
+使用有效的部署層級控制平面憑證時，註冊和對等探索會傳回 **409 Conflict** ，並帶有 `error: "tenant_mismatch"` 和 `expected_tenant_id` 如果節點提供與其永久租戶不同的目前或保留識別碼。它們不會註冊該節點，也不會靜默替換為不同的儲存身分。無效的憑證和未知的租戶仍會傳回 **401 Unauthorized** ，且不會揭露租戶。如果節點已經使用不同的租戶寫入資料，請在變更前檢閱其設定和儲存歷史記錄；錯誤回應不會執行儲存遷移。
 
-## 用戶端如何連線到您的節點 {#routing}
+## 客戶端如何連線到您的節點 {#routing}
 
-設定[上方](#cli-endpoint)的快取 URL，讓開發者機器與 CI 能夠存取您的節點。若要在儀表板中回報每個節點的位址與就緒狀態，請在節點上設定 `KURA_REGISTRATION_URL` 與 `KURA_ADVERTISED_HTTP_URL`。
+設定快取 URL [上方](#cli-endpoint) ，讓開發人員機器和 CI 可以連線至您的節點。若要在儀表板中回報每個節點的位址和就緒狀態，請設定 `KURA_REGISTRATION_URL` 和 `KURA_ADVERTISED_HTTP_URL` 在節點上。
 
 ## 橋接設定 {#bridged-setup}
 
-節點會在啟動時註冊：它在本地產生金鑰組（私鑰絕不會離開您的基礎設施），傳送憑證簽署請求，並接收已簽署的憑證、帳戶 CA，以及受管網格的閘道位址。**您無需提供任何 TLS 材料**。註冊程序會將其寫入掛載的磁碟區。
+節點在啟動時註冊：它會在本機產生金鑰對（私鑰永遠不會離開您的基礎設施），傳送憑證簽署請求，並接收其簽署的憑證、帳號 CA 以及受管理網格的閘道位址。 **您不需要提供任何 TLS 材料**. 註冊會將其寫入掛載的磁碟區。
 
 ```yaml
 # docker-compose.yml
@@ -148,11 +148,11 @@ volumes:
   kura-data: {}
 ```
 
-您需要提供：控制平面用戶端、網路上的兩個位址（`KURA_NODE_URL`、`KURA_ADVERTISED_HTTP_URL`），以及兩個可寫入的空磁碟區。其他所有項目（金鑰組、憑證、帳戶 CA，以及受管網格的位址）都會在啟動時自動佈建。
+您需要提供：控制平面用戶端、兩個位址 (`KURA_NODE_URL`, `KURA_ADVERTISED_HTTP_URL`) 在您的網路上，以及兩個可寫入的空磁碟區。其他所有項目（金鑰對、憑證、帳號 CA 和受管理網格的位址）都會在啟動時自動佈建。
 
 ## 獨立設定 {#standalone-setup}
 
-由於沒有受管區域，因此沒有 Tuist 簽發的網格 CA，故不適用註冊流程（註冊端點會回傳 `503 ca_unavailable`）。節點會使用您的 Tuist 伺服器進行權杖驗證、儀表板註冊心跳，以及用量回報。
+在沒有受管理區域的情況下，沒有 Tuist 發行的網格 CA，因此不適用註冊（註冊端點會傳回 `503 ca_unavailable`）。節點使用您的 Tuist 伺服器進行權杖驗證、儀表板註冊心跳和用量回報。
 
 ```yaml
 # docker-compose.yml for a single node connected to a self-hosted Tuist server
@@ -193,15 +193,15 @@ volumes:
   kura-data: {}
 ```
 
-對於單一節點，請不要設定對等 TLS，並將 `KURA_PEERS` 設為空字串。當 `KURA_PEERS` 未設定時，Kura 會從 `KURA_NODE_URL` 初始化靜態對等發現，並定期檢查該 URL 的 `/_internal/status` 端點。停用對等 TLS 時，即使透過私有網路名稱可存取該節點，`KURA_NODE_URL` 也必須使用 `http://` 協定。
+對於單一節點，請保持對等 TLS 未設定，並將 `KURA_PEERS` 設定為空字串。當 `KURA_PEERS` 未設定時，Kura 會從 `KURA_NODE_URL` 初始化靜態對等探索，並定期檢查該 URL 的 `/_internal/status` 端點。在停用對等 TLS 的情況下， `KURA_NODE_URL` 必須使用 `http://` 協定，即使節點可透過私有網路名稱存取亦然。
 
-此範例不需要 `KURA_CONTROL_PLANE_URL`，因為授權與用量回報器皆使用 `KURA_AUTH_TUIST_URL` 作為 Tuist 基礎 URL。`KURA_ADVERTISED_HTTP_URL` 用於在儀表板中識別節點的用戶端 facing 位址。在 Tuist 伺服器上設定 `TUIST_CACHE_ENDPOINTS=https://kura.acme.internal`，讓 CLI 使用該位址進行快取請求。
+`KURA_CONTROL_PLANE_URL` 在此範例中不需要，因為授權和用量回報器皆使用 `KURA_AUTH_TUIST_URL` 作為 Tuist 基礎 URL。 `KURA_ADVERTISED_HTTP_URL` 識別儀表板中節點的用戶端位址。設定 `TUIST_CACHE_ENDPOINTS=https://kura.acme.internal` 在 Tuist 伺服器上，以便 CLI 使用該位址進行快取請求。
 
 ### 使用 Helm 的 Kubernetes {#standalone-helm}
 
-若您的自託管 Tuist 伺服器執行於 Kubernetes 上，請使用獨立 Kura Chart 安裝 Kura，並透過 `extraEnv` 傳遞相同的控制平面設定。Tuist 伺服器 Chart 不會將此 Kura Chart 安裝為子 Chart。
+如果你的自託管 Tuist 伺服器運行於 Kubernetes，請使用獨立的 Kura chart 安裝 Kura，並傳遞相同的控制平面設定至 `extraEnv`。Tuist 伺服器 chart 不會將此 Kura chart 作為子 chart 安裝。
 
-首先，使用部署層級的 Kura 憑證設定 Tuist 伺服器 Chart：
+首先，使用部署層級的 Kura 憑證設定 Tuist 伺服器 chart：
 
 ```yaml
 # tuist-values.yaml
@@ -219,7 +219,7 @@ server:
           key: client-secret
 ```
 
-然後在同一命名空間中使用相同的 Secret 安裝 Kura：
+然後在同一個命名空間中使用相同的 Secret 安裝 Kura：
 
 ```yaml
 # kura-values.yaml
@@ -274,11 +274,11 @@ helm upgrade --install kura oci://ghcr.io/tuist/charts/kura \
   -f kura-values.yaml
 ```
 
-若 Kura 執行於與 Tuist 伺服器不同的命名空間，請在兩個命名空間中建立或同步 `kura-control-plane` Secret。
+如果 Kura 運行在與 Tuist 伺服器不同的命名空間中，請建立或同步 `kura-control-plane` Secret 到這兩個命名空間中。
 
-使用映像檔內建的 Tuist hook 時，請將 `extension.enabled` 保持未設定狀態；該 Chart 值是用於從 ConfigMap 掛載自訂 hook。Chart 會為您渲染 `KURA_NODE_URL`、`KURA_PEERS`、headless 服務、持久化儲存與探針。當 `replicaCount: 1` 時，產生的對等 URL 是 Pod 自身的穩定 DNS 名稱，因此在叢集內仍可存取，且不會產生上述的單一節點警告。對於多個複本，Chart 會從 StatefulSet DNS 產生對等清單；若您希望在內部對等平面上使用 mTLS，請啟用 `peerTls` 並提供 TLS Secret。
+保持 `extension.enabled` 未設定，當使用映像檔中內建的 Tuist hook 時；該 chart 值用於從 ConfigMap 掛載自訂 hook。該 chart 會渲染 `KURA_NODE_URL`, `KURA_PEERS`、headless service、持久化設定與探針。使用 `replicaCount: 1`時，生成的 peer URL 是 pod 自身的穩定 DNS 名稱，因此它在叢集內保持可達，且不會產生上述的單節點警告。對於多個副本，chart 會從 StatefulSet DNS 生成 peer 清單；啟用 `peerTls` 並提供 TLS Secret，以便在內部 peer 平面上使用 mTLS。
 
-若要執行多個獨立節點，請加入您**自己的對等 TLS**並掛載至 `/tls`（每個節點使用一個 CA 加上葉憑證與金鑰，並共用同一個 CA 以便節點之間相互信任），將 `KURA_NODE_URL` 切換為 `https://...:<KURA_INTERNAL_PORT>`，並加入 `KURA_PEERS`：
+若要運行多個獨立節點，請新增你的 **自己的 peer TLS** 掛載於 `/tls` (每個節點一個 CA 加上葉憑證和金鑰，共用 CA 以便節點相互信任)，切換 `KURA_NODE_URL` 至 `https://...:<KURA_INTERNAL_PORT>`，並新增 `KURA_PEERS`:
 
 ```yaml
 environment:
@@ -291,74 +291,74 @@ volumes:
   - ./tls:/tls:ro
 ```
 
-## 每種拓撲所需項目 {#requirements-summary}
+## 各拓撲的需求 {#requirements-summary}
 
-| 您需提供 | 橋接 | 獨立 |
+| 你提供 | 橋接 | 獨立 |
 |---|---|---|
-| 控制平面用戶端（`client_id` / `secret`） | 是 | 是 |
+| 控制平面用戶端 (`client_id` / `secret`) | 是 | 是 |
 | `KURA_NODE_URL` | 是 | 是 |
-| `KURA_ADVERTISED_HTTP_URL` | 是 | 用於儀表板註冊；路由另行處理（見下文） |
-| CLI 的路由 | 自動（透過註冊） | 透過就緒的註冊心跳自動處理 |
+| `KURA_ADVERTISED_HTTP_URL` | 是 | 用於儀表板註冊；路由是分開的 (請見下方) |
+| 路由至 CLI | 自動 (註冊) | 依就緒註冊心跳自動處理 |
 | 資料 + 暫存磁碟區 | 是 | 是 |
-| `KURA_ENROLL_ON_BOOT` | 是 | 否（會回傳 `ca_unavailable`） |
-| 對等 TLS（`/tls` CA + 葉憑證） | 否，註冊程序會寫入 | 僅限多節點網格 |
-| `KURA_PEERS`（對等清單） | 否，註冊程序會為閘道器播種 | 單一節點時留空；多節點時填寫對等 URL |
+| `KURA_ENROLL_ON_BOOT` | 是 | 否 (會傳回 `ca_unavailable`) |
+| Peer TLS (`/tls` CA + leaf) | 否，enrollment 會寫入 | 僅用於多節點網格 |
+| `KURA_PEERS` (對等節點清單) | 否，enrollment 會初始化閘道 | 單一節點時為空；多個節點時填入對等節點 URL |
 
 ## 必要設定 {#required-config}
 
-這些變數會設定每個節點，無論拓撲為何（對等 TLS 是下述例外）：
+這些變數會設定每個節點，不受拓撲結構影響 (對等節點 TLS 為以下註明的例外情況)：
 
 | 變數 | 說明 |
 |---|---|
-| `KURA_TENANT_ID` | 您帳戶的永久 Kura 租戶。在重新命名帳戶後請保留其原始值；請參閱[選擇永久租戶](#permanent-tenant)。 |
-| `KURA_NODE_URL` | 此節點在您網路上的對等 URL。 |
-| `KURA_PEERS` | 靜態對等探索清單。單一獨立節點請設為空字串；多節點網格請設定可存取的對等 URL。 |
-| `KURA_REGION` | 自由格式的地區標籤（例如 `office`、`ci`）。 |
-| `KURA_PORT` / `KURA_INTERNAL_PORT` | 快取連接埠（HTTP 快取 API 與 REAPI gRPC 共用同一個監聽器）與網格對等連接埠（`4000` / `7443`）。 |
+| `KURA_TENANT_ID` | 您帳號的永久 Kura 租戶。重新命名帳號後請保留其原始值；請參閱 [選擇永久租戶](#permanent-tenant). |
+| `KURA_NODE_URL` | 此節點在您的網路上的對等節點 URL。 |
+| `KURA_PEERS` | 靜態對等節點探索清單。單一獨立節點請設為空字串；多節點網格請設為可連線的對等節點 URL。 |
+| `KURA_REGION` | 自由格式的區域標籤 (例如 `office`, `ci`). |
+| `KURA_PORT` / `KURA_INTERNAL_PORT` | 快取連接埠 (HTTP 快取 API 與 REAPI gRPC 共同託管於同一個接聽器) 及網格對等節點連接埠 (`4000` / `7443`). |
 | `KURA_DATA_DIR` / `KURA_TMP_DIR` | 磁碟上的構件儲存與暫存目錄。 |
-| `KURA_INTERNAL_TLS_CA_CERT_PATH` / `KURA_INTERNAL_TLS_CERT_PATH` / `KURA_INTERNAL_TLS_KEY_PATH` | 對等 TLS 檔案。由註冊程序寫入（橋接）或由您提供（多節點獨立）。單一節點不需要；請省略它們並使用 `http://` `KURA_NODE_URL`。 |
+| `KURA_INTERNAL_TLS_CA_CERT_PATH` / `KURA_INTERNAL_TLS_CERT_PATH` / `KURA_INTERNAL_TLS_KEY_PATH` | 對等節點 TLS 檔案。由 enrollment 寫入 (橋接模式) 或由您提供 (多節點獨立模式)。單一節點不需要此檔案；請省略並使用 `http://` `KURA_NODE_URL`. |
 | `KURA_OTEL_SERVICE_NAME` / `KURA_OTEL_DEPLOYMENT_ENVIRONMENT` | 遙測的服務名稱與環境標籤。 |
 
-橋接節點還會設定 `KURA_ENROLL_ON_BOOT`、`KURA_CONTROL_PLANE_URL` 以及控制平面用戶端憑證。`KURA_REGISTRATION_URL` 與 `KURA_ADVERTISED_HTTP_URL` 會註冊節點，使其出現在 **快取** 頁面，並讓啟用 Kura 的 CLI 用戶端能夠路由至該節點（請參閱 [用戶端如何存取您的節點](#routing)）。
+橋接節點需額外設定 `KURA_ENROLL_ON_BOOT`, `KURA_CONTROL_PLANE_URL`，以及控制平面客戶端憑證。 `KURA_REGISTRATION_URL` 和 `KURA_ADVERTISED_HTTP_URL` 註冊節點，使其顯示在 **快取** 頁面，並讓啟用 Kura 的 CLI 客戶端可以路由至該節點 (請參閱 [客戶端如何連線到您的節點](#routing)).
 
 ## 儲存與淘汰 {#storage}
 
-節點會在 `KURA_DATA_DIR` 下儲存構件，直到達到 CAS 儲存預算為止，您可以透過選用變數進行設定：
+節點會將構件儲存於 `KURA_DATA_DIR` 最多可達 CAS 儲存預算，您可以使用選填變數進行設定：
 
 | 變數 | 說明 |
 |---|---|
-| `KURA_CAS_CAPACITY_BYTES` | 節點的 CAS 儲存預算（位元組）。必須為正整數。若未設定，預算為持有 `KURA_DATA_DIR` 之檔案系統大小的 50%。 |
+| `KURA_CAS_CAPACITY_BYTES` | 節點的 CAS 儲存預算 (以位元組為單位)。必須為正整數。若未設定，預算為儲存 `KURA_DATA_DIR`. |
 
-無論您是否設定，預算上限皆為持有 `KURA_DATA_DIR` 之檔案系統大小的 80%，如此一來，輪替機制（在淘汰最舊區段前先寫入新區段）就不會填滿磁碟。預算會四捨五入為完整的 512 MiB 區段，最小值為 2.5 GiB。節點會在啟動時記錄解析後的預算（`resolved CAS segment ring limits`）。
+無論是否設定，預算上限均為儲存 `KURA_DATA_DIR` 的檔案系統的 80%，確保輪替 (在淘汰最舊區段前寫入新區段) 不會填滿磁碟。預算會四捨五入至完整的 512 MiB 區段，最小為 2.5 GiB。節點會在啟動時記錄解析後的預算 (`resolved CAS segment ring limits`).
 
-淘汰是自動進行的。構件儲存在環狀區段中，一旦達到預算就會淘汰最舊的區段。從較舊區段讀取的構件會提升至目前區段，因此常用構件會被保留，淘汰行為接近最近最少使用（LRU）。
+淘汰為自動執行。構件儲存於區段環中，一旦達到預算上限，最舊的區段即被淘汰。從較舊區段讀取的構件會被提升到目前的區段，因此經常使用的構件會被保留，淘汰行為接近最近最少使用 (LRU) 策略。
 
-將 `KURA_DATA_DIR` 放在專用磁碟區上。預設預算與上限都是基於檔案系統的總大小百分比，而非可用空間，因此同一檔案系統上的其他資料可能會導致實際可用空間少於預算假設。
+將 `KURA_DATA_DIR`  置於專用磁碟區。預設預算與上限均為檔案系統總容量的百分比，而非可用空間，因此同一檔案系統上的其他資料可能會佔用比預算假設更多的空間。
 
-## 快取請求的驗證 {#cache-auth}
+## 快取請求驗證 {#cache-auth}
 
-預設情況下，節點會對網路上任何能存取它的對象提供 HTTP 快取 API。若要求呼叫者出示有效的 Tuist 權杖，以便只有您組織中經過驗證的成員才能讀寫，請將節點指向您的 Tuist 伺服器。上述獨立設定即為此做法。
+預設情況下，節點會將其 HTTP 快取 API 提供給網路上任何可連線的對象。若要求呼叫者提供有效的 Tuist 權杖，確保只有經過驗證的組織成員才能讀寫，請將節點指向您的 Tuist 伺服器。上述獨立設定即採用此方式。
 
 | 變數 | 值 |
 |---|---|
 | `KURA_AUTH_ENABLED` | `1` |
-| `KURA_AUTH_TUIST_URL` | 您的 Tuist 伺服器 URL |
+| `KURA_AUTH_TUIST_URL` | 你的 Tuist 伺服器 URL |
 
-授權會重複使用您已設定的控制平面用戶端（`KURA_CONTROL_PLANE_CLIENT_ID` / `KURA_CONTROL_PLANE_CLIENT_SECRET`）來內省權杖，因此不需要額外憑證。自託管節點僅執行**內省**：它從未持有對稱的 Guardian JWT 驗證器密鑰，該密鑰可為任何租戶鑄造權杖且從不共享，因此每個請求都會針對您的伺服器進行授權。無法存取該伺服器的節點會拒絕服務而非提供服務，且沒有設定可以改變這一點。Tuist 管理的節點執行相同的授權；唯一的差別是它們也持有驗證金鑰，這讓它們能僅憑權杖就處理大多數請求。
+授權會重複使用你已設定的控制平面用戶端 (`KURA_CONTROL_PLANE_CLIENT_ID` / `KURA_CONTROL_PLANE_CLIENT_SECRET`) 來內省權杖，因此不需要額外的憑證。自行託管的節點會執行 **僅內省**: 它永遠不會保存對稱的 Guardian JWT 驗證器密鑰，該密鑰可以為任何租戶簽發權杖且從不共用，因此每個請求都會針對你的伺服器進行授權。無法連線到它的節點會拒絕請求而非提供服務，且沒有任何設定可以改變此行為。Tuist 託管的節點執行相同的授權；唯一的差別在於它們還保存驗證金鑰，這讓它們能僅憑權杖處理大多數請求。
 
-## 網路 {#networking}
+## 網路連線 {#networking}
 
-節點會根據您啟用的整合項目建立**出站**連線：
+節點會建立 **出站** 連線，具體取決於你啟用的整合項目：
 
-- 您的 Tuist 伺服器用於權杖內省（`KURA_AUTH_TUIST_URL`）、註冊心跳（`KURA_REGISTRATION_URL`）、用量（`KURA_CONTROL_PLANE_URL` 或 `KURA_AUTH_TUIST_URL`），以及在橋接拓撲中的註冊，以及
-- 在橋接拓撲中，受管網格的對等閘道器，用於複寫。
+- 你的 Tuist 伺服器，用於權杖內省 (`KURA_AUTH_TUIST_URL`)、註冊心跳 (`KURA_REGISTRATION_URL`)、使用量 (`KURA_CONTROL_PLANE_URL` 或 `KURA_AUTH_TUIST_URL`)，以及橋接拓撲中的註冊，以及
+- 在橋接拓撲中，還包括託管網狀網路的對等閘道，用於複製。
 
-您的開發人員與 CI 會存取節點的 `KURA_ADVERTISED_HTTP_URL`（對於多節點網格，節點之間則透過對等連接埠互相存取）。這些地址只需在**您的網路內**可存取即可。它們不需要暴露在公開網際網路上。
+你的開發人員和 CI 會連線到節點的 `KURA_ADVERTISED_HTTP_URL` (對於多節點網狀網路，節點之間會透過對等連接埠互相連線)。這些位址只需要 **在你的網路內可達**. 不需要公開至網際網路。
 
-## 行為方式 {#behavior}
+## 運作方式 {#behavior}
 
-- **橋接。** 啟動時，節點會註冊、拉取受管網格的完整快取，並轉換為環狀結構中的服務成員。初始拉取只會發生一次，在廣域網路上可能需要一段時間，規模取決於您的快取大小。從那時起，節點上的寫入會持續傳播到受管網格。節點加入後，在受管網格其他地方寫入的新構件尚未持續傳播到該節點（這是計畫中的增強功能），因此請將加入時的拉取視為快照，而非即時鏡像。
-- **獨立。** 節點在您基礎設施上作為隔離網格執行。若有複寫，僅發生在您自己的節點之間。設定後，Tuist 的角色限於控制平面：儀表板可見性、快取端點廣告、用量計量與權杖內省。它從不提供資源、升級、與您的節點成為對等節點，或深入存取您的節點。
+- **橋接模式。** 啟動時，節點會進行註冊，拉取託管網狀網路的完整快取，並轉換為環狀架構中的服務成員。初始拉取僅發生一次，在廣域網路上可能需要一些時間，具體取決於你的快取大小。此後，節點上的寫入會持續傳播到託管網狀網路。在節點加入後，寫入託管網狀網路其他位置的新產物尚未持續傳播到該節點 (這是計畫中的增強功能)，因此請將加入時的拉取視為快照，而非即時鏡像。
+- **獨立模式。** 節點在你的基礎架構上作為獨立的網狀網路執行。如果有的話，複製僅發生在你自己的節點之間。設定後，Tuist 的角色僅限於控制平面：儀表板可見性、快取端點廣播、使用量計量和權杖內省。它永遠不會佈建、升級、與你的節點建立對等連線，或深入存取你的節點。
 
 ## 驗證 {#verify}
 
@@ -367,9 +367,9 @@ curl --fail-with-body http://localhost:4000/ready   # 200 once the node has join
 curl --fail-with-body http://localhost:4000/up      # liveness + mesh membership
 ```
 
-橋接節點在拉取網格期間回報 `state: joining`，並在同步完成後回報 `state: serving`。一旦註冊心跳開始，您的節點也會出現在帳戶的 **快取** 頁面下的 **已註冊節點** 中。
+橋接節點會回報 `state: joining` 在拉取網狀網路時，並在 `state: serving` 完成同步後。你的節點也會出現在 **已註冊節點** 的帳戶 **快取** 頁面，一旦開始傳送註冊心跳。
 
-若要驗證遠端快取，請使用未快取且可快取的目標執行 `tuist cache`，並在 Kura 日誌中確認上傳成功。僅憑退出狀態為零並不能確認構件已儲存。
+若要驗證遠端快取，請執行 `tuist cache` 搭配未快取且可快取的目標，並在 Kura 日誌中確認上傳成功。僅憑零結束狀態並不能確認產物已儲存。
 
 ## 升級 {#upgrading}
 
@@ -378,4 +378,4 @@ docker compose pull
 docker compose up -d
 ```
 
-節點設計為可在單一版本差異下並行執行，因此在多個節點上進行滾動升級是安全的。
+節點的設計支援跨一個版本差異並行執行，因此在多個節點上進行滾動升級是安全的。

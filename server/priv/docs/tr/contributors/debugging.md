@@ -2,18 +2,18 @@
 {
   "title": "Hata Ayıklama",
   "titleTemplate": ":title · Katkıda Bulunanlar · Tuist",
-  "description": "Tuist'teki sorunları ayıklamak için kodlama ajanlarını ve yerel çalıştırmaları kullanın."
+  "description": "Tuist'teki sorunları hata ayıklamak için kodlama ajanlarını ve yerel çalıştırmaları kullanın."
 }
 ---
 # Hata Ayıklama {#debugging}
 
-Açık kaynak olmak pratik bir avantajdır: kod erişilebilir durumdadır, yerel olarak çalıştırabilirsiniz ve soruları daha hızlı yanıtlamak ile kod tabanındaki olası hataları ayıklamak için kodlama ajanlarını kullanabilirsiniz.
+Açık kaynak olmak pratik bir avantajdır: kod kullanılabilir, yerel olarak çalıştırabilirsiniz ve soruları daha hızlı yanıtlamak ve kod tabanındaki olası hataları ayıklamak için kodlama ajanlarını kullanabilirsiniz.
 
-Hata ayıklama sırasında eksik veya tamamlanmamış belgeler bulursanız, `server/priv/docs/en` altındaki İngilizce belgeleri güncelleyin ve bir PR açın.
+Hata ayıklarken eksik veya tamamlanmamış belgeler bulursanız, şu yoldaki İngilizce belgeleri güncelleyin `server/priv/docs/en` ve bir PR açın.
 
-## CI üzerinde yığın dökümlerini yakalama {#thread-dump-ci}
+## CI'da iş parçacığı dökümlerini yakalayın {#thread-dump-ci}
 
-CLI ara sıra takıldığında, işlemi durdurmadan bir yığın dökümü yakalayabilirsiniz. Sinyal işleyicisini etkinleştirin ve çalışan `tuist` işlemine `SIGUSR1` gönderin.
+CLI aralıklı olarak yanıt vermediğinde, süreci durdurmadan bir iş parçacığı dökümü yakalayabilirsiniz. Sinyal işleyiciyi etkinleştirin ve `SIGUSR1` sinyalini çalışan `tuist` sürece gönderin.
 
 ```bash
 export TUIST_THREAD_DUMP_SIGNAL=1
@@ -25,24 +25,24 @@ kill -USR1 "$TUIST_PID"
 wait "$TUIST_PID"
 ```
 
-`TUIST_THREAD_DUMP_SAMPLE` ayarlanmamışsa, işleyici mevcut iş parçacığı yığınınyazdırır. Çıktı stderr’e yazıldığından CI günlüklerinde görünür.
+Eğer `TUIST_THREAD_DUMP_SAMPLE` ayarlanmamışsa, işleyici geçerli iş parçacığı yığınını yazdırır. Çıktı stderr'a yazılır, bu nedenle CI günlüklerinde görünür.
 
-## Kodlama ajanlarını kullanma {#use-coding-agents}
+## Kodlama ajanlarını kullanın {#use-coding-agents}
 
-Kodlama ajanları şu amaçlarla faydalıdır:
+Kodlama ajanları şu durumlarda faydalıdır:
 
 - Bir davranışın nerede uygulandığını bulmak için kod tabanını tarama.
-- Sorunları yerel olarak yeniden üretme ve hızlıca yineleme yapma.
-- Temel nedeni bulmak için girdilerin Tuist üzerinden nasıl aktığını izleme.
+- Sorunları yerel olarak yeniden oluşturma ve hızlıca yineleme.
+- Kök nedeni bulmak için girdilerin Tuist üzerinden nasıl aktığını izleme.
 
-Mümkün olan en küçük yeniden üretim örneğini paylaşın ve ajanı ilgili bileşene (CLI, sunucu, önbellek, belgeler veya el kitabı) yönlendirin. Kapsam ne kadar odaklı olursa, hata ayıklama süreci o kadar hızlı ve doğru olur.
+Yapabildiğiniz en küçük yeniden üretimi paylaşın ve ajanı belirli bileşene (CLI, sunucu, önbellek, belgeler veya kılavuz) yönlendirin. Kapsam ne kadar odaklanmışsa, hata ayıklama süreci o kadar hızlı ve doğru olur.
 
-### Sıkça Gereken İstemler (FNP) {#frequently-needed-prompts}
+### Sıkça İhtiyaç Duyulan İstemler (FNP) {#frequently-needed-prompts}
 
 #### Beklenmeyen proje oluşturma {#unexpected-project-generation}
 
-Proje oluşturma beklediğimden farklı bir sonuç veriyor. Bunun neden olduğunu anlamak için Tuist CLI’yi `/path/to/project` konumundaki projeme karşı çalıştırın. Oluşturucu hattını izleyin ve çıktıdan sorumlu kod yollarını gösterin.
+Proje oluşturma beklediğimden farklı bir sonuç veriyor. Tuist CLI'ı şu yoldaki projeme karşı çalıştırın `/path/to/project` bunun neden olduğunu anlamak için. Oluşturucu hattını izleyin ve çıktıdan sorumlu kod yollarını işaret edin.
 
-#### Oluşturulan projelerde tekrarlanabilir hata {#reproducible-bug-in-generated-projects}
+#### Oluşturulan projelerde yeniden üretilebilir hata {#reproducible-bug-in-generated-projects}
 
-Bu, oluşturulan projelerde bir hata gibi görünüyor. Mevcut örnekleri referans alarak `examples/` altında tekrarlanabilir bir proje oluşturun. Başarısız olan bir kabul testi ekleyin, yalnızca o testi seçerek `xcodebuild` ile çalıştırın, sorunu düzeltin, geçtiğini doğrulamak için testi yeniden çalıştırın ve bir PR açın.
+Bu, oluşturulan projelerde bir hata gibi görünüyor. Şu yoldaki yeniden üretilebilir bir proje oluşturun `examples/`, mevcut örnekleri referans alarak. Başarısız olan bir kabul testi ekleyin, şunu kullanarak çalıştırın `xcodebuild` sadece o test seçiliyken, sorunu düzeltin, geçtiğini doğrulamak için testi yeniden çalıştırın ve bir PR açın.

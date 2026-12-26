@@ -1,127 +1,159 @@
 ---
 {
   "title": "GitHub",
-  "titleTemplate": ":title | Git 託管平台 | 整合 | 指南 | Tuist",
-  "description": "了解如何將 Tuist 與 GitHub 整合，以優化工作流程。"
+  "titleTemplate": ":title | Git 代管平台 | 整合 | 指南 | Tuist",
+  "description": "了解如何將 Tuist 同 GitHub 整合，以優化工作流程。"
 }
 ---
 # GitHub 整合 {#github}
 
-Git 儲存庫係絕大多數軟件項目嘅核心。我哋同 GitHub 整合，令你喺 pull request 入面直接睇到 Tuist 嘅洞察報告，亦都慳返啲設定功夫，例如同步預設分支。
+Git 儲存庫係絕大部分軟件項目嘅核心。我哋同 GitHub 整合，直接喺你嘅 pull request 入面提供 Tuist 洞察，並為你節省部分設定，例如同步預設分支。
 
 ## 設定 {#setup}
 
-你需要喺組織嘅 `Integrations` 分頁安裝 Tuist GitHub 應用程式：![顯示整合分頁嘅圖片](/images/guides/integrations/gitforge/github/integrations.png)
+你需要喺你組織嘅 `Integrations` 分頁入面安裝 Tuist GitHub app：
+![顯示整合分頁嘅圖片](/images/guides/integrations/gitforge/github/integrations.png)
 
-你亦都可以直接從 GitHub 安裝應用程式。如有需要，請登入 Tuist，授權 GitHub App 讓 Tuist 驗證你對該安裝嘅存取權，然後選擇要連接嘅 Tuist 組織。你必須擁有安裝該應用程式嘅 GitHub 組織（或個人 GitHub 帳戶）。系統只會顯示由你管理嘅 Tuist 組織同你嘅個人 Tuist 帳戶。只有當應用程式安裝喺你嘅個人 GitHub 帳戶，而且你嘅個人 Tuist 帳戶係唯一選項時，Tuist 先會跳過選擇器。對於 GitHub 組織，即使你嘅個人帳戶係唯一選項，Tuist 仍然會詢問。如果冇列出你團隊嘅 Tuist 組織，請選擇 **建立組織**，或者請該組織嘅其中一位管理員將你設為管理員。只要喺返回 Tuist 後十分鐘內作出選擇，列表就會喺頁面開啟期間更新，組織會出現而無需重新開始。當你從 Tuist 開始時，組織已經被選中，呢個步驟會被跳過。
+你亦可以直接從 GitHub 安裝呢個 app。如有需要，請登入 Tuist，授權 GitHub App 以便 Tuist 驗證你對安裝嘅存取權限，然後選擇要連接嘅 Tuist 組織。你必須擁有安裝咗該 app 嘅 GitHub 組織（或個人 GitHub 帳戶）嘅擁有權。僅限你管理嘅 Tuist 組織同你嘅個人 Tuist 帳戶可供選擇。只有當 app 安裝喺你嘅個人 GitHub 帳戶，而且你嘅個人 Tuist 帳戶係唯一選項時，Tuist 先會跳過選擇器。對於 GitHub 組織，即使你嘅個人帳戶係唯一選項，Tuist 都一定會詢問。如果你團隊嘅 Tuist 組織未有列出，請選擇 **之後，你可以喺 GitHub 儲存庫同 Tuist 項目之間加入項目連接：**, 顯示加入項目連接嘅圖片
 
-之後，你可以喺你嘅 GitHub 儲存庫同 Tuist 項目之間添加項目連接：
+安裝 app 後，你亦可以唔經 dashboard 直接連接項目：
 
-![顯示添加項目連接嘅圖片](/images/guides/integrations/gitforge/github/add-project-connection.png)
+![CLI：](/images/guides/integrations/gitforge/github/add-project-connection.png)
 
-安裝應用程式後，你亦都可以唔使用儀表板來連結項目：
+安裝應用程式後，你亦可以唔經 dashboard 直接連結專案：
 
-- **CLI：** `tuist project repository connect owner/name`，以及使用 `tuist project repository disconnect` 來移除連結。
-- **REST API：** 對 `/api/projects/{account_handle}/{project_handle}/vcs-connection` 執行 `PUT` 同 `DELETE`。
+- **REST API：** `tuist project repository connect owner/name`，以及 `tuist project repository disconnect` 以移除連結。
+- **Model Context Protocol：** `PUT` 同 `DELETE` 喺 `/api/projects/{account_handle}/{project_handle}/vcs-connection`.
 - **Model Context Protocol：** `connect_project_repository` 同 `disconnect_project_repository` 工具。
 
-儲存庫必須係 GitHub App 安裝可以存取嘅其中一个，而且項目會採用儲存庫嘅預設分支。帳戶令牌需要 `project:admin:write` 範圍。
+儲存庫必須係 GitHub App 安裝後可以存取嘅，而專案會採用該儲存庫嘅預設分支。帳戶 token 需要 `project:admin:write` 權限範圍。
 
-> [!TIP]
-> **IP 允許清單**
+> [如果你嘅 GitHub 組織使用]
+> **IP 白名單**
 >
-> 如果你嘅 GitHub 組織使用 [IP 允許清單](https://docs.github.com/en/organizations/keeping-your-organization-secure/managing-security-settings-for-your-organization/managing-allowed-ip-addresses-for-your-organization)，或者你嘅 GitHub 實例位於防火牆後面，請務必將 Tuist 嘅 <.localized_link href="/guides/server/network#outbound-ip-addresses">出站 IP 地址</.localized_link> 加入允許清單，以便整合可以同你嘅儲存庫通訊。
+> 如果你嘅 GitHub 組織使用 [GitHub Enterprise Server](https://docs.github.com/en/organizations/keeping-your-organization-secure/managing-security-settings-for-your-organization/managing-allowed-ip-addresses-for-your-organization) 或者你嘅 GitHub 實例設喺防火牆後，請確保將 Tuist 嘅 <.localized_link href="/guides/server/network#outbound-ip-addresses">出站 IP 位址</.localized_link> 加入白名單，等整合可以同你嘅儲存庫通訊。
 
-### GitHub Enterprise Server {#github-enterprise-server}
+### Enterprise server {#github-enterprise-server}
 
-Tuist 亦都整合咗自託管嘅 GitHub Enterprise Server (GHES) 實例。喺 GitHub 整合卡片中，切換到 **Enterprise server** 分頁，輸入你嘅 GHES 基礎 URL（例如 `https://github.example.com`），然後點擊安裝。
+Tuist 亦支援整合自行托管嘅 GitHub Enterprise Server (GHES) 實例。喺 GitHub 整合卡片入面，切換至 **由於 GitHub Apps 嘅作用範圍限於單一 GitHub 實例，Tuist 無法喺你嘅 GHES 上重用其 github.com App — 相反，安裝按鈕會引導你通過 GitHub 嘅** 分頁，輸入你嘅 GHES 基礎 URL（例如 `https://github.example.com`），然後點擊安裝。
 
-由於 GitHub Apps 限定於單一 GitHub 實例，Tuist 無法喺你嘅 GHES 上重用其 github.com App — 相反，安裝按鈕會引導你完成 GitHub 嘅 [App manifest flow](https://docs.github.com/en/apps/sharing-github-apps/registering-a-github-app-from-a-manifest)：GHES 會指導你嘅管理員喺實例上註冊一個全新嘅 Tuist App，然後將新 App 嘅憑證交回給 Tuist。Tuist 會按安裝加密儲存呢啲憑證，並從此以後用於每次 API 調用、webhook 簽名以及指向你儲存庫嘅連結。
+：GHES 會引導你嘅管理員喺實例上註冊全新嘅 Tuist App，然後將新 App 嘅憑證交返畀 Tuist。Tuist 會按每次安裝加密儲存呢啲憑證，並由始至終用佢哋進行每次 API 調用、webhook 簽名，以及連接到你嘅儲存庫。 [唔需要額外嘅 Tuist 伺服器設定；manifest flow 會自動生成同配置所有嘢。](https://docs.github.com/en/apps/sharing-github-apps/registering-a-github-app-from-a-manifest)App 權限同 webhook 事件
 
-不需要額外嘅 Tuist 伺服器設定；manifest flow 會自動生成並配置所有內容。
+Tuist 需要以下
 
-#### App 權限同 webhook 事件 {#github-app-permissions}
+#### 儲存庫權限 {#github-app-permissions}
 
-Tuist 需要以下 **儲存庫權限** 來進行 PR 評論同 bundle 大小檢查：
+用於 PR 留言同 bundle 大小檢查： **權限** 存取
 
-| 權限 | 存取 | 用途 |
+| 用途 | 存取 | 權限 |
 |---|---|---|
-| Metadata (`metadata`) | 只讀 | 基本儲存庫元數據；GitHub 要求每個 App 都必須具備 |
-| Pull requests (`pull_requests`) | 讀寫 | 讀取 pull requests，包括其 head commit SHA，以及列出、發布同更新 PR 評論 |
-| Checks (`checks`) | 讀寫 | 創建同更新 check runs，包括 bundle 大小通過/失敗檢查 |
+| 元數據 (`metadata`) | 唯讀 | 基本儲存庫元數據；GitHub 規定每個 App 都必須具備 |
+| 拉取請求 (`pull_requests`) | 讀寫 | 讀取拉取請求（包括其 head commit SHA），以及列出、發佈和更新 PR 留言 |
+| 檢查 (`checks`) | 讀寫 | 建立和更新檢查執行，包括 bundle-size 通過/失敗檢查 |
 
-Tuist 使用 `check_run` webhook 事件來處理 bundle 大小檢查操作。manifest flow 會自動配置此訂閱。
+Tuist 使用 `check_run` webhook 事件來處理 bundle-size 檢查動作。manifest 流程會自動設定此訂閱。
 
-對於喺 github.com 上使用自託管 Tuist 伺服器嘅手動 App 設定，請參閱 <.localized_link href="/guides/server/self-host/server#platform-github-registering-the-app">自託管指南</.localized_link>。
+2026 年 11 月前註冊嘅 App 亦曾要求 **目錄** （讀取）、 **Issues** （讀寫），以及 `Pull request` 同 `Issue comment` 事件。Tuist 並冇使用呢啲權限。你可以喺 GitHub Enterprise Server 實例嘅 App 設定入面移除佢哋；移除權限會即時生效，唔使重新安裝 App。
 
-#### 分開瀏覽器同 API URL {#separate-browser-and-api-urls}
+#### 輪換憑證 {#rotating-credentials}
 
-如果工程師通過內部主機名訪問 GitHub Enterprise，而第三方服務使用外部代理，請喺點擊安裝之前配置兩個地址：
+Tuist 會儲存你實例嘅 App 私密金鑰同 webhook 秘密。組織管理員可以喺組織整合頁面嘅 GitHub 卡片入面替換兩者，而唔使重新安裝 App：
 
-| 欄位 | 示例 | 使用者 |
+- **私密金鑰：** 喺你 GitHub 實例嘅 App 設定入面，產生新嘅私密金鑰。撳 **替換私密金鑰…**, ，將下載嘅 PEM 檔案貼入對話框並確認。Tuist 會喺儲存前檢查 GitHub 是否接受該 App 嘅金鑰。然後喺 App 設定入面刪除舊金鑰。GitHub App 可以有多個有效金鑰，所以喺兩個步驟之間唔會有任何功能中斷。
+- **Webhook 秘密：** 撳 **輪換 webhook 秘密…** 並喺對話框確認。Tuist 會產生新秘密並透過你嘅 GitHub API 設定到 App。預設情況下，Tuist 會喺之後一小時內繼續接受用舊秘密簽署嘅交付。如果 GitHub 未能確認更新，頁面會顯示 **無法確認秘密更新**. 撳 **重試更新** ，喺檢查 API 連線之後。Tuist 會重新發送已儲存嘅替換，包括重新載入頁面之後；如果回應唔確定，佢唔會恢復舊設定。
+- **懷疑 webhook 秘密洩漏：** 揀選 **立即撤銷舊秘密** 喺輪換對話框確認之前。Tuist 會即時停止接受舊秘密，冇重疊期，即使 GitHub 無法確認替換。咁樣可能會中斷交付，直到你重試。要喺唔產生新秘密嘅情況下結束現有重疊，請撳 **撤銷…** 喺 **舊秘密** 列並確認。GitHub 唔會自動重新交付失敗嘅 webhook；復原後請喺 App 嘅進階設定入面重新交付受影響嘅交付。
+
+Tuist 唔會儲存 App 嘅 OAuth 客戶端秘密。你可以喺 App 設定入面刪除客戶端秘密。
+
+如果要在 github.com 上手動設定 App 並配合 self-hosted Tuist 伺服器，請參閱<.localized_link href="/guides/server/self-host/server#platform-github-registering-the-app">self-hosting 指南</.localized_link>.
+
+#### 區分瀏覽器與 API URL {#separate-browser-and-api-urls}
+
+如果工程師透過內部主機名稱存取 GitHub Enterprise，而第三方服務使用外部 proxy，請在點擊安裝前設定這兩個位址：
+
+| 欄位 | 範例 | 使用方 |
 |---|---|---|
-| **Server URL** | `https://github.internal.company.com` | 你嘅瀏覽器，用於 App 註冊同安裝，以及從 Tuist 到 GitHub 嘅連結 |
-| **API URL** | `https://github-proxy.company.com/api/v3` | Tuist 嘅伺服器，用於 manifest-code 交換、存取令牌、儲存庫訪問、PR 評論同檢查 |
+| **伺服器 URL** | `https://github.internal.company.com` | 你嘅瀏覽器，用於 App 註冊和安裝，以及 Tuist 指向 GitHub 的連結 |
+| **API URL** | `https://github-proxy.company.com/api/v3` | Tuist 伺服器，用於 manifest-code 交換、存取權杖、儲存庫存取、PR 留言和檢查 |
 
-API URL 係完整嘅 REST API 基礎 URL，包括 `/api/v3` 或你嘅代理公開嘅等效路徑。Tuist 不會將 `/api/v3` 附加到明確指定嘅 API URL。如果一個主機名同時適用於你嘅瀏覽器同 Tuist，請留空；現有連接會繼續使用 `<Server URL>/api/v3`。
+API URL 係完整嘅 REST API 基礎 URL，包括 `/api/v3` 或你嘅 proxy 公開嘅等效路徑。Tuist 唔會喺明確指定嘅 API URL 後附加 `/api/v3`。如果一個主機名稱同時適用於你嘅瀏覽器同 Tuist，請留空；現有連線會繼續使用 `<Server URL>/api/v3`.
 
-兩個地址都必須路由到 **同一個 GitHub Enterprise 實例**。你嘅瀏覽器只需要能夠到達 Server URL，不需要到達 API 代理。Tuist 嘅伺服器只需要能夠到達 API URL，不需要到達內部瀏覽器主機名。
+這兩個位址都必須路由至 **同一個 GitHub Enterprise 實體**. 你嘅瀏覽器只需連線至伺服器 URL，無需連線至 API proxy。Tuist 伺服器只需連線至 API URL，無需連線至內部瀏覽器主機名稱。
 
-對於外部代理：
+對於外部 proxy：
 
-- 使用 HTTPS 並配備 Tuist 伺服器信任嘅證書，且公共 DNS 解析為公共 IP 地址。API URL 覆蓋不會繞過 Tuist 嘅私有 IP/SSRF 保護。覆蓋必須指向你嘅 Enterprise 實例，而不是 `github.com` 或 `*.github.com` 端點。
-- 將每個 Tuist <.localized_link href="/guides/server/network#outbound-ip-addresses">出站 IP 地址</.localized_link> 加入白名單。
-- 轉發 Tuist 使用嘅 REST API 端點，包括 `POST /api/v3/app-manifests/{code}/conversions`、`POST /api/v3/app/installations/{installation_id}/access_tokens` 以及用於評論同檢查嘅儲存庫 API 端點。呢啲係 GitHub 嘅上游路徑；如果你嘅代理公開咗不同嘅前綴，請相應翻譯。
-- 將請求轉發到 GitHub，不要包含 HTTP 重定向或互動式登錄頁面。Tuist 不會自動跟隨 Enterprise API 重定向，因此它們無法繞過公共 IP 檢查。manifest 轉換端點必須在設置期間可達，即在 Tuist 獲得 App 憑證之前。GitHub Actions 日誌下載係例外：Tuist 僅通過 HTTPS 跟隨簽名存檔重定向，檢查並將每個目的地固定到公共 IP，並且不轉發安裝令牌。
+- 使用 Tuist 伺服器信任嘅憑證和解析至公開 IP 位址嘅公開 DNS 嘅 HTTPS。API URL 覆寫唔會繞過 Tuist 嘅私有 IP/SSRF 保護。覆寫必須針對你嘅 Enterprise 實體，而非 `github.com` 或 `*.github.com` 端點。
+- 將每個 Tuist <.localized_link href="/guides/server/network#outbound-ip-addresses">出站 IP 位址</.localized_link> 加入白名單.
+- 轉發 Tuist 使用嘅 REST API 端點，包括 `POST /api/v3/app-manifests/{code}/conversions`, `POST /api/v3/app/installations/{installation_id}/access_tokens`，以及用於留言和檢查嘅儲存庫 API 端點。呢啲係 GitHub 嘅上游路徑；如果你嘅 proxy 公開唔同嘅前綴，請自行調整。
+- 將請求轉發至 GitHub，唔使用 HTTP 重新導向或互動式登入頁面。Tuist 唔會自動跟隨 Enterprise API 重新導向，因此無法繞過公開 IP 檢查。喺設定期間，Tuist 取得 App 憑證之前，必須能夠存取 manifest 轉換端點。GitHub Actions 日誌下載係例外情況：Tuist 僅透過 HTTPS 跟隨簽名封存重新導向，檢查並將每個目的地固定至公開 IP，且唔會轉發安裝權杖。
 
-GitHub 可能會使用其內部主機名返回分頁連結。Tuist 會將來自配置嘅 GitHub 實例嘅連結重新基於 API URL，保留你代理嘅路徑前綴；指向無關來源嘅連結會被拒絕。
+GitHub 可能會使用其內部主機名稱傳回分頁連結。Tuist 會將已設定 GitHub 實體嘅連結重新基準化至 API URL，並保留你嘅 proxy 路徑前綴；指向唔相關來源嘅連結會被拒絕。
 
-另外，GitHub 必須能夠將 webhooks 傳遞到 `https://tuist.dev/webhooks/github`（或者在你自託管嘅 Tuist 伺服器上嘅 `/webhooks/github`）。工程師必須能夠返回 Tuist 以完成瀏覽器回調。API URL 不會改變任一目的地。
+另外，GitHub 必須能夠將 webhook 傳送至 `https://tuist.dev/webhooks/github`（或你 self-hosted Tuist 伺服器上嘅 `/webhooks/github`）。工程師必須能夠返回 Tuist 以完成瀏覽器回呼。API URL 唔會變更呢兩個目的地。
 
-組織管理員還可以通過整合卡片中嘅 **Save API URL** 來更改或清除現有 Enterprise 整合嘅 API URL。無需重新安裝 App 或重新連接項目。清除它會恢復 `<Server URL>/api/v3`。保存操作驗證 URL 格式，而非代理連通性。由於安裝查找係緩存嘅，Webhook 處理可能需要長達一分鐘才能使用更改後嘅地址；已經在傳輸中嘅請求可能仍會使用之前嘅地址。
+組織管理員亦可以使用 **儲存 API URL** 喺整合卡片中變更或清除 API URL。無需重新安裝 App 或重新連接專案。清除佢會恢復為 `<Server URL>/api/v3`。儲存時會驗證 URL 格式，而非 proxy 連線能力。由於安裝查詢會被快取，webhook 處理可能需要長達一分鐘先會使用變更後嘅位址；已喺途中嘅請求可能仍會使用先前嘅位址。
 
 > [!NOTE]
-> **僅限託管 Tuist 伺服器上嘅 Enterprise 計劃**
+> **僅限 hosted Tuist 伺服器上嘅 Enterprise 方案**
 >
-> 喺託管嘅 Tuist 伺服器 (`https://tuist.dev`) 上，GitHub Enterprise Server 整合僅提供給使用 **Enterprise** 計劃嘅組織。自託管嘅 Tuist 部署可以在任何計劃上使用它。
+> 喺 hosted Tuist 伺服器（`https://tuist.dev`）上，GitHub Enterprise Server 整合僅提供給 **Enterprise** 方案嘅組織。Self-hosted Tuist 部署可在任何方案中使用。
 
-## Pull/merge request 評論 {#pull-merge-request-comments}
+## 拉取/合併請求留言 {#pull-merge-request-comments}
 
-GitHub app 會發布 Tuist 運行報告，其中包括 PR 摘要，以及指向最新 <.localized_link href="/guides/features/previews/xcode#pullmerge-request-comments">previews</.localized_link> 或 <.localized_link href="/guides/features/selective-testing/generated-xcode-project#pullmerge-request-comments">tests</.localized_link> 嘅連結：
+GitHub app 會發佈 Tuist 執行報告，內容包括 PR 摘要，以及最新 <.localized_link href="/guides/features/previews/xcode#pullmerge-request-comments">預覽</.localized_link> 或 <.localized_link href="/guides/features/selective-testing/generated-xcode-project#pullmerge-request-comments">測試</.localized_link> 嘅連結:
 
-Tuist 會在結果到達時更新一條評論。Gradle 構建會為每個根項目同請求嘅任務集單獨顯示；重新運行相同嘅任務會替換該次調用嘅先前結果。完整嘅構建歷史記錄仍然可在 Tuist 上查看。
+Tuist 會隨着結果產出更新同一則留言。Gradle 建構會按每個 root project 同請求嘅任務組合獨立顯示；重新執行相同任務會取代該次執行嘅先前結果。完整嘅建構記錄仍然可以喺 Tuist 上查閱。
 
-評論默認啟用，以保留現有整合嘅報告。要為項目關閉或重新開啟評論，請打開 **Project Settings → Integrations** 並切換 **GitHub → Run report comments**。每個項目都有自己嘅設置；儲存庫連接仍然在組織設置中管理。
+預設會啟用留言，以保留現有整合嘅報告功能。如要為專案關閉或重新開啟留言功能，請前往 **專案設定 → 整合** 並切換 **GitHub → 執行報告留言**. 每個專案都有獨立嘅設定；儲存庫連線仍然喺組織設定中管理。
 
-禁用評論不會禁用構建或測試上傳、GitHub Actions 作業摘要、儲存庫連接或其他 GitHub 整合功能。現有評論不會被刪除。
+停用留言並唔會停用建構或測試上傳、GitHub Actions 作業摘要、儲存庫連線或其他 GitHub 整合功能。現有留言唔會被刪除。
 
-![顯示 pull request 評論嘅圖片](/images/guides/integrations/gitforge/github/pull-request-comment.png)
+![顯示 pull request 留言嘅圖片](/images/guides/integrations/gitforge/github/pull-request-comment.png)
 
 > [!NOTE]
 > **要求**
 >
-> 僅當你的 CI 運行已 <.localized_link href="/guides/server/authentication#continuous-integration">認證</.localized_link> 時，才會發布評論。
+> 只有當你的 CI 執行已 <.localized_link href="/guides/server/authentication#continuous-integration">通過驗證</.localized_link> 時，先會發佈留言.
 
 > [!NOTE]
 > **`GITHUB_REF`**
 >
-> 如果你有一個不是由 PR commit 觸發，而是例如由 GitHub 評論觸發嘅自定義工作流，你可能需要確保 `GITHUB_REF` 變量設置為 `refs/pull/<PR_NUMBER>/merge` 或 `refs/pull/<PR_NUMBER>/head`。
+> 如果你有一個自訂工作流，唔係由 PR commit 觸發，而係例如由 GitHub 留言觸發，你可能需要確保 `GITHUB_REF` 變數設定為 `refs/pull/<PR_NUMBER>/merge` 或 `refs/pull/<PR_NUMBER>/head`.
 >
-> 你可以運行相關命令，例如 `tuist share`，並帶有前綴嘅 `GITHUB_REF` 環境變量：<code v-pre>GITHUB_REF="refs/pull/${{ github.event.issue.number }}/head" tuist share</code>
+> 你可以加上 `GITHUB_REF` 環境變數前綴嚟執行相關指令，例如 `tuist share`： <code v-pre>GITHUB_REF="refs/pull/${{ github.event.issue.number }}/head" tuist share</code>
+
+## Pull request 產物 {#pull-request-artifacts}
+
+喺 GitHub.com 上，Tuist 亦會將執行報告發佈為 [pull request 產物](https://docs.github.com/en/pull-requests/reference/pull-request-artifacts)。佢會喺 pull request 嘅 **Artifacts** 分頁開啟，並首先顯示需要你留意嘅內容：
+
+- **測試失敗**, ，包含錯誤資訊同埋每個測試在過去 30 日其他 CI 執行中通過嘅次數。
+- **不穩定測試** ，即係喺同一個 commit 上失敗同通過嘅測試，以及佢哋上次出現不穩定嘅時間。
+- **沒有測試嘅變更程式碼**, ，會喺程式碼中顯示。
+
+其後係按模組同檔案分類嘅 Previews、測試執行、建置同覆蓋率。
+
+![Tuist 執行報告作為 pull request 產物，包含測試、覆蓋率同建置嘅摘要，以及不穩定測試](/images/guides/integrations/gitforge/github/pull-request-artifact.png)
+
+Pull request 產物目前處於公開預覽階段，因此每個想查看報告嘅人都需要喺自己嘅 GitHub 帳戶中啟用佢：
+
+1. 喺 GitHub 上，點擊你嘅頭像，然後 **Feature preview**.
+2. 揀選 **Pull Request Artifacts**, ，然後點擊 **Enable**.
+
+Pull request 留言對其他人同 GitHub Enterprise Server 仍然可用。關閉 **執行報告留言** 於 **專案設定 → 整合** 會同時關閉兩者。
 
 ## GitHub Actions 作業摘要 {#github-actions-job-summary}
 
-Tuist CLI 同 Gradle 插件將測試同構建結果寫入 GitHub Actions 中嘅 [job summary](https://github.blog/news-insights/product-news/supercharging-github-actions-with-job-summaries/)。摘要連結到 Tuist 上嘅完整報告，那裡提供更豐富嘅見解，例如不穩定測試同 bundle 大小差異。
+Tuist CLI 同 Gradle 外掛程式會將測試同建構結果寫入 [作業摘要](https://github.blog/news-insights/product-news/supercharging-github-actions-with-job-summaries/) GitHub Actions 中。該摘要會連結到 Tuist 上嘅完整報告，入面提供唔穩定測試同 bundle 大小差異等更豐富嘅洞察。
 
-對於 Gradle，每個成功上傳嘅構建或測試報告都會附加其自己嘅摘要，保留由 `gradle/actions/setup-gradle` 等工具寫入嘅其他內容。這需要一個包含作業摘要支持嘅插件版本；較舊嘅 Gradle 插件版本僅通過 GitHub App 嘅 PR 評論進行報告。作業摘要不需要連接 GitHub App，禁用 **Run report comments** 也不會影響它們。
+對於 Gradle，每個成功上傳嘅建構或測試報告都會附加自己嘅摘要，並保留由 `gradle/actions/setup-gradle` 等工具寫入嘅其他內容。這需要包含作業摘要支援嘅外掛程式版本；較舊嘅 Gradle 外掛程式版本只會透過 GitHub App 嘅 PR 留言進行報告。作業摘要唔需要連接 GitHub App，而且停用 **執行報告留言** 並唔會影響佢哋。
 
-當 GitHub Actions 摘要目標可用時，即使啟用了 `uploadInBackground`，Gradle 也會在退出前等待上傳同摘要完成。GitHub 會在工作流步驟結束時捕獲摘要。
+當有可用嘅 GitHub Actions 摘要目標時，Gradle 會喺結束前等待上傳同摘要完成，即使啟用了 `uploadInBackground` 都係咁。GitHub 會喺工作流步驟完成時擷取摘要。
 
-![顯示 GitHub Actions 作業摘要中 Tuist 運行報告嘅圖片](/images/guides/integrations/gitforge/github/github-actions-job-summary.png)
+![顯示 GitHub Actions 作業摘要中 Tuist 執行報告嘅圖片](/images/guides/integrations/gitforge/github/github-actions-job-summary.png)
 
-這在使用 [merge queues](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue) 時特別有用。merge queue 運行不附屬於 pull request，因此不會發布評論，但作業摘要仍然會顯示結果。
+這喺配合 [合併佇列](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue)時特別有用。合併佇列執行唔會附加到 pull request，所以唔會發佈留言，但作業摘要仍然會顯示結果。
 
 > [!NOTE]
 > **要求**
 >
-> 作業摘要需要成功上傳報告。喺託管嘅 Tuist 伺服器上，你的 CI 運行必須 <.localized_link href="/guides/server/authentication#continuous-integration">認證</.localized_link>。自託管實例在啟用網絡可信報告發布時，也可以接受無憑證報告。
+> 作業摘要需要成功上傳報告。喺託管嘅 Tuist 伺服器上，你嘅 CI 執行必須 <.localized_link href="/guides/server/authentication#continuous-integration">通過驗證</.localized_link>。啟用網路信任報告發佈後，自行託管嘅實例亦可以接受免憑證報告。

@@ -1,48 +1,48 @@
 ---
 {
   "title": "არასტაბილური ტესტები",
-  "titleTemplate": ":title · ტესტების ანალიტიკა · ფუნქციები · სახელმძღვანელოები · Tuist",
-  "description": "ავტომატურად აღმოაჩინეთ და თვალყური ადევნეთ არასტაბილურ ტესტებს თქვენს CI მილსადენებში."
+  "titleTemplate": ":title · ტესტების ინსაითები · ფუნქციები · გზამკვლევები · Tuist",
+  "description": "ავტომატურად აღმოაჩინეთ და თვალყური ადევნეთ არასტაბილურ ტესტებს თქვენს CI პაიპლაინებში."
 }
 ---
 # არასტაბილური ტესტები {#flaky-tests}
 
-არასტაბილური ტესტები არის ტესტები, რომლებიც ერთი და იგივე კოდით რამდენჯერმე გაშვებისას განსხვავებულ შედეგებს (წარმატება ან ჩავარდნა) იძლევა. ისინი ამცირებენ ნდობას თქვენი ტესტების ნაკრადის მიმართ და ფლანგავენ დეველოპერების დროს ცრუ ჩავარდნების გამოკვლევაში. Tuist ავტომატურად აღმოაჩენს არასტაბილურ ტესტებს და გეხმარებათ მათ თვალყურის დევნაში დროთა განმავლობაში. იმის შესახებ, თუ როგორ გამოიკვლიოთ და შეზღუდოთ ისინი გუნდურად, იხილეთ [არასტაბილური ტესტები](https://tuist.dev/solutions/flaky-tests). ხელსაწყოსგან დამოუკიდებელი ახსნისთვის გავრცელებული მიზეზებისა და არასტაბილურობის გაზომვის შესახებ, იხილეთ <.localized_link href="/references/concepts/flaky-test">რა არის არასტაბილური ტესტი?</.localized_link>.
+არასტაბილური ტესტები არის ტესტები, რომლებიც ერთი და იგივე კოდით მრავალჯერადი გაშვებისას სხვადასხვა შედეგს (გავლას ან ჩავარდნას) იძლევა. ისინი ასუსტებენ ნდობას ტესტების ნაკრების მიმართ და აკარგვინებენ დეველოპერებს დროს ყალბი ჩავარდნების გამოძიებას. Tuist ავტომატურად აღმოაჩენს არასტაბილურ ტესტებს და გეხმარებათ დროთა განმავლობაში მათზე თვალყურის მიდევნებაში. გუნდურად მათი გამოძიებისა და შეკავებისთვის იხილეთ [არასტაბილური ტესტები](https://tuist.dev/solutions/flaky-tests). ინსტრუმენტისგან დამოუკიდებელი ახსნისთვის გავრცელებული მიზეზებისა და არასტაბილურობის გაზომვის შესახებ, იხილეთ <.localized_link href="/references/concepts/flaky-test">რა არის არასტაბილური ტესტი?</.localized_link>.
 
 <.home_cards>
   <.home_card
     title="Xcode"
-    details="აღმოაჩინეთ, მართეთ და მოათავსეთ კარანტინში არასტაბილური ტესტები Xcode პროექტებში tuist xcodebuild test-ის მეშვეობით."
+    details="Detect, manage, and quarantine flaky tests in Xcode projects via tuist xcodebuild test."
     link="/guides/features/test-insights/flaky-tests/xcode"
 />
   <.home_card
-    title="გენერირებული პროექტები"
-    details="აღმოაჩინეთ, მართეთ და მოათავსეთ კარანტინში არასტაბილური ტესტები Tuist-ით გენერირებულ პროექტებში tuist test-ის მეშვეობით."
+    title="Generated projects"
+    details="Detect, manage, and quarantine flaky tests in Tuist generated projects via tuist test."
     link="/guides/features/test-insights/flaky-tests/generated-xcode-project"
 />
   <.home_card
     title="Gradle"
-    details="აღმოაჩინეთ და მართეთ არასტაბილური ტესტები Gradle პროექტებში."
+    details="Detect and manage flaky tests in Gradle projects."
     link="/guides/features/test-insights/flaky-tests/gradle"
 />
   <.home_card
     title="Bazel"
-    details="აღმოაჩინეთ, დაამუნჯეთ და გამოტოვეთ არასტაბილური Bazel ტესტის შემთხვევები tuist bazel test-ის მეშვეობით."
+    details="Detect, mute, and skip flaky Bazel test cases through tuist bazel test."
     link="/guides/features/test-insights/flaky-tests/bazel"
 />
   <.home_card
     title="Elixir"
-    details="აღმოაჩინეთ და მართეთ არასტაბილური ტესტები Elixir პროექტებში ტესტების გამეორებით."
+    details="Detect and manage flaky tests in Elixir projects with test retries."
     link="/guides/features/test-insights/flaky-tests/elixir"
 />
   <.home_card
     title="Rust"
-    details="აღმოაჩინეთ და გამოიკვლიეთ არასტაბილური Cargo ტესტები CI გაშვებების შედეგების გამოყენებით."
+    details="Detect and investigate flaky Cargo tests using results across CI runs."
     link="/guides/features/test-insights/flaky-tests/rust"
 />
   <.home_card
     title="Struo"
-    details="გამოიკვლიეთ არათანმიმდევრული ტესტის შედეგები შეტყობინებული გამეორების მცდელობებისა და CI ისტორიის მეშვეობით."
+    details="Investigate inconsistent test results through reported retry attempts and CI history."
     link="/guides/features/test-insights/flaky-tests/struo"
 />
 </.home_cards>

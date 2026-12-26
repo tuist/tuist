@@ -1,17 +1,17 @@
 ---
 {
   "title": "Bazel 預覽",
-  "titleTemplate": ":title · Previews · Tuist",
+  "titleTemplate": ":title · 預覽 · Tuist",
   "description": "從 Bazel 發布 Android 應用程式、Apple 應用程式和命令列工具作為預覽。"
 }
 ---
 # Bazel 預覽
 
-從現有的 Bazel 目標發布 Android APK、Apple 模擬器與 macOS 應用程式，以及命令列工具。為你想要分享的每個輸出新增預覽目標；你的一般建置流程保持不變。
+從現有的 Bazel 目標發布 Android APK、Apple 模擬器和 macOS 應用程式以及命令列工具。為每個要分享的輸出新增預覽目標；您的一般建置保持不變。
 
 ## 設定
 
-將 Tuist 儲存庫中的 [`rules_tuist`](https://github.com/tuist/tuist/tree/main/bazel) 加入 `MODULE.bazel`，並固定你要使用的提交：
+新增 [Tuist 儲存庫中的 `rules_tuist`](https://github.com/tuist/tuist/tree/main/bazel) 至 `MODULE.bazel`，並鎖定您要使用的 commit：
 
 ```starlark
 bazel_dep(name = "rules_tuist")
@@ -24,7 +24,7 @@ git_override(
 )
 ```
 
-保留現有的應用程式目標、原生 SDK 與簽署設定。Bazel 會提供發布工具。
+保留現有的應用程式目標、原生 SDK 和簽署設定。Bazel 會提供發布工具。
 
 直接從 Bazel 登入：
 
@@ -32,9 +32,9 @@ git_override(
 bazel run @rules_tuist//:login
 ```
 
-這會與 Tuist CLI 和 Gradle 外掛程式共用憑證；若已登入也可沿用。在 CI 上，使用 `TUIST_TOKEN` 或透過 Tuist 的 <.localized_link href="/guides/integrations/continuous-integration">OIDC 驗證</.localized_link> 執行登入目標。切勿將憑證放入 BUILD 檔案或規則屬性中。傳入 `-- --url https://tuist.example.com` 以登入自託管實例。
+這與 Tuist CLI 和 Gradle 外掛程式共用憑證；現有的登入狀態同樣有效。在 CI 環境中，請使用 `TUIST_TOKEN` 或透過 Tuist 的 <.localized_link href="/guides/integrations/continuous-integration">OIDC 驗證</.localized_link> 執行登入目標。切勿將憑證放入 BUILD 檔案或規則屬性中。傳入 `-- --url https://tuist.example.com` 以登入自行託管的執行個體。
 
-僅在你的 `BUILD.bazel` 中載入所需的介面卡：
+在 `BUILD.bazel` 中僅載入您需要的配接器:
 
 ```starlark
 load("@rules_tuist//:android.bzl", "android_preview")
@@ -51,7 +51,7 @@ apple_preview(name = "preview_ios", app = ":ios_app")
 apple_preview(name = "preview_macos", app = ":macos_app")
 ```
 
-針對可執行目標（例如 `cc_binary`）：
+針對 `cc_binary` 等可執行目標:
 
 ```starlark
 load("@rules_tuist//:executable.bzl", "executable_preview")
@@ -59,7 +59,7 @@ load("@rules_tuist//:executable.bzl", "executable_preview")
 executable_preview(name = "preview_cli", binary = ":my_tool")
 ```
 
-可執行預覽包含目標宣告的執行階段檔案。在你的 Bazel 目標中宣告工具所需的程式庫與資源，並使用在建置目錄之外也能運作的路徑。
+可執行預覽包含目標宣告的執行階段檔案。在 Bazel 目標中宣告您的工具所需的程式庫和資源，並使用在建置目錄外也可運作的路徑。
 
 ## 建置與發布
 
@@ -72,30 +72,30 @@ bazel run //:preview_macos -- --publish --project acme/app --track review
 bazel run //:preview_cli -- --publish --project acme/app --track review
 ```
 
-將應用程式與模擬器平台標籤替換為你自己的標籤。為自託管的 Tuist 來源傳入 `--url`，並傳入 `--revision` 以關聯 Git 提交。
+將應用程式和模擬器平台標籤替換為您自己的。傳遞 `--url` 以指定自行託管的 Tuist 來源，並傳遞 `--revision` 以關聯 Git commit。
 
-傳入 `--publish --project account/project` 以分享成功的建置。若未使用 `--publish`，或使用 `--no-publish`，則不會上傳任何內容，也無需登入。一般的 `bazel build` 絕不會發布，即使在快取命中時亦然。`tuist bazel setup` 會啟用快取與洞察功能，但不會進行發布。
+傳遞 `--publish --project account/project` 以分享成功的建置。若沒有 `--publish`，或使用 `--no-publish`，則不會上傳任何內容，也不需要登入。一般的 `bazel build` 永遠不會發布，包括快取命中時。`tuist bazel setup` 會啟用快取和見解，而非發布。
 
 ## 支援的輸出
 
-- **Android：** 已簽署的應用程式 APK，包括偵錯建置。安裝 Android SDK 的 build-tools 與命令列工具，並設定 `ANDROID_HOME` 或 `ANDROID_SDK_ROOT`。不支援測試 APK 與 Android App Bundles。
-- **Apple：** 以 ad-hoc 方式簽署的模擬器與 macOS 應用程式，需在 macOS 上建置與驗證。不支援實體裝置建置、框架、擴充套件與測試。請使用封存輸出，而非實驗性的樹狀封存。
-- **命令列工具：** 適用於 arm64 或 x86\_64 的 macOS 或 Linux 可執行檔，包括通用 macOS 二進位檔。腳本需要在接收端系統上具備 shebang 與直譯器。在你的目標中宣告執行階段相依性；Tuist 不會安裝缺少的程式庫或語言執行環境。
+- **Android：** 已簽署的應用程式 APK，包括偵錯建置。請安裝 Android SDK build-tools 和命令列工具，並設定 `ANDROID_HOME` 或 `ANDROID_SDK_ROOT`。不支援測試 APK 和 Android App Bundle。
+- **Apple：** 臨時簽署的模擬器和 macOS 應用程式，在 macOS 上建置並驗證。不支援實體裝置建置、框架、擴充功能和測試。請使用封存輸出，而非實驗性的樹狀封存。
+- **命令列工具：** 適用於 arm64 或 x86_64 的 macOS 或 Linux 可執行檔，包括通用 macOS 二進位檔。指令碼需要 shebang 和接收者系統上的直譯器。在目標中宣告執行階段相依性；Tuist 不會安裝缺少的程式庫或語言執行階段。
 
-## 快取重放、失敗與保留
+## 快取重播、失敗與保留
 
-重複相同的發布會重用現有預覽，不會再次上傳，即使 Bazel 從快取還原建置亦然。變更輸出、軌道或修訂版本會建立新的發布。上傳失敗會導致命令失敗；你可以重新執行以確認發布是否已完成，再嘗試一次。
+重複相同的發布會重複使用現有的預覽，而不會再次上傳，即使 Bazel 從快取還原建置亦然。變更輸出、軌道或修訂版會建立新的發布。上傳失敗會導致命令失敗；您可以重新執行它以檢查發布是否在再次嘗試前完成。
 
-該命令會連結至你專案的預覽，處理可能需要一點時間。預覽會使用專案的預設可見性。
+該命令會連結到您專案的預覽，處理可能需要一些時間。預覽使用專案的預設可見性。
 
-在託管的 Tuist 上，構件發布會在 30 天後過期。自託管實例使用 `TUIST_APP_PREVIEW_RETENTION_DAYS`；若不設定則對此系列停用過期。已過期的發布記錄無法透過重放相同意圖來恢復。
+在託管的 Tuist 上，成品發布會在 30 天後過期。自行託管的執行個體使用 `TUIST_APP_PREVIEW_RETENTION_DAYS`；若未設定，則會停用此系列的過期機制。過期的發布記錄無法透過重播相同的意圖來恢復。
 
-參閱 <.localized_link href="/guides/features/previews#run-a-preview">執行預覽</.localized_link> 以了解如何執行已發布的建置、存取權限、軌道與 README 徽章。
+請參閱 <.localized_link href="/guides/features/previews#run-a-preview">執行預覽</.localized_link> 以瞭解如何執行已發布的建置、存取權、軌道和 README 徽章。
 
 ## Apple 預覽
 
-針對 Apple 模擬器與 macOS 預覽，請參閱 <.localized_link href="/guides/features/previews/run/macos">Tuist macOS 輔助應用程式說明</.localized_link>。這些不會改變 Bazel 的應用程式資格或簽署要求。
+如需 Apple 模擬器和 macOS 預覽，請參閱 <.localized_link href="/guides/features/previews/run/macos">Tuist macOS 輔助應用程式說明</.localized_link>。這些不會變更 Bazel 的應用程式資格或簽署要求。
 
 ## 相關工作流程 {#publish-from-once}
 
-現有的 Struo 整合有獨立的 <.localized_link href="/guides/features/previews/struo">構件發布指南</.localized_link>。這兩種工作流程都將發布與快取的圖形執行分開。
+現有的 Struo 整合具有獨立的 <.localized_link href="/guides/features/previews/struo">成品發布指南</.localized_link>. 這兩種工作流程都將發布與快取圖執行分開。

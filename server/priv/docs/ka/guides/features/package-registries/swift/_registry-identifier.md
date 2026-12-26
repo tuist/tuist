@@ -1,4 +1,4 @@
-რეესტრის იდენტიფიკატორი ყოველთვის `{organization}.{repository}` ფორმატშია. მაგალითად, `swift-composable-architecture` პაკეტის რეესტრის გამოყენებისთვის, გააკეთეთ შემდეგი:
+რეესტრის იდენტიფიკატორი ყოველთვის არის ფორმატის `{organization}.{repository}`. მაგალითად, რეესტრის გამოსაყენებლად `swift-composable-architecture`  პაკეტისთვის, შეასრულეთ შემდეგი:
 
 ```diff
 dependencies: [

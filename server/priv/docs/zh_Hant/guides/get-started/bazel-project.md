@@ -1,8 +1,8 @@
 ---
 {
   "title": "Bazel 專案",
-  "titleTemplate": ":title · 入門指南 · 指南 · Tuist",
-  "description": "將 Bazel 工作區連接至 Tuist，以便在 CI 中享有共用的遠端快取，並獲得建置與測試洞察，且無需變更任何 BUILD 檔案。"
+  "titleTemplate": ":title · 快速入門 · 指南 · Tuist",
+  "description": "將 Bazel 工作區連線至 Tuist，無需變更任何 BUILD 檔案，即可在 CI 中享有共享遠端快取以及建置與測試洞察。"
 }
 ---
 # Bazel 專案 {#bazel-project}
@@ -16,60 +16,64 @@ https://tuist.dev/en/docs/guides/get-started/bazel-project
 
 :::
 
-依照此路徑，將現有的 Bazel 工作區整合至 Tuist。Tuist 提供一個 [Remote Execution API](https://github.com/bazelbuild/remote-apis) 快取，Bazel 可將其連接為遠端快取；同時提供 Build Event Service 串流，將每次建置與測試轉換為儀表板上可見的資料。若要了解 Tuist 為 Bazel 帶來的價值，請參閱 [Bazel with Tuist](https://tuist.dev/build-systems/bazel)。如果你正從其他 Bazel 供應商遷移，[BuildBuddy](https://tuist.dev/compare/buildbuddy) 與 [EngFlow](https://tuist.dev/compare/engflow) 的比較文章說明了差異所在。
+依照以下步驟將現有的 Bazel 工作區接入 Tuist。Tuist 提供了 [Remote Execution API](https://github.com/bazelbuild/remote-apis) 快取，Bazel 可將其作為遠端快取連線，同時提供 Build Event Service 串流，將每次建置與測試轉化為儀表板上的可視資料。如需了解 Tuist 為 Bazel 帶來的功能概覽，請參閱 [搭配 Tuist 使用 Bazel](https://tuist.dev/build-systems/bazel)。若您正從其他 Bazel 供應商遷移， [BuildBuddy](https://tuist.dev/compare/buildbuddy) 與 [EngFlow](https://tuist.dev/compare/engflow) 的比較說明了相關變更。
 
-以下每個章節都會先說明目前缺少的部分，再逐步介紹填補該空缺的功能。
+以下每個章節都會先說明目前欠缺的功能，接著引導您了解如何透過相關功能來補足這些不足。
 
-## 必要條件
+## 先決條件
 
-- 一個 Bazel 工作區（根目錄包含 `WORKSPACE` 或 `MODULE.bazel`），且 Bazel 已加入你的 `PATH`。
-- <.localized_link href="/guides/install-tuist">Tuist 命令列介面</.localized_link>。
+- 一個 Bazel 工作區（根目錄包含 `WORKSPACE` 或 `MODULE.bazel`），且 Bazel 已加入您的 `PATH`.
+- 已安裝 <.localized_link href="/guides/install-tuist">Tuist 命令列介面</.localized_link>.
 
-## 連接工作區
+## 連線工作區
 
-在 Bazel 工作區的根目錄執行 `tuist init`。Tuist 會偵測到 `WORKSPACE` / `MODULE.bazel`，並提供 **Integrate a Bazel workspace** 選項。在瀏覽器中完成驗證，並選擇應擁有此專案的帳號。
+若採用代理程式驅動的設定，請遵循 <.localized_link href="/guides/get-started#account-and-project">MCP 帳號與專案建立</.localized_link> 流程，並設定 `build_system: "bazel"`，接著呼叫 `get_bazel_integration_guide`。這會在 `tuist.toml` 中繫結現有專案、透過 `tuist bazel setup` 設定 Bazel，並透過 MCP 驗證快取與建置證據。使用已授權的 `TUIST_TOKEN` 或支援的工作負載身分驗證可免去瀏覽器登入；但設定過程及其憑證協助工具仍需使用 Tuist CLI。
+
+若改用互動式設定：
+
+在 Bazel 工作區根目錄執行 `tuist init`。Tuist 會偵測 `WORKSPACE` / `MODULE.bazel` 並提供 **整合 Bazel 工作區**. 在瀏覽器中進行驗證，並選擇應擁有該專案的帳號。
 
 ```bash
 tuist init
 ```
 
-若由程式碼代理程式或腳本驅動此流程，請先執行 `tuist auth login`（瀏覽器流程會等待你按下 Enter），然後使用非互動式形式：
+若選擇使用 CLI 設定而非 MCP，請先驗證 CLI，然後使用非互動形式：
 
 ```bash
 tuist init --build-system bazel --name <project-handle> --account <account>
 ```
 
-當 init 完成時，Tuist 會：
+init 完成後，Tuist 會：
 
 1. 在工作區根目錄寫入包含專案代號的 `tuist.toml`。
-2. 在你的 `.bazelrc` 旁邊寫入 `.bazelrc.tuist`，並設定連線至最近的 Tuist 快取區域，透過每個工作區專屬的憑證輔助工具進行驗證。
-3. 在你的 `.bazelrc` 中加入一行 `try-import %workspace%/.bazelrc.tuist`。
+2. 在 `.bazelrc` 旁寫入 `.bazelrc.tuist`，連線至最近的 Tuist 快取區域，並透過每個工作區專屬的憑證協助工具進行驗證。
+3. 在 `.bazelrc` 中新增 `try-import %workspace%/.bazelrc.tuist` 行.
 
-提交 `try-import` 這一行。它在每台機器上都相同。將 `.bazelrc.tuist` 加入你的 `.gitignore`。憑證輔助工具的路徑因使用者而異，快取區域則依位置而定，因此不應共享。
+提交 `try-import` 行。它在每台機器上都相同。將 `.bazelrc.tuist` 加入 `.gitignore`。憑證協助工具路徑是每個使用者專屬的，且快取區域是依位置而定的，因此不應共享。
 
-一旦工作區連接完成，以下功能都會自動啟用。
+工作區連線後，以下所有功能都會自動啟用。
 
 ## 遠端快取
 
-Bazel 本身的本機磁碟快取位於 `~/.cache/bazel`（或 `--disk_cache` 指向的位置）。某位開發者機器上的快取命中不會惠及他人，而 CI 工作容器每次執行都從空快取開始。
+Bazel 本身的本機磁碟快取位於 `~/.cache/bazel`（或 `--disk_cache` 指向的位置）。某位開發者機器上的快取命中無法惠及他人，且 CI 作業容器每次執行都從空快取開始。
 
-Bazel 的 [Remote Execution API](https://github.com/bazelbuild/remote-apis) 是用來將相同快取延伸至共享端點的協定。Tuist 支援此協定。一旦 `.bazelrc.tuist` 就緒，Bazel 會跳過輸出已存在於共享快取中的動作，改為下載這些輸出。一台機器的工作成果將惠及所有建置相同修訂版本的其他機器。
+Bazel 的 [Remote Execution API](https://github.com/bazelbuild/remote-apis) 是將該快取延伸至共享端點的協定。Tuist 支援此協定。一旦放置好 `.bazelrc.tuist`，Bazel 就會跳過輸出已存在於共享快取中的動作，並改為下載它們。一台機器的建置成果能讓所有建置相同修訂版本的其他機器受惠。
 
-透過針對相同修訂版本的兩次乾淨建置來驗證（在本機，或一次本機 + 一次 CI）：
+針對相同修訂版本執行兩次乾淨建置來驗證（本機，或一次本機加一次 CI）：
 
 ```bash
 bazel clean
 bazel build //...
 ```
 
-第二次執行的摘要應顯示快取命中。在儀表板上開啟 **Cache**，查看隨時間變化的命中率。
+第二次執行的摘要應會回報快取命中。開啟 **快取** 儀表板以查看隨時間變化的命中率。
 
 ## 建置與測試洞察
 
-Bazel 的建置事件串流與每項測試的 XML 報告會在每次叫用時產生。若要比較一週內目標層級的持續時間，或找出在多次 CI 執行中變得間歇性失敗的測試，就必須在某處收集並彙整這些事件。
+Bazel 的建置事件串流與各測試的 XML 報告會在每次執行時產生。若要比較一週內目標層級的耗時，或察覺某測試在數次 CI 執行中變得不穩定，便需要將這些事件收集並彙總至某處。
 
-Bazel 已發出的 Build Event Service 協定正是為此設計。`tuist init` 所寫入的 `.bazelrc.tuist` 會將 BES 串流設定為對接 Tuist，因此在下一次 `bazel build` 與 `bazel test` 時，建置與測試洞察就會開始流入。無需額外設定。在儀表板上開啟 **Builds** 與 **Tests** 即可查看資料。
+Bazel 預設輸出的 Build Event Service 通訊協定正是為此設計。`tuist init` 所寫入的 `.bazelrc.tuist` 會將 BES 串流指向 Tuist，因此在下次執行 `bazel build` 與 `bazel test` 時，建置與測試的洞察資料便會開始流入。無需額外設定。開啟 **建置** 與 **測試** 儀表板即可查看資料。
 
-## 讓團隊一起加入
+## 帶領團隊一起
 
-快取命中與洞察會隨著連接到專案的人數增加而累積效益。從儀表板的帳號設定邀請隊友加入組織，並設定 <.localized_link href="/guides/integrations/authentication/sso">Single Sign-On</.localized_link>（Google、Okta、Microsoft），讓新人加入只需點擊一下，而非每人各自執行 `tuist auth login`。
+快取命中與洞察資料的效益會隨著專案連線人數增加而加乘累積。請從儀表板的帳號設定邀請隊友加入組織，並設定 <.localized_link href="/guides/integrations/authentication/sso">單一登入</.localized_link> (Google、Okta、Microsoft)，讓新成員只需點擊一下即可完成入職，無需每人逐一執行 `tuist auth login`.

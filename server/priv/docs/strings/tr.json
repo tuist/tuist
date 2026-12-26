@@ -1,64 +1,239 @@
 {
   "navigation": {
     "groups": {
-      "builds": { "text": "Derlemeler" },
-      "tests": { "text": "Testler" },
-      "compute": { "text": "Hesaplama" },
-      "bundles": { "text": "Paketler" },
-      "other-features": { "text": "Diğer özellikler" }
+      "builds": {
+        "text": "Derlemeler"
+      },
+      "tests": {
+        "text": "Testler"
+      },
+      "compute": {
+        "text": "İşlem"
+      },
+      "bundles": {
+        "text": "Bundle'lar"
+      },
+      "other-features": {
+        "text": "Diğer özellikler"
+      }
     },
     "items": {
-      "agentic-coding": { "text": "Ajan tabanlı kodlama" },
-      "amp": { "text": "Amp" },
-      "api": { "text": "API" },
-      "bazel": { "text": "Bazel" },
-      "bazel-cache": { "text": "Bazel önbelleği" },
-      "bitrise": { "text": "Bitrise" },
-      "build-and-publish": { "text": "Derle ve yayımla" },
-      "buildkite": { "text": "Buildkite" },
-      "cache-volumes": { "text": "Önbellek birimleri" },
-      "calendar": { "text": "Takvim" },
-      "channels": { "text": "Kanallar" },
-      "claude": { "text": "Claude" },
-      "compatibility": { "text": "Uyumluluk" },
-      "coverage": { "text": "Kapsam" },
-      "data-retention": { "text": "Veri saklama" },
-      "docker": { "text": "Docker" },
-      "elixir": { "text": "Elixir" },
-      "elixir-cache": { "text": "Elixir önbelleği" },
-      "entire": { "text": "Entire" },
-      "github-actions": { "text": "GitHub Actions" },
-      "gitlab-ci": { "text": "GitLab CI" },
-      "gradle": { "text": "Gradle" },
-      "grafana": { "text": "Grafana" },
-      "images": { "text": "Görüntüler" },
-      "implicit-dependencies": { "text": "Örtük bağımlılıklar" },
-      "iphone-app": { "text": "iPhone uygulaması" },
-      "macos-app": { "text": "macOS uygulaması" },
-      "new-project": { "text": "Yeni proje" },
-      "once": { "text": "Struo" },
-      "once-cache": { "text": "Struo önbelleği" },
-      "once-project": { "text": "Struo projesi" },
-      "once-remote-execution": { "text": "Struo uzaktan yürütme" },
-      "origin": { "text": "Origin" },
-      "profiles": { "text": "Profiller" },
-      "project-description": { "text": "Proje açıklaması" },
-      "release": { "text": "Sürüm" },
-      "release-calendar": { "text": "Sürüm takvimi" },
-      "release-channels": { "text": "Sürüm kanalları" },
-      "run-previews": { "text": "Önizlemeleri çalıştır" },
-      "rust": { "text": "Rust" },
-      "rust-cache": { "text": "Rust önbelleği" },
-      "rust-project": { "text": "Rust projesi" },
-      "sandboxes": { "text": "Sanal alanlar" },
-      "scim-provisioning": { "text": "SCIM sağlama" },
-      "server-api": { "text": "Sunucu API'si" },
-      "single-sign-on": { "text": "Tek Oturum Açma" },
-      "supported-types": { "text": "Desteklenen türler" },
-      "webhooks": { "text": "Web kancaları" },
-      "xcodegen-project": { "text": "XcodeGen projesi" },
-      "xcodeproj-integration": { "text": "Xcodeproj entegrasyonu" },
-      "ufeatures-architecture": { "text": "uFeatures mimarisi" }
+      "agent-frameworks": {
+        "text": "Agent framework'leri"
+      },
+      "agent-platforms": {
+        "text": "Agent platformları"
+      },
+      "agentic-coding": {
+        "text": "Ajan tabanlı kodlama"
+      },
+      "amp": {
+        "text": "Amp"
+      },
+      "android-emulators": {
+        "text": "Android emülatörleri"
+      },
+      "api": {
+        "text": "API"
+      },
+      "automations": {
+        "text": "Otomasyonlar"
+      },
+      "bazel": {
+        "text": "Bazel"
+      },
+      "bazel-cache": {
+        "text": "Bazel önbelleği"
+      },
+      "bitrise": {
+        "text": "Bitrise"
+      },
+      "build-and-publish": {
+        "text": "Derle ve yayımla"
+      },
+      "buildkite": {
+        "text": "Buildkite"
+      },
+      "cache-volumes": {
+        "text": "Önbellek birimleri"
+      },
+      "calendar": {
+        "text": "Takvim"
+      },
+      "channels": {
+        "text": "Kanallar"
+      },
+      "claude": {
+        "text": "Claude"
+      },
+      "cloud-simulators": {
+        "text": "Bulut simülatörleri"
+      },
+      "compatibility": {
+        "text": "Uyumluluk"
+      },
+      "coverage": {
+        "text": "Kapsam"
+      },
+      "custom-images": {
+        "text": "Özel görüntüler"
+      },
+      "data-retention": {
+        "text": "Veri saklama"
+      },
+      "devin": {
+        "text": "Devin"
+      },
+      "docker": {
+        "text": "Docker"
+      },
+      "e2e": {
+        "text": "e2e"
+      },
+      "elixir": {
+        "text": "Elixir"
+      },
+      "elixir-cache": {
+        "text": "Elixir önbelleği"
+      },
+      "entire": {
+        "text": "Tümü"
+      },
+      "gemini": {
+        "text": "Gemini"
+      },
+      "github-actions": {
+        "text": "GitHub Actions"
+      },
+      "gitlab-ci": {
+        "text": "GitLab CI"
+      },
+      "gradle": {
+        "text": "Gradle"
+      },
+      "grafana": {
+        "text": "Grafana"
+      },
+      "images": {
+        "text": "İmajlar"
+      },
+      "implicit-dependencies": {
+        "text": "Örtük bağımlılıklar"
+      },
+      "iphone-app": {
+        "text": "iPhone uygulaması"
+      },
+      "macos-app": {
+        "text": "macOS uygulaması"
+      },
+      "mastra": {
+        "text": "Mastra"
+      },
+      "new-project": {
+        "text": "Yeni proje"
+      },
+      "once": {
+        "text": "Struo"
+      },
+      "once-cache": {
+        "text": "Struo önbelleği"
+      },
+      "once-project": {
+        "text": "Struo projesi"
+      },
+      "once-remote-execution": {
+        "text": "Struo uzak çalıştırma"
+      },
+      "opencode": {
+        "text": "OpenCode"
+      },
+      "orca": {
+        "text": "Orca"
+      },
+      "origin": {
+        "text": "Origin"
+      },
+      "pi": {
+        "text": "Pi"
+      },
+      "pi-roam": {
+        "text": "Pi Roam"
+      },
+      "profiles": {
+        "text": "Profiller"
+      },
+      "project-description": {
+        "text": "Proje açıklaması"
+      },
+      "release": {
+        "text": "Sürüm"
+      },
+      "release-calendar": {
+        "text": "Sürüm takvimi"
+      },
+      "release-channels": {
+        "text": "Sürüm kanalları"
+      },
+      "rex": {
+        "text": "Rex"
+      },
+      "run-previews": {
+        "text": "Önizlemeleri çalıştır"
+      },
+      "rust": {
+        "text": "Rust"
+      },
+      "rust-cache": {
+        "text": "Rust önbelleği"
+      },
+      "rust-project": {
+        "text": "Rust projesi"
+      },
+      "sandboxes": {
+        "text": "Korumalı alanlar"
+      },
+      "scim-provisioning": {
+        "text": "SCIM sağlama"
+      },
+      "server-api": {
+        "text": "Sunucu API'si"
+      },
+      "single-sign-on": {
+        "text": "Tek Oturum Açma"
+      },
+      "smolagents": {
+        "text": "smolagents"
+      },
+      "supported-types": {
+        "text": "Desteklenen türler"
+      },
+      "t3-code": {
+        "text": "T3 Code"
+      },
+      "testing": {
+        "text": "Test"
+      },
+      "vercel-ai-sdk": {
+        "text": "Vercel AI SDK"
+      },
+      "openai-agents-sdk": {
+        "text": "OpenAI Agents SDK"
+      },
+      "langchain-deep-agents": {
+        "text": "LangChain Deep Agents"
+      },
+      "webhooks": {
+        "text": "Webhook'lar"
+      },
+      "xcodegen-project": {
+        "text": "XcodeGen projesi"
+      },
+      "xcodeproj-integration": {
+        "text": "Xcodeproj entegrasyonu"
+      },
+      "ufeatures-architecture": {
+        "text": "uFeatures mimarisi"
+      }
     }
   },
   "aside": {
@@ -67,10 +242,10 @@
         "text": "Diller 🌍"
       },
       "description": {
-        "text": "Tuist'in daha fazla dili desteklemesine veya bu sayfadaki dil yönergelerini iyileştirmesine yardımcı olabilirsiniz."
+        "text": "Tuist'in daha fazla dili desteklemesine veya bu sayfa için dil yönergelerini iyileştirmesine yardımcı olabilirsiniz."
       },
       "cta": {
-        "text": "Katkıda bulunun"
+        "text": "Katkıda bulun"
       }
     }
   },
@@ -97,20 +272,20 @@
           "remove-favorite-search-button-title": "Favorilerden kaldır"
         },
         "error-screen": {
-          "title-text": "Sonuçlar alınamıyor",
+          "title-text": "Sonuçlar alınamadı",
           "help-text": "Ağ bağlantınızı kontrol etmeniz gerekebilir"
         },
         "footer": {
           "select-text": "Seç",
           "navigate-text": "Gezin",
           "close-text": "Kapat",
-          "search-by-text": "Arama sağlayıcısı"
+          "search-by-text": "Sağlayıcı ara"
         },
         "no-results-screen": {
           "no-results-text": "İlgili sonuç bulunamadı",
           "suggested-query-text": "Şunu sorgulamayı deneyebilirsiniz",
-          "report-missing-results-text": "Bu sorgunun sonuç vermesi gerektiğini mi düşünüyorsunuz?",
-          "report-missing-results-link-text": "Geri bildirim vermek için tıklayın"
+          "report-missing-results-text": "Bu sorgunun sonuç döndürmesi gerektiğini mi düşünüyorsunuz?",
+          "report-missing-results-link-text": "Geri bildirimde bulunmak için tıklayın"
         }
       }
     }
@@ -150,7 +325,7 @@
         "cli": {
           "items": {
             "debugging": {
-              "text": "Hata Ayıklama"
+              "text": "Hata ayıklama"
             },
             "directories": {
               "text": "Dizinler"
@@ -265,7 +440,7 @@
           "text": "Giriş",
           "items": {
             "why-server": {
-              "text": "Neden sunucu?"
+              "text": "Neden bir sunucu?"
             },
             "accounts-and-projects": {
               "text": "Hesaplar ve projeler"
@@ -279,18 +454,18 @@
           }
         },
         "on-premise": {
-          "text": "Şirket içi",
+          "text": "Yerinde kurulum",
           "items": {
             "install": {
-              "text": "Kurulum"
+              "text": "Kur"
             },
             "metrics": {
-              "text": "Metrikler"
+              "text": "Ölçümler"
             }
           }
         },
         "api-documentation": {
-          "text": "API belgelendirmesi"
+          "text": "API belgeleri"
         },
         "status": {
           "text": "Durum"
@@ -304,7 +479,7 @@
           "text": "Xcode",
           "items": {
             "create-a-generated-project": {
-              "text": "Oluşturulmuş bir proje oluşturun"
+              "text": "Oluşturulmuş bir proje oluştur"
             }
           }
         }
@@ -314,10 +489,10 @@
       "text": "Kılavuzlar",
       "items": {
         "get-started": {
-          "text": "Başlangıç",
+          "text": "Başlarken",
           "items": {
             "choose-your-path": {
-              "text": "Başlangıç"
+              "text": "Başlarken"
             },
             "existing-xcode-project": {
               "text": "Xcode projesi"
@@ -337,7 +512,7 @@
           }
         },
         "install-tuist": {
-          "text": "Tuist'i Kurun"
+          "text": "Tuist'i kur"
         },
         "tuist": {
           "text": "Tuist",
@@ -351,10 +526,10 @@
           "text": "Hızlı başlangıç",
           "items": {
             "install-tuist": {
-              "text": "Tuist'i Kurun"
+              "text": "Tuist'i kur"
             },
             "get-started": {
-              "text": "Başlangıç"
+              "text": "Başlarken"
             }
           }
         },
@@ -365,24 +540,24 @@
           "text": "Örnekler",
           "items": {
             "generated-projects": {
-              "text": "Oluşturulan projeler"
+              "text": "Oluşturulmuş projeler"
             }
           }
         },
         "develop": {
-          "text": "Geliştirme",
+          "text": "Geliştir",
           "items": {
             "generated-projects": {
-              "text": "Oluşturulan projeler",
+              "text": "Oluşturulmuş projeler",
               "items": {
                 "adoption": {
                   "text": "Benimseme",
                   "items": {
                     "new-project": {
-                      "text": "Yeni bir proje oluştur"
+                      "text": "Yeni proje oluştur"
                     },
                     "swift-package": {
-                      "text": "Swift Paketi ile deneyin"
+                      "text": "Swift Package ile dene"
                     },
                     "migrate": {
                       "text": "Geçiş yap",
@@ -404,7 +579,7 @@
                   }
                 },
                 "manifests": {
-                  "text": "Manifest dosyaları"
+                  "text": "Manifestler"
                 },
                 "directory-structure": {
                   "text": "Dizin yapısı"
@@ -419,7 +594,7 @@
                   "text": "Kod paylaşımı"
                 },
                 "synthesized-files": {
-                  "text": "Sentetik dosyalar"
+                  "text": "Sentezlenen dosyalar"
                 },
                 "dynamic-configuration": {
                   "text": "Dinamik yapılandırma"
@@ -437,7 +612,7 @@
                   "text": "İncele",
                   "items": {
                     "implicit-imports": {
-                      "text": "Örtük importlar"
+                      "text": "Örtük içe aktarmalar"
                     }
                   }
                 },
@@ -475,7 +650,7 @@
               }
             },
             "package-registries": {
-              "text": "Paket Kayıt Defterleri",
+              "text": "Paket Registreleri",
               "items": {
                 "swift": {
                   "text": "Swift"
@@ -506,7 +681,7 @@
               }
             },
             "test-sharding": {
-              "text": "Parçalama",
+              "text": "Sharding",
               "items": {
                 "generated-xcode-project": {
                   "text": "Oluşturulan Xcode projesi"
@@ -520,6 +695,9 @@
                   "text": "Oluşturulan Xcode projesi"
                 }
               }
+            },
+            "remote-builds": {
+              "text": "Uzak"
             },
             "insights": {
               "text": "İçgörüler",
@@ -554,7 +732,7 @@
               }
             },
             "runners": {
-              "text": "Çalıştırıcılar",
+              "text": "Runner'lar",
               "items": {
                 "ci-providers": {
                   "text": "CI sağlayıcıları"
@@ -581,7 +759,7 @@
               "text": "Sürekli entegrasyon"
             },
             "http-proxy": {
-              "text": "HTTP vekil sunucusu"
+              "text": "HTTP proxy"
             },
             "sso": {
               "text": "SSO"
@@ -590,7 +768,7 @@
               "text": "Slack"
             },
             "git-forges": {
-              "text": "Git platformları",
+              "text": "Git forjları",
               "items": {
                 "github": {
                   "text": "GitHub"
@@ -612,7 +790,7 @@
               "text": "Ağ"
             },
             "self-hosting": {
-              "text": "Kendi kendine barındırma",
+              "text": "Kendi sunucunuzda barındırma",
               "items": {
                 "server": {
                   "text": "Sunucu"
@@ -631,7 +809,7 @@
           "text": "Paylaş",
           "items": {
             "previews": {
-              "text": "Önizlemeler"
+              "text": "Previews"
             }
           }
         }

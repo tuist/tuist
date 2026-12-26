@@ -1,76 +1,63 @@
-## This file is a PO Template file.
-##
-## "msgid"s here are often extracted from source code.
-## Add new messages manually only if they're dynamic
-## messages that can't be statically extracted.
-##
-## Run "mix gettext.extract" to bring this file up to
-## date. Leave "msgstr"s empty as changing them here has no
-## effect: edit them in PO (.po) files instead.
+#  This file is a PO Template file.
 #
+#  "msgid"s here are often extracted from source code.
+#  Add new messages manually only if they're dynamic
+#  messages that can't be statically extracted.
+#
+#  Run "mix gettext.extract" to bring this file up to
+#  date. Leave "msgstr"s empty as changing them here has no
+#  effect: edit them in PO (.po) files instead.
 msgid ""
-msgstr "Language: ko\nMIME-Version: 1.0\nContent-Type: text/plain; charset=UTF-8\nContent-Transfer-Encoding: 8bit\nPlural-Forms: nplurals=1; plural=0;\n"
+msgstr ""
+"Language: ko\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
 
-#: lib/tuist_web/live/docs_live.ex:469
-#: lib/tuist_web/live/docs_live.ex:817
+#: lib/tuist_web/live/docs_live.ex:486 lib/tuist_web/live/docs_live.ex:857
 #, elixir-autogen, elixir-format
 msgid "Artifacts"
 msgstr "아티팩트"
 
-#: lib/tuist_web/live/docs_live.ex:438
-#: lib/tuist_web/live/docs_live.ex:807
+#: lib/tuist_web/live/docs_live.ex:455 lib/tuist_web/live/docs_live.ex:847
 #, elixir-autogen, elixir-format
 msgid "Automatically detect flaky tests that fail without code changes and save time spent investigating false failures."
-msgstr "코드 변경 없이 실패하는 불안정한 테스트를 자동으로 감지하여 잘못된 실패를 조사하는 데 낭비되는 시간을 줄이세요."
+msgstr "코드 변경 없이 실패하는 불안정한 테스트를 자동으로 감지하여 잘못된 실패를 조사하는 데 소요되는 시간을 절약하세요."
 
-#: lib/tuist_web/docs/layouts.ex:58
-#: lib/tuist_web/docs/layouts/root.html.heex:200
+#: lib/tuist_web/docs/layouts.ex:58 lib/tuist_web/docs/layouts/root.html.heex:200
 #, elixir-autogen, elixir-format
 msgid "Bluesky"
 msgstr "Bluesky"
 
-#: lib/tuist_web/live/docs_live.ex:352
-#: lib/tuist_web/live/docs_live.ex:776
+#: lib/tuist_web/live/docs_live.ex:369 lib/tuist_web/live/docs_live.ex:816
 #, elixir-autogen, elixir-format
 msgid "Builds"
 msgstr "빌드"
 
-#: lib/tuist_web/live/docs_live.ex:367
-#: lib/tuist_web/live/docs_live.ex:783
+#: lib/tuist_web/live/docs_live.ex:384 lib/tuist_web/live/docs_live.ex:823
 #, elixir-autogen, elixir-format
 msgid "Cache"
 msgstr "캐시"
 
-#: lib/tuist_web/live/docs_live.ex:589
-#: lib/tuist_web/live/docs_live.ex:855
+#: lib/tuist_web/live/docs_live.ex:620 lib/tuist_web/live/docs_live.ex:901
 #, elixir-autogen, elixir-format
 msgid "Chat with the Tuist community in real-time."
 msgstr "Tuist 커뮤니티와 실시간으로 채팅하세요."
 
-#: lib/tuist_web/live/docs_live.ex:559
-#: lib/tuist_web/live/docs_live.ex:848
+#: lib/tuist_web/live/docs_live.ex:590 lib/tuist_web/live/docs_live.ex:893
 #, elixir-autogen, elixir-format
 msgid "Connect with thousands of developers who are shipping better apps with Tuist. Get help, share wins, and shape the future of app development tooling."
-msgstr "Tuist로 더 나은 앱을 배포하는 수천 명의 개발자와 소통하세요. 도움을 받고, 성공 사례를 공유하며, 앱 개발 도구의 미래를 함께 만들어가세요."
+msgstr "Tuist로 더 나은 앱을 배포하는 수천 명의 개발자와 교류하세요. 도움을 받고, 성공 사례를 공유하며, 앱 개발 도구의 미래를 함께 만들어 가세요."
 
-#: lib/tuist_web/live/docs_live.ex:577
-#: lib/tuist_web/live/docs_live.ex:854
+#: lib/tuist_web/live/docs_live.ex:608 lib/tuist_web/live/docs_live.ex:899
 #, elixir-autogen, elixir-format
 msgid "Contribute or report issues to our open source repository."
-msgstr "오픈소스 저장소에 기여하거나 이슈를 보고하세요."
+msgstr "오픈 소스 저장소에 기여하거나 이슈를 보고하세요."
 
-#: lib/tuist_web/docs/components/page_layout.html.heex:74
-#: lib/tuist_web/docs/components/page_layout.html.heex:77
-#: lib/tuist_web/docs/components/page_layout.html.heex:84
-#: lib/tuist_web/docs/components/toc.html.heex:6
-#: lib/tuist_web/docs/components/toc.html.heex:9
-#: lib/tuist_web/docs/components/toc.html.heex:15
+#: lib/tuist_web/docs/components/page_layout.html.heex:74 lib/tuist_web/docs/components/page_layout.html.heex:77 lib/tuist_web/docs/components/page_layout.html.heex:84 lib/tuist_web/docs/components/toc.html.heex:6 lib/tuist_web/docs/components/toc.html.heex:9 lib/tuist_web/docs/components/toc.html.heex:15
 #, elixir-autogen, elixir-format
 msgid "Copy page"
 msgstr "페이지 복사"
 
-#: lib/tuist_web/docs/components/page_layout.html.heex:85
-#: lib/tuist_web/docs/components/toc.html.heex:16
+#: lib/tuist_web/docs/components/page_layout.html.heex:85 lib/tuist_web/docs/components/toc.html.heex:16
 #, elixir-autogen, elixir-format
 msgid "Copy page as markdown for LLMs"
 msgstr "LLM용 마크다운으로 페이지 복사"
@@ -80,75 +67,62 @@ msgstr "LLM용 마크다운으로 페이지 복사"
 msgid "Documentation navigation"
 msgstr "문서 탐색"
 
-#: lib/tuist_web/live/docs_live.ex:302
+#: lib/tuist_web/live/docs_live.ex:319
 #, elixir-autogen, elixir-format
 msgid "Explore dashboard"
-msgstr "대시보드 살펴보기"
+msgstr "대시보드 탐색"
 
-#: lib/tuist_web/live/docs_live.ex:434
-#: lib/tuist_web/live/docs_live.ex:806
+#: lib/tuist_web/live/docs_live.ex:451 lib/tuist_web/live/docs_live.ex:846
 #, elixir-autogen, elixir-format
 msgid "Flakiness"
 msgstr "불안정성"
 
-#: lib/tuist_web/live/docs_live.ex:654
-#: lib/tuist_web/live/docs_live.ex:865
+#: lib/tuist_web/live/docs_live.ex:685 lib/tuist_web/live/docs_live.ex:911
 #, elixir-autogen, elixir-format
 msgid "Follow Tuist on LinkedIn for news and updates."
-msgstr "뉴스와 업데이트를 위해 LinkedIn에서 Tuist를 팔로우하세요."
+msgstr "LinkedIn에서 Tuist의 최신 뉴스와 업데이트를 확인하세요."
 
-#: lib/tuist_web/live/docs_live.ex:630
-#: lib/tuist_web/live/docs_live.ex:861
+#: lib/tuist_web/live/docs_live.ex:661 lib/tuist_web/live/docs_live.ex:907
 #, elixir-autogen, elixir-format
 msgid "Follow us on Bluesky to stay up to date with our work."
-msgstr "저희 작업을 최신 상태로 따라가려면 Bluesky에서 저희를 팔로우하세요."
+msgstr "Bluesky에서 Tuist의 최신 소식을 확인하세요."
 
-#: lib/tuist_web/live/docs_live.ex:642
-#: lib/tuist_web/live/docs_live.ex:863
+#: lib/tuist_web/live/docs_live.ex:673 lib/tuist_web/live/docs_live.ex:909
 #, elixir-autogen, elixir-format
 msgid "Follow us on Mastodon to stay up to date with our work."
-msgstr "저희 작업을 최신 상태로 따라가려면 Mastodon에서 저희를 팔로우하세요."
+msgstr "Mastodon에서 Tuist의 최신 소식을 확인하세요."
 
-#: lib/tuist_web/docs/layouts.ex:47
-#: lib/tuist_web/docs/layouts/root.html.heex:173
+#: lib/tuist_web/docs/layouts.ex:47 lib/tuist_web/docs/layouts/root.html.heex:173
 #, elixir-autogen, elixir-format
 msgid "GitHub"
 msgstr "GitHub"
 
-#: lib/tuist_web/docs/layouts.ex:34
-#: lib/tuist_web/docs/layouts/root.html.heex:120
+#: lib/tuist_web/docs/layouts.ex:34 lib/tuist_web/docs/layouts/root.html.heex:120
 #, elixir-autogen, elixir-format
 msgid "Guides"
 msgstr "가이드"
 
-#: lib/tuist_web/live/docs_live.ex:385
-#: lib/tuist_web/live/docs_live.ex:452
-#: lib/tuist_web/live/docs_live.ex:788
-#: lib/tuist_web/live/docs_live.ex:811
+#: lib/tuist_web/live/docs_live.ex:402 lib/tuist_web/live/docs_live.ex:469 lib/tuist_web/live/docs_live.ex:828 lib/tuist_web/live/docs_live.ex:851
 #, elixir-autogen, elixir-format
 msgid "Insights"
 msgstr "인사이트"
 
-#: lib/tuist_web/live/docs_live.ex:530
-#: lib/tuist_web/live/docs_live.ex:746
+#: lib/tuist_web/live/docs_live.ex:561 lib/tuist_web/live/docs_live.ex:786
 #, elixir-autogen, elixir-format
 msgid "Learn from real implementations and get inspired by what's possible when your toolchain just works."
-msgstr "실제 구현 사례를 통해 배우고, 도구 체인이 원활하게 작동할 때 가능한 일에 대한 영감을 얻으세요."
+msgstr "실제 구현 사례를 통해 학습하고, 툴체인이 완벽하게 작동할 때 가능한 새로운 가능성을 발견해 보세요."
 
-#: lib/tuist_web/live/docs_live.ex:618
-#: lib/tuist_web/live/docs_live.ex:859
+#: lib/tuist_web/live/docs_live.ex:649 lib/tuist_web/live/docs_live.ex:905
 #, elixir-autogen, elixir-format
 msgid "Learn from videos from the Tuist team and the community."
-msgstr "Tuist 팀과 커뮤니티의 동영상으로 배워보세요."
+msgstr "Tuist 팀과 커뮤니티의 영상을 통해 학습해 보세요."
 
-#: lib/tuist_web/docs/layouts/root.html.heex:111
-#: lib/tuist_web/docs/layouts/root.html.heex:278
+#: lib/tuist_web/docs/layouts/root.html.heex:111 lib/tuist_web/docs/layouts/root.html.heex:278
 #, elixir-autogen, elixir-format
 msgid "Main navigation"
-msgstr "메인 네비게이션"
+msgstr "메인 내비게이션"
 
-#: lib/tuist_web/docs/layouts.ex:52
-#: lib/tuist_web/docs/layouts/root.html.heex:182
+#: lib/tuist_web/docs/layouts.ex:52 lib/tuist_web/docs/layouts/root.html.heex:182
 #, elixir-autogen, elixir-format
 msgid "Mastodon"
 msgstr "Mastodon"
@@ -158,37 +132,32 @@ msgstr "Mastodon"
 msgid "Menu"
 msgstr "메뉴"
 
-#: lib/tuist_web/docs/components/toc.html.heex:39
-#: lib/tuist_web/docs/layouts/root.html.heex:377
+#: lib/tuist_web/docs/components/toc.html.heex:37 lib/tuist_web/docs/layouts/root.html.heex:377
 #, elixir-autogen, elixir-format
 msgid "On this page"
 msgstr "이 페이지에서"
 
-#: lib/tuist_web/live/docs_live.ex:557
-#: lib/tuist_web/live/docs_live.ex:846
+#: lib/tuist_web/live/docs_live.ex:588 lib/tuist_web/live/docs_live.ex:891
 #, elixir-autogen, elixir-format
 msgid "Open source and community"
-msgstr "오픈소스와 커뮤니티"
+msgstr "오픈 소스 및 커뮤니티"
 
 #: lib/tuist_web/docs/layouts/root.html.heex:351
 #, elixir-autogen, elixir-format
 msgid "Page navigation"
 msgstr "페이지 탐색"
 
-#: lib/tuist_web/live/docs_live.ex:480
-#: lib/tuist_web/live/docs_live.ex:824
+#: lib/tuist_web/live/docs_live.ex:497 lib/tuist_web/live/docs_live.ex:864
 #, elixir-autogen, elixir-format
 msgid "Previews"
-msgstr "프리뷰"
+msgstr "Previews"
 
-#: lib/tuist_web/docs/layouts.ex:37
-#: lib/tuist_web/docs/layouts/root.html.heex:136
+#: lib/tuist_web/docs/layouts.ex:37 lib/tuist_web/docs/layouts/root.html.heex:136
 #, elixir-autogen, elixir-format
 msgid "References"
-msgstr "참조 자료"
+msgstr "참고 자료"
 
-#: lib/tuist_web/docs/layouts.ex:40
-#: lib/tuist_web/docs/layouts/root.html.heex:142
+#: lib/tuist_web/docs/layouts.ex:40 lib/tuist_web/docs/layouts/root.html.heex:142
 #, elixir-autogen, elixir-format
 msgid "Resources"
 msgstr "리소스"
@@ -203,67 +172,47 @@ msgstr "맨 위로 이동"
 msgid "Search"
 msgstr "검색"
 
-#: lib/tuist_web/live/docs_live.ex:528
-#: lib/tuist_web/live/docs_live.ex:744
+#: lib/tuist_web/live/docs_live.ex:559 lib/tuist_web/live/docs_live.ex:784
 #, elixir-autogen, elixir-format
 msgid "See Tuist in action"
-msgstr "Tuist 살펴보기"
+msgstr "Tuist 동작 확인하기"
 
-#: lib/tuist_web/live/docs_live.ex:416
-#: lib/tuist_web/live/docs_live.ex:801
+#: lib/tuist_web/live/docs_live.ex:433 lib/tuist_web/live/docs_live.ex:841
 #, elixir-autogen, elixir-format
 msgid "Selection"
 msgstr "선택"
 
-#: lib/tuist_web/live/docs_live.ex:602
-#: lib/tuist_web/live/docs_live.ex:857
+#: lib/tuist_web/live/docs_live.ex:633 lib/tuist_web/live/docs_live.ex:903
 #, elixir-autogen, elixir-format
 msgid "Share your ideas, report issues, and discuss with other community members."
-msgstr "아이디어를 공유하고, 문제를 보고하며, 다른 커뮤니티 멤버와 토론하세요."
+msgstr "아이디어를 공유하고, 이슈를 보고하고, 다른 커뮤니티 멤버와 토론하세요."
 
 #: lib/tuist_web/docs/layouts/root.html.heex:109
 #, elixir-autogen, elixir-format
 msgid "Skip to content"
-msgstr "콘텐츠로 이동"
+msgstr "콘텐츠로 건너뛰기"
 
-#: lib/tuist_web/docs/layouts.ex:56
-#: lib/tuist_web/docs/layouts/root.html.heex:191
-#, elixir-autogen, elixir-format
-msgid "Slack"
-msgstr "Slack"
-
-#: lib/tuist_web/docs/components/page_layout.html.heex:12
-#: lib/tuist_web/docs/components/toc.html.heex:1
+#: lib/tuist_web/docs/components/page_layout.html.heex:12 lib/tuist_web/docs/components/toc.html.heex:1
 #, elixir-autogen, elixir-format
 msgid "Table of contents"
 msgstr "목차"
 
-#: lib/tuist_web/live/docs_live.ex:402
-#: lib/tuist_web/live/docs_live.ex:794
+#: lib/tuist_web/live/docs_live.ex:419 lib/tuist_web/live/docs_live.ex:834
 #, elixir-autogen, elixir-format
 msgid "Tests"
 msgstr "테스트"
 
-#: lib/tuist_web/live/docs_live.ex:616
-#: lib/tuist_web/live/docs_live.ex:858
-#, elixir-autogen, elixir-format
-msgid "Videos"
-msgstr "동영상"
-
-#: lib/tuist_web/docs/components/page_layout.html.heex:93
-#: lib/tuist_web/docs/components/toc.html.heex:24
+#: lib/tuist_web/docs/components/page_layout.html.heex:92 lib/tuist_web/docs/components/toc.html.heex:23
 #, elixir-autogen, elixir-format
 msgid "View as Markdown"
-msgstr "마크다운으로 보기"
+msgstr "Markdown으로 보기"
 
-#: lib/tuist_web/docs/components/page_layout.html.heex:94
-#: lib/tuist_web/docs/components/toc.html.heex:25
+#: lib/tuist_web/docs/components/page_layout.html.heex:93 lib/tuist_web/docs/components/toc.html.heex:24
 #, elixir-autogen, elixir-format
 msgid "View this page as plain text"
 msgstr "이 페이지를 일반 텍스트로 보기"
 
-#: lib/tuist_web/docs/layouts.ex:35
-#: lib/tuist_web/docs/layouts/root.html.heex:130
+#: lib/tuist_web/docs/layouts.ex:35 lib/tuist_web/docs/layouts/root.html.heex:130
 #, elixir-autogen, elixir-format
 msgid "CLI"
 msgstr "CLI"
@@ -276,7 +225,7 @@ msgstr "닫기"
 #: lib/tuist_web/docs/components/search_modal.html.heex:67
 #, elixir-autogen, elixir-format
 msgid "Navigate"
-msgstr "이동"
+msgstr "탐색"
 
 #: lib/tuist_web/docs/components/search_modal.html.heex:22
 #, elixir-autogen, elixir-format
@@ -293,103 +242,90 @@ msgstr "검색..."
 msgid "Select"
 msgstr "선택"
 
-#: lib/tuist_web/live/docs_live.ex:700
+#: lib/tuist_web/live/docs_live.ex:731
 #, elixir-autogen, elixir-format
 msgid "Edit this page"
 msgstr "이 페이지 편집"
 
-#: lib/tuist_web/live/docs_live.ex:710
+#: lib/tuist_web/live/docs_live.ex:741
 #, elixir-autogen, elixir-format
 msgid "Last updated on %{date}"
-msgstr "%{date}에 마지막으로 업데이트됨"
+msgstr "%{date}에 마지막 업데이트"
 
-#: lib/tuist_web/live/docs_live.ex:688
+#: lib/tuist_web/live/docs_live.ex:719
 #, elixir-autogen, elixir-format
 msgid "View"
 msgstr "보기"
 
-#: lib/tuist_web/live/docs_live.ex:690
+#: lib/tuist_web/live/docs_live.ex:721
 #, elixir-autogen, elixir-format
 msgid "as Markdown"
-msgstr "마크다운으로"
+msgstr "Markdown으로"
 
-#: lib/tuist_web/docs/layouts/root.html.heex:217
-#: lib/tuist_web/docs/layouts/root.html.heex:239
-#: lib/tuist_web/docs/layouts/root.html.heex:293
+#: lib/tuist_web/docs/layouts/root.html.heex:217 lib/tuist_web/docs/layouts/root.html.heex:239 lib/tuist_web/docs/layouts/root.html.heex:293
 #, elixir-autogen, elixir-format
 msgid "Log in"
 msgstr "로그인"
 
-#: lib/tuist_web/docs/components/page_layout.html.heex:78
-#: lib/tuist_web/docs/components/toc.html.heex:10
+#: lib/tuist_web/docs/components/page_layout.html.heex:78 lib/tuist_web/docs/components/toc.html.heex:10
 #, elixir-autogen, elixir-format
 msgid "Copied"
 msgstr "복사됨"
 
-#: lib/tuist_web/docs/layouts/root.html.heex:214
-#: lib/tuist_web/docs/layouts/root.html.heex:235
+#: lib/tuist_web/docs/layouts/root.html.heex:214 lib/tuist_web/docs/layouts/root.html.heex:235
 #, elixir-autogen, elixir-format
 msgid "Toggle theme"
 msgstr "테마 전환"
 
-#: lib/tuist_web/live/docs_live.ex:341
-#: lib/tuist_web/live/docs_live.ex:769
+#: lib/tuist_web/live/docs_live.ex:358 lib/tuist_web/live/docs_live.ex:809
 #, elixir-autogen, elixir-format
 msgid "Explore Tuist's capabilities"
-msgstr "Tuist의 기능 탐색"
+msgstr "Tuist의 기능 살펴보기"
 
-#: lib/tuist_web/live/docs_live.ex:766
+#: lib/tuist_web/live/docs_live.ex:806
 #, elixir-autogen, elixir-format
 msgid "Install Tuist"
 msgstr "Tuist 설치"
 
-#: lib/tuist_web/live/docs_live.ex:471
-#: lib/tuist_web/live/docs_live.ex:819
+#: lib/tuist_web/live/docs_live.ex:488 lib/tuist_web/live/docs_live.ex:859
 #, elixir-autogen, elixir-format
 msgid "Move from a successful build to useful feedback with shareable previews and bundle-size insights."
-msgstr "성공적인 빌드에서 공유 가능한 프리뷰와 번들 크기 인사이트를 통해 유용한 피드백으로 빠르게 이동하세요."
+msgstr "공유 가능한 프리뷰와 번들 크기 인사이트로 성공적인 빌드에서 유용한 피드백까지 이어가세요."
 
-#: lib/tuist_web/live/docs_live.ex:238
-#: lib/tuist_web/live/docs_live.ex:759
+#: lib/tuist_web/live/docs_live.ex:255 lib/tuist_web/live/docs_live.ex:799
 #, elixir-autogen, elixir-format
 msgid "One platform for faster build toolchains"
-msgstr "더 빠른 빌드 툴체인을 위한 단일 플랫폼"
+msgstr "더 빠른 빌드 툴체인을 위한 하나의 플랫폼"
 
-#: lib/tuist_web/live/docs_live.ex:420
-#: lib/tuist_web/live/docs_live.ex:802
+#: lib/tuist_web/live/docs_live.ex:437 lib/tuist_web/live/docs_live.ex:842
 #, elixir-autogen, elixir-format
 msgid "Run only impacted tests by detecting changes since your last successful run, both locally and in continuous integration."
-msgstr "마지막 성공 실행 이후 변경된 사항을 감지하여 로컬과 CI 환경에서 영향을 받는 테스트만 실행하세요."
+msgstr "로컬과 CI 환경 모두에서 마지막 성공 실행 이후 변경 사항을 감지하여 영향받은 테스트만 실행하세요."
 
-#: lib/tuist_web/live/docs_live.ex:404
-#: lib/tuist_web/live/docs_live.ex:796
+#: lib/tuist_web/live/docs_live.ex:421 lib/tuist_web/live/docs_live.ex:836
 #, elixir-autogen, elixir-format
 msgid "Run the tests that matter, detect flaky behavior, and understand test performance locally and in continuous integration."
 msgstr "중요한 테스트를 실행하고, 불안정한 동작을 감지하며, 로컬과 CI 환경에서 테스트 성능을 파악하세요."
 
-#: lib/tuist_web/live/docs_live.ex:354
-#: lib/tuist_web/live/docs_live.ex:778
+#: lib/tuist_web/live/docs_live.ex:371 lib/tuist_web/live/docs_live.ex:818
 #, elixir-autogen, elixir-format
 msgid "Share build work across developer machines, continuous integration, runners, and coding agents, then use insights to find regressions."
-msgstr "개발자 머신, CI, 러너, 코딩 에이전트 간에 빌드 작업을 공유하고 인사이트를 활용해 회귀 문제를 찾으세요."
+msgstr "개발자 머신, CI, 러너, 코딩 에이전트 간에 빌드 작업을 공유하고 인사이트를 활용해 리그레이션을 찾아내세요."
 
-#: lib/tuist_web/live/docs_live.ex:484
-#: lib/tuist_web/live/docs_live.ex:825
+#: lib/tuist_web/live/docs_live.ex:501 lib/tuist_web/live/docs_live.ex:865
 #, elixir-autogen, elixir-format
 msgid "Share your app with a link so others can run it on their device or simulator without TestFlight setup."
-msgstr "TestFlight 설정 없이 링크로 앱을 공유하여 다른 사용자가 기기나 시뮬레이터에서 바로 실행할 수 있게 하세요."
+msgstr "링크로 앱을 공유해 다른 사용자가 TestFlight 설정 없이 기기나 시뮬레이터에서 바로 실행할 수 있게 하세요."
 
-#: lib/tuist_web/live/docs_live.ex:343
-#: lib/tuist_web/live/docs_live.ex:771
+#: lib/tuist_web/live/docs_live.ex:360 lib/tuist_web/live/docs_live.ex:811
 #, elixir-autogen, elixir-format
 msgid "Speed up builds, improve test reliability, understand performance, and run workflows on infrastructure designed for your toolchain."
-msgstr "빌드 속도를 높이고, 테스트 신뢰성을 개선하며, 성능을 파악하고, 툴체인에 최적화된 인프라에서 워크플로를 실행하세요."
+msgstr "빌드 속도를 높이고 테스트 안정성을 개선하며 성능을 파악하고, 툴체인에 맞춰 설계된 인프라에서 워크플로를 실행하세요."
 
-#: lib/tuist_web/live/docs_live.ex:389
-#: lib/tuist_web/live/docs_live.ex:789
+#: lib/tuist_web/live/docs_live.ex:406 lib/tuist_web/live/docs_live.ex:829
 #, elixir-autogen, elixir-format
 msgid "Understand build performance across local and continuous integration environments before slowdowns affect your team."
-msgstr "팀에 영향을 주기 전에 로컬 및 CI 환경 전반의 빌드 성능을 파악하세요."
+msgstr "성능 저하가 팀에 영향을 미치기 전에 로컬 및 CI 환경 전반의 빌드 성능을 파악하세요."
 
 #: lib/tuist_web/docs/layouts/root.html.heex:310
 #, elixir-autogen, elixir-format
@@ -406,82 +342,75 @@ msgstr "문서 섹션"
 msgid "Open menu"
 msgstr "메뉴 열기"
 
-#: lib/tuist_web/live/docs_live.ex:666
+#: lib/tuist_web/live/docs_live.ex:697
 #, elixir-autogen, elixir-format
 msgid "Follow us on X to stay up to date with our work."
-msgstr "X에서 저희 소식을 팔로우하고 최신 정보를 받아보세요."
+msgstr "저희의 최신 작업 소식을 놓치지 않으려면 X에서 팔로우하세요."
 
-#: lib/tuist_web/live/docs_live.ex:281
+#: lib/tuist_web/live/docs_live.ex:298
 #, elixir-autogen, elixir-format
 msgid "Copy command"
 msgstr "명령어 복사"
 
-#: lib/tuist_web/live/docs_live.ex:767
+#: lib/tuist_web/live/docs_live.ex:807
 #, elixir-autogen, elixir-format
 msgid "Get started"
 msgstr "시작하기"
 
-#: lib/tuist_web/live/docs_live.ex:257
-#: lib/tuist_web/live/docs_live.ex:260
+#: lib/tuist_web/live/docs_live.ex:274 lib/tuist_web/live/docs_live.ex:277
 #, elixir-autogen, elixir-format
 msgid "Install Tuist CLI"
 msgstr "Tuist CLI 설치"
 
-#: lib/tuist_web/live/docs_live.ex:206
+#: lib/tuist_web/live/docs_live.ex:222
 #, elixir-autogen, elixir-format
 msgid "Supported for:"
 msgstr "지원 대상:"
 
-#: lib/tuist_web/live/docs_live.ex:295
+#: lib/tuist_web/live/docs_live.ex:312
 #, elixir-autogen, elixir-format
 msgid "install specific version of tuist"
-msgstr "Tuist의 특정 버전 설치"
+msgstr "tuist의 특정 버전 설치"
 
-#: lib/tuist_web/live/docs_live.ex:293
+#: lib/tuist_web/live/docs_live.ex:310
 #, elixir-autogen, elixir-format
 msgid "or follow the instructions to"
-msgstr "또는 다음 안내에 따라"
+msgstr "또는 다음 지침에 따라"
 
-#: lib/tuist_web/live/docs_live.ex:497
-#: lib/tuist_web/live/docs_live.ex:830
+#: lib/tuist_web/live/docs_live.ex:514 lib/tuist_web/live/docs_live.ex:870
 #, elixir-autogen, elixir-format
 msgid "Compute"
 msgstr "컴퓨팅"
 
-#: lib/tuist_web/live/docs_live.ex:511
-#: lib/tuist_web/live/docs_live.ex:837
+#: lib/tuist_web/live/docs_live.ex:528 lib/tuist_web/live/docs_live.ex:877
 #, elixir-autogen, elixir-format
 msgid "Runners"
 msgstr "러너"
 
-#: lib/tuist_web/live/docs_live.ex:499
-#: lib/tuist_web/live/docs_live.ex:832
+#: lib/tuist_web/live/docs_live.ex:516 lib/tuist_web/live/docs_live.ex:872
 #, elixir-autogen, elixir-format
 msgid "Run workflows on managed compute with cache infrastructure colocated for the best performance."
-msgstr "최상의 성능을 위해 캐시 인프라가 컴퓨팅과 함께 배치된 관리형 컴퓨팅 환경에서 워크플로를 실행하세요."
+msgstr "최상의 성능을 위해 캐시 인프라가 함께 구성된 관리형 컴퓨팅 환경에서 워크플로를 실행하세요."
 
-#: lib/tuist_web/live/docs_live.ex:515
-#: lib/tuist_web/live/docs_live.ex:838
+#: lib/tuist_web/live/docs_live.ex:532 lib/tuist_web/live/docs_live.ex:878
 #, elixir-autogen, elixir-format
 msgid "Run continuous integration workflows on managed macOS and Linux runners, with cache infrastructure colocated next to compute for the best results and shared with your developer machines."
-msgstr "최상의 결과를 위해 캐시 인프라가 컴퓨팅과 함께 배치되고 개발자 머신과 공유되는 관리형 macOS 및 Linux 러너에서 지속적 통합 워크플로를 실행하세요."
+msgstr "관리형 macOS 및 Linux 러너에서 지속적 통합 워크플로를 실행하세요. 캐시 인프라가 컴퓨팅 환경 바로 옆에 위치하여 최적의 결과를 제공하며, 개발자 머신과도 공유됩니다."
 
-#: lib/tuist_web/docs/components/page_layout.html.heex:40
-#: lib/tuist_web/docs/components/page_layout.html.heex:50
+#: lib/tuist_web/docs/components/page_layout.html.heex:40 lib/tuist_web/docs/components/page_layout.html.heex:50
 #, elixir-autogen, elixir-format
 msgid "Overview"
 msgstr "개요"
 
-#: lib/tuist_web/live/docs_live.ex:456
-#: lib/tuist_web/live/docs_live.ex:812
+#: lib/tuist_web/live/docs_live.ex:473 lib/tuist_web/live/docs_live.ex:852
 #, elixir-autogen, elixir-format
 msgid "Track test performance, catch slow tests early, and investigate continuous integration failures through reported results and test history."
-msgstr "보고된 결과와 테스트 기록을 통해 테스트 성능을 추적하고, 느린 테스트를 조기에 발견하며, 지속적 통합 실패를 조사하세요."
+msgstr "테스트 성능을 추적하고, 느린 테스트를 조기에 발견하며, 보고된 결과와 테스트 기록을 통해 지속적 통합 실패를 조사하세요."
 
 #: lib/tuist_web/docs/release_status.ex:258
 #, elixir-autogen, elixir-format
 msgid "Canary"
-msgstr "카나리"
+msgstr "캐너리"
 
 #: lib/tuist_web/docs/release_status.ex:282
 #, elixir-autogen, elixir-format
@@ -501,18 +430,17 @@ msgstr "실패"
 #: lib/tuist_web/docs/release_status.ex:74
 #, elixir-autogen, elixir-format
 msgid "GitHub could not be refreshed. These are the last successfully checked versions; the calendar may be outdated."
-msgstr "GitHub 정보를 새로 고칠 수 없습니다. 마지막으로 성공적으로 확인된 버전이며, 캘린더가 최신이 아닐 수 있습니다."
+msgstr "GitHub을 새로 고칠 수 없습니다. 마지막으로 성공적으로 확인된 버전이며, 달력이 오래되었을 수 있습니다."
 
 #: lib/tuist_web/docs/release_status.ex:279
 #, elixir-autogen, elixir-format
 msgid "In progress"
 msgstr "진행 중"
 
-#: lib/tuist_web/docs/release_status.ex:113
-#: lib/tuist_web/docs/release_status.ex:204
+#: lib/tuist_web/docs/release_status.ex:113 lib/tuist_web/docs/release_status.ex:204
 #, elixir-autogen, elixir-format
 msgid "Last checked"
-msgstr "마지막 확인 시간"
+msgstr "마지막 확인"
 
 #: lib/tuist_web/docs/release_status.ex:163
 #, elixir-autogen, elixir-format
@@ -527,12 +455,12 @@ msgstr "릴리스 상태 로딩 중…"
 #: lib/tuist_web/docs/release_status.ex:107
 #, elixir-autogen, elixir-format
 msgid "No pending candidate"
-msgstr "대기 중인 후보 없음"
+msgstr "보류 중인 후보 없음"
 
 #: lib/tuist_web/docs/release_status.ex:108
 #, elixir-autogen, elixir-format
 msgid "Not available"
-msgstr "사용 불가"
+msgstr "사용할 수 없음"
 
 #: lib/tuist_web/docs/release_status.ex:283
 #, elixir-autogen, elixir-format
@@ -542,10 +470,9 @@ msgstr "성공적으로 완료되지 않음"
 #: lib/tuist_web/docs/release_status.ex:272
 #, elixir-autogen, elixir-format
 msgid "Outdated data"
-msgstr "데이터가 오래됨"
+msgstr "오래된 데이터"
 
-#: lib/tuist_web/docs/release_status.ex:101
-#: lib/tuist_web/docs/release_status.ex:229
+#: lib/tuist_web/docs/release_status.ex:101 lib/tuist_web/docs/release_status.ex:229
 #, elixir-autogen, elixir-format
 msgid "Published"
 msgstr "게시됨"
@@ -553,10 +480,9 @@ msgstr "게시됨"
 #: lib/tuist_web/docs/release_status.ex:24
 #, elixir-autogen, elixir-format
 msgid "Published versions come from GitHub. Future windows are scheduled, not guaranteed."
-msgstr "게시된 버전은 GitHub에서 제공됩니다. 향후 창은 예약되어 있으며 보장되지 않습니다."
+msgstr "게시된 버전은 GitHub에서 가져옵니다. 향후 배포 일정은 계획된 것이며 보장되지 않습니다."
 
-#: lib/tuist_web/docs/release_status.ex:257
-#: lib/tuist_web/docs/release_status.ex:261
+#: lib/tuist_web/docs/release_status.ex:257 lib/tuist_web/docs/release_status.ex:261
 #, elixir-autogen, elixir-format
 msgid "Release candidate"
 msgstr "릴리스 후보"
@@ -574,7 +500,7 @@ msgstr "릴리스 상태를 사용할 수 없습니다. 최신 릴리스는 GitH
 #: lib/tuist_web/docs/release_status.ex:173
 #, elixir-autogen, elixir-format
 msgid "Scheduled"
-msgstr "예정됨"
+msgstr "예약됨"
 
 #: lib/tuist_web/docs/release_status.ex:256
 #, elixir-autogen, elixir-format
@@ -594,7 +520,7 @@ msgstr "대상: %{version} 안정"
 #: lib/tuist_web/docs/release_status.ex:195
 #, elixir-autogen, elixir-format
 msgid "The release schedule could not be verified. Check the workflow for upcoming releases."
-msgstr "릴리스 일정을 확인할 수 없습니다. 워크플로에서 예정된 릴리스를 확인하세요."
+msgstr "릴리스 일정을 확인할 수 없습니다. 예정된 릴리스는 워크플로에서 확인하세요."
 
 #: lib/tuist_web/docs/release_status.ex:28
 #, elixir-autogen, elixir-format
@@ -614,7 +540,7 @@ msgstr "Tuist Server"
 #: lib/tuist_web/docs/release_status.ex:273
 #, elixir-autogen, elixir-format
 msgid "Unavailable"
-msgstr "사용 불가"
+msgstr "사용할 수 없음"
 
 #: lib/tuist_web/docs/release_status.ex:271
 #, elixir-autogen, elixir-format
@@ -636,8 +562,7 @@ msgstr "릴리스 워크플로 보기"
 msgid "View releases on GitHub"
 msgstr "GitHub에서 릴리스 보기"
 
-#: lib/tuist_web/docs/release_status.ex:176
-#: lib/tuist_web/docs/release_status.ex:232
+#: lib/tuist_web/docs/release_status.ex:176 lib/tuist_web/docs/release_status.ex:232
 #, elixir-autogen, elixir-format
 msgid "Release"
 msgstr "릴리스"
@@ -645,7 +570,7 @@ msgstr "릴리스"
 #: lib/tuist_web/docs/release_status.ex:189
 #, elixir-autogen, elixir-format
 msgid "Stable releases require a ready candidate. A successful release creates the next candidate."
-msgstr "안정 릴리스를 위해서는 준비된 후보 버전이 필요합니다. 릴리스가 성공하면 다음 후보 버전이 생성됩니다."
+msgstr "안정적인 릴리스에는 준비된 후보가 필요합니다. 릴리스에 성공하면 다음 후보가 생성됩니다."
 
 #: lib/tuist_web/docs/release_status.ex:183
 #, elixir-autogen, elixir-format
@@ -665,12 +590,12 @@ msgstr "지난 2주"
 #: lib/tuist_web/docs/release_status.ex:139
 #, elixir-autogen, elixir-format
 msgid "No releases found in this snapshot for the last two weeks."
-msgstr "지난 2주 동안 이 스냅샷에서 릴리스를 찾을 수 없습니다."
+msgstr "지난 2주 동안 이 스냅샷에서 발견된 릴리스가 없습니다."
 
 #: lib/tuist_web/docs/release_status.ex:119
 #, elixir-autogen, elixir-format
 msgid "Past releases"
-msgstr "이전 릴리스"
+msgstr "지난 릴리스"
 
 #: lib/tuist_web/docs/release_status.ex:262
 #, elixir-autogen, elixir-format
@@ -680,7 +605,7 @@ msgstr "패치"
 #: lib/tuist_web/docs/release_status.ex:147
 #, elixir-autogen, elixir-format
 msgid "Patch releases include on-demand fixes and backports; they do not have a weekly schedule. Canary updates are shown above, not in the calendar."
-msgstr "패치 릴리스에는 요청 시 제공되는 수정 사항과 백포트가 포함되며, 주간 일정에 따라 진행되지 않습니다. 카나리 업데이트는 캘린더가 아닌 위에 표시됩니다."
+msgstr "패치 릴리스에는 긴급 수정 및 백포트가 포함되며 정해진 주간 일정이 없습니다. 카나리 업데이트는 캘린더가 아닌 상단에 표시됩니다."
 
 #: lib/tuist_web/docs/release_status.ex:123
 #, elixir-autogen, elixir-format
@@ -700,7 +625,7 @@ msgstr "전체 릴리스 기록이 아닌 최근 스냅샷을 표시합니다."
 #: lib/tuist_web/docs/release_status.ex:260
 #, elixir-autogen, elixir-format
 msgid "Stable"
-msgstr "안정판"
+msgstr "안정"
 
 #: lib/tuist_web/docs/release_status.ex:159
 #, elixir-autogen, elixir-format
@@ -710,21 +635,34 @@ msgstr "오늘"
 #: lib/tuist_web/docs/release_status.ex:22
 #, elixir-autogen, elixir-format
 msgid "Published versions come from GitHub."
-msgstr "게시된 버전은 GitHub에서 제공됩니다."
+msgstr "배포된 버전은 GitHub에서 가져옵니다."
 
 #: lib/tuist_web/docs/release_status.ex:217
 #, elixir-autogen, elixir-format
 msgid "View release calendar"
 msgstr "릴리스 캘린더 보기"
 
-#: lib/tuist_web/live/docs_live.ex:240
-#: lib/tuist_web/live/docs_live.ex:761
+#: lib/tuist_web/live/docs_live.ex:257 lib/tuist_web/live/docs_live.ex:801
 #, elixir-autogen, elixir-format
 msgid "Code is being produced faster and at greater volume than ever. Tuist plugs into the build systems you already use, on Xcode, Gradle, Bazel, Elixir, Rust, and Struo projects, providing the infrastructure that lets software integration and delivery keep pace."
-msgstr "코드는 그 어느 때보다 빠르고 방대한 양으로 생성되고 있습니다. Tuist는 Xcode, Gradle, Bazel, Elixir, Rust, Struo 프로젝트에서 이미 사용 중인 빌드 시스템에 연동되어, 소프트웨어 통합과 배포가 속도를 맞출 수 있도록 인프라를 제공합니다."
+msgstr "코드는 그 어느 때보다 빠르고 많은 양으로 생산되고 있습니다. Tuist는 이미 사용 중인 Xcode, Gradle, Bazel, Elixir, Rust, Struo 프로젝트의 빌드 시스템에 통합되어 소프트웨어 통합 및 배포가 속도를 맞출 수 있는 인프라를 제공합니다."
 
-#: lib/tuist_web/live/docs_live.ex:371
-#: lib/tuist_web/live/docs_live.ex:784
+#: lib/tuist_web/live/docs_live.ex:388 lib/tuist_web/live/docs_live.ex:824
 #, elixir-autogen, elixir-format
 msgid "Share Xcode, Gradle, Bazel, Rust, and Struo build artifacts and audited Elixir dependency bundles across machines and CI. Rust caching is experimental."
-msgstr "Xcode, Gradle, Bazel, Rust, Struo 빌드 산출물과 감사된 Elixir 의존성 번들을 머신과 CI 간에 공유하세요. Rust 캐싱은 실험적 기능입니다."
+msgstr "Xcode, Gradle, Bazel, Rust, Struo 빌드 아티팩트와 감사된 Elixir 의존성 번들을 여러 머신과 CI 환경에서 공유하세요. Rust 캐싱은 실험적 기능입니다."
+
+#: lib/tuist_web/live/docs_live.ex:543 lib/tuist_web/live/docs_live.ex:882
+#, elixir-autogen, elixir-format
+msgid "Sandboxes"
+msgstr "샌드박스"
+
+#: lib/tuist_web/live/docs_live.ex:547 lib/tuist_web/live/docs_live.ex:883
+#, elixir-autogen, elixir-format
+msgid "Run coding agents in Linux or macOS sandboxes that keep your files, tools, and build products when paused."
+msgstr "일시 중지 시에도 파일, 도구, 빌드 결과물이 유지되는 Linux 또는 macOS 샌드박스에서 코딩 에이전트를 실행하세요."
+
+#: lib/tuist_web/docs/layouts.ex:56 lib/tuist_web/docs/layouts/root.html.heex:191
+#, elixir-autogen, elixir-format
+msgid "Discord"
+msgstr "Discord"

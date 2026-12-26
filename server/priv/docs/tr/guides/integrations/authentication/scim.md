@@ -2,163 +2,167 @@
 {
   "title": "SCIM sağlama",
   "titleTemplate": ":title | Kimlik Doğrulama | Entegrasyonlar | Kılavuzlar | Tuist",
-  "description": "Okta veya Microsoft Entra ID ile SCIM sağlamayı nasıl yapılandıracağınızı öğrenin."
+  "description": "Okta veya Microsoft Entra ID ile SCIM sağlamanın nasıl yapılandırılacağını öğrenin."
 }
 ---
 # SCIM sağlama {#scim-provisioning}
 
-Tuist, bir kimlik sağlayıcının kuruluş üyelerini otomatik olarak oluşturabilmesi, güncelleyebilmesi ve sağlamasını iptal edebilmesi için SCIM 2.0 sağlamayı destekler.
+Tuist, bir kimlik sağlayıcının kuruluş üyelerini otomatik olarak oluşturmasına, güncellemesine ve sağlamasını sonlandırmasına olanak tanıyan SCIM 2.0 sağlamayı destekler.
 
-SCIM, kuruluş ayarlarınızdaki **Kimlik Doğrulama** sekmesinden yapılandırılır. SCIM belirteci, SCIM erişimi kapsamına sahip kuruluşa ait bir hesap belirtecidir ve oluşturulduğunda yalnızca bir kez gösterilir.
+SCIM,  **Kimlik Doğrulama** sekmesinden yapılandırılır. SCIM belirteci, SCIM erişimiyle sınırlandırılmış, kuruluşa ait bir hesap belirtecidir ve oluşturulduğunda yalnızca bir kez gösterilir.
 
 > [!NOTE]
-> SCIM, üyeliği ve yaşam döngüsünü kontrol eder. <.localized_link href="/guides/integrations/authentication/sso">Tek Oturum Açma</.localized_link> işlevinin yerine geçmez. Sağlanan kullanıcıların kimlik sağlayıcınız üzerinden de oturum açması gerekiyorsa SSO’yu ayrı olarak yapılandırın.
+> SCIM, üyeliği ve yaşam döngüsünü yönetir. <.localized_link href="/guides/integrations/authentication/sso">Tek Oturum Açma</.localized_link> işlevinin yerini almaz. Sağlanan kullanıcıların kimlik sağlayıcınız üzerinden oturum açması gerekiyorsa SSO'yu ayrı olarak yapılandırın.
 
-Sağlanan kullanıcılar zaten kuruluş üyesidir. Aynı e-posta adresiyle oturum açtıklarında bu üyelik, sağlayıcı kimliklerinin bağlanması için güven ilişkisi kurabilir. <.localized_link href="/guides/integrations/authentication/sso#verify-a-login-email-domain">doğrulanmış oturum açma e-posta etki alanı</.localized_link> ve <.localized_link href="/guides/integrations/authentication/sso#choose-an-enrollment-policy">kaydolma politikası</.localized_link>, henüz sağlanmamış veya kuruluşa eklenmemiş kullanıcıları denetler.
+Sağlanan kullanıcılar zaten kuruluş üyesidir. Aynı e-posta adresiyle oturum açtıklarında, bu üyelik sağlayıcı kimliklerini bağlamak için güven oluşturabilir. <.localized_link href="/guides/integrations/authentication/sso#verify-a-login-email-domain">doğrulanmış oturum açma e-posta etki alanı</.localized_link> ve <.localized_link href="/guides/integrations/authentication/sso#choose-an-enrollment-policy">kayıt politikası</.localized_link>, henüz sağlanmamış veya kuruluşa eklenmemiş kullanıcıları yönetir.
 
 ## Okta {#okta}
 
 Okta, Tuist için iki ayrı uygulama kullanır:
 
-- Tuist’e oturum açmak için bir **OIDC Web Uygulaması**.
-- Kullanıcıları ve grupları Tuist’e sağlamak için bir **SCIM 2.0 Test Uygulaması (Üst Bilgi Kimlik Doğrulaması)** uygulaması.
+- Bir **OIDC Web Uygulaması** Tuist'te oturum açmak için.
+- Bir **SCIM 2.0 Test App (Header Auth)** kullanıcıları ve grupları Tuist'e sağlamak için.
 
-Kullanıcıların Okta ile oturum açması gerekiyorsa önce <.localized_link href="/guides/integrations/authentication/sso#okta">Okta SSO</.localized_link> yapılandırmasını yapın, ardından aşağıdaki adımlarla SCIM sağlamayı yapılandırın.
+Kullanıcıların Okta ile oturum açması gerekiyorsa önce <.localized_link href="/guides/integrations/authentication/sso#okta">Okta SSO</.localized_link> işlevini yapılandırın, ardından aşağıdaki adımlarla SCIM sağlamayı yapılandırın.
 
-### Adım 1: Bir Tuist SCIM belirteci oluşturun {#okta-step-1}
+### Adım 1: Tuist SCIM belirteci oluşturun {#okta-step-1}
 
-1. Tuist’te kuruluşunuzun **Kimlik Doğrulama** ayarları sekmesine gidin.
-2. **SCIM sağlama** bölümünde **SCIM uç noktası URL’sini** kopyalayın. Sonu `/scim/v2` ile bitmelidir.
-3. **Belirteç oluştur** seçeneğine tıklayın.
-4. Belirtece bir ad verin (örneğin, `Okta`).
-5. Oluşturulan belirteci kopyalayın. Tuist belirteci yalnızca bir kez gösterir.
+1. Tuist'te, kuruluşunuzun **Kimlik Doğrulama** ayarlar sekmesine gidin.
+2. İlgili **SCIM sağlama** bölümünde, **SCIM uç nokta URL'sini kopyalayın.**. `/scim/v2` ile bitmelidir.
+3. Şuna tıklayın: **Token oluştur**.
+4. Jetona bir ad verin (örneğin, `Okta`).
+5. Oluşturulan tokenı kopyalayın. Tuist tokenı yalnızca bir kez gösterir.
 
 ### Adım 2: Okta SCIM uygulamasını ekleyin {#okta-step-2}
 
-1. Okta yönetici panosunda **Uygulamalar > Uygulamalar > Uygulama Kataloğuna Göz At** yolunu izleyin.
-2. **SCIM 2.0 Test Uygulaması (Üst Bilgi Kimlik Doğrulaması)** öğesini arayın ve ekleyin.
-3. Tanımlanabilir bir ad verin, örneğin `Tuist SCIM`.
-4. SCIM test uygulaması için oturum açma ayarlarını tamamlayın. Tuist bu uygulamayı oturum açma için kullanmaz; oturum açma işlemi SSO kılavuzundaki OIDC uygulaması tarafından gerçekleştirilir.
+1. Okta yönetici panosunda şuraya gidin: **Uygulamalar > Uygulamalar > Uygulama Kataloğuna Göz At**.
+2. Arayın ve ekleyin **SCIM 2.0 Test App (Header Auth)**.
+3. Tanınabilir bir ad verin, örneğin `Tuist SCIM`.
+4. SCIM test uygulaması için oturum açma ayarlarını tamamlayın. Tuist bu uygulamayı oturum açma için kullanmaz; oturum açma, SSO kılavuzundaki OIDC uygulaması tarafından yönetilir.
 
 ### Adım 3: API entegrasyonunu yapılandırın {#okta-step-3}
 
-1. SCIM uygulamasının **Sağlama** sekmesini açın.
-2. **Ayarlar > Entegrasyon** altında **API Entegrasyonunu Yapılandır** veya **Düzenle** seçeneğine tıklayın.
-3. **API entegrasyonunu etkinleştir** kutusunu işaretleyin.
-4. Tuist **SCIM uç noktası URL’sini** Okta’nın **Temel URL** alanına yapıştırın.
-5. Tuist SCIM belirtecini, başına `Bearer ` eklenmiş şekilde **API Belirteci** alanına yapıştırın. Örneğin, `Bearer tuist_scim_...`. Okta bu alanı `Authorization` üst bilgisi olarak gönderir ve Tuist bir bearer belirteci bekler.
-6. Okta’nın Tuist’in SCIM gruplarını okumasını istiyorsanız **Grupları İçe Aktar** seçeneğini etkinleştirin.
-7. **API Kimlik Bilgilerini Test Et** seçeneğine tıklayın. Okta, entegrasyonun başarıyla doğrulandığını bildirmelidir.
-8. **Kaydet** seçeneğine tıklayın.
+1. SCIM uygulamasının **Sağlama** sekmesinden kaybolduklarını doğrulayın.
+2. Altında **Ayarlar > Entegrasyon**, tıklayın **API Entegrasyonunu Yapılandır** veya **Düzenle**.
+3. İşaretleyin **API entegrasyonunu etkinleştirin**.
+4. Tuist **SCIM uç nokta URL'sini kopyalayın.** Okta'nın **Base URL** alanına yapıştırın.
+5. Tuist SCIM belirtecini **API Token** `Bearer ` ön ekiyle. Örneğin, `Bearer tuist_scim_...`. Okta bu alanı `Authorization` üstbilgisi olarak gönderir ve Tuist bir bearer belirteci bekler.
+6. Etkinleştirin **Grupları İçe Aktar** Okta'nın Tuist'in SCIM gruplarını okumasını istiyorsanız.
+7. Şuna tıklayın: **API Kimlik Bilgilerini Test Et**. Okta, entegrasyonun başarıyla doğrulandığını bildirmelidir.
+8. Şuna tıklayın: **Kaydet**.
 
 ### Adım 4: Sağlama eylemlerini etkinleştirin {#okta-step-4}
 
-1. SCIM uygulamasının **Sağlama** sekmesinde **Ayarlar > Uygulamaya** bölümünü açın.
-2. **Düzenle** seçeneğine tıklayın.
-3. Şunları etkinleştirin:
+1. SCIM uygulamasının **Sağlama** sekmesinde **Ayarlar > Uygulamaya**.
+2. Şuna tıklayın: **Düzenle**.
+3. Etkinleştir:
    - **Kullanıcı Oluştur**
-   - **Kullanıcı Özelliklerini Güncelle**
+   - **Kullanıcı Özniteliklerini Güncelle**
    - **Kullanıcıları Devre Dışı Bırak**
-4. **Kaydet** seçeneğine tıklayın.
+4. Şuna tıklayın: **Kaydet**.
 
 ### Adım 5: Kullanıcıları veya grupları atayın {#okta-step-5}
 
-1. SCIM uygulamasının **Atamalar** sekmesini açın.
-2. Tuist’e sağlanması gereken kullanıcıları veya grupları atayın.
-3. Kullanıcıların SSO ile de oturum açabilmesi gerekiyorsa, aynı kullanıcıları veya grupları Okta OIDC uygulamasına da atayın.
-4. Atanan kullanıcıların organizasyonda göründüğünü doğrulamak için Tuist’in **Üyeler** sekmesini kontrol edin.
+1. SCIM uygulamasının **Atamalar** sekmesinden kaybolduklarını doğrulayın.
+2. Tuist'te hesapları sağlanacak kullanıcıları veya grupları atayın.
+3. SSO ile oturum açabilmeleri gerekiyorsa, aynı kullanıcıları veya grupları Okta OIDC uygulamasına da atayın.
+4. Tuist'in **Üyeler** sekmesini kontrol ederek atanan kullanıcıların kuruluşta göründüğünü doğrulayın.
 
-Sağlama iptalini test etmek için Okta’da bir kullanıcının atamasını kaldırın veya hesabını devre dışı bırakın ve Tuist organizasyonunun **Üyeler** sekmesinden kaybolduklarını doğrulayın.
+Hesap sağlamayı kaldırmayı test etmek için Okta'da bir kullanıcının atamasını iptal edin veya kullanıcıyı devre dışı bırakın ve Tuist organizasyonunun **Üyeler** sekmesinden kaybolduklarını doğrulayın.
 
-### Rolleri atama {#okta-assigning-roles}
+### Rol atama {#okta-assigning-roles}
 
-Tuist üç <.localized_link href="/guides/server/accounts-and-projects#roles">role</.localized_link> sahiptir: `admin`, `user` ve `viewer`. Tuist, her rol için bir SCIM grubu sunar: `Tuist Admins`, `Tuist Users` ve `Tuist Viewers`. Okta gruplarını **Grup İtme** ile bunlara eşleyin:
+Tuist'in üç <.localized_link href="/guides/server/accounts-and-projects#roles">rolü</.localized_link> vardır: `admin`, `user` ve `viewer` bulunur. Tuist, her rol için bir SCIM grubu sağlar: `Tuist Admins`, `Tuist Users` ve `Tuist Viewers`. Okta gruplarını bunlarla şu şekilde eşleştirin: **Group Push**:
 
-1. Atamak istediğiniz her rol için bir Okta grubu seçin veya oluşturun ve bu grupları SCIM uygulamasının **Atamalar** sekmesinde atayın.
-2. API entegrasyonunda **Grupları İçe Aktar** seçeneğinin etkin olduğundan emin olun, ardından Okta’nın Tuist’in gruplarını tanıması için SCIM uygulamasının **İçe Aktar** sekmesini açın ve **Şimdi İçe Aktar** seçeneğine tıklayın.
-3. SCIM uygulamasının **Grupları İt** sekmesini açın ve **Grupları İt > Ada göre grupları bul** seçeneğine tıklayın.
-4. Bir Okta grubu seçin, itme eylemi olarak **Grubu Bağla** seçeneğini belirleyin ve eşleşen Tuist grubunu seçin. Tuist SCIM üzerinden grup oluşturmayı desteklemez, bu nedenle yeni bir grup oluşturmak yerine mevcut bir gruba bağlantı kurun.
-5. **Kaydet** seçeneğine tıklayın ve kalan roller için işlemi tekrarlayın.
+1. Atamak istediğiniz her rol için bir Okta grubu seçin veya oluşturun ve bu grupları SCIM uygulamasının **Atamalar** sekmesinden kaybolduklarını doğrulayın.
+2. Şundan emin olun: **Grupları İçe Aktar** özelliğinin API entegrasyonunda etkin olduğundan emin olun, ardından SCIM uygulamasının **İçe Aktar** sekmesini açın ve **Şimdi İçe Aktar** düğmesine tıklayarak Okta'nın Tuist'in gruplarından haberdar olmasını sağlayın.
+3. SCIM uygulamasının **Grupları Yönlendir** sekmesini açın ve **Grupları Yönlendir > Grupları ada göre bul**.
+4. seçeneğini seçin. Bir Okta grubu seçin, **Grubu Bağla** yönlendirme eylemi olarak seçin ve eşleşen Tuist grubunu seçin. Tuist, SCIM aracılığıyla grup oluşturmayı desteklemediğinden, yeni bir grup oluşturmak yerine mevcut bir gruba bağlanın.
+5. Şuna tıklayın: **Kaydet** ve kalan roller için tekrarlayın.
 
-Bir kullanıcıyı bağlı bir gruba eklemek, ona o rolü verir. Kullanıcıyı gruptan çıkarmak, onu organizasyonun tek oturum açma üyelerini kaydettiği role geri döndürür; bu rol, bir yönetici **Ayarlar > Kimlik Doğrulama** altında değiştirmediyse `user` olur. Herhangi bir bağlı grupta olmayan kullanıcılar da bu rolü alır. Bir kullanıcıyı gruptan çıkarmak, onu organizasyondan kaldırmaz; bunu yapmak için Okta’da atamasını kaldırın veya hesabını devre dışı bırakın.
+Bağlı bir gruba kullanıcı eklemek, o kullanıcıya bu rolü verir. Kullanıcıyı gruptan çıkarmak, onu organizasyonun tek oturum açma üyelerini dahil ettiği varsayılan role geri taşır; bu rol, bir yönetici tarafından değiştirilmediği sürece `user` rolüdür. **Ayarlar > Kimlik Doğrulama**. Herhangi bir bağlı grupta olmayan kullanıcılar da bu rolü alır. Bir kullanıcıyı gruptan çıkarmak, onu organizasyondan çıkarmaz; bunu yapmak için Okta'da atamasını iptal edin veya kullanıcıyı devre dışı bırakın.
 
 ## Microsoft Entra ID {#microsoft-entra-id}
 
-Entra ID, Tuist’i galeri dışı bir kurumsal uygulama aracılığıyla sağlar. Kullanıcıların Entra ID ile de oturum açması gerekiyorsa önce <.localized_link href="/guides/integrations/authentication/sso#microsoft-entra-id">Microsoft Entra ID SSO</.localized_link> yapılandırmasını yapın.
+Entra ID, Tuist için sağlama işlemini galeri dışı bir kurumsal uygulama üzerinden gerçekleştirir. Kullanıcıların aynı zamanda Entra ID ile oturum açması gerekiyorsa, önce <.localized_link href="/guides/integrations/authentication/sso#microsoft-entra-id">Microsoft Entra ID SSO</.localized_link> yapılandırmasını yapın.
 
-Tek oturum açma için kaydettiğiniz uygulama ile sağlama için kullandığınız kurumsal uygulama aynı olabilir. Sağlama, kurumsal uygulama girişi üzerinde yapılandırılır.
+Tek oturum açma için kaydettiğiniz uygulama ile sağlama için kullandığınız kurumsal uygulama aynı olabilir. Sağlama işlemi, kurumsal uygulama girişi üzerinden yapılandırılır.
 
-### Adım 1: Bir Tuist SCIM belirteci oluşturun {#entra-step-1}
+### Adım 1: Tuist SCIM belirteci oluşturun {#entra-step-1}
 
-1. Tuist’te organizasyonunuzun **Kimlik Doğrulama** ayarları sekmesine gidin.
-2. **SCIM sağlama** bölümünde **SCIM uç noktası URL’sini** kopyalayın. Sonu `/scim/v2` ile bitmelidir.
-3. **Belirteç oluştur** seçeneğine tıklayın.
-4. Belirtece bir ad verin (örneğin, `Entra ID`).
-5. Oluşturulan belirteci kopyalayın. Tuist belirteci yalnızca bir kez gösterir.
+1. Tuist'te, kuruluşunuzun **Kimlik Doğrulama** ayarlar sekmesine gidin.
+2. İlgili **SCIM sağlama** bölümünde, **SCIM uç nokta URL'sini kopyalayın.**. `/scim/v2` ile bitmelidir.
+3. Şuna tıklayın: **Token oluştur**.
+4. Tokena bir ad verin (örneğin, `Entra ID`).
+5. Oluşturulan tokenı kopyalayın. Tuist tokenı yalnızca bir kez gösterir.
 
-### Adım 2: Sağlamayı yapılandırın {#entra-step-2}
+### 2. Adım: Sağlamayı yapılandır {#entra-step-2}
 
-1. Microsoft Entra yönetim merkezinde **Kimlik > Uygulamalar > Kurumsal uygulamalar** yolunu izleyin ve Tuist uygulamasını açın.
-2. **Sağlama** sekmesini açın ve **Sağlama Modu** seçeneğini **Otomatik** olarak ayarlayın.
-3. **Kiracı URL’si** alanını Tuist SCIM uç noktası URL’sine ayarlayın.
-4. **Gizli Belirteç** alanını Tuist SCIM belirtecine ayarlayın. Belirteci başında `Bearer ` öneki olmadan, tek başına girin; Entra ID şemayı kendisi ekler.
-5. **Bağlantıyı Test Et** seçeneğine tıklayın. Entra ID, sağlanan kimlik bilgilerinin yetkilendirildiğini bildirmelidir.
+1. Microsoft Entra yönetim merkezinde **Kimlik > Uygulamalar > Kurumsal uygulamalar** ve Tuist uygulamasını açın.
+2. Aç **Sağlama** ve **Sağlama Modu** olarak **Otomatik**.
+3. Şunu ayarlayın: **Kiracı URL'si** Tuist SCIM uç noktası URL'si olarak.
+4. Şunu ayarlayın: **Gizli Belirteç** Tuist SCIM belirteci olarak. Belirteci tek başına girin, `Bearer ` öneki olmadan; Entra ID şemayı kendisi ekler.
+5. Şuna tıklayın: **Bağlantıyı Test Et**. Entra ID, sağlanan kimlik bilgilerinin yetkilendirildiğini bildirmelidir.
 6. Yapılandırmayı kaydedin.
 
-### Adım 3: Eşleştirme özelliğini ayarlayın {#entra-step-3}
+### Adım 3: Eşleştirme özniteliğini ayarlayın {#entra-step-3}
 
-1. **Eşlemeler** altında **Microsoft Entra ID Kullanıcılarını Sağla** seçeneğini açın.
-2. `userPrincipalName` veya `mail` öğesinin SCIM `userName` özelliğine eşlendiğini ve bu özelliğin **Eşleştirme önceliği 1** için kullanıldığını doğrulayın.
-3. Varsa `externalId` öğesini eşleştirme özelliklerinden kaldırın.
+1. Altında **Eşlemeler**, açın **Microsoft Entra ID Kullanıcılarını Sağla**.
+2. `userPrincipalName` veya `mail` değerinin SCIM `userName` özniteliğine eşlendiğini ve bu özniteliğin şunun için kullanılan öznitelik olduğunu doğrulayın **Eşleştirme önceliği 1**.
+3. Varsa, eşleştirme özniteliklerinden `externalId` değerini kaldırın.
 
-Tuist, sağlanan kullanıcıları `userName` ile eşleştirir. Entra ID’nin `externalId` olarak gönderdiği dizin nesnesi tanımlayıcısını saklamaz, bu nedenle bu özellik üzerindeki bir filtre mevcut bir üyeyi bulamaz ve sağlama döngüleri beklenmedik şekilde davranabilir.
+Tuist, sağlanan kullanıcıları `userName` üzerinden eşleştirir. Entra ID'nin `externalId` olarak gönderdiği dizin nesne tanımlayıcısını saklamaz, bu nedenle bu öznitelik üzerindeki bir filtre mevcut bir üyeyi bulamaz ve sağlama döngüleri öngörülemez şekilde davranabilir.
 
-### Adım 4: Grup sağlamayı devre dışı bırakın {#entra-step-4}
+### Adım 4: Grup sağlamayı devre dışı bırak {#entra-step-4}
 
-**Eşlemeler** altında **Microsoft Entra ID Gruplarını Sağla** seçeneğini devre dışı bırakın.
+Altında **Eşlemeler**, ayarını **Microsoft Entra ID Gruplarını Sağla** devre dışı olarak yapın.
 
-Tuist’in SCIM grupları, oluşturabileceğiniz dizin grupları yerine organizasyon rolü başına sabit bir gruptur, bu nedenle bir dizin grubunu sağlama girişimi başarısız olur. Bunun yerine aşağıda açıklandığı gibi rolleri atayın.
+Tuist'in SCIM grupları, oluşturabileceğiniz dizin grupları yerine her kuruluş rolü için sabit bir gruptur, bu nedenle bir dizin grubu sağlama girişimi başarısız olur. Bunun yerine aşağıda açıklandığı gibi roller atayın.
 
 ### Adım 5: Kullanıcıları atayın ve sağlamayı başlatın {#entra-step-5}
 
-1. Uygulamanın **Kullanıcılar ve gruplar** sekmesini açın ve Tuist’e sağlanması gereken kullanıcıları veya grupları atayın.
-2. **Sağlama** sekmesine dönün ve işlemi başlatın.
-3. Atanan kullanıcıların organizasyonda göründüğünü doğrulamak için Tuist’in **Üyeler** sekmesini kontrol edin.
+1. Uygulamanın **Kullanıcılar ve gruplar** sekmesini açın ve Tuist'e sağlanması gereken kullanıcıları veya grupları atayın.
+2. Geri dönün **Sağlama** ve başlatın.
+3. Tuist'in **Üyeler** sekmesini kontrol ederek atanan kullanıcıların kuruluşta göründüğünü doğrulayın.
 
-Entra ID kendi programına göre, genellikle her 40 dakikada bir sağlama yapar, bu nedenle üyeler anında görünmez. Tek bir kullanıcıyı hemen test etmek için **Talep üzerine sağla** seçeneğini kullanın.
+Entra ID kendi zamanlamasına göre, genellikle her 40 dakikada bir sağlama yapar, bu nedenle üyeler anında görünmez. Şunu kullanın **İsteğe bağlı sağla** seçeneğiyle tek bir kullanıcıyı hemen test edin.
 
-Sağlamayı kaldırmayı test etmek için Entra ID'de bir kullanıcının atamasını kaldırın veya devre dışı bırakın ve Tuist organizasyonunun **Üyeler** sekmesinden kaybolduklarını doğrulayın.
+Sağlamayı kaldırmayı test etmek için Entra ID'de bir kullanıcının atamasını kaldırın veya devre dışı bırakın ve Tuist kuruluşunun **Üyeler** sekmesinden kaybolduklarını doğrulayın.
 
-Daha sonra sağlama kapsamını değiştirirseniz, örneğin **Tüm kullanıcıları ve grupları eşitle** seçeneğinden **Yalnızca atanmış kullanıcıları ve grupları eşitle** seçeneğine geçerseniz, ardından **Sağlamayı yeniden başlat** seçeneğine tıklayın. Entra ID yeni kapsamı, artık kapsamda olmayan kullanıcıların sağlamasını kaldırmak dahil, yalnızca yeniden başlatmadan sonra uygular.
+Daha sonra sağlama kapsamını değiştirirseniz, örneğin **Sync all users and groups** olarak **Sync only assigned users and groups**, tıklayın **Sağlamayı yeniden başlat** düğmesine. Entra ID, yeni kapsamı, artık kapsamda olmayan kullanıcıların sağlamasını kaldırmak dahil olmak üzere, yalnızca yeniden başlatma sonrasında uygular.
 
-### Rolleri atama {#entra-assigning-administrators}
+### Rol atama {#entra-assigning-administrators}
 
-Tuist'te üç <.localized_link href="/guides/server/accounts-and-projects#roles">rol</.localized_link> bulunur: `admin`, `user` ve `viewer`. Bunları Entra ID üzerinden ayarlamak için:
+Tuist'in üç <.localized_link href="/guides/server/accounts-and-projects#roles">rolü</.localized_link> vardır: `admin`, `user` ve `viewer`. Bunları Entra ID'den ayarlamak için:
 
-1. **Uygulama kayıtları** bölümünde Tuist uygulamasını açın ve atamak istediğiniz her Tuist rolü için bir uygulama rolü ekleyin. **İzin verilen üye türleri** seçeneğini **Kullanıcılar/Gruplar** olarak, **Değer** alanını ise `admin`, `user` veya `viewer` olarak ayarlayın.
-2. Kurumsal uygulamanın **Kullanıcılar ve gruplar** sekmesinde, her kullanıcıya veya gruba bu uygulama rollerinden birini atayın. Bir kullanıcı birden fazla uygulama rolüne sahip olabilir. Tuist en yetkili olanı uygular; burada `admin`, `user` üzerinde ve `user`, `viewer` üzerinde önceliklidir, bu nedenle farklı rollere eşlenmiş gruplara ait olan bir kullanıcı bunların en yüksek yetkili olanını alır.
-3. **Sağlama > Eşlemeler** altında **Gelişmiş Seçenekler** açılır menüsünü açın ve **Hedef Kullanıcı özelliklerini düzenle** seçeneğini belirleyin. **Tür** alanı `String` olarak ayarlanmış ve **Çoklu Değer** seçeneği işaretlenmiş `roles` adlı bir özellik ekleyin.
-4. **Sağlama > Eşlemeler > Microsoft Entra ID Kullanıcılarını Sağla** altında **Yeni Eşleme Ekle** seçeneğine tıklayın. **Eşleme türü** alanını **İfade** olarak, **İfade** alanını `AssertiveAppRoleAssignmentsComplex([appRoleAssignments])` olarak ve **Hedef özellik** alanını eklediğiniz `roles` özelliğine ayarlayın.
-5. Sağlama kapsamını **Yalnızca atanmış kullanıcıları ve grupları eşitle** olarak bırakın. `AssertiveAppRoleAssignmentsComplex`, **Tüm kullanıcıları ve grupları eşitle** ile uyumlu değildir.
+1. Şurada **Uygulama kayıtları**, Tuist uygulamasını açın ve atamak istediğiniz her Tuist rolü için bir uygulama rolü ekleyin. Ayarlayın **İzin verilen üye türleri** olarak **Kullanıcılar/Gruplar** ve **Değer** `admin` olarak, , `user` veya `viewer`.
+2. Kurumsal uygulamanın **Kullanıcılar ve gruplar** sekmesinde, her kullanıcıya veya gruba bu uygulama rollerinden birini atayın. Bir kullanıcı birden fazla uygulama rolüne sahip olabilir. Tuist en yetkili olanı uygular; burada `admin`, `user` rolünden ve `user` de `viewer` rolünden üstündür, bu nedenle farklı rollere eşlenmiş gruplara ait olan bir kullanıcı bunların en yükseğini alır.
+3. Altında **Provisioning > Mappings**, açın **Advanced Options** açılır listesinden seçin **Edit target User attributes**. `roles` adında bir öznitelik ekleyin ve **Type** `String` olarak ayarlayın ve **Multi-Value** seçeneğini işaretleyin.
+4. Altında **Provisioning > Mappings > Provision Microsoft Entra ID Users**, tıklayın **Add New Mapping**. Şunu ayarlayın: **Mapping type** olarak **Expression**, **Expression** `AssertiveAppRoleAssignmentsComplex([appRoleAssignments])` olarak ve **Target attribute** eklediğiniz `roles` özniteliği olarak.
+5. Sağlama kapsamını şu şekilde ayarlı tutun: **Sync only assigned users and groups**. `AssertiveAppRoleAssignmentsComplex`, şununla uyumlu değildir: **Sync all users and groups**.
 
-`AssertiveAppRoleAssignmentsComplex`, bir kullanıcının sahip olduğu her uygulama rolünü gönderir ve kaldırmaları da iletir, bu nedenle Entra ID'de bir rolün alınması kullanıcıyı hala sahip oldukları en yetkili role düşürür. `roles[primary eq "True"].value` öğesine eşlenmiş `SingleAppRoleAssignment([appRoleAssignments])` de çalışır, ancak yalnızca tek bir rol gönderir ve Entra ID bir kullanıcı birden fazla role sahip olduğunda hangisini seçeceğine dair garanti vermez.
+`AssertiveAppRoleAssignmentsComplex`, bir kullanıcının sahip olduğu her uygulama rolünü gönderir ve ayrıca kaldırmaları da gönderir; bu nedenle Entra ID'de bir rolün kaldırılması, kullanıcının hâlâ sahip olduğu en yetkili role düşürülmesine neden olur. `roles[primary eq "True"].value` öğesine eşlenen `SingleAppRoleAssignment([appRoleAssignments])` de çalışır, ancak bu yalnızca tek bir rol gönderir ve Entra ID, bir kullanıcı birden fazla role sahip olduğunda hangisini seçeceği konusunda hiçbir garanti vermez.
 
-Entra ID'de bir kullanıcının uygulama rollerini değiştirmek, sonraki sağlama döngüsünde Tuist rolünü günceller. Uygulama rolü olmadan veya `admin`, `user` ya da `viewer` dışındaki değerlerle sağlanan bir kullanıcı, organizasyonun tek oturum açma üyelerini kaydettiği rolü alır; bu, bir yönetici **Ayarlar > Kimlik Doğrulama** altında değiştirmediyse `user` rolüdür.
+Entra ID'de bir kullanıcının uygulama rollerini değiştirmek, bir sonraki sağlama döngüsünde Tuist rolünü günceller. Bir uygulama rolü olmadan veya `admin` dışındaki değerlerle sağlanan bir kullanıcı,, , `user` veya `viewer`, kuruluşun tek oturum açma üyelerini kaydettiği rolü alır; bu, bir yönetici şurada değiştirmediği sürece `user` rolüdür: **Ayarlar > Kimlik Doğrulama**.
 
 ## Yaşam döngüsü davranışı {#lifecycle-behavior}
 
-Kimlik sağlayıcınız bir kullanıcıyı sağlama uygulamasına atadığında, Tuist e-posta adresi zaten bilinmiyorsa kullanıcıyı oluşturur ve ardından organizasyona ekler. E-posta adresi zaten organizasyon dışındaki mevcut bir Tuist kullanıcısına aitse, Tuist o kullanıcıyı ekler ve durumu hakkında e-posta gönderir; ancak hesap başka bir organizasyonun SCIM entegrasyonu tarafından oluşturulmuşsa bu işlem yapılmaz. Bu durumda Tuist isteği `409` ile reddeder, böylece bir kimlik sağlayıcısı başka bir organizasyonun yönettiği bir hesabı talep edemez.
+Kimlik sağlayıcınız bir kullanıcıyı kullanıcı sağlama uygulamasına atadığında, Tuist e-posta adresi henüz Tuist tarafından bilinmiyorsa kullanıcıyı oluşturur ve ardından onu kuruluşa ekler. E-posta adresi zaten kuruluş dışındaki mevcut bir Tuist kullanıcısına aitse, Tuist bu kullanıcıyı yalnızca kuruluş kullanıcının kendisine ait olduğunu kanıtlayabildiğinde ekler ve bu konuda ona e-posta gönderir: e-posta adresi kuruluşun <.localized_link href="/guides/integrations/authentication/sso#verify-a-login-email-domain">doğrulanmış oturum açma e-posta etki alanı</.localized_link> içindedir (kendi barındırılan örneklerde, bir Okta veya özel sağlayıcının kayıtlı oturum açma e-posta etki alanı) veya kullanıcı kuruluşun tek oturum açma yöntemiyle oturum açmıştır. Aşağıda açıklandığı üzere, SCIM entegrasyonunuzun oluşturduğu ve kuruluşunuzun kendi kendine yönetmeye devam ettiği bir kullanıcı da geri eklenir. Aksi takdirde Tuist, bir kimlik sağlayıcının yalnızca e-posta adresini bilerek birini bir kuruluşa ve tek oturum açma gerekliliği altına çekmesini önlemek için isteği `409` hatasıyla reddeder. Bunun yerine bu kullanıcıları kuruluşun üyeler sayfasından davet edin; daveti kabul ettikten sonra, kimlik sağlayıcınız onları diğer tüm üyeler gibi yönetir ve onları kaldırdıktan sonra geri eklemek için yeni bir davet gerekir. Zaten Tuist hesabı olan kişilere kullanıcı sağlamayı kullanıma sunmak için, onları atamadan önce oturum açma e-posta etki alanını doğrulayın, böylece ilk kullanıcı sağlama döngüsü her biri için başarısız olmaz. Tuist ayrıca, bir kimlik sağlayıcının başka bir kuruluşun yönettiği bir hesabı sahiplenmesini önlemek için, başka bir kuruluşun SCIM entegrasyonunun oluşturduğu bir hesabı da `409` hatasıyla reddeder.
 
-Kimlik sağlayıcınız, yalnızca organizasyonunuz hesabı tek başına yönetirken bir kullanıcının e-posta adresini (`userName`) değiştirebilir. Bu, Tuist'in hesabı SCIM entegrasyonunuz aracılığıyla oluşturduğu ve o tarihten itibaren kullanıcının şifre belirlemediği, organizasyonunuzun tek oturum açma sistemi dışındaki bir sağlayıcıyla giriş yapmadığı, bir ajan kaydı talep etmediği veya başka bir organizasyona katılmadığı anlamına gelir. Diğer herhangi bir kullanıcı için Tuist değişikliği `400` ve `mutability` SCIM hata türü ile reddeder. Aynı istekte gönderilen bir devre dışı bırakmayı yine de uygular. Tuist ayrıca, başka bir organizasyonun doğruladığı bir giriş alanına veya tuist.dev üzerinde Tuist'in kendi alan adına kullanıcı oluşturmayı veya kullanıcıları bu alan adlarına yeniden adlandırmayı reddeder. Yeniden adlandırma, kullanıcının eski adresin kontrolünü kanıtladığı kaydı temizler.
+Kimlik sağlayıcınız, kullandığınız tek oturum açma sağlayıcısından bağımsız olarak, yalnızca hem mevcut hem de yeni e-posta <.localized_link href="/guides/integrations/authentication/sso#verify-a-login-email-domain">doğrulanmış oturum açma e-posta etki alanınız</.localized_link> içindeyse bir kullanıcının e-postasını (`userName`) değiştirebilir; bu nedenle kimlik sağlayıcınız e-postaları değiştirmeden önce bu etki alanını doğrulayın. Kendi barındırdığınız örneklerde, kayıtlı Okta veya özel sağlayıcı oturum açma e-posta etki alanı doğrulanmış sayılır. Bir etki alanını doğrulamak için tek oturum açmanın yapılandırılmış olması gerekir, bu nedenle yalnızca SCIM kullanan bir organizasyon e-postaları değiştiremez. Bir organizasyon yalnızca bir etki alanını doğrulayabileceğinden, kimlik sağlayıcınız kullanıcıları başka bir etki alanına taşıyamaz veya bir Çalışma Alanının diğer etki alanlarındaki e-postaları değiştiremez.
 
-Kimlik sağlayıcınız kullanıcının atamasını kaldırdığında veya kullanıcıyı devre dışı bıraktığında, Tuist kullanıcı kaydını ve sahip oldukları işleri korurken organizasyon rolünü kaldırır. Sağlamayı kaldırmak kullanıcıyı küresel olarak devre dışı bırakmaz, çünkü aynı Tuist kullanıcısı diğer organizasyonlara da ait olabilir.
+Organizasyonunuz ayrıca hesabı kendi kendine yönetmeye devam etmelidir. Bu, Tuist'in hesabı SCIM entegrasyonunuz aracılığıyla oluşturduğu ve o zamandan beri kullanıcının bir parola belirlemediği, organizasyonunuzun tek oturum açma sağlayıcısı dışında bir sağlayıcıyla oturum açmadığı, bir ajan kaydı talep etmediği veya başka bir organizasyona katılmadığı anlamına gelir. Oturum açmış ve ardından tek oturum açma bağlantısı kaldırılmış bir kullanıcı (örneğin, üyeler sayfasından kaldırılarak), yalnızca e-postası doğrulanmış oturum açma e-posta etki alanınızda olduğunda ve Google ile bir kez daha oturum açtığında yeniden yönetiliyor sayılır. Bir kullanıcı hesabı başka bir şekilde oturum açarak sahiplendiğinde, bu oturum açma bağlantısı daha sonra kaldırılsa bile hesap ona ait kalır. Tuist, bu koşulları karşılamayan bir değişikliği `400` ve `mutability` SCIM hata türüyle reddeder. Kimlik doğrulama uygulaması kayıtlıyken de aynı şekilde reddeder, böylece yeni bir e-posta uygulamayı atlatmak için kullanılamaz: kullanıcı uygulamayı kapatır, kimlik sağlayıcınız değişikliği gönderir ve kullanıcı uygulamayı yeniden yapılandırır. Tuist, aynı istekte gönderilen bir devre dışı bırakma işlemini yine de uygular, ancak rol değişikliğini uygulamaz. Tuist ayrıca, başka bir organizasyonun doğruladığı bir oturum açma etki alanına ve tuist.dev üzerinde Tuist'in kendi etki alanına kullanıcı oluşturmayı veya kullanıcıları bu etki alanlarına yeniden adlandırmayı reddeder. Yeniden adlandırma, kullanıcının eski adresin kontrolünü kanıtladığına dair kaydı temizler.
 
-Tuist üç sentetik SCIM grubunu sunar: `Tuist Admins`, `Tuist Users` ve `Tuist Viewers`. Bir gruba üye eklemek, onların organizasyon rolünü ayarlar. Mevcut rolleriyle eşleşen gruptan bir üyeyi kaldırmak, onları kayıt rolüne geri taşır ve üyelik yalnızca kullanıcının ataması kaldırıldığında veya devre dışı bırakıldığında sona erer. Kimlik sağlayıcıları ayrıca bir kullanıcıdaki SCIM `roles` özelliği aracılığıyla rolü `admin`, `user` veya `viewer` değeriyle ayarlayabilir. Birden fazla değer gönderen bir kimlik sağlayıcısı, bunların en yetkili olanını alır; burada `admin`, `user` üzerinde ve `user`, `viewer` üzerinde önceliklidir.
+Doğrulanmış oturum açma e-posta etki alanınızın dışındaki bir adresin sahibi, SCIM entegrasyonunuzun oluşturduğu bir hesabı parolasını sıfırlayarak, kuruluşunuzun tek oturum açma sağlayıcısı dışında bir sağlayıcıyla oturum açarak veya bir ajan bağlamak için adresi kanıtlayarak talep ettiğinde, kuruluşunuzdaki üyeliği sona erer çünkü bunu asla kabul etmemiştir. Kuruluşun tek üyesi ise üyelik devam eder. Kimlik sağlayıcınız o zaman bu kullanıcı için `404` ve tekrar oluşturmaya çalışırsa `409` hatası alır. Onları tekrar eklemek için üyeler sayfasından davet edin veya bir hesabı talep etmenin üyeliği etkilememesi için sağlama işleminden önce oturum açma e-posta etki alanını doğrulayın. Kendi sunucunuzda barındırılan örneklerde, bir Okta veya özel sağlayıcının kayıtlı oturum açma e-posta etki alanı doğrulanmış olarak sayılır.
+
+Kimlik sağlayıcınız kullanıcının atamasını kaldırdığında veya onu devre dışı bıraktığında, Tuist kullanıcı kaydını ve kendisine ait tüm çalışmaları koruyarak organizasyon rolünü kaldırır. Otomatik kayıt, organizasyonunuz daha sonra bu özelliği açsa bile, erişimi kaldırılmış bir kullanıcıyı geri eklemez; bunu yalnızca kimlik sağlayıcınızın kullanıcıyı yeniden sağlaması, bir davet göndermesi veya bir yöneticinin kullanıcıyı eklemesi yapabilir. Organizasyonunuz tek oturum açma kullanıcılarını otomatik olarak kaydettiğinde, Tuist otomatik kaydın onları organizasyonda tutmaması için tek oturum açmanızı, üyeler sayfasından bir üyeyi kaldırmanın yaptığı gibi, hesaplarıyla olan bağlantısını keser. Kullanıcı tek oturum açmanız aracılığıyla tekrar oturum açana kadar, kimlik sağlayıcınız onları yalnızca e-postaları doğrulanmış oturum açma e-posta etki alanınızdaysa, organizasyonunuz hesabı yukarıda açıklandığı gibi kendi başına yönetiyorsa veya SCIM entegrasyonunuzun oluşturduğu bir kullanıcı için e-postaları Google Workspace etki alanınızdaysa ve hesabı başka bir şekilde talep etmemişse geri ekleyebilir. Erişim kaldırma işlemi, aynı Tuist kullanıcısının başka organizasyonlara da ait olabilmesi nedeniyle kullanıcıyı genel düzeyde devre dışı bırakmaz.
+
+Tuist üç sentetik SCIM grubunu kullanıma sunar: `Tuist Admins`, `Tuist Users` ve `Tuist Viewers`. Bir gruba üye eklemek, onların kuruluş rolünü belirler. Bir üyeyi mevcut rolüyle eşleşen gruptan çıkarmak onları kayıt rolüne geri taşır ve üyelik ancak kullanıcı ataması kaldırıldığında veya devre dışı bırakıldığında sona erer. Kimlik sağlayıcıları, rolleri bir kullanıcıdaki SCIM `roles` özniteliği aracılığıyla da ayarlayabilir; değer `admin`, `user` veya `viewer`. Birden fazla değer gönderen bir kimlik sağlayıcı, bunların en ayrıcalıklı olanını alır; burada `admin`, `user`'dan ve `user`, `viewer`'dan üstündür.
 
 ## Desteklenen SCIM özellikleri {#supported-scim-features}
 
 Tuist, kimlik sağlayıcılarının yaşam döngüsü yönetimi için ihtiyaç duyduğu SCIM 2.0 uç noktalarını destekler:
 
-- `/Users` için `POST`, `GET`, `PUT`, `PATCH` ve `DELETE`.
+- `POST`, `GET`, `PUT`, `/Users` için `PATCH` ve `DELETE`.
 - `/Groups` için `GET` ve `PATCH`.
-- `/ServiceProviderConfig`, `/ResourceTypes` ve `/Schemas` için SCIM keşif uç noktaları.
+- `/ServiceProviderConfig` için SCIM keşif uç noktaları, `/ResourceTypes` ve `/Schemas`.

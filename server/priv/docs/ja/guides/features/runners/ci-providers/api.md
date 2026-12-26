@@ -1,23 +1,23 @@
 ---
 {
   "title": "API",
-  "titleTemplate": ":title · CIプロバイダー · ランナー · 機能 · ガイド · Tuist",
-  "description": "独自のGitフォージやオーケストレーターからTuistランナーでジョブを実行します。1回のAPIリクエストでジョブを作成し、Webhookで後続処理を行います。"
+  "titleTemplate": ":title · CIプロバイダー · Runners · 機能 · ガイド · Tuist",
+  "description": "独自のGitフォージまたはオーケストレーターからTuist Runnersでジョブを実行します。1回のAPIリクエストでジョブを作成し、Webhookで追跡できます。"
 }
 ---
 # API {#api}
 
-独自のランナープロトコルを持たない Git フォージ、マージキュー、エージェントオーケストレーターは、Tuist Runners で直接ジョブを実行できます。リクエストを 1 回送信してジョブを作成すると、選択した<.localized_link href="/guides/features/runners/profiles">profile</.localized_link>の Tuist マシンがコミットをチェックアウトしてスクリプトを実行し、結果を Webhook エンドポイントに報告します。
+独自のrunnerプロトコルを持たないGitフォージ、マージキュー、およびエージェントオーケストレーターは、Tuist Runnersで直接ジョブを実行できます。1回のリクエストでジョブを作成すると、選択した<.localized_link href="/guides/features/runners/profiles">プロファイル</.localized_link>のTuistマシンがコミットをチェックアウトしてスクリプトを実行し、Tuistが結果をWebhookエンドポイントに報告します。
 
 ## ジョブの実行 {#run-a-job}
 
-1. **アカウントトークンを作成**し、`account:runners:write` スコープを付与します：
+1. **アカウントトークンの作成** `account:runners:write` スコープで作成します。
 
    ```bash
    tuist account tokens create my-org --scopes account:runners:write --name forge
    ```
 
-2. **ジョブを作成**します。一般的な呼び出し元は、push フックからこれを行い、マシンがリポジトリをクローンできるようにする短期有効なトークンを使用します：
+2. **ジョブを作成します。** 一般的な呼び出し元は、pushフックからこれを実行し、マシンがリポジトリをクローンできるように短命なトークンを使用します。
 
    ```bash
    curl -X POST https://tuist.dev/api/accounts/my-org/runners/jobs \
@@ -29,6 +29,7 @@
        "clone_token": "<short-lived token>",
        "commit_sha": "4f1c2d0e9b8a7c6d5e4f3a2b1c0d9e8f7a6b5c4d",
        "ref": "refs/heads/main",
+       "default_branch": "main",
        "name": "test",
        "script": "mise install\nmise run test",
        "secrets": { "SIGNING_KEY": "..." },
@@ -37,30 +38,32 @@
      }'
    ```
 
-   レスポンスにはジョブとその `workflow_job_id` が含まれます。これは Tuist ダッシュボードの **Runners** セクションにすぐに表示され、選択したプロファイルのマシンが利用可能になるとすぐに開始されます。ウォーム状態のマシンなら通常数秒以内に開始されます。
+   レスポンスはジョブとその `workflow_job_id` です。これは **Runners** セクションにすぐに表示され、プロファイルのマシンが空き次第すぐに開始されます。ウォームマシンは通常、数秒以内に開始します。
 
-3. **ジョブを追跡**します。<.localized_link href="/guides/integrations/webhooks">Webhook エンドポイント</.localized_link>を `runner_job.started` と `runner_job.completed` にサブスクライブします。完了イベントにはジョブの `conclusion`（`success`、`failure`、または `cancelled`）が含まれます。また、`GET /api/accounts/my-org/runners/jobs/{workflow_job_id}` をポーリングしたり、`GET /api/accounts/my-org/runners/jobs/{workflow_job_id}/logs` からログを読み取ったりすることもできます。
+3. **ジョブの追跡** `runner_job.started` と `runner_job.completed` に<.localized_link href="/guides/integrations/webhooks">Webhookエンドポイント</.localized_link>をサブスクライブします。完了イベントにはジョブの `conclusion` が含まれます。: `success`, `failure`、または `cancelled` です。`GET /api/accounts/my-org/runners/jobs/{workflow_job_id}` をポーリングしたり、`GET /api/accounts/my-org/runners/jobs/{workflow_job_id}/logs` からログを読み取ったりすることもできます。.
 
-## Git フォージとの統合 {#integrate-a-git-forge}
+## Gitフォージの統合 {#integrate-a-git-forge}
 
-ランナープロトコルを持たないフォージは、小さなブリッジを介して接続します。このブリッジはフォージ自体のサービスでも、フックから呼び出す関数でも構いません：
+runnerプロトコルを持たないフォージは、小さなブリッジを介して接続します。これはフォージ自体のサービスでも、フックから呼び出す関数でも構いません。
 
-1. **push 時**、フォージの push フックがブリッジに到達します。ブリッジはフックを検証し、コミットに必要なチェックを決定し、ジョブのタイムアウト後に失効するリポジトリ用の読み取り専用クローントークンを発行します。
-2. **各チェックについて**、ブリッジは `idempotency_key` を `<repository>:<commit>:<check>` に設定してジョブを作成するため、フックが再配信されても新しいジョブは作成されません。返された `workflow_job_id` を保存し、フォージでチェックを pending 状態としてマークできます。
-3. **`runner_job.started` および `runner_job.completed` 時**、ブリッジはエンドポイントのシークレットを使って `Tuist-Signature` ヘッダーを検証し、`workflow_job_id` または `idempotency_key` でチェックを特定して、`conclusion` でフォージのコミットステータスを更新します。ステータスを Tuist ダッシュボードのジョブページにリンクすることもできます。
-4. **push によってコミットが置き換えられた場合**、ブリッジは古いコミット用に作成したジョブをキャンセルします。
+1. **Push時**, フォージのpushフックがブリッジに到達します。ブリッジはフックを検証し、コミットに必要なチェックを決定し、ジョブのタイムアウト後に失効するリポジトリの読み取り専用クローントークンを発行します。
+2. **各チェックに対して**, ブリッジは `idempotency_key` を `<repository>:<commit>:<check>` に設定してジョブを作成するため、再配信されたフックでも新しいものは作成されません。返された `workflow_job_id` を保存し、フォージでチェックを保留中としてマークできます。
+3. **`runner_job.started` と `runner_job.completed` 時**, ブリッジはエンドポイントのシークレットで `Tuist-Signature` ヘッダーを検証し、`workflow_job_id` または `idempotency_key` でチェックを見つけ、`conclusion` でフォージのコミットステータスを更新します。ステータスをTuistダッシュボードのジョブページにリンクすることもできます。
+4. **Pushがコミットを置き換えた場合**, ブリッジは古いコミット用に作成したジョブをキャンセルします。
 
 ## ジョブの実行方法 {#how-the-job-runs}
 
-マシンは HTTPS 経由で `repository_url` から `commit_sha` を取得します。サーバーが SHA によるコミットの提供に対応していない場合は、代わりに `ref` を取得します（この参照にはコミットが含まれている必要があります）。`clone_token` を指定した場合、それは `Authorization: Bearer <token>` としてリポジトリのホストにのみ送信されます。スクリプトやジョブログに到達することはありません。
+マシンはHTTPS経由で `repository_url` から `commit_sha` を取得します。サーバーがSHAでコミットを提供しない場合は、代わりにコミットを含む `ref` を取得します。`clone_token` を指定した場合、それは `Authorization: Bearer <token>` としてリポジトリのホストにのみ送信されます。スクリプトやジョブログに到達することはありません。
 
-スクリプトはチェックアウトのルートディレクトリで、ログインシェルとして Bash により `set -eo pipefail` の状態で実行されます。スクリプトが非ゼロのステータスで終了するか、`timeout_minutes` を超過するとジョブは失敗します（デフォルトは 60 分、最大 360 分）。`env` と `secrets` に加え、スクリプトからは `CI=true`、`TUIST_JOB_ID`、`TUIST_JOB_NAME`、`TUIST_JOB_REPOSITORY_URL`、`TUIST_JOB_REF`、および `TUIST_JOB_COMMIT_SHA` が参照できます。`secrets` の値はジョブログでマスクされます。
+スクリプトは、チェックアウトのルートから、ログインシェル内のBashで `set -eo pipefail` を使用して実行されます。スクリプトがゼロ以外のステータスで終了するか、`timeout_minutes`（デフォルトは60で、最大360まで設定可能）を超過して実行されるとジョブは失敗します。`env` と `secrets` の他に、スクリプトには `CI=true` が渡されます。, `TUIST_JOB_ID`, `TUIST_JOB_NAME`, `TUIST_JOB_REPOSITORY_URL`, `TUIST_JOB_REF`, `TUIST_JOB_COMMIT_SHA`、およびチェックアウトパスを示す `TUIST_JOB_CHECKOUT`。`secrets` の値はジョブログ内でマスクされます。
 
-## 再試行と冪等性 {#idempotency}
+スクリプト自体がリポジトリをチェックアウトする場合、例えば `actions/checkout` を実行するフォージランナーでは、`checkout` を `false` に設定してください。マシンは git を一切実行せず、スクリプトは空の `TUIST_JOB_CHECKOUT` ディレクトリで開始され、ジョブは [キャッシュされたチェックアウトを](#trust)`cached_checkout` の設定に関係なく使用しません。`repository_url` と `commit_sha` は引き続き必須であり、スクリプトからも参照可能です。
 
-各ジョブには、その用途を示す `idempotency_key`（例：`<repository>:<commit>:<check>`）を指定してください。アカウント内で既に使用されているキーを含むリクエストを送信すると、既存のジョブがステータス 200（201 ではなく）で返され、新しいジョブは作成されません。これにより、push フックは重複ジョブのリスクなしにリクエストを再試行キューに渡せます。
+## リトライと冪等性 {#idempotency}
 
-Webhook の配信は、エンドポイントが 2xx ステータスで応答するまで再試行されるため、イベントが複数回届くことがあります。エンベロープの `id`、またはイベントタイプと組み合わせたジョブの `workflow_job_id` を使って重複排除を行ってください。
+各ジョブに、その用途を示す `idempotency_key`（例: `<repository>:<commit>:<check>`）を指定します。アカウントで既に使用されているキーを持つリクエストは、既存のジョブをステータス201ではなく200で返し、何も作成しません。これにより、pushフックは重複ジョブのリスクなしにリクエストをリトライキューに渡すことができます。
+
+Webhookの配信は、エンドポイントが2xxステータスを返すまでリトライされるため、イベントが複数回届く可能性があります。エンベロープの `id`、またはイベントタイプとジョブの `workflow_job_id` を使用して重複を排除してください。
 
 ## ジョブのキャンセル {#cancel-a-job}
 
@@ -69,8 +72,10 @@ curl -X POST https://tuist.dev/api/accounts/my-org/runners/jobs/{workflow_job_id
   -H "Authorization: Bearer $TUIST_TOKEN"
 ```
 
-どのマシンでも開始されていないジョブは直ちにキャンセルされます。実行中のジョブは数秒以内に停止し、完了イベントでは `cancelled` が報告されます。24 時間以内にどのマシンでも開始されなかったジョブは自動的にキャンセルされます。
+どのマシンも開始していないジョブは即座にキャンセルされます。実行中のジョブは数秒以内に停止し、その完了イベントは `cancelled` を報告します。24時間以内にどのマシンも開始しなかったジョブは自動的にキャンセルされます。
 
-## キャッシングと信頼 {#trust}
+## キャッシュと信頼 {#trust}
 
-リポジトリに push できる任何人がジョブの実行内容を変更できるため、API ジョブは信頼できないものとして扱われます。これらのジョブは、アカウントの共有 <.localized_link href="/guides/features/runners/cache-volumes">cache volumes</.localized_link> やキャッシュ署名権限を利用できません。ジョブのシークレット、スクリプト、クローントークンは暗号化されて保存され、ジョブ完了後に削除されます。
+リポジトリにプッシュできるユーザーは誰でもジョブの実行内容を変更できるため、APIジョブは信頼されないものとして扱われます。その結果、アカウントで共有されている<.localized_link href="/guides/features/runners/cache-volumes">キャッシュボリューム</.localized_link>やキャッシュ署名の許可は利用できません。
+
+Linuxランナーでは、ジョブはランナーマシンが保持している `repository_url` のコピーからチェックアウトを行うため、コミット全体ではなく、そのコピー以降に変更された部分のみをフェッチします。1つのリポジトリのジョブはこのコピーを共有し、`ref` が `refs/heads/<default_branch>` であるジョブのみがそれを更新するため、各ジョブでリポジトリの `default_branch` を渡してください。`default_branch` がないジョブでも既存のコピーからチェックアウトしますが、コピーの作成や更新は行いません。マシンは常に `commit_sha` 自体をフェッチしてチェックアウトするため、ジョブが要求していないコードが実行されることはありません。最初からクローンするには、`cached_checkout` を `false` に設定します。スクリプトがリポジトリを別々にチェックアウトする場合、例えば `git clone --reference "$TUIST_JOB_CHECKOUT"` を使用することで、このコピーからオブジェクトを借用できます。これはマシンがチェックアウトを行う場合にのみ機能します。`checkout` が `false` に設定されていると、ディレクトリは空になり、ジョブはキャッシュされたチェックアウトなしで実行されます。ジョブのシークレット、スクリプト、およびクローン用トークンは暗号化して保存され、ジョブの完了後に削除されます。

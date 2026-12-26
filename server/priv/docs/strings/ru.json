@@ -1,64 +1,239 @@
 {
   "navigation": {
     "groups": {
-      "builds": { "text": "Сборки" },
-      "tests": { "text": "Тесты" },
-      "compute": { "text": "Вычисления" },
-      "bundles": { "text": "Бандлы" },
-      "other-features": { "text": "Другие возможности" }
+      "builds": {
+        "text": "Сборки"
+      },
+      "tests": {
+        "text": "Тесты"
+      },
+      "compute": {
+        "text": "Вычисления"
+      },
+      "bundles": {
+        "text": "Бандлы"
+      },
+      "other-features": {
+        "text": "Другие возможности"
+      }
     },
     "items": {
-      "agentic-coding": { "text": "Агентная разработка" },
-      "amp": { "text": "Amp" },
-      "api": { "text": "API" },
-      "bazel": { "text": "Bazel" },
-      "bazel-cache": { "text": "Кэш Bazel" },
-      "bitrise": { "text": "Bitrise" },
-      "build-and-publish": { "text": "Сборка и публикация" },
-      "buildkite": { "text": "Buildkite" },
-      "cache-volumes": { "text": "Тома кэша" },
-      "calendar": { "text": "Календарь" },
-      "channels": { "text": "Каналы" },
-      "claude": { "text": "Claude" },
-      "compatibility": { "text": "Совместимость" },
-      "coverage": { "text": "Покрытие кода" },
-      "data-retention": { "text": "Хранение данных" },
-      "docker": { "text": "Docker" },
-      "elixir": { "text": "Elixir" },
-      "elixir-cache": { "text": "Кэш Elixir" },
-      "entire": { "text": "Entire" },
-      "github-actions": { "text": "GitHub Actions" },
-      "gitlab-ci": { "text": "GitLab CI" },
-      "gradle": { "text": "Gradle" },
-      "grafana": { "text": "Grafana" },
-      "images": { "text": "Образы" },
-      "implicit-dependencies": { "text": "Неявные зависимости" },
-      "iphone-app": { "text": "Приложение для iPhone" },
-      "macos-app": { "text": "Приложение для macOS" },
-      "new-project": { "text": "Новый проект" },
-      "once": { "text": "Struo" },
-      "once-cache": { "text": "Кэш Struo" },
-      "once-project": { "text": "Проект Struo" },
-      "once-remote-execution": { "text": "Удалённое выполнение Struo" },
-      "origin": { "text": "Origin" },
-      "profiles": { "text": "Профили" },
-      "project-description": { "text": "Описание проекта" },
-      "release": { "text": "Релиз" },
-      "release-calendar": { "text": "Календарь релизов" },
-      "release-channels": { "text": "Каналы релизов" },
-      "run-previews": { "text": "Запуск Previews" },
-      "rust": { "text": "Rust" },
-      "rust-cache": { "text": "Кэш Rust" },
-      "rust-project": { "text": "Проект на Rust" },
-      "sandboxes": { "text": "Песочницы" },
-      "scim-provisioning": { "text": "SCIM-провижининг" },
-      "server-api": { "text": "Server API" },
-      "single-sign-on": { "text": "Единый вход (SSO)" },
-      "supported-types": { "text": "Поддерживаемые типы" },
-      "webhooks": { "text": "Вебхуки" },
-      "xcodegen-project": { "text": "Проект XcodeGen" },
-      "xcodeproj-integration": { "text": "Интеграция с Xcodeproj" },
-      "ufeatures-architecture": { "text": "Архитектура uFeatures" }
+      "agent-frameworks": {
+        "text": "Фреймворки агентов"
+      },
+      "agent-platforms": {
+        "text": "Платформы агентов"
+      },
+      "agentic-coding": {
+        "text": "Агентная разработка"
+      },
+      "amp": {
+        "text": "Amp"
+      },
+      "android-emulators": {
+        "text": "Эмуляторы Android"
+      },
+      "api": {
+        "text": "API"
+      },
+      "automations": {
+        "text": "Автоматизации"
+      },
+      "bazel": {
+        "text": "Bazel"
+      },
+      "bazel-cache": {
+        "text": "Кэш Bazel"
+      },
+      "bitrise": {
+        "text": "Bitrise"
+      },
+      "build-and-publish": {
+        "text": "Сборка и публикация"
+      },
+      "buildkite": {
+        "text": "Buildkite"
+      },
+      "cache-volumes": {
+        "text": "Тома кэша"
+      },
+      "calendar": {
+        "text": "Календарь"
+      },
+      "channels": {
+        "text": "Каналы"
+      },
+      "claude": {
+        "text": "Claude"
+      },
+      "cloud-simulators": {
+        "text": "Облачные симуляторы"
+      },
+      "compatibility": {
+        "text": "Совместимость"
+      },
+      "coverage": {
+        "text": "Покрытие"
+      },
+      "custom-images": {
+        "text": "Пользовательские образы"
+      },
+      "data-retention": {
+        "text": "Хранение данных"
+      },
+      "devin": {
+        "text": "Devin"
+      },
+      "docker": {
+        "text": "Docker"
+      },
+      "e2e": {
+        "text": "e2e"
+      },
+      "elixir": {
+        "text": "Elixir"
+      },
+      "elixir-cache": {
+        "text": "Кэш Elixir"
+      },
+      "entire": {
+        "text": "Весь"
+      },
+      "gemini": {
+        "text": "Gemini"
+      },
+      "github-actions": {
+        "text": "GitHub Actions"
+      },
+      "gitlab-ci": {
+        "text": "GitLab CI"
+      },
+      "gradle": {
+        "text": "Gradle"
+      },
+      "grafana": {
+        "text": "Grafana"
+      },
+      "images": {
+        "text": "Образы"
+      },
+      "implicit-dependencies": {
+        "text": "Неявные зависимости"
+      },
+      "iphone-app": {
+        "text": "Приложение для iPhone"
+      },
+      "macos-app": {
+        "text": "Приложение для macOS"
+      },
+      "mastra": {
+        "text": "Mastra"
+      },
+      "new-project": {
+        "text": "Новый проект"
+      },
+      "once": {
+        "text": "Struo"
+      },
+      "once-cache": {
+        "text": "Кэш Struo"
+      },
+      "once-project": {
+        "text": "Проект Struo"
+      },
+      "once-remote-execution": {
+        "text": "Удалённое выполнение Struo"
+      },
+      "opencode": {
+        "text": "OpenCode"
+      },
+      "orca": {
+        "text": "Orca"
+      },
+      "origin": {
+        "text": "Источник"
+      },
+      "pi": {
+        "text": "Pi"
+      },
+      "pi-roam": {
+        "text": "Pi Roam"
+      },
+      "profiles": {
+        "text": "Профили"
+      },
+      "project-description": {
+        "text": "Описание проекта"
+      },
+      "release": {
+        "text": "Релиз"
+      },
+      "release-calendar": {
+        "text": "Календарь релизов"
+      },
+      "release-channels": {
+        "text": "Каналы релизов"
+      },
+      "rex": {
+        "text": "Rex"
+      },
+      "run-previews": {
+        "text": "Запуск превью"
+      },
+      "rust": {
+        "text": "Rust"
+      },
+      "rust-cache": {
+        "text": "Кэш Rust"
+      },
+      "rust-project": {
+        "text": "Проект на Rust"
+      },
+      "sandboxes": {
+        "text": "Песочницы"
+      },
+      "scim-provisioning": {
+        "text": "SCIM-подготовка"
+      },
+      "server-api": {
+        "text": "API сервера"
+      },
+      "single-sign-on": {
+        "text": "Единый вход"
+      },
+      "smolagents": {
+        "text": "smolagents"
+      },
+      "supported-types": {
+        "text": "Поддерживаемые типы"
+      },
+      "t3-code": {
+        "text": "T3 Code"
+      },
+      "testing": {
+        "text": "Тестирование"
+      },
+      "vercel-ai-sdk": {
+        "text": "Vercel AI SDK"
+      },
+      "openai-agents-sdk": {
+        "text": "OpenAI Agents SDK"
+      },
+      "langchain-deep-agents": {
+        "text": "LangChain Deep Agents"
+      },
+      "webhooks": {
+        "text": "Вебхуки"
+      },
+      "xcodegen-project": {
+        "text": "Проект XcodeGen"
+      },
+      "xcodeproj-integration": {
+        "text": "Интеграция с Xcodeproj"
+      },
+      "ufeatures-architecture": {
+        "text": "Архитектура uFeatures"
+      }
     }
   },
   "aside": {
@@ -67,7 +242,7 @@
         "text": "Языки 🌍"
       },
       "description": {
-        "text": "Вы можете помочь Tuist добавить поддержку других языков или улучшить перевод этой страницы."
+        "text": "Вы можете помочь Tuist добавить поддержку новых языков или улучшить языковые инструкции для этой страницы."
       },
       "cta": {
         "text": "Внести вклад"
@@ -78,8 +253,8 @@
     "placeholder": "Поиск",
     "translations": {
       "button": {
-        "button-text": "Искать в документации",
-        "button-aria-label": "Искать в документации"
+        "button-text": "Поиск по документации",
+        "button-aria-label": "Поиск по документации"
       },
       "modal": {
         "search-box": {
@@ -90,7 +265,7 @@
         },
         "start-screen": {
           "recent-searches-title": "История поиска",
-          "no-recent-searches-text": "Нет истории поиска",
+          "no-recent-searches-text": "История поиска пуста",
           "save-recent-search-button-title": "Сохранить в историю поиска",
           "remove-recent-search-button-title": "Удалить из истории поиска",
           "favorite-searches-title": "Избранное",
@@ -98,17 +273,17 @@
         },
         "error-screen": {
           "title-text": "Не удалось получить результаты",
-          "help-text": "Возможно, стоит проверить подключение к сети"
+          "help-text": "Возможно, вам стоит проверить подключение к сети"
         },
         "footer": {
           "select-text": "Выбрать",
-          "navigate-text": "Навигация",
+          "navigate-text": "Перейти",
           "close-text": "Закрыть",
-          "search-by-text": "Поисковый провайдер"
+          "search-by-text": "Провайдер поиска"
         },
         "no-results-screen": {
-          "no-results-text": "Релевантные результаты не найдены",
-          "suggested-query-text": "Попробуйте другой запрос",
+          "no-results-text": "Релевантных результатов не найдено",
+          "suggested-query-text": "Попробуйте выполнить запрос",
           "report-missing-results-text": "Считаете, что по этому запросу должны быть результаты?",
           "report-missing-results-link-text": "Нажмите, чтобы оставить отзыв"
         }
@@ -126,19 +301,19 @@
       "text": "Сервер"
     },
     "tutorials": {
-      "text": "Туториалы"
+      "text": "Обучающие материалы"
     },
     "resources": {
       "text": "Ресурсы",
       "items": {
         "references": {
-          "text": "Справочники"
+          "text": "Справочник"
         },
         "contributors": {
           "text": "Участники"
         },
         "changelog": {
-          "text": "Журнал изменений"
+          "text": "Список изменений"
         }
       }
     }
@@ -153,10 +328,10 @@
               "text": "Отладка"
             },
             "directories": {
-              "text": "Директории"
+              "text": "Каталоги"
             },
             "shell-completions": {
-              "text": "Автодополнение в оболочке"
+              "text": "Автодополнение оболочки"
             }
           }
         },
@@ -166,13 +341,13 @@
       }
     },
     "references": {
-      "text": "Справочники",
+      "text": "Справочник",
       "items": {
         "xcode": {
           "text": "Xcode",
           "items": {
             "generated-projects": {
-              "text": "Генерируемые проекты"
+              "text": "Сгенерированные проекты"
             }
           }
         },
@@ -232,7 +407,7 @@
           }
         },
         "issue-reporting": {
-          "text": "Сообщения об ошибках"
+          "text": "Сообщение об ошибках"
         },
         "code-reviews": {
           "text": "Ревью кода"
@@ -298,13 +473,13 @@
       }
     },
     "tutorials": {
-      "text": "Туториалы",
+      "text": "Обучающие материалы",
       "items": {
         "xcode": {
           "text": "Xcode",
           "items": {
             "create-a-generated-project": {
-              "text": "Создание генерируемого проекта"
+              "text": "Создание сгенерированного проекта"
             }
           }
         }
@@ -323,7 +498,7 @@
               "text": "Проект Xcode"
             },
             "generated-xcode-project": {
-              "text": "Генерируемый проект Xcode"
+              "text": "Сгенерированный проект Xcode"
             },
             "gradle-project": {
               "text": "Проект Gradle"
@@ -365,7 +540,7 @@
           "text": "Примеры",
           "items": {
             "generated-projects": {
-              "text": "Генерируемые проекты"
+              "text": "Сгенерированные проекты"
             }
           }
         },
@@ -373,7 +548,7 @@
           "text": "Разработка",
           "items": {
             "generated-projects": {
-              "text": "Генерируемые проекты",
+              "text": "Сгенерированные проекты",
               "items": {
                 "adoption": {
                   "text": "Внедрение",
@@ -382,7 +557,7 @@
                       "text": "Создать новый проект"
                     },
                     "swift-package": {
-                      "text": "Попробовать с Swift Package"
+                      "text": "Попробовать с Swift-пакетом"
                     },
                     "migrate": {
                       "text": "Миграция",
@@ -391,7 +566,7 @@
                           "text": "Проект Xcode"
                         },
                         "swift-package": {
-                          "text": "Пакет Swift"
+                          "text": "Swift-пакет"
                         },
                         "xcodegen-project": {
                           "text": "Проект XcodeGen"
@@ -407,7 +582,7 @@
                   "text": "Манифесты"
                 },
                 "directory-structure": {
-                  "text": "Структура директорий"
+                  "text": "Структура каталогов"
                 },
                 "editing": {
                   "text": "Редактирование"
@@ -419,7 +594,7 @@
                   "text": "Общий код"
                 },
                 "synthesized-files": {
-                  "text": "Сгенерированные файлы"
+                  "text": "Синтезированные файлы"
                 },
                 "dynamic-configuration": {
                   "text": "Динамическая конфигурация"
@@ -434,7 +609,7 @@
                   "text": "Хеширование"
                 },
                 "inspect": {
-                  "text": "Анализ",
+                  "text": "Инспектирование",
                   "items": {
                     "implicit-imports": {
                       "text": "Неявные импорты"
@@ -484,13 +659,13 @@
                   "text": "Проект Xcode"
                 },
                 "generated-project": {
-                  "text": "Генерируемый проект"
+                  "text": "Сгенерированный проект"
                 },
                 "xcodeproj-integration": {
-                  "text": "Интеграция на базе XcodeProj"
+                  "text": "Интеграция на основе XcodeProj"
                 },
                 "swift-package": {
-                  "text": "Пакет Swift"
+                  "text": "Swift-пакет"
                 },
                 "continuous-integration": {
                   "text": "Непрерывная интеграция"
@@ -498,10 +673,10 @@
               }
             },
             "selective-testing": {
-              "text": "Выборочное тестирование",
+              "text": "Выбор",
               "items": {
                 "generated-xcode-project": {
-                  "text": "Генерируемый проект Xcode"
+                  "text": "Сгенерированный проект Xcode"
                 }
               }
             },
@@ -509,23 +684,26 @@
               "text": "Шардирование",
               "items": {
                 "generated-xcode-project": {
-                  "text": "Генерируемый проект Xcode"
+                  "text": "Сгенерированный проект Xcode"
                 }
               }
             },
             "snapshots": {
-              "text": "Снимки",
+              "text": "Снапшоты",
               "items": {
                 "generated-xcode-project": {
-                  "text": "Генерируемый проект Xcode"
+                  "text": "Сгенерированный проект Xcode"
                 }
               }
+            },
+            "remote-builds": {
+              "text": "Удалённый"
             },
             "insights": {
               "text": "Аналитика",
               "items": {
                 "generated-xcode-project": {
-                  "text": "Генерируемый проект Xcode"
+                  "text": "Сгенерированный проект Xcode"
                 }
               }
             },
@@ -536,7 +714,7 @@
                   "text": "Нестабильность",
                   "items": {
                     "generated-xcode-project": {
-                      "text": "Генерируемый проект Xcode"
+                      "text": "Сгенерированный проект Xcode"
                     }
                   }
                 }
@@ -557,7 +735,7 @@
               "text": "Раннеры",
               "items": {
                 "ci-providers": {
-                  "text": "CI-провайдеры"
+                  "text": "Провайдеры CI"
                 }
               }
             }
@@ -590,7 +768,7 @@
               "text": "Slack"
             },
             "git-forges": {
-              "text": "Git-хостинги",
+              "text": "Git-форджи",
               "items": {
                 "github": {
                   "text": "GitHub"
@@ -612,7 +790,7 @@
               "text": "Сеть"
             },
             "self-hosting": {
-              "text": "Самостоятельный хостинг",
+              "text": "Собственный хостинг",
               "items": {
                 "server": {
                   "text": "Сервер"
@@ -628,10 +806,10 @@
           }
         },
         "share": {
-          "text": "Обмен",
+          "text": "Поделиться",
           "items": {
             "previews": {
-              "text": "Previews"
+              "text": "Превью"
             }
           }
         }

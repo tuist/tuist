@@ -2,7 +2,7 @@
 {
   "title": "CLI",
   "titleTemplate": ":title · Code · Contributors · Tuist",
-  "description": "Tuist CLI に貢献する。"
+  "description": "Tuist CLIに貢献する。"
 }
 ---
 # CLI {#cli}
@@ -11,7 +11,7 @@
 
 ## 用途 {#what-it-is-for}
 
-CLI は Tuist の中心です。プロジェクトの生成、自動化ワークフロー（テスト、実行、グラフ、検査）を処理し、認証、キャッシュ、インサイト、プレビュー、レジストリ、選択的テストなどの機能向けに Tuist サーバーへのインターフェースを提供します。
+CLIはTuistの中核です。プロジェクトの生成、自動化ワークフロー（test、run、graph、inspect）、および認証、キャッシュ、インサイト、プレビュー、レジストリ、選択的テストなどの機能のためのTuistサーバーへのインターフェースを処理します。
 
 ## 貢献方法 {#how-to-contribute}
 
@@ -20,31 +20,31 @@ CLI は Tuist の中心です。プロジェクトの生成、自動化ワーク
 - macOS 14.0+
 - Xcode 26+
 
-### ローカルでのセットアップ {#set-up-locally}
+### ローカル環境のセットアップ {#set-up-locally}
 
-- リポジトリのクローン: `git clone git@github.com:tuist/tuist.git`
-- Mise を [公式インストールスクリプト](https://mise.jdx.dev/getting-started.html)（Homebrew ではなく）を使用してインストールし、`mise install` を実行
-- Tuist の依存関係をインストール: `tuist install`
-- ワークスペースを生成: `tuist generate`
+- リポジトリをクローンします: `git clone git@github.com:tuist/tuist.git`
+- Miseを [公式インストールスクリプト](https://mise.jdx.dev/getting-started.html) （Homebrewは使用せず）インストールし、 `mise install`
+- Tuistの依存関係をインストールします: `tuist install`
+- ワークスペースを生成します: `tuist generate`
 
-生成されたプロジェクトは自動的に開きます。後で再度開く必要がある場合は、`open Tuist.xcworkspace` を実行してください。
+生成されたプロジェクトは自動的に開きます。後で再度開く必要がある場合は、 `open Tuist.xcworkspace`.
 
 > [!NOTE]
 > **`xed .`**
 >
-> `xed .` を使用してプロジェクトを開こうとすると、Tuist が生成したワークスペースではなくパッケージが開きます。`Tuist.xcworkspace` を使用してください。
+> プロジェクトを `xed .`で開こうとすると、Tuistが生成したワークスペースではなくパッケージが開いてしまいます。 `Tuist.xcworkspace`.
 
 
-### Tuist の実行 {#run-tuist}
+### Tuistの実行 {#run-tuist}
 
-#### Xcode から {#from-xcode}
+#### Xcodeから {#from-xcode}
 
-`tuist` スキームを編集し、`generate --no-open` などの引数を設定します。作業ディレクトリをプロジェクトルートに設定するか（または `--path` を使用）。
+対象の `tuist` スキームを編集し、次のような引数を設定します: `generate --no-open`。作業ディレクトリをプロジェクトルートに設定します（または `--path`).
 
 > [!WARNING]
-> **ProjectDescription のコンパイル**
+> **ProjectDescriptionのコンパイル**
 >
-> CLI は `ProjectDescription` のビルドに依存しています。実行に失敗する場合は、まず `Tuist-Workspace` スキームをビルドしてください。
+> CLIは `ProjectDescription` がビルドされている必要があります。実行に失敗した場合は、 `Tuist-Workspace` スキームを先にビルドしてください。
 
 
 #### ターミナルから {#from-the-terminal}
@@ -55,7 +55,7 @@ CLI は Tuist の中心です。プロジェクトの生成、自動化ワーク
 tuist generate --no-open
 ```
 
-次に Xcode で `tuist` 実行可能ファイルをビルドし、DerivedData から実行します:
+次に、 `tuist` 実行可能ファイルをXcodeでビルドし、DerivedDataから実行します:
 
 ```bash
 tuist_build_dir="$(xcodebuild -workspace Tuist.xcworkspace -scheme tuist -configuration Debug -destination 'platform=macOS' -showBuildSettings | awk -F' = ' '/BUILT_PRODUCTS_DIR/{print $2; exit}')"
@@ -63,7 +63,7 @@ tuist_build_dir="$(xcodebuild -workspace Tuist.xcworkspace -scheme tuist -config
 "$tuist_build_dir/tuist" generate --path /path/to/project --no-open
 ```
 
-または Swift Package Manager 経由:
+またはSwift Package Manager経由:
 
 ```bash
 swift build --product ProjectDescription
