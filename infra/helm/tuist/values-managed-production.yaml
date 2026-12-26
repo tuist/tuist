@@ -1806,19 +1806,19 @@ rackFleet:
     ber1-runner-b06: enforce
     ber1-runner-b07: observe
     ber1-runner-b08: enforce
-    ber1-runner-b09: observe
+    ber1-runner-b09: enforce
     ber1-runner-b10: enforce
     ber1-runner-b11: observe
-    ber1-runner-b12: observe
-    ber1-runner-b13: observe
+    ber1-runner-b12: enforce
+    ber1-runner-b13: enforce
     ber1-runner-b14: enforce
     ber1-runner-b15: observe
     ber1-runner-b16: observe
     alder-runner-b17: enforce
-    alder-runner-b18: observe
-    alder-runner-b19: observe
+    alder-runner-b18: enforce
+    alder-runner-b19: enforce
     alder-runner-b20: observe
-    alder-runner-b21: observe
+    alder-runner-b21: enforce
   # The envs whose rack pools production lends hosts to (`lendTo` below), each
   # with the borrowing env's rack-lender kubeconfig, stored once in this vault
   # (see "Lending a host to another env" in infra/rack-nodes/AGENTS.md). Until
