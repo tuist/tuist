@@ -218,6 +218,11 @@ server:
       keyIds: [k2026-11]
       currentKeyId: k2026-11
       legacyKey: false
+    # Token signing key rotation, step (a) of infra/credential-rotation.md: the
+    # next key, in SECRET_KEYS/tokens_previous, only verifies until the swap.
+    # The field must exist first: a missing one fails the whole sync.
+    previousTokensKey:
+      enabled: true
     apns:
       enabled: true
     fcm:
