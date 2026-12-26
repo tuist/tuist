@@ -10,7 +10,7 @@ for the managed `tuist-xcode` and `tuist-module` volumes. Provider and platform 
 | --- | --- | --- |
 | GitHub Actions | `tuist/cache-volume@v1`, key, one or more paths (one per line) and `cache-hit` output | Same-repository push, schedule, workflow_dispatch or pull request on any branch, or merge_group when no queued pull request it builds comes from a fork; narrowed by the runner profile, where only a pattern naming `gh-readonly-queue/` covers merge_group |
 | Buildkite | `tuist/cache-volume#v1` plugin with a list of volumes, each with a key and one or more paths | Webhook or schedule on any branch, no tag; PRs only from the pipeline's repository; narrowed by the runner profile |
-| GitLab CI | Installed `tuist-cache-volume` command or reusable before_script include | Push, schedule or web branch pipeline on any branch, no tag; MR pipelines only for same-project MRs with a connection API token; narrowed by the runner profile |
+| GitLab CI | Installed `tuist-cache-volume` command or reusable before_script include | Push, schedule or web branch pipeline on any branch, no tag; MR pipelines only for same-project MRs with a connection API token, and merge trains only without fork MRs ahead; narrowed by the runner profile |
 | Bitrise | `git::https://github.com/tuist/cache-volume-bitrise.git@v1` step with a key, up to 16 paths (one per line) and an optional size | Any branch build, no tag and no pull request; never the default branch, which Bitrise does not report; narrowed by the runner profile. Wired for Linux runners only |
 
 All four entry points are packaged and automatically released from `main`.
@@ -131,7 +131,9 @@ permission from the mount request or job environment.
   so merge request pipelines save only when the connection has an optional
   `api_token`: the ref (`refs/merge-requests/N/...`) names the merge request,
   and its source project must be the project itself. The writer branch is its
-  source branch. A missing token or failed lookup leaves the job read-only. Use the top-level `source` only when the nested field is absent;
+  source branch. A merge train pipeline (`refs/merge-requests/N/train`) also
+  builds the merge requests ahead of it, so each commit it adds to the target
+  branch must have a train pipeline of the project's own merge requests. A missing token or failed lookup leaves the job read-only. Use the top-level `source` only when the nested field is absent;
   an unknown or denied nested source cannot fall back to a permissive value.
   Both endpoints are available to [job tokens](https://docs.gitlab.com/ci/jobs/ci_job_token/).
   `CI_PROJECT_ID`, `CI_DEFAULT_BRANCH` and other overridable variables grant
