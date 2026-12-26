@@ -61,7 +61,7 @@ use crate::{
         FOREGROUND_FILE_CACHE_DROP_INTERVAL_BYTES, FileCachePolicy, reserve_foreground_staging,
     },
     io::{IoController, PersistentFile, run_blocking_file_operation as run_segment_file_operation},
-    memory::{MemoryController, MemoryPressure, MmapRegion},
+    memory::{MemoryController, MemoryHold, MemoryPressure, MmapRegion},
     mmap::{map_file_region, mapped_span_bytes},
     multipart::{error::MultipartError, part::MultipartPart, upload::MultipartUpload},
     reapi::chunking::{canonical_blob_key, is_recipe_key, recipe_key, recipe_referenced_blob_keys},
@@ -2723,9 +2723,10 @@ impl Store {
             }
         }
         if !reads.is_empty() {
-            let read = tokio::task::spawn_blocking(move || {
+            let read = spawn_blocking_read(move |wanted| {
                 reads
                     .into_iter()
+                    .take_while(|_| wanted())
                     .map(|(index, handle, offset, size)| {
                         (index, read_bytes_at(handle.as_std(), offset, size))
                     })
@@ -13354,9 +13355,29 @@ async fn read_file_range(
     if let Some(bytes) = read_resident(&handle, offset, size).await {
         return Ok(bytes);
     }
-    tokio::task::spawn_blocking(move || read_bytes_at(handle.as_std(), offset, size))
-        .await
-        .map_err(|error| format!("failed to join artifact read task: {error}"))?
+    spawn_blocking_read(move |wanted| {
+        if !wanted() {
+            return Err("artifact read was abandoned".to_string());
+        }
+        read_bytes_at(handle.as_std(), offset, size)
+    })
+    .await
+    .map_err(|error| format!("failed to join artifact read task: {error}"))?
+}
+
+/// Runs `read` on the blocking pool, which finishes it even when the caller is
+/// dropped. So it keeps the caller's memory reservation until it returns, and
+/// `wanted` tells it whether anyone still waits for the result.
+async fn spawn_blocking_read<T: Send + 'static>(
+    read: impl FnOnce(&dyn Fn() -> bool) -> T + Send + 'static,
+) -> Result<T, tokio::task::JoinError> {
+    let hold = MemoryHold::current();
+    let (waiter, _waiting) = tokio::sync::oneshot::channel::<()>();
+    tokio::task::spawn_blocking(move || {
+        let _hold = hold;
+        read(&|| !waiter.is_closed())
+    })
+    .await
 }
 
 fn read_bytes_at(file: &std::fs::File, offset: u64, size: u64) -> Result<Vec<u8>, String> {

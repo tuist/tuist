@@ -57,7 +57,7 @@ use crate::{
     },
     file_cache::{FOREGROUND_FILE_CACHE_DROP_INTERVAL_BYTES, FileCachePolicy},
     io::{PersistentFile, is_fd_pool_exhausted_error, run_blocking_file_operation},
-    memory::MemoryPressure,
+    memory::{MemoryHold, MemoryPressure},
     metrics::shed_kind,
     state::SharedState,
     store::{
@@ -2781,7 +2781,7 @@ impl ContentAddressableStorage for ReapiService {
             batch_read_many_atomic(&self.state, namespace_id, &digests).await?;
         let read_results: Vec<(reapi::batch_read_blobs_response::Response, Duration)> =
             if compress_with_zstd {
-                compress_batch_read_results_zstd(digests, reads).await
+                compress_batch_read_results_zstd(digests, reads, budget.hold()).await
             } else {
                 digests
                     .into_iter()
@@ -4092,9 +4092,10 @@ where
             return Err(Status::internal(format!("failed to load {label}: {error}")));
         }
     };
-    if let Some(budget) = materialization_budget {
-        budget.claim(manifest.size, label)?;
-    }
+    let hold = match materialization_budget {
+        Some(budget) => budget.claim(manifest.size, label)?,
+        None => None,
+    };
     // An inline value (every action result of ordinary size) is decoded from
     // the bytes RocksDB holds; only a file-backed one is read into a vector.
     let read = if manifest.inline {
@@ -4103,7 +4104,7 @@ where
             .read_inline_artifact_with(&manifest, |bytes| (bytes.len(), T::decode(bytes)))
             .await
     } else {
-        read_manifest_bytes(state, &manifest)
+        MemoryHold::during(hold, read_manifest_bytes(state, &manifest))
             .await
             .map(|bytes| (bytes.len(), T::decode(bytes.as_slice())))
     };
@@ -4148,15 +4149,15 @@ async fn batch_read_one(
             .record_artifact_read(ArtifactProducer::Reapi, "not_found", 0);
         return Ok(None);
     };
-    {
+    let hold = {
         let mut budget = budget.lock().expect("budget lock");
         if required {
-            budget.claim(manifest.size, "CAS response materialization")?;
+            budget.claim(manifest.size, "CAS response materialization")?
         } else {
-            budget.try_claim(manifest.size, "CAS response materialization")?;
+            budget.try_claim(manifest.size, "CAS response materialization")?
         }
-    }
-    let Some(bytes) = read_serving_bytes(state, &manifest)
+    };
+    let Some(bytes) = MemoryHold::during(hold, read_serving_bytes(state, &manifest))
         .await
         .inspect_err(|_| {
             state
@@ -4407,10 +4408,13 @@ async fn batch_read_many_atomic<'a>(
                 .collect::<Vec<_>>()
         })
         .collect();
-    let groups: Vec<Vec<_>> = futures_util::stream::iter(group_reads)
-        .buffered(BATCH_READ_GROUP_CONCURRENCY)
-        .collect()
-        .await;
+    let groups: Vec<Vec<_>> = MemoryHold::during(
+        budget.hold(),
+        futures_util::stream::iter(group_reads)
+            .buffered(BATCH_READ_GROUP_CONCURRENCY)
+            .collect(),
+    )
+    .await;
     let mut results: Vec<Option<(BlobRead, Duration)>> = plans.iter().map(|_| None).collect();
     for (index, result, group_duration) in groups.into_iter().flatten() {
         results[index] = Some((result, durations[index] + group_duration));
@@ -4501,10 +4505,11 @@ async fn maybe_read_cas_bytes(
         return Ok(Some(bytes));
     }
     let manifest = manifest.expect("checked above");
-    if let Some(budget) = materialization_budget {
-        budget.claim(manifest.size, "CAS response materialization")?;
-    }
-    let Some(bytes) = read_serving_bytes(state, &manifest)
+    let hold = match materialization_budget {
+        Some(budget) => budget.claim(manifest.size, "CAS response materialization")?,
+        None => None,
+    };
+    let Some(bytes) = MemoryHold::during(hold, read_serving_bytes(state, &manifest))
         .await
         .inspect_err(|_| {
             state
@@ -5054,6 +5059,7 @@ fn batch_read_response_item(
 async fn compress_batch_read_results_zstd(
     digests: Vec<reapi::Digest>,
     reads: Vec<(BlobRead, Duration)>,
+    hold: Option<MemoryHold>,
 ) -> Vec<(reapi::batch_read_blobs_response::Response, Duration)> {
     let compressible_bytes: usize = reads
         .iter()
@@ -5064,6 +5070,8 @@ async fn compress_batch_read_results_zstd(
         .sum();
 
     let compress = move || {
+        // The blocking pool finishes this even when the request is dropped.
+        let _hold = hold;
         let mut cctx = zstd::zstd_safe::CCtx::try_create();
         let mut scratch = Vec::new();
         digests
@@ -5519,6 +5527,10 @@ impl<'a> AtomicMaterializationBudget<'a> {
         })
     }
 
+    fn hold(&self) -> Option<MemoryHold> {
+        self.permit.as_ref().map(crate::memory::MemoryPermit::hold)
+    }
+
     fn take_permit(&mut self) -> Option<crate::memory::MemoryPermit> {
         self.permit.take()
     }
@@ -5577,7 +5589,8 @@ impl<'a> MaterializationBudget<'a> {
         }
     }
 
-    fn claim(&mut self, size_bytes: u64, label: &str) -> Result<(), Status> {
+    /// Returns what the read of the claimed bytes holds while it runs.
+    fn claim(&mut self, size_bytes: u64, label: &str) -> Result<Option<MemoryHold>, Status> {
         self.admit(size_bytes, label).map_err(|(kind, status)| {
             record_materialization_rejection(self.state, kind);
             status
@@ -5585,11 +5598,15 @@ impl<'a> MaterializationBudget<'a> {
     }
 
     // Optional inlining uses the same admission without recording a request failure.
-    fn try_claim(&mut self, size_bytes: u64, label: &str) -> Result<(), Status> {
+    fn try_claim(&mut self, size_bytes: u64, label: &str) -> Result<Option<MemoryHold>, Status> {
         self.admit(size_bytes, label).map_err(|(_, status)| status)
     }
 
-    fn admit(&mut self, size_bytes: u64, label: &str) -> Result<(), (&'static str, Status)> {
+    fn admit(
+        &mut self,
+        size_bytes: u64,
+        label: &str,
+    ) -> Result<Option<MemoryHold>, (&'static str, Status)> {
         let requested_bytes = usize::try_from(size_bytes).map_err(|_| {
             (
                 shed_kind::REAPI_REQUEST_BUDGET,
@@ -5629,10 +5646,9 @@ impl<'a> MaterializationBudget<'a> {
                 )
             })?;
         self.remaining_bytes -= requested_bytes;
-        if let Some(permit) = permit {
-            self.held_permits.push(permit);
-        }
-        Ok(())
+        let hold = permit.as_ref().map(crate::memory::MemoryPermit::hold);
+        self.held_permits.extend(permit);
+        Ok(hold)
     }
 
     fn into_response_guard(self) -> Option<crate::memory::ResponseTransportGuard> {
@@ -11410,6 +11426,112 @@ mod tests {
             assert!(rejected.is_empty(), "compressed={compressed}: {rejected:?}");
             assert_eq!(context.state.memory.transient_reserved_bytes(), 0);
         }
+    }
+
+    // The blocking pool finishes a read it was given even when the client goes
+    // away. Its memory must stay reserved until then, or every client that
+    // disconnects lets another one in on top of a buffer still being filled.
+    #[test]
+    fn a_dropped_read_keeps_its_memory_until_its_blocking_reads_end() {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .max_blocking_threads(1)
+            .enable_all()
+            .build()
+            .expect("runtime");
+        runtime.block_on(async {
+            let context = test_context(|_| {}).await;
+            // Too long to be copied out of the page cache on the worker.
+            let blob = vec![0xA5; 200_000];
+            let digest = reapi::Digest {
+                hash: hex::encode(Sha256::digest(&blob)),
+                size_bytes: blob.len() as i64,
+            };
+            let store = &context.state.store;
+            store
+                .persist_artifact_from_bytes(
+                    ArtifactProducer::Reapi,
+                    DEFAULT_INSTANCE_NAME,
+                    &blob_key(&digest_key(&digest).unwrap()),
+                    "application/octet-stream",
+                    &blob,
+                )
+                .await
+                .expect("blob should persist");
+            let action = reapi::Digest {
+                hash: "a".repeat(64),
+                size_bytes: 1,
+            };
+            let result = reapi::ActionResult {
+                output_files: vec![reapi::OutputFile {
+                    path: "out".into(),
+                    digest: Some(digest.clone()),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            };
+            store
+                .persist_inline_artifact_from_bytes(
+                    ArtifactProducer::Reapi,
+                    DEFAULT_INSTANCE_NAME,
+                    &action_cache_key(&digest_key(&action).unwrap()),
+                    "application/x-protobuf",
+                    &result.encode_to_vec(),
+                )
+                .await
+                .expect("action result should persist");
+
+            let service = ReapiService::new(context.state.clone());
+            let batch_read = async || {
+                let request = reapi::BatchReadBlobsRequest {
+                    digests: vec![digest.clone()],
+                    ..Default::default()
+                };
+                let response = service.batch_read_blobs(Request::new(request)).await;
+                response.expect("batch read").into_inner().responses[0]
+                    .data
+                    .len()
+            };
+            let inlined_read = async || {
+                let request = reapi::GetActionResultRequest {
+                    action_digest: Some(action.clone()),
+                    inline_output_files: vec!["out".into()],
+                    ..Default::default()
+                };
+                let response = service.get_action_result(Request::new(request)).await;
+                response.expect("action result").into_inner().output_files[0]
+                    .contents
+                    .len()
+            };
+            type Read<'a> = &'a dyn Fn() -> futures_util::future::LocalBoxFuture<'a, usize>;
+            let reads: [Read<'_>; 2] = [&|| Box::pin(batch_read()), &|| Box::pin(inlined_read())];
+            let memory = &context.state.memory;
+            for (index, read) in reads.into_iter().enumerate() {
+                assert_eq!(read().await, blob.len(), "read {index}");
+                assert_eq!(memory.transient_reserved_bytes(), 0, "read {index}");
+
+                let (occupied, is_occupied) = tokio::sync::oneshot::channel();
+                let (release, released) = std::sync::mpsc::channel::<()>();
+                let occupant = tokio::task::spawn_blocking(move || {
+                    occupied.send(()).unwrap();
+                    let _ = released.recv();
+                });
+                is_occupied.await.unwrap();
+                let mut dropped = read();
+                assert!(futures_util::poll!(&mut dropped).is_pending());
+                drop(dropped);
+                assert!(
+                    memory.transient_reserved_bytes() >= blob.len() as u64,
+                    "read {index}: its blocking read has not ended"
+                );
+
+                drop(release);
+                occupant.await.unwrap();
+                // The one blocking thread takes this after the abandoned read.
+                tokio::task::spawn_blocking(|| {}).await.unwrap();
+                assert_eq!(memory.transient_reserved_bytes(), 0, "read {index}");
+            }
+        });
     }
 
     #[tokio::test]

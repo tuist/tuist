@@ -25,8 +25,8 @@ pub use cgroup::{
 pub use demand::FloorDemandSnapshot;
 pub use pressure::MemoryPressure;
 pub use reservation::{
-    ForegroundAdmissionTimeout, ForegroundMemoryReservation, MemoryPermit, MmapMemoryPermit,
-    MmapRegion, ResponseStreamAdmissionError, ResponseStreamAdmissionPatience,
+    ForegroundAdmissionTimeout, ForegroundMemoryReservation, MemoryHold, MemoryPermit,
+    MmapMemoryPermit, MmapRegion, ResponseStreamAdmissionError, ResponseStreamAdmissionPatience,
     ResponseStreamMemoryPermit, ResponseTransportGuard, TransientMemoryReservation,
 };
 
@@ -549,7 +549,7 @@ impl MemoryController {
             .reserve_transient(requested_bytes as u64, AdmissionClass::Background)
             .await?;
         Ok(Some(MemoryPermit {
-            _transient: transient,
+            _transient: Arc::new(transient),
         }))
     }
 
@@ -566,7 +566,7 @@ impl MemoryController {
         let transient =
             self.try_reserve_transient(requested_bytes as u64, AdmissionClass::Foreground)?;
         Ok(Some(MemoryPermit {
-            _transient: transient,
+            _transient: Arc::new(transient),
         }))
     }
 
@@ -591,7 +591,7 @@ impl MemoryController {
             TransientElasticity::MayBorrowCeilingHeadroom,
         )?;
         Ok(Some(MemoryPermit {
-            _transient: transient,
+            _transient: Arc::new(transient),
         }))
     }
 
@@ -635,7 +635,7 @@ impl MemoryController {
             self.try_reserve_transient(requested_bytes as u64, AdmissionClass::Foreground)
         {
             return Ok(Some(MemoryPermit {
-                _transient: transient,
+                _transient: Arc::new(transient),
             }));
         }
         self.inner
@@ -651,7 +651,7 @@ impl MemoryController {
         .await
         .map_err(|_| self.inner.floor_demand.record_timeout())??;
         Ok(Some(MemoryPermit {
-            _transient: transient,
+            _transient: Arc::new(transient),
         }))
     }
 
