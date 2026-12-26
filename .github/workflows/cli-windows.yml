@@ -80,6 +80,8 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & $tuist sandbox list --help
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python .github/scripts/cli-project-api.py $tuist
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $fixture = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP\Tuist Windows fixture"
           $diagnostic = Join-Path $fixture.FullName 'missing.txt'
           $unexpected = & $tuist dump --path $fixture.FullName 2> $diagnostic
