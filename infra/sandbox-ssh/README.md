@@ -26,7 +26,7 @@ key added, so a link someone else started and forwarded never puts their key
 on the approver's profile. Five wrong codes end the request, and an approval
 leaves the terminal at least five minutes to type the code. The same SSH
 session then continues into the lobby. Keys can also
-be added and removed under Settings > Authentication > SSH keys.
+be added and removed under Personal settings > SSH keys.
 
 `ssh <name>.tuist.run` works too with the rule `tuist sandbox ssh-config`
 prints (`Host *.tuist.run`, `HostName tuist.run`, `User %n`, OpenSSH 10.0 or

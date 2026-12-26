@@ -47,7 +47,7 @@ defmodule TuistWeb.UserPasskeyControllerTest do
     authenticator = authenticator()
     registered = register(login(user), authenticator, "MacBook")
 
-    assert redirected_to(registered) == ~p"/#{user.account.name}/settings/authentication"
+    assert redirected_to(registered) == ~p"/users/settings/security"
     assert_enqueued(worker: SecurityNotificationWorker, args: %{user_id: user.id, event: "passkey_added"})
 
     assert [%UserPasskey{name: "MacBook", backup_eligible: true, transports: ["hybrid", "internal"]}] =
@@ -56,12 +56,12 @@ defmodule TuistWeb.UserPasskeyControllerTest do
     assert Phoenix.Flash.get(registered.assigns.flash, :info) == "Passkey added."
 
     authentication =
-      registered |> recycle() |> get(~p"/#{user.account.name}/settings/authentication") |> html_response(200)
+      registered |> recycle() |> get(~p"/users/settings/security") |> html_response(200)
 
     assert authentication =~ "Passkey added."
 
     assert registered |> recycle() |> get(~p"/users/settings/passkeys") |> redirected_to() ==
-             ~p"/#{user.account.name}/settings/authentication"
+             ~p"/users/settings/security"
 
     document = Floki.parse_document!(authentication)
 
@@ -222,7 +222,7 @@ defmodule TuistWeb.UserPasskeyControllerTest do
 
     stub(Time, :utc_now, fn -> DateTime.add(now, 301) end)
 
-    settings = current |> recycle() |> get(~p"/#{user.account.name}/settings/authentication") |> html_response(200)
+    settings = current |> recycle() |> get(~p"/users/settings/security") |> html_response(200)
     document = Floki.parse_document!(settings)
     assert Floki.text(Floki.find(document, "#passkey-list")) =~ "MacBook"
     assert Floki.find(document, "#passkey-list button") == []
@@ -716,7 +716,7 @@ defmodule TuistWeb.UserPasskeyControllerTest do
     refute settings =~ ~s(id="passkey-name")
 
     conn = register(conn, authenticator(), nil)
-    assert redirected_to(conn) == ~p"/#{user.account.name}/settings/authentication"
+    assert redirected_to(conn) == ~p"/users/settings/security"
     assert [%UserPasskey{name: "Passkey"} = first] = UserPasskey.list(user)
 
     conn = register(conn, authenticator(), nil)
