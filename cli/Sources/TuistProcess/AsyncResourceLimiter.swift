@@ -11,6 +11,9 @@ import Foundation
     import Glibc
 #elseif canImport(Musl)
     import Musl
+#elseif os(Windows)
+    import ucrt
+    import WinSDK
 #endif
 
 actor AsyncResourceLimiter {
@@ -110,7 +113,7 @@ func systemMaximumConcurrentProcesses() -> Int {
     #endif
 }
 
-extension FileHandle {
+extension FileDescriptor {
     func consumeOutput(
         shouldStop: @escaping @Sendable (_ hasBufferedData: Bool) -> Bool,
         _ receive: @escaping @Sendable (Data) -> Void
@@ -120,10 +123,24 @@ extension FileHandle {
                 defer { try? self.close() }
                 do {
                     try withUnsafeTemporaryAllocation(of: UInt8.self, capacity: 64 * 1024) { buffer in
-                        let descriptor = FileDescriptor(rawValue: self.fileDescriptor)
+                        #if os(Windows)
+                            let handle = HANDLE(bitPattern: _get_osfhandle(self.rawValue))
+                        #endif
                         while true {
-                            #if canImport(Darwin) || canImport(Glibc) || canImport(Musl)
-                                var events = pollfd(fd: self.fileDescriptor, events: Int16(POLLIN), revents: 0)
+                            #if os(Windows)
+                                var available: DWORD = 0
+                                guard PeekNamedPipe(handle, nil, 0, nil, &available, nil) else {
+                                    let code = GetLastError()
+                                    if code == ERROR_BROKEN_PIPE { break }
+                                    throw NSError(domain: "Win32", code: Int(code))
+                                }
+                                if available == 0 {
+                                    if shouldStop(false) { break }
+                                    Sleep(10)
+                                    continue
+                                }
+                            #else
+                                var events = pollfd(fd: self.rawValue, events: Int16(POLLIN), revents: 0)
                                 let buffered = poll(&events, 1, 0)
                                 if buffered == 0, shouldStop(false) { break }
                                 let ready = buffered == 0 ? poll(&events, 1, 50) : buffered
@@ -137,7 +154,7 @@ extension FileHandle {
                                 }
                             #endif
                             if shouldStop(true) { break }
-                            let count = try descriptor.read(into: UnsafeMutableRawBufferPointer(buffer), retryOnInterrupt: true)
+                            let count = try self.read(into: UnsafeMutableRawBufferPointer(buffer), retryOnInterrupt: true)
                             if count == 0 { break }
                             receive(Data(bytes: buffer.baseAddress!, count: count))
                         }
@@ -157,24 +174,22 @@ extension FileHandle {
     /// after the process is gone and the caller waits forever.
     func byteStream() -> AsyncThrowingStream<Data, Error> {
         AsyncThrowingStream { continuation in
-            let fileDescriptor = FileDescriptor(rawValue: fileDescriptor)
             let thread = Thread {
-                withExtendedLifetime(self) {
-                    // Uninitialized, so a command that writes little output only makes the pages it fills resident.
-                    let buffer = UnsafeMutableRawBufferPointer.allocate(byteCount: 64 * 1024, alignment: 1)
-                    defer { buffer.deallocate() }
-                    while true {
-                        do {
-                            let count = try fileDescriptor.read(into: buffer, retryOnInterrupt: true)
-                            if count == 0 {
-                                continuation.finish()
-                                return
-                            }
-                            continuation.yield(Data(bytes: buffer.baseAddress!, count: count))
-                        } catch {
-                            continuation.finish(throwing: error)
+                defer { try? self.close() }
+                // Uninitialized, so a command that writes little output only makes the pages it fills resident.
+                let buffer = UnsafeMutableRawBufferPointer.allocate(byteCount: 64 * 1024, alignment: 1)
+                defer { buffer.deallocate() }
+                while true {
+                    do {
+                        let count = try self.read(into: buffer, retryOnInterrupt: true)
+                        if count == 0 {
+                            continuation.finish()
                             return
                         }
+                        continuation.yield(Data(bytes: buffer.baseAddress!, count: count))
+                    } catch {
+                        continuation.finish(throwing: error)
+                        return
                     }
                 }
             }

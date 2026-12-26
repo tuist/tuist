@@ -379,18 +379,12 @@ public struct CommandRunner: CommandRunning {
                 try? stdout.writeEnd.close()
                 throw error
             }
-            let outputWriter = FileHandle(fileDescriptor: stdout.writeEnd.rawValue, closeOnDealloc: true)
-            let errorWriter = FileHandle(fileDescriptor: stderr.writeEnd.rawValue, closeOnDealloc: true)
-            defer {
-                try? outputWriter.close()
-                try? errorWriter.close()
-            }
             let drain = ProcessOutputDrain()
-            let output = FileHandle(fileDescriptor: stdout.readEnd.rawValue, closeOnDealloc: true)
+            let output = stdout.readEnd
                 .consumeOutput(shouldStop: { drain.shouldStop(hasBufferedData: $0, pipeline: .standardOutput) }) { bytes in
                     drain.forward(bytes: bytes.count, pipeline: .standardOutput) { onOutput(.standardOutput(Array(bytes))) }
                 }
-            let errors = FileHandle(fileDescriptor: stderr.readEnd.rawValue, closeOnDealloc: true)
+            let errors = stderr.readEnd
                 .consumeOutput(shouldStop: { drain.shouldStop(hasBufferedData: $0, pipeline: .standardError) }) { bytes in
                     drain.forward(bytes: bytes.count, pipeline: .standardError) { onOutput(.standardError(Array(bytes))) }
                 }
@@ -398,11 +392,9 @@ public struct CommandRunner: CommandRunning {
             do {
                 let result = try await Subprocess.run(
                     configuration, input: .standardInput,
-                    output: .fileDescriptor(stdout.writeEnd, closeAfterSpawningProcess: false),
-                    error: .fileDescriptor(stderr.writeEnd, closeAfterSpawningProcess: false)
+                    output: .fileDescriptor(stdout.writeEnd, closeAfterSpawningProcess: true),
+                    error: .fileDescriptor(stderr.writeEnd, closeAfterSpawningProcess: true)
                 ) { _ in
-                    try? outputWriter.close()
-                    try? errorWriter.close()
                     processStartedHook?()
                 }
                 if !result.terminationStatus.isSuccess {
@@ -418,8 +410,6 @@ public struct CommandRunner: CommandRunning {
                     }
                 }
             } catch { executionError = error }
-            try? outputWriter.close()
-            try? errorWriter.close()
             await drain.wait(stdout: output, stderr: errors, onIncompleteOutput: onIncompleteOutput)
             if let executionError { throw executionError }
         }
@@ -546,13 +536,11 @@ public struct CommandRunner: CommandRunning {
                             try? standardOutputPipe.writeEnd.close()
                             throw error
                         }
-                        let standardOutput = FileHandle(fileDescriptor: standardOutputPipe.readEnd.rawValue, closeOnDealloc: true)
-                        let standardError = FileHandle(fileDescriptor: standardErrorPipe.readEnd.rawValue, closeOnDealloc: true)
                         let standardErrorCollector = StandardErrorCollector()
                         // Arm both dedicated readers before spawning. Starting them inside the consumption tasks
                         // leaves the child blocked on a full pipe when the cooperative pool is congested.
-                        let standardOutputStream = standardOutput.byteStream()
-                        let standardErrorStream = standardError.byteStream()
+                        let standardOutputStream = standardOutputPipe.readEnd.byteStream()
+                        let standardErrorStream = standardErrorPipe.readEnd.byteStream()
                         let result = try await Subprocess.run(
                             configuration,
                             input: .standardInput,
