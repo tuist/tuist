@@ -13,7 +13,9 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 90
     steps:
-      - run: git config --global core.longpaths true
+      - run: |
+          git config --global core.longpaths true
+          git config --global core.autocrlf false
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
@@ -21,20 +23,25 @@ jobs:
         with:
           swift-version: swift-6.4.1-release
           swift-build: 6.4.1-RELEASE
-      - name: Install zlib for ZIPFoundation
+      - name: Install native archive libraries
         run: |
-          vcpkg install zlib:x64-windows
+          vcpkg install zlib:x64-windows libzip[core]:x64-windows
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $zlib = Join-Path $env:VCPKG_INSTALLATION_ROOT 'installed\x64-windows'
-          # ZIPFoundation's module map links against z, while vcpkg ships zlib.lib.
-          Copy-Item "$zlib\lib\zlib.lib" "$zlib\lib\z.lib"
-          "$zlib\bin" >> $env:GITHUB_PATH
-          "ZLIB_ROOT=$zlib" >> $env:GITHUB_ENV
+          $root = Join-Path $env:VCPKG_INSTALLATION_ROOT 'installed\x64-windows'
+          $libs = Get-ChildItem "$root\lib\*.lib"
+          $libs.Name
+          $zlib = $libs | Where-Object BaseName -Match '^z(lib)?[0-9]*$' | Select-Object -First 1
+          if (!$zlib) { throw 'Missing zlib import library' }
+          foreach ($name in 'z', 'zlib') {
+            if ($zlib.BaseName -ne $name) { Copy-Item $zlib.FullName "$root\lib\$name.lib" }
+          }
+          "$root\bin" >> $env:GITHUB_PATH
+          "VCPKG_PREFIX=$root" >> $env:GITHUB_ENV
       - name: Build native CLI
         run: |
           swift --version
           swift build --product tuist --replace-scm-with-registry --force-resolved-versions --scratch-path D:\b --jobs 3 `
-            -Xcc "-I$env:ZLIB_ROOT\include" -Xlinker "/LIBPATH:$env:ZLIB_ROOT\lib"
+            -Xcc "-I$env:VCPKG_PREFIX\include" -Xlinker "/LIBPATH:$env:VCPKG_PREFIX\lib"
       - name: Smoke test the shared CLI
         run: |
           $bin = swift build --show-bin-path --replace-scm-with-registry --scratch-path D:\b
