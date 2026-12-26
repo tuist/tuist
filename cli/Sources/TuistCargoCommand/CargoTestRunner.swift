@@ -6,6 +6,8 @@ import TOMLDecoder
     import Glibc
 #elseif canImport(Musl)
     import Musl
+#elseif os(Windows)
+    import ucrt
 #endif
 
 /// Tuist's runner for libtest binaries under `tuist cargo test`, installed as Cargo's target runner
@@ -201,7 +203,7 @@ enum CargoTestRunner { // swiftlint:disable:this type_body_length
         let candidates = plan.targets.filter { $0.crate == stem && canonical($0.directory) == directory }
         guard candidates.count > 1 else { return candidates.first }
         let sources = Set(dependencies(of: binary).map {
-            canonical($0.hasPrefix("/") ? $0 : (plan.workspaceRoot as NSString).appendingPathComponent($0))
+            canonical(($0 as NSString).isAbsolutePath ? $0 : (plan.workspaceRoot as NSString).appendingPathComponent($0))
         })
         let matching = candidates.filter { sources.contains(canonical($0.source)) }
         return matching.count == 1 ? matching[0] : nil
@@ -214,23 +216,27 @@ enum CargoTestRunner { // swiftlint:disable:this type_body_length
               let line = text.split(separator: "\n").first,
               let colon = line.range(of: ": ")
         else { return [] }
-        var result: [String] = []
-        var current = ""
-        var escaped = false
-        for character in line[colon.upperBound...] {
-            if escaped {
-                current.append(character); escaped = false
-            } else if character == "\\" {
-                escaped = true
-            } else if character == " " {
-                if !current.isEmpty { result.append(current) }
-                current = ""
-            } else {
-                current.append(character)
+        #if os(Windows)
+            return (try? CargoCacheInvocation.dependencies(String(line))) ?? []
+        #else
+            var result: [String] = []
+            var current = ""
+            var escaped = false
+            for character in line[colon.upperBound...] {
+                if escaped {
+                    current.append(character); escaped = false
+                } else if character == "\\" {
+                    escaped = true
+                } else if character == " " {
+                    if !current.isEmpty { result.append(current) }
+                    current = ""
+                } else {
+                    current.append(character)
+                }
             }
-        }
-        if !current.isEmpty { result.append(current) }
-        return result
+            if !current.isEmpty { result.append(current) }
+            return result
+        #endif
     }
 
     private static func canonical(_ path: String) -> String {
@@ -242,7 +248,8 @@ enum CargoTestRunner { // swiftlint:disable:this type_body_length
     /// the variable out and the binary runs every doctest in its own process, so the runner sets it back.
     static func isMergedDoctest(_ binary: String) -> Bool {
         let url = URL(fileURLWithPath: binary)
-        return url.lastPathComponent == "rust_out" && url.deletingLastPathComponent().lastPathComponent.hasPrefix("rustdoctest")
+        return url.lastPathComponent == "rust_out" + CargoProcess.suffix && url.deletingLastPathComponent().lastPathComponent
+            .hasPrefix("rustdoctest")
     }
 
     // MARK: - Output
@@ -433,9 +440,9 @@ enum CargoTestRunner { // swiftlint:disable:this type_body_length
 
     private static func register(_ spec: CargoTestScheduler.Spec, session: URL) {
         let binaries = session.appendingPathComponent("binaries")
-        let staging = binaries.appendingPathComponent(".\(spec.key)-\(getpid())")
+        let staging = binaries.appendingPathComponent(".\(spec.key)-\(ProcessInfo.processInfo.processIdentifier)")
         guard let data = try? JSONEncoder().encode(spec), (try? data.write(to: staging)) != nil else { return }
-        rename(staging.path, binaries.appendingPathComponent("\(spec.key).json").path)
+        _ = CargoBlobStore.replace(staging.path, binaries.appendingPathComponent("\(spec.key).json").path)
     }
 
     /// Prints what the scheduler recorded for the binary once it has, and returns its exit status; nil when the
@@ -449,7 +456,7 @@ enum CargoTestRunner { // swiftlint:disable:this type_body_length
         while true {
             text = try? String(contentsOf: status, encoding: .utf8)
             if text != nil { break }
-            usleep(2000)
+            Thread.sleep(forTimeInterval: 0.002)
         }
         let parts = (text ?? "").split(separator: " ").map(String.init)
         let resolved: CargoTestScheduler.Status = switch (parts.first, parts.count > 1 ? Int32(parts[1]) : nil) {
@@ -477,11 +484,13 @@ enum CargoTestRunner { // swiftlint:disable:this type_body_length
         case let .signalled(number):
             FileHandle.standardOutput.write(result.stdout)
             FileHandle.standardError.write(result.stderr)
-            _ = signal(number, SIG_DFL)
-            var unblocked = sigset_t()
-            sigemptyset(&unblocked)
-            pthread_sigmask(SIG_SETMASK, &unblocked, nil)
-            raise(number)
+            #if !os(Windows)
+                _ = signal(number, SIG_DFL)
+                var unblocked = sigset_t()
+                sigemptyset(&unblocked)
+                pthread_sigmask(SIG_SETMASK, &unblocked, nil)
+                raise(number)
+            #endif
             return 128 + number
         }
     }
@@ -492,9 +501,13 @@ enum CargoTestRunner { // swiftlint:disable:this type_body_length
     }
 
     static func termination(_ status: Int32) -> Termination {
-        // `WIFEXITED`/`WEXITSTATUS` are macros Swift doesn't import.
-        let signal = status & 0x7F
-        return signal == 0 ? .exited((status >> 8) & 0xFF) : .signalled(signal)
+        #if os(Windows)
+            return .exited(status)
+        #else
+            /// `WIFEXITED`/`WEXITSTATUS` are macros Swift doesn't import.
+            let signal = status & 0x7F
+            return signal == 0 ? .exited((status >> 8) & 0xFF) : .signalled(signal)
+        #endif
     }
 
     /// One test process's outcome: passed when it exited with 0; libtest exits with 101 when its test failed, and
@@ -519,28 +532,47 @@ enum CargoTestRunner { // swiftlint:disable:this type_body_length
     }
 
     static func resolve(_ program: String, environment: [String: String]) -> String {
-        guard !program.contains("/") else { return program }
-        for directory in (environment["PATH"] ?? "/usr/bin:/bin").split(separator: ":") {
-            let candidate = "\(directory)/\(program)"
-            if FileManager.default.isExecutableFile(atPath: candidate) { return candidate }
-        }
-        return program
+        #if os(Windows)
+            return CargoWindows.executables(program, environment: environment)
+                .first { FileManager.default.fileExists(atPath: $0.path) }?.path ?? program
+        #else
+            guard !program.contains("/") else { return program }
+            for directory in (environment["PATH"] ?? "/usr/bin:/bin").split(separator: ":") {
+                let candidate = "\(directory)/\(program)"
+                if FileManager.default.isExecutableFile(atPath: candidate) { return candidate }
+            }
+            return program
+        #endif
     }
 
     /// Replaces the runner with the command, as Cargo would have started it.
     static func execute(_ command: [String], environment: [String: String]) -> Never {
         let program = resolve(command[0], environment: environment)
-        var arguments = command.map { strdup($0) } + [nil]
-        var variables = environment.map { strdup("\($0.key)=\($0.value)") } + [nil]
-        // A program keeps the signals its parent ignores and blocks across exec, which Cargo's child doesn't have.
-        for number: Int32 in 1 ..< 32 where number != SIGKILL && number != SIGSTOP {
-            _ = signal(number, SIG_DFL)
-        }
-        var unblocked = sigset_t()
-        sigemptyset(&unblocked)
-        pthread_sigmask(SIG_SETMASK, &unblocked, nil)
-        execve(program, &arguments, &variables)
-        FileHandle.standardError.write(Data("error: could not run \(program): \(String(cString: strerror(errno)))\n".utf8))
+        #if os(Windows)
+            let child = Process()
+            child.executableURL = URL(fileURLWithPath: program)
+            child.arguments = Array(command.dropFirst())
+            child.environment = environment
+            do {
+                try child.run()
+                child.waitUntilExit()
+                exit(child.terminationStatus)
+            } catch {
+                FileHandle.standardError.write(Data("error: could not run \(program): \(error)\n".utf8))
+            }
+        #else
+            var arguments = command.map { strdup($0) } + [nil]
+            var variables = environment.map { strdup("\($0.key)=\($0.value)") } + [nil]
+            // A program keeps the signals its parent ignores and blocks across exec, which Cargo's child doesn't have.
+            for number: Int32 in 1 ..< 32 where number != SIGKILL && number != SIGSTOP {
+                _ = signal(number, SIG_DFL)
+            }
+            var unblocked = sigset_t()
+            sigemptyset(&unblocked)
+            pthread_sigmask(SIG_SETMASK, &unblocked, nil)
+            execve(program, &arguments, &variables)
+            FileHandle.standardError.write(Data("error: could not run \(program): \(String(cString: strerror(errno)))\n".utf8))
+        #endif
         exit(126)
     }
 }
@@ -557,7 +589,7 @@ extension CargoTestRunner {
         let callerRunner = !(context.environment[CargoCoverage.nextRunnerVariable] ?? "").isEmpty
             || context.environment.contains { key, value in
                 key.hasPrefix("CARGO_TARGET_") && key.hasSuffix("_RUNNER") && !value.isEmpty
-                    && URL(fileURLWithPath: value).lastPathComponent != CargoCoverage.runnerName
+                    && URL(fileURLWithPath: value).lastPathComponent != CargoCoverage.runnerName + CargoProcess.suffix
             }
         return !callerRunner && invocation.executesTests
             && CargoTestService.observes(invocation, environment: context.environment)
@@ -616,6 +648,11 @@ extension CargoTestRunner {
         let planFile = root.appendingPathComponent("test-plan.json")
         try JSONEncoder().encode(plan).write(to: planFile)
         let script = try CargoProcess.installLink(at: root.appendingPathComponent("tuist-cargo-test-runner"))
+        #if os(Windows)
+            let runner = try CargoWindows.runner(script)
+        #else
+            let runner = script
+        #endif
         let host = try? await context.reporting.process.capture(
             environment["RUSTC"] ?? "rustc", arguments: ["-vV"], environment: environment, directory: context.directory
         ).split(separator: "\n").first { $0.hasPrefix("host: ") }.map { String($0.dropFirst(6)) }
@@ -637,7 +674,7 @@ extension CargoTestRunner {
         environment[runnerVariable] = first
         environment[originalRunnerVariable] = environment[first]
         for variable in variables {
-            environment[variable] = script.path
+            environment[variable] = runner.path
         }
         environment[planVariable] = planFile.path
         // Running Cargo twice needs Tuist to wrap the rustdoc Cargo runs doctests with, which a configuration file's

@@ -176,11 +176,11 @@ struct CargoTestReport {
         guard let parts = captures(headingPattern, line) else { return nil }
         let binary = URL(fileURLWithPath: parts[1]).lastPathComponent
             .replacingOccurrences(of: #"-[0-9a-f]{16}(?:\.exe)?$"#, with: "", options: .regularExpression)
-        let path = parts[1].hasPrefix("/") ? parts[1] : directory + "/" + parts[1]
+        let path = CargoProcess.path((parts[1] as NSString).isAbsolutePath ? parts[1] : directory + "/" + parts[1])
         var matches = targets.filter { target in
-            let source = parts[0].hasPrefix("/") ? parts[0] : target.packageDirectory + "/" + parts[0]
+            let source = (parts[0] as NSString).isAbsolutePath ? parts[0] : target.packageDirectory + "/" + parts[0]
             return (target.name == binary || target.name.replacingOccurrences(of: "-", with: "_") == binary)
-                && target.source == source
+                && CargoProcess.path(target.source) == CargoProcess.path(source)
         }
         // Packages of a workspace can share a target's name and package-relative source (`tests/tests.rs` as
         // `integration`): the binary's location says whose it is.
@@ -212,8 +212,8 @@ struct CargoTestReport {
     private static func owns(_ heading: Heading, _ test: Test, packages: Set<String>, directory: String) -> Bool {
         guard let package = heading.packageDirectory, let separator = test.name.range(of: " - ") else { return false }
         let file = String(test.name[..<separator.lowerBound])
-        let path = file.hasPrefix("/") ? file : (heading.workspaceRoot ?? directory) + "/" + file
-        let owner = packages.filter { path.hasPrefix($0 + "/") }.max { $0.count < $1.count }
+        let path = CargoProcess.path((file as NSString).isAbsolutePath ? file : (heading.workspaceRoot ?? directory) + "/" + file)
+        let owner = packages.filter { path.hasPrefix(CargoProcess.path($0) + "/") }.max { $0.count < $1.count }
         return owner == package
     }
 

@@ -19,6 +19,13 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+      - name: Materialize embedded manifest sources on checkouts without symlinks
+        run: |
+          $link = 'cli\Sources\TuistDumpCommand\ProjectDescription'
+          if (Test-Path $link -PathType Leaf) {
+            Remove-Item $link
+            New-Item -ItemType Junction -Path $link -Target (Resolve-Path 'cli\Sources\ProjectDescription')
+          }
       - uses: compnerd/gha-setup-swift@9ff1ee4c44888c5817fc14d1b257ac8cabb4935f # v0.5.1
         with:
           swift-version: swift-6.4.1-release
@@ -60,3 +67,8 @@ jobs:
           & $tuist auth login --help
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & $tuist sandbox list --help
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $fixture = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP\Tuist Windows fixture"
+          'import ProjectDescription', 'let project = Project(name: "NativeWindows")' | Set-Content "$fixture\Project.swift"
+          $manifest = & $tuist dump --path $fixture.FullName
+          if ($LASTEXITCODE -or ($manifest | ConvertFrom-Json).name -ne 'NativeWindows') { throw 'Manifest evaluation failed' }

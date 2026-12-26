@@ -21,14 +21,14 @@ struct CargoClippy {
     /// Whether Cargo's workspace wrapper leaves compilations cacheable: none, or `clippy-driver`.
     static func admitsWorkspaceWrapper(_ environment: [String: String]) -> Bool {
         guard let wrapper = environment["RUSTC_WORKSPACE_WRAPPER"], !wrapper.isEmpty else { return true }
-        return URL(fileURLWithPath: wrapper).lastPathComponent == "clippy-driver"
+        return CargoProcess.programName(wrapper) == "clippy-driver"
     }
 
     /// The rustc arguments of `clippy-driver rustc <arguments>` started as Cargo's workspace wrapper, `nil` otherwise.
     static func compilerArguments(_ arguments: [String], environment: [String: String]) -> [String]? {
-        guard arguments.count > 1, URL(fileURLWithPath: arguments[0]).lastPathComponent == "clippy-driver",
+        guard arguments.count > 1, CargoProcess.programName(arguments[0]) == "clippy-driver",
               let wrapper = environment["RUSTC_WORKSPACE_WRAPPER"], wrapper == arguments[0],
-              URL(fileURLWithPath: arguments[1]).lastPathComponent == "rustc"
+              CargoProcess.programName(arguments[1]) == "rustc"
         else { return nil }
         return Array(arguments.dropFirst())
     }
@@ -40,7 +40,7 @@ struct CargoClippy {
     ) async throws -> CargoClippy? {
         let base = URL(fileURLWithPath: directory.pathString, isDirectory: true)
         let driver = URL(fileURLWithPath: arguments[0], relativeTo: base).standardizedFileURL.resolvingSymlinksInPath()
-        guard driver == sysroot.appendingPathComponent("bin/clippy-driver").resolvingSymlinksInPath(),
+        guard driver == sysroot.appendingPathComponent("bin/clippy-driver" + CargoProcess.suffix).resolvingSymlinksInPath(),
               FileManager.default.isExecutableFile(atPath: driver.path),
               // The driver passes `--sysroot $SYSROOT` to rustc when the arguments name none, a standard library the
               // key would not hold.

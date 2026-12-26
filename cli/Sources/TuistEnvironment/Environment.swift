@@ -234,9 +234,30 @@ public struct Environment: Environmenting {
         arguments: [String] = ProcessInfo.processInfo.arguments
     ) {
         self.processId = processId
-        self.variables = variables
+        #if os(Windows)
+            self.variables = Dictionary(
+                variables.map { ($0.key.uppercased(), $0.value) },
+                uniquingKeysWith: { _, value in value }
+            )
+        #else
+            self.variables = variables
+        #endif
         self.arguments = arguments
     }
+
+    #if os(Windows)
+        /// Protect the directory and its children from permissions inherited from a shared parent.
+        public static func restrictAccess(to path: String) throws {
+            var descriptor: PSECURITY_DESCRIPTOR?
+            guard "D:P(A;OICI;FA;;;OW)".withCString(encodedAs: UTF16.self, {
+                ConvertStringSecurityDescriptorToSecurityDescriptorW($0, 1, &descriptor, nil)
+            }) else { throw CocoaError(.fileWriteNoPermission) }
+            defer { LocalFree(descriptor) }
+            guard path.withCString(encodedAs: UTF16.self, {
+                SetFileSecurityW($0, DWORD(DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION), descriptor)
+            }) else { throw CocoaError(.fileWriteNoPermission) }
+        }
+    #endif
 
     public var homeDirectory: AbsolutePath {
         // swiftlint:disable force_try

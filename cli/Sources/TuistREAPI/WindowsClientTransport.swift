@@ -55,7 +55,7 @@
             }
         }
 
-        // A handle is exclusively leased to one blocking worker until curl_easy_perform returns.
+        /// A handle is exclusively leased to one blocking worker until curl_easy_perform returns.
         private final class Connection: @unchecked Sendable {
             let handle: OpaquePointer
 
@@ -185,7 +185,9 @@
         }
 
         func write(contentsOf elements: some Sequence<Element>) async throws {
-            for element in elements { try await write(element) }
+            for element in elements {
+                try await write(element)
+            }
         }
 
         func finish() async {
@@ -226,7 +228,8 @@
         }
 
         func header(_ bytes: UnsafeBufferPointer<UInt8>) -> Bool {
-            let line = String(decoding: bytes, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let text = String(bytes: bytes, encoding: .utf8) else { return false }
+            let line = text.trimmingCharacters(in: .whitespacesAndNewlines)
             if line.hasPrefix("HTTP/") {
                 guard line.hasPrefix("HTTP/2 ") else { return false }
                 httpStatus = Int(line.dropFirst(7).prefix(3)) ?? 0
@@ -234,7 +237,8 @@
                 let key = line[..<colon].lowercased()
                 let value = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
                 switch key {
-                case "content-type": grpcContent = value.hasPrefix("application/grpc")
+                case "content-type":
+                    grpcContent = value == "application/grpc" || value.hasPrefix("application/grpc+")
                 case "grpc-status": status = Int(value).flatMap(Status.Code.init(rawValue:))
                 case "grpc-message": message = value.removingPercentEncoding ?? value
                 default: metadata.addString(value, forKey: key)

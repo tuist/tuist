@@ -46,7 +46,7 @@ struct CargoRelocation: Equatable {
                 path: URL(fileURLWithPath: workspace).standardizedFileURL.path, placeholder: "@@TUIST_WORKSPACE@@", remapped: "."
             ))
         }
-        roots = roots.filter { $0.path.count > 1 && $0.path.hasPrefix("/") }
+        roots = roots.filter { $0.path.count > 1 && ($0.path as NSString).isAbsolutePath }
         // macOS's `/var`, `/tmp` and `/etc` are links into `/private`; tools name a checkout under `$TMPDIR` either way.
         // Linux has no `/private`: placeholders would give back paths that do not exist, which read as absent inputs.
         #if os(macOS)
@@ -113,7 +113,9 @@ struct CargoRelocation: Equatable {
     /// Replaces each root that appears as a whole path prefix: `/a/proj` matches `/a/proj` and `/a/proj/x`, never
     /// `/a/project`.
     func relative(_ text: String) -> String {
-        guard text.contains("/") else { return text }
+        #if !os(Windows)
+            guard text.contains("/") else { return text }
+        #endif
         var result = text
         for root in roots {
             var output = ""
@@ -148,16 +150,23 @@ struct CargoRelocation: Equatable {
     /// `.dSYM` debuggers read instead, which `CargoRecordedInvocation.unkeyedRoots` leaves unscanned.
     func boundRoots(in data: Data) -> [Root] {
         let scanned = Self.behavioralBytes(data)
-        // `memmem`: on Linux `Data.range(of:)` compares byte by byte, and a linked binary is tens of megabytes.
-        return scanned.withUnsafeBytes { haystack in
-            roots.filter { root in
-                Array(root.path.utf8).withUnsafeBytes { needle in
-                    guard let base = haystack.baseAddress, let pattern = needle.baseAddress,
-                          needle.count > 0 else { return false }
-                    return memmem(base, haystack.count, pattern, needle.count) != nil
+        #if os(Windows)
+            return roots.filter { root in
+                let path = CargoProcess.path(root.path)
+                return [path, path.replacingOccurrences(of: "/", with: "\\")].contains { scanned.range(of: Data($0.utf8)) != nil }
+            }
+        #else
+            // `memmem`: on Linux `Data.range(of:)` compares byte by byte, and a linked binary is tens of megabytes.
+            return scanned.withUnsafeBytes { haystack in
+                roots.filter { root in
+                    Array(root.path.utf8).withUnsafeBytes { needle in
+                        guard let base = haystack.baseAddress, let pattern = needle.baseAddress,
+                              needle.count > 0 else { return false }
+                        return memmem(base, haystack.count, pattern, needle.count) != nil
+                    }
                 }
             }
-        }
+        #endif
     }
 
     /// `boundRoots(in:)` of a file, remembered under the file's identity: a compilation's publication scans its outputs

@@ -2,6 +2,7 @@ import Crypto
 import FileSystem
 import Foundation
 import TuistCAS
+import TuistEnvironment
 import TuistServer
 #if os(Linux) || os(Windows)
     import TuistCoreCache
@@ -45,6 +46,14 @@ struct CargoCacheSetup {
         }
     }
 
+    static func protect(_ directory: URL) throws {
+        #if os(Windows)
+            try Environment.restrictAccess(to: directory.path)
+        #else
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
+        #endif
+    }
+
     func prepare(_ context: CargoExecutionContext, root: URL) async -> Session? {
         guard context.environment["TUIST_CARGO_INNER_WRAPPER"] == nil else { return nil }
         do {
@@ -61,7 +70,7 @@ struct CargoCacheSetup {
                 try? Data().write(to: URL(fileURLWithPath: pruned.pathString))
             }
             let cache = URL(fileURLWithPath: path.pathString)
-            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: cache.path)
+            try Self.protect(cache)
             var environment = context.environment.filter {
                 !$0.key.hasPrefix("TUIST_CARGO_CACHE_") && ![
                     "TUIST_CARGO_RECORDER", "TUIST_CARGO_SCRIPT", "TUIST_CARGO_NATIVE", "TUIST_CARGO_TARGET_DIR",
@@ -131,7 +140,9 @@ struct CargoCacheSetup {
         }
         if readOnly { try? Data().write(to: marker, options: .atomic) }
         try Data(token.utf8).write(to: file, options: .atomic)
-        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+        #if !os(Windows)
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+        #endif
         if !readOnly { try? FileManager.default.removeItem(at: marker) }
     }
 }

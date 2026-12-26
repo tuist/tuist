@@ -65,7 +65,7 @@ extension AbsolutePath {
     public func opaqueParentDirectory() -> AbsolutePath? {
         var opaqueDirectory: AbsolutePath?
         var currentDirectory = parentDirectory
-        while currentDirectory != .root {
+        while !currentDirectory.isRoot {
             if currentDirectory.isOpaqueDirectory { opaqueDirectory = currentDirectory }
             currentDirectory = currentDirectory.parentDirectory
         }

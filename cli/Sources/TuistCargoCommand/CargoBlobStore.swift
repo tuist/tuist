@@ -26,18 +26,22 @@ struct CargoBlobStore {
     static func write(_ data: Data, to file: URL) throws {
         let directory = file.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let temporary = directory.appendingPathComponent(".\(file.lastPathComponent).\(UUID().uuidString).tmp").path
-        let descriptor = open(temporary, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o666)
-        guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
-        do {
-            let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
-            try handle.write(contentsOf: data)
-            try handle.close()
-            guard rename(temporary, file.path) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
-        } catch {
-            unlink(temporary)
-            throw error
-        }
+        #if os(Windows)
+            try data.write(to: file, options: .atomic)
+        #else
+            let temporary = directory.appendingPathComponent(".\(file.lastPathComponent).\(UUID().uuidString).tmp").path
+            let descriptor = open(temporary, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o666)
+            guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+            do {
+                let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+                try handle.write(contentsOf: data)
+                try handle.close()
+                guard rename(temporary, file.path) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+            } catch {
+                unlink(temporary)
+                throw error
+            }
+        #endif
     }
 
     func path(_ digest: REAPI.Digest) -> URL {
@@ -46,9 +50,8 @@ struct CargoBlobStore {
 
     /// Whether a regular file of the digest's size is stored. Readers verify the content they take.
     func contains(_ digest: REAPI.Digest) -> Bool {
-        var value = stat()
-        return lstat(path(digest).path, &value) == 0 && value.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG)
-            && Int64(value.st_size) == digest.sizeBytes
+        guard let value = CargoInputHasher.regularFile(path(digest).path) else { return false }
+        return Int64(value.st_size) == digest.sizeBytes
     }
 
     /// Copies `file` into the store (a clone on APFS) and hashes the copy once, so the digest describes exactly the
@@ -84,22 +87,46 @@ struct CargoBlobStore {
                 Self.published.set(file.path, source, digest)
             }
             if contains(digest) {
-                unlink(temporary.path)
+                Self.removeFile(temporary.path)
                 markUsed(digest)
                 return digest
             }
             let destination = path(digest)
             // A clone keeps the source's times; `rename` replaces any partial blob atomically.
-            guard utimes(temporary.path, nil) == 0, rename(temporary.path, destination.path) == 0 else {
+            guard Self.touch(temporary.path), Self.replace(temporary.path, destination.path) else {
                 throw CocoaError(.fileWriteUnknown)
             }
             // The blob was just hashed: restoration verifies it through this record instead of hashing it again.
             CargoInputHasher(sessionDirectory: root.appendingPathComponent("verified")).remember(destination, digest: digest)
             return digest
         } catch {
-            unlink(temporary.path)
+            Self.removeFile(temporary.path)
             throw error
         }
+    }
+
+    static func removeFile(_ path: String) {
+        #if os(Windows)
+            CargoWindows.removeFile(path)
+        #else
+            unlink(path)
+        #endif
+    }
+
+    static func replace(_ source: String, _ destination: String) -> Bool {
+        #if os(Windows)
+            return CargoWindows.replace(source, destination)
+        #else
+            return rename(source, destination) == 0
+        #endif
+    }
+
+    static func touch(_ path: String) -> Bool {
+        #if os(Windows)
+            return (try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: path)) != nil
+        #else
+            return utimes(path, nil) == 0
+        #endif
     }
 
     /// Renews the blob's use mark when it is more than an hour old. Returns whether it was renewed, which changes the
@@ -110,15 +137,19 @@ struct CargoBlobStore {
     /// `stat`, not Foundation's attributes, which also read extended attributes.
     @discardableResult
     static func markUsed(_ path: String) -> Bool {
-        var info = stat()
-        guard stat(path, &info) == 0 else { return false }
+        #if os(Windows)
+            guard let info = CargoFileStatus(path) else { return false }
+        #else
+            var info = stat()
+            guard stat(path, &info) == 0 else { return false }
+        #endif
         #if os(Linux)
             let modified = info.st_mtim.tv_sec
         #else
             let modified = info.st_mtimespec.tv_sec
         #endif
         guard Date().timeIntervalSince1970 - Double(modified) > 3600 else { return false }
-        return utimes(path, nil) == 0
+        return touch(path)
     }
 
     private final class Published: Sendable {

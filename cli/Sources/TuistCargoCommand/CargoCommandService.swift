@@ -179,7 +179,7 @@ public struct CargoCommandService { // swiftlint:disable:this type_body_length
             environment["TUIST_CARGO_ACTIVE"] = "1"
             environment["TUIST_CARGO_SESSION"] = root.path
             environment["TUIST_CARGO_INNER_WRAPPER"] = innerWrapper
-            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: root.path)
+            try CargoCacheSetup.protect(root)
             let configured = CargoExecutionContext(
                 executable: context.executable, directory: context.directory, arguments: context.arguments,
                 environment: environment, reporting: context.reporting
@@ -213,26 +213,33 @@ public struct CargoCommandService { // swiftlint:disable:this type_body_length
                     Task { await connecting.value(before: connectionDeadline) ?? nil }
                 }
                 defer { connection?.cancel() }
-                // Hooks served by this process start a small native client instead of the whole Swift binary.
-                var hookServer: CargoHookServer?
-                defer { hookServer?.stop() }
-                if innerWrapper == nil, let directory = environment["TUIST_CARGO_CACHE_DIR"],
-                   // At its stable path in the cache: Cargo keys `.rustc_info.json` on the wrapper's path and modification
-                   // time, so a per-session copy would make Cargo probe rustc again on every build.
-                   let client = CargoHookServer.client(cacheDirectory: URL(fileURLWithPath: directory)),
-                   let fallback = try? CargoProcess.ownExecutable(),
-                   let server = CargoHookServer(runner: runner, remote: connection)
-                {
-                    server.start()
-                    hookServer = server
-                    // Before units restore, so the digests restoration records stay in memory too.
-                    CargoInputHasher.serve(session: root, seed: nil)
-                    environment[CargoHookServer.socketVariable] = server.socketPath
-                    environment[CargoHookServer.fallbackVariable] = fallback
-                    environment[CargoHookServer.nativeVariable] = client.path
-                    environment["RUSTC_WRAPPER"] = client.path
-                    environment["CARGO_BUILD_RUSTC_WRAPPER"] = nil
-                } else if innerWrapper == nil {
+                #if os(Windows)
+                    /// Windows runs the invocation-local compiler hook and the session's file broker.
+                    let served = false
+                #else
+                    /// Hooks served by this process start a small native client instead of the whole Swift binary.
+                    var hookServer: CargoHookServer?
+                    defer { hookServer?.stop() }
+                    if innerWrapper == nil, let directory = environment["TUIST_CARGO_CACHE_DIR"],
+                       // At its stable path in the cache: Cargo keys `.rustc_info.json` on the wrapper's path and modification
+                       // time, so a per-session copy would make Cargo probe rustc again on every build.
+                       let client = CargoHookServer.client(cacheDirectory: URL(fileURLWithPath: directory)),
+                       let fallback = try? CargoProcess.ownExecutable(),
+                       let server = CargoHookServer(runner: runner, remote: connection)
+                    {
+                        server.start()
+                        hookServer = server
+                        // Before units restore, so the digests restoration records stay in memory too.
+                        CargoInputHasher.serve(session: root, seed: nil)
+                        environment[CargoHookServer.socketVariable] = server.socketPath
+                        environment[CargoHookServer.fallbackVariable] = fallback
+                        environment[CargoHookServer.nativeVariable] = client.path
+                        environment["RUSTC_WRAPPER"] = client.path
+                        environment["CARGO_BUILD_RUSTC_WRAPPER"] = nil
+                    }
+                    let served = hookServer != nil
+                #endif
+                if !served, innerWrapper == nil {
                     let wrapper = try CargoProcess.installLink(at: root.appendingPathComponent("tuist-cargo-rustc"))
                     environment["RUSTC_WRAPPER"] = wrapper.path
                     environment["CARGO_BUILD_RUSTC_WRAPPER"] = nil
@@ -241,11 +248,16 @@ public struct CargoCommandService { // swiftlint:disable:this type_body_length
                 // served hooks use it directly.
                 let broker = root.appendingPathComponent("cache-broker")
                 var brokerReady = false
-                if hookServer == nil, environment["TUIST_CARGO_CACHE_REMOTE_URL"] != nil {
+                if !served, environment["TUIST_CARGO_CACHE_REMOTE_URL"] != nil {
                     do {
-                        try FileManager.default.createDirectory(
-                            at: broker, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]
-                        )
+                        #if os(Windows)
+                            try FileManager.default.createDirectory(at: broker, withIntermediateDirectories: false)
+                            try CargoCacheSetup.protect(broker)
+                        #else
+                            try FileManager.default.createDirectory(
+                                at: broker, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]
+                            )
+                        #endif
                         environment["TUIST_CARGO_CACHE_BROKER"] = broker.path
                         brokerReady = true
                     } catch { environment["TUIST_CARGO_CACHE_REMOTE_URL"] = nil }
@@ -270,7 +282,6 @@ public struct CargoCommandService { // swiftlint:disable:this type_body_length
                         process: CargoProcess(runner: runner)
                     )
                 }
-                let served = hookServer != nil
                 defer { if served { CargoInputHasher.stopServing(session: root) } }
                 let identities = cache == nil ? nil : Task { [environment, runner] in
                     let process = CargoProcess(runner: runner)
@@ -297,7 +308,7 @@ public struct CargoCommandService { // swiftlint:disable:this type_body_length
                 // Units and entries already in the local store restore without the remote, so Cargo does not wait for it.
                 if unitCache != nil {
                     unitCache?.remote = connection.map { CargoLazyRemote(connection: $0) }
-                } else if hookServer == nil { connecting?.cancel() }
+                } else if !served { connecting?.cancel() }
                 if let unitCache {
                     if unitCache.remote != nil { environment[CargoCacheJournal.writeBehindVariable] = "1" }
                     environment["TUIST_CARGO_TARGET_DIR"] = unitCache.targetDirectory.path
@@ -306,7 +317,7 @@ public struct CargoCommandService { // swiftlint:disable:this type_body_length
                     if let library = CargoReadRecorder.prepare(cacheDirectory: unitCache.root) {
                         environment["TUIST_CARGO_RECORDER"] = library.path
                         // Served sessions start build-script runs with the hook client as well.
-                        environment["TUIST_CARGO_SCRIPT"] = hookServer == nil ? try? CargoProcess.ownExecutable()
+                        environment["TUIST_CARGO_SCRIPT"] = !served ? try? CargoProcess.ownExecutable()
                             : environment["RUSTC_WRAPPER"]
                     }
                 }
@@ -354,8 +365,10 @@ public struct CargoCommandService { // swiftlint:disable:this type_body_length
                     defer { group.cancelAll() }
                     try Task.checkCancellation()
                     defer { prefetch.cancel() }
-                    try await executeSession(child, root: root, started: started, drain: { [hookServer] in
-                        await hookServer?.drain()
+                    try await executeSession(child, root: root, started: started, drain: {
+                        #if !os(Windows)
+                            await hookServer?.drain()
+                        #endif
                     }, settle: { succeeded in
                         prefetch.cancel()
                         await prefetch.value

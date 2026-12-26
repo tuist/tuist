@@ -471,7 +471,9 @@ extension CargoUnitCache {
         let fingerprint = unit.fingerprint + "/"
         let ordered = unit.files.filter { !$0.path.hasPrefix(fingerprint) } + unit.files
             .filter { $0.path.hasPrefix(fingerprint) }
-        var times = [timespec](repeating: timespec(tv_sec: Int(date.timeIntervalSince1970), tv_nsec: 0), count: 2)
+        #if !os(Windows)
+            var times = [timespec](repeating: timespec(tv_sec: Int(date.timeIntervalSince1970), tv_nsec: 0), count: 2)
+        #endif
         do {
             var created = Set<String>()
             for directory in unit.directories + ordered.map({ ($0.path as NSString).deletingLastPathComponent }) {
@@ -496,14 +498,18 @@ extension CargoUnitCache {
                 if !Self.clone(blob.path, to: destination) {
                     let temporary = (destination as NSString).deletingLastPathComponent + "/.tuist-" + UUID().uuidString
                     try FileManager.default.copyItem(atPath: blob.path, toPath: temporary)
-                    guard rename(temporary, destination) == 0 else {
-                        unlink(temporary)
+                    guard CargoBlobStore.replace(temporary, destination) else {
+                        CargoBlobStore.removeFile(temporary)
                         throw CocoaError(.fileWriteUnknown)
                     }
                 }
-                guard chmod(destination, file.executable ? 0o755 : 0o644) == 0,
-                      utimensat(AT_FDCWD, destination, &times, 0) == 0
-                else { throw CocoaError(.fileWriteUnknown) }
+                #if os(Windows)
+                    try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: destination)
+                #else
+                    guard chmod(destination, file.executable ? 0o755 : 0o644) == 0,
+                          utimensat(AT_FDCWD, destination, &times, 0) == 0
+                    else { throw CocoaError(.fileWriteUnknown) }
+                #endif
                 if file.certified == true { try? CargoCacheInputs.certify(file.digest, environment: environment) }
             }
             remember([unit], at: date)
@@ -705,6 +711,9 @@ extension CargoUnitCache {
     private static func isSafe(_ unit: Unit) -> Bool {
         guard isUnitName(unit.name) else { return false }
         return (unit.directories + unit.files.map(\.path)).allSatisfy { path in
+            #if os(Windows)
+                guard !path.contains("\\"), !path.contains(":") else { return false }
+            #endif
             let components = path.split(separator: "/", omittingEmptySubsequences: false)
             return !path.hasPrefix("/") && [".fingerprint", "build", "deps"].contains(String(components.first ?? ""))
                 && components.allSatisfy { !$0.isEmpty && $0 != "." && $0 != ".." }
@@ -712,6 +721,9 @@ extension CargoUnitCache {
     }
 
     private static func isUnitName(_ name: String) -> Bool {
+        #if os(Windows)
+            guard !name.contains("\\"), !name.contains(":") else { return false }
+        #endif
         guard let separator = name.lastIndex(of: "-") else { return false }
         let hash = name[name.index(after: separator)...]
         return hash.count == 16 && hash.allSatisfy(\.isHexDigit) && !name.contains("/") && name.first != "."
@@ -836,7 +848,7 @@ extension CargoUnitCache {
         #if canImport(Darwin)
             let profileEntries = restored.units.isEmpty ? nil : Self.walk(profile)
         #else
-            let profileEntries: [String: stat]? = nil
+            let profileEntries: [String: CargoFileStatus]? = nil
         #endif
         let fingerprintFiles = profileEntries.map(Self.fingerprintFiles)
         let reused = candidates.compactMap { name in
@@ -919,7 +931,7 @@ extension CargoUnitCache {
 
     /// The files directly in each unit's fingerprint directory of a profile walk, by unit: `.fingerprint/<unit>`, or
     /// `build/<package>/<hash>/fingerprint` in Cargo 1.100's layout.
-    private static func fingerprintFiles(_ entries: [String: stat]) -> [String: Set<String>] {
+    private static func fingerprintFiles(_ entries: [String: CargoFileStatus]) -> [String: Set<String>] {
         var result: [String: Set<String>] = [:]
         for path in entries.keys {
             let components = path.split(separator: "/", omittingEmptySubsequences: false)
@@ -934,7 +946,7 @@ extension CargoUnitCache {
 
     /// `isUntouched` from a walk of the profile instead of a listing and a status call per file.
     private static func isUntouched(
-        _ unit: Unit, since date: Date, entries: [String: stat], fingerprints: [String: Set<String>]
+        _ unit: Unit, since date: Date, entries: [String: CargoFileStatus], fingerprints: [String: Set<String>]
     ) -> Bool {
         let fingerprint = unit.fingerprint + "/"
         let listed = Set(unit.files.map(\.path).filter { $0.hasPrefix(fingerprint) })
@@ -948,7 +960,12 @@ extension CargoUnitCache {
             #else
                 let modified = value.st_mtimespec
             #endif
-            return value.st_mode & S_IFMT == S_IFREG && Int64(value.st_size) == file.size
+            #if os(Windows)
+                let regular = !value.directory
+            #else
+                let regular = value.st_mode & S_IFMT == S_IFREG
+            #endif
+            return regular && Int64(value.st_size) == file.size
                 && modified.tv_sec == seconds && modified.tv_nsec == 0
         }
     }
@@ -958,12 +975,12 @@ extension CargoUnitCache {
               let text = try? String(contentsOf: depInfo, encoding: .utf8),
               let sources = try? CargoCacheInvocation.dependencies(text), !sources.isEmpty
         else { return false }
-        let roots = ["registry/src/", "git/checkouts/"].map { cargoHome.path + "/" + $0 }
+        let roots = ["registry/src/", "git/checkouts/"].map { CargoProcess.path(cargoHome.path) + "/" + $0 }
         var sawDependency = false
         for source in sources {
-            let path = URL(fileURLWithPath: source).standardizedFileURL.path
+            let path = CargoProcess.path(URL(fileURLWithPath: source).standardizedFileURL.path)
             if roots.contains(where: path.hasPrefix) { sawDependency = true; continue }
-            if path.hasPrefix(targetDirectory.path + "/") { continue }
+            if path.hasPrefix(CargoProcess.path(targetDirectory.path) + "/") { continue }
             return false
         }
         return sawDependency
@@ -998,8 +1015,10 @@ extension CargoUnitCache {
             for entry in local {
                 guard let rerun = entry["RerunIfChanged"] as? [String: Any] else { continue }
                 guard let paths = rerun["paths"] as? [String] else { return nil }
-                for path in paths where path.hasPrefix("/") {
-                    guard let root = relocation.roots.first(where: { path.hasPrefix($0.path + "/") }) else { return nil }
+                for path in paths where (path as NSString).isAbsolutePath {
+                    guard let root = relocation.roots
+                        .first(where: { CargoProcess.path(path).hasPrefix(CargoProcess.path($0.path) + "/") })
+                    else { return nil }
                     bound.insert(root.path)
                 }
             }
@@ -1041,7 +1060,7 @@ extension CargoUnitCache {
             directories.append(tree)
             guard let entries = FileManager.default.enumerator(atPath: base.path) else { return nil }
             for case let entry as String in entries {
-                let path = tree + "/" + entry
+                let path = tree + "/" + CargoProcess.path(entry)
                 let properties = try? profile.appendingPathComponent(path)
                     .resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
                 if properties?.isSymbolicLink == true { return nil }
@@ -1088,7 +1107,7 @@ extension CargoUnitCache {
 
     /// The `<name>-<version>` registry directory every dep-info source of the unit is in, if there is exactly one.
     private func registryPackage(_ depInfo: [URL]) -> String? {
-        let registry = cargoHome.path + "/registry/src/"
+        let registry = CargoProcess.path(cargoHome.path) + "/registry/src/"
         var packages: Set<String> = []
         for file in depInfo {
             guard let text = try? String(contentsOf: file, encoding: .utf8),
@@ -1111,10 +1130,17 @@ extension CargoUnitCache {
     private func withBuildLock<T>(_ body: () -> T) -> T? {
         guard (try? FileManager.default.createDirectory(at: profile, withIntermediateDirectories: true)) != nil
         else { return nil }
-        let lock = open(profile.appendingPathComponent(".cargo-lock").path, O_CREAT | O_RDWR | O_CLOEXEC, 0o644)
-        guard lock >= 0 else { return nil }
-        defer { close(lock) }
-        guard flock(lock, LOCK_EX) == 0 else { return nil }
+        #if os(Windows)
+            let held = profile.appendingPathComponent(".cargo-build-lock")
+            let path = FileManager.default.fileExists(atPath: held.path) ? held : profile.appendingPathComponent(".cargo-lock")
+            guard let lock = CargoWindows.Lock(path.path), lock.acquire() else { return nil }
+            defer { lock.unlock() }
+        #else
+            let lock = open(profile.appendingPathComponent(".cargo-lock").path, O_CREAT | O_RDWR | O_CLOEXEC, 0o644)
+            guard lock >= 0 else { return nil }
+            defer { close(lock) }
+            guard flock(lock, LOCK_EX) == 0 else { return nil }
+        #endif
         return body()
     }
 

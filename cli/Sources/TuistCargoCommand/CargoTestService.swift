@@ -195,7 +195,7 @@ struct CargoTestService {
             defer { gate.finish() }
             do {
                 try await runner.runWithOutputHandler(
-                    arguments: ["/usr/bin/env", context.executable] + context.arguments,
+                    arguments: CargoProcess.command(context.executable, environment: context.environment) + context.arguments,
                     environment: environment, workingDirectory: context.directory,
                     onIncompleteOutput: { output.discard() },
                     onOutput: { gate.receive($0) }
@@ -255,7 +255,7 @@ struct CargoTestService {
         } else {
             do {
                 try await runner.runWithOutputHandler(
-                    arguments: ["/usr/bin/env", context.executable] + context.arguments,
+                    arguments: CargoProcess.command(context.executable, environment: context.environment) + context.arguments,
                     environment: context.environment, workingDirectory: context.directory,
                     onIncompleteOutput: { output.discard() },
                     onOutput: { output.receive($0) }

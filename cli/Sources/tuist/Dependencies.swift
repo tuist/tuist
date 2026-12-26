@@ -181,7 +181,6 @@ func initNoora(jsonThroughNoora: Bool = false) -> Noora {
         }
     }
 #else
-    /// Linux-specific initialization - simpler setup without macOS-specific features
     private func withDependencies(_ action: (SessionPaths) async throws -> Void) async throws {
         let stateDirectory = Environment.current.stateDirectory
         let sessionId = UUID().uuidString
@@ -194,7 +193,11 @@ func initNoora(jsonThroughNoora: Bool = false) -> Noora {
             try fileManager.createDirectory(atPath: sessionDirectory.pathString, withIntermediateDirectories: true)
         }
         // Logs can hold secrets, so other users of the machine can't read them. Some file systems have no permissions.
-        try? fileManager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: sessionDirectory.pathString)
+        #if os(Windows)
+            try Environment.restrictAccess(to: sessionDirectory.pathString)
+        #else
+            try? fileManager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: sessionDirectory.pathString)
+        #endif
         fileManager.createFile(atPath: logFilePath.pathString, contents: nil)
 
         let sessionPaths = SessionPaths(

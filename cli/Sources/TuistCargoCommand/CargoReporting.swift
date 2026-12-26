@@ -435,7 +435,8 @@ struct CargoReporting { // swiftlint:disable:this type_body_length
     /// detached one ends. Debugging waits too, to print the server's answer. So does a container's first process
     /// (`docker run --rm image tuist cargo build`): the container, and the detached sender with it, stops when it exits.
     static func detachesBuilds(environment: [String: String]) -> Bool {
-        environment["TUIST_DEBUG"] != "1" && CIController().ciInfo() == nil && !Environment.current.isCI && getpid() != 1
+        environment["TUIST_DEBUG"] != "1" && CIController().ciInfo() == nil && !Environment.current.isCI && ProcessInfo
+            .processInfo.processIdentifier != 1
     }
 
     private func submit(_ payload: [String: Any], kind: String) async {
@@ -488,48 +489,60 @@ extension CargoReporting {
     /// start; the caller then sends the report itself.
     static func detach(_ data: Data, kind: String, handle: String, serverURL: URL) -> Bool {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("tuist-cargo-report-\(UUID().uuidString).json")
-        guard FileManager.default.createFile(atPath: file.path, contents: data, attributes: [.posixPermissions: 0o600]),
-              let executable = try? CargoProcess.ownExecutable()
-        else { return false }
-        #if canImport(Darwin)
-            var attributes: posix_spawnattr_t?
-            var actions: posix_spawn_file_actions_t?
-            /// Only the descriptors the actions set up.
-            let flags = POSIX_SPAWN_SETSID | POSIX_SPAWN_CLOEXEC_DEFAULT
+        #if os(Windows)
+            guard let executable = try? CargoProcess.ownExecutable(),
+                  (try? Data().write(to: file, options: .withoutOverwriting)) != nil else { return false }
+            guard (try? Environment.restrictAccess(to: file.path)) != nil,
+                  (try? data.write(to: file)) != nil,
+                  CargoWindows.detach([executable, "cargo", "__report", kind, handle, serverURL.absoluteString, file.path])
+            else {
+                try? FileManager.default.removeItem(at: file)
+                return false
+            }
         #else
-            var attributes = posix_spawnattr_t()
-            var actions = posix_spawn_file_actions_t()
-            /// `POSIX_SPAWN_SETSID` in glibc (2.26 or later, only under `_GNU_SOURCE`) and musl.
-            let flags: Int32 = 0x80
-        #endif
-        posix_spawnattr_init(&attributes)
-        defer { posix_spawnattr_destroy(&attributes) }
-        posix_spawnattr_setflags(&attributes, Int16(flags))
-        posix_spawn_file_actions_init(&actions)
-        defer { posix_spawn_file_actions_destroy(&actions) }
-        for descriptor: Int32 in [0, 1, 2] {
-            posix_spawn_file_actions_addopen(&actions, descriptor, "/dev/null", descriptor == 0 ? O_RDONLY : O_WRONLY, 0)
-        }
-        #if !canImport(Darwin)
-            // Linux has no `POSIX_SPAWN_CLOEXEC_DEFAULT`: close every other descriptor, such as a jobserver pipe this
-            // process inherited, or the caller that waits for its end waits for the upload. glibc and musl ignore a
-            // close action whose descriptor is no longer open (the listing's own).
-            for name in (try? FileManager.default.contentsOfDirectory(atPath: "/proc/self/fd")) ?? [] {
-                if let descriptor = Int32(name, radix: 10), descriptor > 2 {
-                    posix_spawn_file_actions_addclose(&actions, descriptor)
+            guard FileManager.default.createFile(atPath: file.path, contents: data, attributes: [.posixPermissions: 0o600]),
+                  let executable = try? CargoProcess.ownExecutable()
+            else { return false }
+            #if canImport(Darwin)
+                var attributes: posix_spawnattr_t?
+                var actions: posix_spawn_file_actions_t?
+                /// Only the descriptors the actions set up.
+                let flags = POSIX_SPAWN_SETSID | POSIX_SPAWN_CLOEXEC_DEFAULT
+            #else
+                var attributes = posix_spawnattr_t()
+                var actions = posix_spawn_file_actions_t()
+                /// `POSIX_SPAWN_SETSID` in glibc (2.26 or later, only under `_GNU_SOURCE`) and musl.
+                let flags: Int32 = 0x80
+            #endif
+            posix_spawnattr_init(&attributes)
+            defer { posix_spawnattr_destroy(&attributes) }
+            posix_spawnattr_setflags(&attributes, Int16(flags))
+            posix_spawn_file_actions_init(&actions)
+            defer { posix_spawn_file_actions_destroy(&actions) }
+            for descriptor: Int32 in [0, 1, 2] {
+                posix_spawn_file_actions_addopen(&actions, descriptor, "/dev/null", descriptor == 0 ? O_RDONLY : O_WRONLY, 0)
+            }
+            #if !canImport(Darwin)
+                // Linux has no `POSIX_SPAWN_CLOEXEC_DEFAULT`: close every other descriptor, such as a jobserver pipe this
+                // process inherited, or the caller that waits for its end waits for the upload. glibc and musl ignore a
+                // close action whose descriptor is no longer open (the listing's own).
+                for name in (try? FileManager.default.contentsOfDirectory(atPath: "/proc/self/fd")) ?? [] {
+                    if let descriptor = Int32(name, radix: 10), descriptor > 2 {
+                        posix_spawn_file_actions_addclose(&actions, descriptor)
+                    }
                 }
+            #endif
+            // Typed, so Xcode 26's Foundation does not take `file.path` for `path(percentEncoded:)`.
+            let command: [String] = [executable, "cargo", "__report", kind, handle, serverURL.absoluteString, file.path]
+            let arguments = command.map { strdup($0) }
+            let variables = ProcessInfo.processInfo.environment.map { strdup("\($0.key)=\($0.value)") }
+            defer { (arguments + variables).forEach { free($0) } }
+            var identifier: pid_t = 0
+            guard posix_spawn(&identifier, executable, &actions, &attributes, arguments + [nil], variables + [nil]) == 0 else {
+                try? FileManager.default.removeItem(at: file)
+                return false
             }
         #endif
-        // Typed, so Xcode 26's Foundation does not take `file.path` for `path(percentEncoded:)`.
-        let command: [String] = [executable, "cargo", "__report", kind, handle, serverURL.absoluteString, file.path]
-        let arguments = command.map { strdup($0) }
-        let variables = ProcessInfo.processInfo.environment.map { strdup("\($0.key)=\($0.value)") }
-        defer { (arguments + variables).forEach { free($0) } }
-        var identifier: pid_t = 0
-        guard posix_spawn(&identifier, executable, &actions, &attributes, arguments + [nil], variables + [nil]) == 0 else {
-            try? FileManager.default.removeItem(at: file)
-            return false
-        }
         return true
     }
 
@@ -569,7 +582,7 @@ extension CargoReporting {
             let package: [Package]
         }
         var root = directory.standardizedFileURL
-        while root.path != "/" {
+        while root.path != root.deletingLastPathComponent().path {
             let lock = root.appendingPathComponent("Cargo.lock")
             if FileManager.default.fileExists(atPath: lock.path) {
                 guard FileManager.default.fileExists(atPath: root.appendingPathComponent("Cargo.toml").path),

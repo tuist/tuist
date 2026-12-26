@@ -57,12 +57,16 @@ enum CargoCacheJournal {
     /// Notes a cache-relative index file this build used, so the next build can fetch it before it is needed.
     static func use(_ path: String, environment: [String: String]) {
         guard let session = environment["TUIST_CARGO_SESSION"], isIndexPath(path) else { return }
-        let descriptor = open(session + "/cache-used", O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0o600)
-        guard descriptor >= 0 else { return }
-        defer { close(descriptor) }
-        // One short `O_APPEND` write is atomic, so concurrent hooks never interleave lines.
-        let line = Array((path + "\n").utf8)
-        _ = line.withUnsafeBytes { write(descriptor, $0.baseAddress, $0.count) }
+        #if os(Windows)
+            CargoWindows.append(Data((path + "\n").utf8), to: session + "/cache-used")
+        #else
+            let descriptor = open(session + "/cache-used", O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0o600)
+            guard descriptor >= 0 else { return }
+            defer { close(descriptor) }
+            /// One short `O_APPEND` write is atomic, so concurrent hooks never interleave lines.
+            let line = Array((path + "\n").utf8)
+            _ = line.withUnsafeBytes { write(descriptor, $0.baseAddress, $0.count) }
+        #endif
     }
 
     /// The index files hooks noted, most recent last, without repeats.

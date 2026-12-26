@@ -189,7 +189,11 @@ private enum CredentialFileLocator {
     }
 
     private static func setPermissions(_ permissions: Int, at path: AbsolutePath) throws {
-        try FileManager.default.setAttributes([.posixPermissions: permissions], ofItemAtPath: path.pathString)
+        #if os(Windows)
+            try Environment.restrictAccess(to: path.pathString)
+        #else
+            try FileManager.default.setAttributes([.posixPermissions: permissions], ofItemAtPath: path.pathString)
+        #endif
     }
 }
 

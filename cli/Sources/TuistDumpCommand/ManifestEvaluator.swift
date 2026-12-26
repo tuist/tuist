@@ -18,7 +18,7 @@ struct SwiftModule: Equatable {
     }
 }
 
-/// Evaluates manifests with the Swift toolchain on `PATH`, the Linux counterpart of `ManifestLoader`.
+/// Evaluates manifests with the Swift toolchain on `PATH` outside macOS.
 ///
 /// Swift on Linux has no stable ABI or module format across compiler versions, so Tuist can't ship
 /// a prebuilt ProjectDescription. It compiles the embedded sources once per toolchain instead and
@@ -107,13 +107,31 @@ struct ManifestEvaluator {
         projectDescription: SwiftModule,
         helpers: [SwiftModule]
     ) async throws -> Data {
-        let arguments = ["swift", "-suppress-warnings"]
-            + ([projectDescription] + helpers).flatMap(\.arguments)
-            + [manifestPath.pathString, "--tuist-dump"]
+        let modules = [projectDescription] + helpers
+        let workingDirectory = try await Environment.current.currentWorkingDirectory()
+        var environment = toolchainEnvironment()
+        #if os(Windows)
+            let temporary = try TemporaryDirectory(removeTreeOnDeinit: true)
+            defer { withExtendedLifetime(temporary) {} }
+            let executable = temporary.path.appending(component: "manifest.exe")
+            try await commandRunner.runAndWait(
+                arguments: ["swiftc", "-suppress-warnings"] + modules.flatMap(\.arguments)
+                    + [manifestPath.pathString, "-o", executable.pathString],
+                environment: environment,
+                workingDirectory: workingDirectory
+            )
+            environment["PATH"] = (modules.map(\.directory.pathString) + [environment["PATH"] ?? ""]).joined(separator: ";")
+            let arguments = [executable.pathString, "--tuist-dump"]
+        #else
+            let arguments = ["swift", "-suppress-warnings"] + modules.flatMap(\.arguments) + [
+                manifestPath.pathString,
+                "--tuist-dump",
+            ]
+        #endif
         let output = try await commandRunner.capture(
             arguments: arguments,
-            environment: toolchainEnvironment(),
-            workingDirectory: try await Environment.current.currentWorkingDirectory()
+            environment: environment,
+            workingDirectory: workingDirectory
         )
         guard let start = output.range(of: Self.startToken, options: .literal),
               let end = output.range(of: Self.endToken, options: [.literal, .backwards]),
@@ -141,18 +159,27 @@ struct ManifestEvaluator {
     /// for the linker, and `HOME` and `SWIFTLY_*` for swiftly's proxies.
     private func toolchainEnvironment() -> [String: String] {
         let toolchainVariables = Environment.current.variables.filter { key, _ in
-            key == "PATH" || key == "HOME" || key.hasPrefix("SWIFTLY_")
+            #if os(Windows)
+                if ["SYSTEMROOT", "TEMP", "TMP", "USERPROFILE", "LOCALAPPDATA", "SDKROOT", "LIB", "INCLUDE"]
+                    .contains(key) { return true }
+            #endif
+            return key == "PATH" || key == "HOME" || key.hasPrefix("SWIFTLY_")
         }
         return Environment.current.manifestLoadingVariables.merging(toolchainVariables, uniquingKeysWith: { $1 })
     }
 
     private func compileLibrary(name: String, outputDirectory: AbsolutePath, arguments: [String]) async throws {
+        #if os(Windows)
+            let library = "\(name).dll"
+        #else
+            let library = "lib\(name).so"
+        #endif
         try await commandRunner.runAndWait(
             arguments: [
                 "swiftc",
                 "-module-name", name,
                 "-emit-module-path", outputDirectory.appending(component: "\(name).swiftmodule").pathString,
-                "-o", outputDirectory.appending(component: "lib\(name).so").pathString,
+                "-o", outputDirectory.appending(component: library).pathString,
                 "-working-directory", outputDirectory.pathString,
             ] + Self.libraryFlags + arguments,
             environment: toolchainEnvironment()
@@ -167,7 +194,12 @@ struct ManifestEvaluator {
         build: (AbsolutePath) async throws -> Void
     ) async throws -> SwiftModule {
         let cacheDirectory = try cacheDirectoriesProvider.cacheDirectory(for: .projectDescriptionHelpers)
-        let key = "linux-\(name)-\(hash.map { String(format: "%02x", $0) }.joined())"
+        #if os(Windows)
+            let platform = "windows"
+        #else
+            let platform = "linux"
+        #endif
+        let key = "\(platform)-\(name)-\(hash.map { String(format: "%02x", $0) }.joined())"
         let module = SwiftModule(name: name, directory: cacheDirectory.appending(component: key))
         if try await fileSystem.exists(module.directory) {
             await fileSystem.markCacheEntryUsed(at: module.directory)

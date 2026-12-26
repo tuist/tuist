@@ -21,9 +21,14 @@ final class CargoFlight: Sendable {
     /// How long this build waited for another build to release the key.
     let waited: TimeInterval
     private let path: String
-    private let descriptor: Mutex<Int32>
+    #if os(Windows)
+        private typealias Descriptor = UInt
+    #else
+        private typealias Descriptor = Int32
+    #endif
+    private let descriptor: Mutex<Descriptor?>
 
-    private init(path: String, descriptor: Int32, waited: TimeInterval) {
+    private init(path: String, descriptor: Descriptor, waited: TimeInterval) {
         self.path = path
         self.descriptor = Mutex(descriptor)
         self.waited = waited
@@ -64,11 +69,15 @@ final class CargoFlight: Sendable {
     /// Ends the claim. The file is unlinked while still locked, so a build that opened it before sees that its lock
     /// names no flight and opens the path again, rather than both owning the key.
     func release() {
-        descriptor.withLock { descriptor in
-            guard descriptor >= 0 else { return }
-            unlink(path)
-            close(descriptor)
-            descriptor = -1
+        descriptor.withLock { held in
+            guard let descriptor = held else { return }
+            #if os(Windows)
+                CargoWindows.release(descriptor)
+            #else
+                unlink(path)
+                close(descriptor)
+            #endif
+            held = nil
         }
     }
 
@@ -76,30 +85,40 @@ final class CargoFlight: Sendable {
 
     /// Locks the flight at `path` without waiting, or `nil` when another process holds it.
     private static func claim(_ path: String, started: Date?) throws -> CargoFlight? {
-        var descriptor = open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
-        if descriptor < 0, errno == ENOENT {
-            try FileManager.default.createDirectory(
-                atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true
-            )
-            descriptor = open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
-        }
-        guard descriptor >= 0 else { throw Unusable() }
-        guard flock(descriptor, LOCK_EX | LOCK_NB) == 0 else {
-            let error = errno
-            close(descriptor)
-            if error == EWOULDBLOCK { return nil }
-            throw Unusable()
-        }
-        // The previous owner unlinked the file it held: a lock on it claims nothing, so this counts as still busy
-        // and the next attempt opens the path again.
-        var held = stat()
-        var named = stat()
-        guard fstat(descriptor, &held) == 0, stat(path, &named) == 0,
-              held.st_dev == named.st_dev, held.st_ino == named.st_ino
-        else {
-            close(descriptor)
-            return nil
-        }
+        #if os(Windows)
+            if started == nil {
+                try FileManager.default.createDirectory(
+                    at: URL(fileURLWithPath: path).deletingLastPathComponent(),
+                    withIntermediateDirectories: true
+                )
+            }
+            guard let descriptor = try CargoWindows.flight(path) else { return nil }
+        #else
+            var descriptor = open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
+            if descriptor < 0, errno == ENOENT {
+                try FileManager.default.createDirectory(
+                    atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true
+                )
+                descriptor = open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
+            }
+            guard descriptor >= 0 else { throw Unusable() }
+            guard flock(descriptor, LOCK_EX | LOCK_NB) == 0 else {
+                let error = errno
+                close(descriptor)
+                if error == EWOULDBLOCK { return nil }
+                throw Unusable()
+            }
+            // The previous owner unlinked the file it held: a lock on it claims nothing, so this counts as still busy
+            // and the next attempt opens the path again.
+            var held = stat()
+            var named = stat()
+            guard fstat(descriptor, &held) == 0, stat(path, &named) == 0,
+                  held.st_dev == named.st_dev, held.st_ino == named.st_ino
+            else {
+                close(descriptor)
+                return nil
+            }
+        #endif
         return CargoFlight(path: path, descriptor: descriptor, waited: started.map { Date().timeIntervalSince($0) } ?? 0)
     }
 }

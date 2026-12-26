@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 #if canImport(Darwin)
     import Darwin
 #elseif canImport(Glibc)
@@ -51,7 +52,8 @@ final class CargoTestScheduler { // swiftlint:disable:this type_body_length
 
         /// Coverage's recorder, which the scheduler does itself instead of starting a shell for every test.
         var recordsInline: Bool {
-            collectsCoverage && next.count == 1 && URL(fileURLWithPath: next[0]).lastPathComponent == CargoCoverage.runnerName
+            collectsCoverage && next.count == 1 && URL(fileURLWithPath: next[0]).lastPathComponent == CargoCoverage
+                .runnerName + CargoProcess.suffix
         }
     }
 
@@ -112,11 +114,42 @@ final class CargoTestScheduler { // swiftlint:disable:this type_body_length
     }
 
     private final class Child {
-        let pid: pid_t
+        #if os(Windows)
+            let process: Process
+            final class Capture: Sendable {
+                let state = Mutex((stdout: Data(), stderr: Data(), open: 2))
+            }
+
+            let capture = Capture()
+
+            init(process: Process, unit: Unit, output: Pipe, error: Pipe, started: Date, record: String?) {
+                self.process = process
+                self.unit = unit
+                self.record = record
+                self.started = started
+                for (pipe, standardOutput) in [(output, true), (error, false)] {
+                    let handle = pipe.fileHandleForReading
+                    let buffer = capture
+                    Thread.detachNewThread {
+                        defer { buffer.state.withLock { $0.open -= 1 } }
+                        while let bytes = try? handle.read(upToCount: 65536), !bytes.isEmpty {
+                            let reading = buffer.state.withLock {
+                                guard $0.open > 0 else { return false }
+                                if standardOutput { $0.stdout.append(bytes) } else { $0.stderr.append(bytes) }
+                                return true
+                            }
+                            if !reading { break }
+                        }
+                    }
+                }
+            }
+        #else
+            let pid: pid_t
+            /// The read end of its standard output pipe; the other descriptor is standard error's.
+            let output: Int32
+            var descriptors: [Int32]
+        #endif
         let unit: Unit
-        /// The read end of its standard output pipe; the other descriptor is standard error's.
-        let output: Int32
-        var descriptors: [Int32]
         var stdout = Data()
         var stderr = Data()
         let started: Date
@@ -126,13 +159,23 @@ final class CargoTestScheduler { // swiftlint:disable:this type_body_length
         /// The test recorder's record of a batch, without its extension.
         let record: String?
 
-        init(pid: pid_t, unit: Unit, output: Int32, error: Int32, started: Date, record: String?) {
-            self.pid = pid
-            self.unit = unit
-            self.record = record
-            self.started = started
-            self.output = output
-            descriptors = [output, error]
+        #if !os(Windows)
+            init(pid: pid_t, unit: Unit, output: Int32, error: Int32, started: Date, record: String?) {
+                self.pid = pid
+                self.unit = unit
+                self.record = record
+                self.started = started
+                self.output = output
+                descriptors = [output, error]
+            }
+        #endif
+
+        func terminate() {
+            #if os(Windows)
+                if process.isRunning { process.terminate() }
+            #else
+                kill(pid, SIGKILL)
+            #endif
         }
     }
 
@@ -212,12 +255,16 @@ final class CargoTestScheduler { // swiftlint:disable:this type_body_length
     /// Kills every process still running; their binaries get no result.
     func stop() {
         for child in children {
-            kill(child.pid, SIGKILL)
+            child.terminate()
         }
         for child in children {
-            var status: Int32 = 0
-            _ = waitpid(child.pid, &status, 0)
-            child.descriptors.forEach { _ = close($0) }
+            #if os(Windows)
+                child.process.waitUntilExit()
+            #else
+                var status: Int32 = 0
+                _ = waitpid(child.pid, &status, 0)
+                child.descriptors.forEach { _ = close($0) }
+            #endif
         }
         children = []
         queue = []
@@ -270,71 +317,109 @@ final class CargoTestScheduler { // swiftlint:disable:this type_body_length
                 environment = CargoTestRecorder.environment(environment, library: library, record: path)
             }
         }
-        var output: [Int32] = [-1, -1]
-        var errors: [Int32] = [-1, -1]
-        guard Self.pipe(&output), Self.pipe(&errors) else {
-            (output + errors).filter { $0 >= 0 }.forEach { _ = close($0) }
-            return complete(unit, stdout: Data(), stderr: Data(), termination: nil)
-        }
-        let started = Date()
-        let pid = Self.spawn(
-            command, environment: environment, directory: spec.directory == currentDirectory ? nil : spec.directory,
-            stdout: output[1], stderr: errors[1]
-        )
-        _ = close(output[1])
-        _ = close(errors[1])
-        guard let pid else {
-            _ = close(output[0])
-            _ = close(errors[0])
-            return complete(unit, stdout: Data(), stderr: Data(), termination: nil)
-        }
+        #if os(Windows)
+            let started = Date()
+            let process = Process()
+            let output = Pipe()
+            let errors = Pipe()
+            process.executableURL = URL(
+                fileURLWithPath: CargoTestRunner.resolve(command[0], environment: environment),
+                relativeTo: URL(fileURLWithPath: spec.directory, isDirectory: true)
+            )
+            process.currentDirectoryURL = URL(fileURLWithPath: spec.directory, isDirectory: true)
+            process.environment = environment
+            process.arguments = Array(command.dropFirst())
+            process.standardInput = FileHandle.nullDevice
+            process.standardOutput = output
+            process.standardError = errors
+            do { try process.run() } catch { return complete(unit, stdout: Data(), stderr: Data(), termination: nil) }
+            children.append(Child(process: process, unit: unit, output: output, error: errors, started: started, record: record))
+        #else
+            var output: [Int32] = [-1, -1]
+            var errors: [Int32] = [-1, -1]
+            guard Self.pipe(&output), Self.pipe(&errors) else {
+                (output + errors).filter { $0 >= 0 }.forEach { _ = close($0) }
+                return complete(unit, stdout: Data(), stderr: Data(), termination: nil)
+            }
+            let started = Date()
+            let pid = Self.spawn(
+                command, environment: environment, directory: spec.directory == currentDirectory ? nil : spec.directory,
+                stdout: output[1], stderr: errors[1]
+            )
+            _ = close(output[1])
+            _ = close(errors[1])
+            guard let pid else {
+                _ = close(output[0])
+                _ = close(errors[0])
+                return complete(unit, stdout: Data(), stderr: Data(), termination: nil)
+            }
+            children.append(Child(pid: pid, unit: unit, output: output[0], error: errors[0], started: started, record: record))
+        #endif
         if firstLaunch == nil { firstLaunch = started }
         unit.job.running += 1
-        children.append(Child(pid: pid, unit: unit, output: output[0], error: errors[0], started: started, record: record))
     }
 
     /// Reads whatever the processes wrote, reaps those that exited and finishes those done with their output.
     private func wait(timeout milliseconds: Int32) {
-        var descriptors: [pollfd] = []
-        for child in children {
-            for descriptor in child.descriptors {
-                descriptors.append(pollfd(fd: descriptor, events: Int16(POLLIN), revents: 0))
-            }
-        }
-        // A child whose pipes are closed may not be reapable yet; look again soon.
-        let pending = children.contains { $0.descriptors.isEmpty || $0.exited != nil }
-        _ = poll(&descriptors, nfds_t(descriptors.count), pending ? 1 : milliseconds)
-        var buffer = [UInt8](repeating: 0, count: 65536)
-        for entry in descriptors where entry.revents != 0 {
-            guard let child = children.first(where: { $0.descriptors.contains(entry.fd) }) else { continue }
-            let count = read(entry.fd, &buffer, buffer.count)
-            if count > 0 {
-                if entry.fd == child.output {
-                    child.stdout.append(contentsOf: buffer[0 ..< count])
-                } else {
-                    child.stderr.append(contentsOf: buffer[0 ..< count])
+        #if os(Windows)
+            Thread.sleep(forTimeInterval: Double(milliseconds) / 1000)
+            let now = Date()
+            let done = children.filter { child in
+                guard !child.process.isRunning else { return false }
+                if child.exited == nil { child.exited = now }
+                child.status = child.process.terminationStatus
+                return child.capture.state.withLock { capture in
+                    guard capture.open == 0 || now.timeIntervalSince(child.exited ?? now) > Self.leakTimeout else { return false }
+                    capture.open = 0
+                    child.stdout = capture.stdout
+                    child.stderr = capture.stderr
+                    return true
                 }
-            } else if count == 0 || (errno != EINTR && errno != EAGAIN) {
-                _ = close(entry.fd)
-                child.descriptors.removeAll { $0 == entry.fd }
             }
-        }
-        let now = Date()
-        for child in children where child.status == nil {
-            var status: Int32 = 0
-            if waitpid(child.pid, &status, WNOHANG) == child.pid {
-                child.status = status
-                child.exited = now
+        #else
+            var descriptors: [pollfd] = []
+            for child in children {
+                for descriptor in child.descriptors {
+                    descriptors.append(pollfd(fd: descriptor, events: Int16(POLLIN), revents: 0))
+                }
             }
-        }
-        let done = children.filter { child in
-            child.status != nil
-                && (child.descriptors.isEmpty || now.timeIntervalSince(child.exited ?? now) > Self.leakTimeout)
-        }
+            /// A child whose pipes are closed may not be reapable yet; look again soon.
+            let pending = children.contains { $0.descriptors.isEmpty || $0.exited != nil }
+            _ = poll(&descriptors, nfds_t(descriptors.count), pending ? 1 : milliseconds)
+            var buffer = [UInt8](repeating: 0, count: 65536)
+            for entry in descriptors where entry.revents != 0 {
+                guard let child = children.first(where: { $0.descriptors.contains(entry.fd) }) else { continue }
+                let count = read(entry.fd, &buffer, buffer.count)
+                if count > 0 {
+                    if entry.fd == child.output {
+                        child.stdout.append(contentsOf: buffer[0 ..< count])
+                    } else {
+                        child.stderr.append(contentsOf: buffer[0 ..< count])
+                    }
+                } else if count == 0 || (errno != EINTR && errno != EAGAIN) {
+                    _ = close(entry.fd)
+                    child.descriptors.removeAll { $0 == entry.fd }
+                }
+            }
+            let now = Date()
+            for child in children where child.status == nil {
+                var status: Int32 = 0
+                if waitpid(child.pid, &status, WNOHANG) == child.pid {
+                    child.status = status
+                    child.exited = now
+                }
+            }
+            let done = children.filter { child in
+                child.status != nil
+                    && (child.descriptors.isEmpty || now.timeIntervalSince(child.exited ?? now) > Self.leakTimeout)
+            }
+        #endif
         guard !done.isEmpty else { return }
         children.removeAll { child in done.contains { $0 === child } }
         for child in done {
-            child.descriptors.forEach { _ = close($0) }
+            #if !os(Windows)
+                child.descriptors.forEach { _ = close($0) }
+            #endif
             child.unit.job.running -= 1
             guard !child.discarded else { continue }
             complete(
@@ -524,7 +609,7 @@ final class CargoTestScheduler { // swiftlint:disable:this type_body_length
         queue.removeAll { $0.job.spec.sequence > sequence }
         for child in children where child.unit.job.spec.sequence > sequence && !child.discarded {
             child.discarded = true
-            kill(child.pid, SIGKILL)
+            child.terminate()
         }
         for later in jobs where later.spec.sequence > sequence && !later.finished {
             later.finished = true
@@ -550,89 +635,99 @@ final class CargoTestScheduler { // swiftlint:disable:this type_body_length
     /// Records a test process for code coverage as coverage's runner script would: its arguments in
     /// `<directory>/processes/<id>`, beside which its profile goes.
     static func record(_ command: [String], directory: String) -> String? {
-        var template = Array("\(directory)/processes/XXXXXXXX".utf8CString)
-        let descriptor = mkstemp(&template)
-        guard descriptor >= 0 else { return nil }
-        defer { _ = close(descriptor) }
-        var bytes: [UInt8] = []
-        for argument in command {
-            bytes += Array(argument.utf8) + [0]
-        }
-        let written = bytes.withUnsafeBytes { buffer in
+        #if os(Windows)
+            let id = UUID().uuidString.replacingOccurrences(of: "-", with: "")
+            let file = URL(fileURLWithPath: directory).appendingPathComponent("processes/" + id)
+            let data = Data(command.map { $0 + "\u{0}" }.joined().utf8)
+            guard (try? data.write(to: file, options: .withoutOverwriting)) != nil else { return nil }
+            return file.path
+        #else
+            var template = Array("\(directory)/processes/XXXXXXXX".utf8CString)
+            let descriptor = mkstemp(&template)
+            guard descriptor >= 0 else { return nil }
+            defer { _ = close(descriptor) }
+            var bytes: [UInt8] = []
+            for argument in command {
+                bytes += Array(argument.utf8) + [0]
+            }
+            let written = bytes.withUnsafeBytes { buffer in
+                #if canImport(Darwin)
+                    Darwin.write(descriptor, buffer.baseAddress, buffer.count)
+                #elseif canImport(Glibc)
+                    Glibc.write(descriptor, buffer.baseAddress, buffer.count)
+                #else
+                    Musl.write(descriptor, buffer.baseAddress, buffer.count)
+                #endif
+            }
+            guard written == bytes.count else { return nil }
+            return String(cString: template)
+        #endif
+    }
+
+    #if !os(Windows)
+        /// A pipe whose ends aren't inherited by other processes.
+        static func pipe(_ ends: inout [Int32]) -> Bool {
+            var descriptors: [Int32] = [-1, -1]
             #if canImport(Darwin)
-                Darwin.write(descriptor, buffer.baseAddress, buffer.count)
+                guard Darwin.pipe(&descriptors) == 0 else { return false }
             #elseif canImport(Glibc)
-                Glibc.write(descriptor, buffer.baseAddress, buffer.count)
+                guard Glibc.pipe(&descriptors) == 0 else { return false }
             #else
-                Musl.write(descriptor, buffer.baseAddress, buffer.count)
+                guard Musl.pipe(&descriptors) == 0 else { return false }
             #endif
+            for descriptor in descriptors {
+                _ = fcntl(descriptor, F_SETFD, FD_CLOEXEC)
+            }
+            ends = descriptors
+            return true
         }
-        guard written == bytes.count else { return nil }
-        return String(cString: template)
-    }
 
-    /// A pipe whose ends aren't inherited by other processes.
-    static func pipe(_ ends: inout [Int32]) -> Bool {
-        var descriptors: [Int32] = [-1, -1]
-        #if canImport(Darwin)
-            guard Darwin.pipe(&descriptors) == 0 else { return false }
-        #elseif canImport(Glibc)
-            guard Glibc.pipe(&descriptors) == 0 else { return false }
-        #else
-            guard Musl.pipe(&descriptors) == 0 else { return false }
-        #endif
-        for descriptor in descriptors {
-            _ = fcntl(descriptor, F_SETFD, FD_CLOEXEC)
+        /// Starts a test process as Cargo would: default signal handling and no signal blocked, input from `/dev/null`
+        /// as nextest gives it, and its output to the pipes.
+        static func spawn(
+            _ command: [String], environment: [String: String], directory: String?, stdout: Int32, stderr: Int32
+        ) -> pid_t? {
+            #if canImport(Darwin)
+                var attributes: posix_spawnattr_t?
+                var actions: posix_spawn_file_actions_t?
+            #else
+                var attributes = posix_spawnattr_t()
+                var actions = posix_spawn_file_actions_t()
+            #endif
+            posix_spawnattr_init(&attributes)
+            defer { posix_spawnattr_destroy(&attributes) }
+            var unblocked = sigset_t()
+            sigemptyset(&unblocked)
+            posix_spawnattr_setsigmask(&attributes, &unblocked)
+            var defaulted = sigset_t()
+            sigfillset(&defaulted)
+            sigdelset(&defaulted, SIGKILL)
+            sigdelset(&defaulted, SIGSTOP)
+            posix_spawnattr_setsigdefault(&attributes, &defaulted)
+            var flags = POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF
+            #if canImport(Darwin)
+                // Only the descriptors the actions set up: not another test's pipes.
+                flags |= POSIX_SPAWN_CLOEXEC_DEFAULT
+            #endif
+            posix_spawnattr_setflags(&attributes, Int16(flags))
+            posix_spawn_file_actions_init(&actions)
+            defer { posix_spawn_file_actions_destroy(&actions) }
+            posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0)
+            posix_spawn_file_actions_adddup2(&actions, stdout, 1)
+            posix_spawn_file_actions_adddup2(&actions, stderr, 2)
+            if let directory {
+                // musl and glibc 2.29 or later have it too; a static musl binary's `dlsym` can't find it.
+                posix_spawn_file_actions_addchdir_np(&actions, directory)
+            }
+            let program = CargoTestRunner.resolve(command[0], environment: environment)
+            let arguments = command.map { strdup($0) }
+            let variables = environment.map { strdup("\($0.key)=\($0.value)") }
+            defer { (arguments + variables).forEach { free($0) } }
+            var identifier: pid_t = 0
+            let result = posix_spawn(&identifier, program, &actions, &attributes, arguments + [nil], variables + [nil])
+            return result == 0 ? identifier : nil
         }
-        ends = descriptors
-        return true
-    }
-
-    /// Starts a test process as Cargo would: default signal handling and no signal blocked, input from `/dev/null`
-    /// as nextest gives it, and its output to the pipes.
-    static func spawn(
-        _ command: [String], environment: [String: String], directory: String?, stdout: Int32, stderr: Int32
-    ) -> pid_t? {
-        #if canImport(Darwin)
-            var attributes: posix_spawnattr_t?
-            var actions: posix_spawn_file_actions_t?
-        #else
-            var attributes = posix_spawnattr_t()
-            var actions = posix_spawn_file_actions_t()
-        #endif
-        posix_spawnattr_init(&attributes)
-        defer { posix_spawnattr_destroy(&attributes) }
-        var unblocked = sigset_t()
-        sigemptyset(&unblocked)
-        posix_spawnattr_setsigmask(&attributes, &unblocked)
-        var defaulted = sigset_t()
-        sigfillset(&defaulted)
-        sigdelset(&defaulted, SIGKILL)
-        sigdelset(&defaulted, SIGSTOP)
-        posix_spawnattr_setsigdefault(&attributes, &defaulted)
-        var flags = POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF
-        #if canImport(Darwin)
-            // Only the descriptors the actions set up: not another test's pipes.
-            flags |= POSIX_SPAWN_CLOEXEC_DEFAULT
-        #endif
-        posix_spawnattr_setflags(&attributes, Int16(flags))
-        posix_spawn_file_actions_init(&actions)
-        defer { posix_spawn_file_actions_destroy(&actions) }
-        posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0)
-        posix_spawn_file_actions_adddup2(&actions, stdout, 1)
-        posix_spawn_file_actions_adddup2(&actions, stderr, 2)
-        if let directory {
-            // musl and glibc 2.29 or later have it too; a static musl binary's `dlsym` can't find it.
-            posix_spawn_file_actions_addchdir_np(&actions, directory)
-        }
-        let program = CargoTestRunner.resolve(command[0], environment: environment)
-        let arguments = command.map { strdup($0) }
-        let variables = environment.map { strdup("\($0.key)=\($0.value)") }
-        defer { (arguments + variables).forEach { free($0) } }
-        var identifier: pid_t = 0
-        let result = posix_spawn(&identifier, program, &actions, &attributes, arguments + [nil], variables + [nil])
-        return result == 0 ? identifier : nil
-    }
+    #endif
 }
 
 // MARK: - Session
@@ -730,7 +825,7 @@ extension CargoTestScheduler {
             }
             let staging = results.appendingPathComponent(".\(key).status")
             try? status.write(to: staging, atomically: false, encoding: .utf8)
-            rename(staging.path, results.appendingPathComponent("\(key).status").path)
+            _ = CargoBlobStore.replace(staging.path, results.appendingPathComponent("\(key).status").path)
         }
     }
 }
