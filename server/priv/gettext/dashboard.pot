@@ -42,11 +42,6 @@ msgstr ""
 msgid "500"
 msgstr ""
 
-#: lib/tuist_web/components/account_dropdown.ex:73
-#, elixir-autogen, elixir-format
-msgid "Account settings"
-msgstr ""
-
 #: lib/tuist_web/components/cargo_cache_inspection.ex:330
 #: lib/tuist_web/components/percentile_dropdown_widget.ex:125
 #: lib/tuist_web/components/percentile_dropdown_widget.ex:129
@@ -111,7 +106,7 @@ msgstr ""
 msgid "Download macOS app"
 msgstr ""
 
-#: lib/tuist_web/components/app_layout_components.ex:716
+#: lib/tuist_web/components/app_layout_components.ex:712
 #, elixir-autogen, elixir-format
 msgid "Emails"
 msgstr ""
@@ -123,13 +118,13 @@ msgstr ""
 msgid "Error"
 msgstr ""
 
-#: lib/tuist_web/components/app_layout_components.ex:731
+#: lib/tuist_web/components/app_layout_components.ex:727
 #: lib/tuist_web/components/dashboard_navigation.ex:91
 #, elixir-autogen, elixir-format
 msgid "Errors"
 msgstr ""
 
-#: lib/tuist_web/components/app_layout_components.ex:709
+#: lib/tuist_web/components/app_layout_components.ex:705
 #, elixir-autogen, elixir-format
 msgid "Flags"
 msgstr ""
@@ -145,7 +140,7 @@ msgstr ""
 msgid "Go to dashboard"
 msgstr ""
 
-#: lib/tuist_web/components/app_layout_components.ex:739
+#: lib/tuist_web/components/app_layout_components.ex:735
 #: lib/tuist_web/live/ops_account_kura_deployment_live.html.heex:52
 #, elixir-autogen, elixir-format
 msgid "Grafana"
@@ -168,7 +163,7 @@ msgstr ""
 msgid "Invalid installation request. Please try again."
 msgstr ""
 
-#: lib/tuist_web/components/app_layout_components.ex:703
+#: lib/tuist_web/components/app_layout_components.ex:699
 #: lib/tuist_web/components/dashboard_navigation.ex:40
 #, elixir-autogen, elixir-format
 msgid "Jobs"
@@ -179,7 +174,7 @@ msgstr ""
 msgid "Learn more"
 msgstr ""
 
-#: lib/tuist_web/components/app_layout_components.ex:697
+#: lib/tuist_web/components/app_layout_components.ex:693
 #, elixir-autogen, elixir-format
 msgid "LiveDashboard"
 msgstr ""
@@ -333,7 +328,7 @@ msgstr ""
 msgid "Sorry, you made too many requests. Please try again later."
 msgstr ""
 
-#: lib/tuist_web/components/app_layout_components.ex:723
+#: lib/tuist_web/components/app_layout_components.ex:719
 #, elixir-autogen, elixir-format
 msgid "Storage"
 msgstr ""
@@ -427,8 +422,8 @@ msgstr ""
 msgid "Too many requests."
 msgstr ""
 
-#: lib/tuist_web/components/app_layout_components.ex:784
-#: lib/tuist_web/components/app_layout_components.ex:822
+#: lib/tuist_web/components/app_layout_components.ex:780
+#: lib/tuist_web/components/app_layout_components.ex:818
 #, elixir-autogen, elixir-format
 msgid "Tuist Icon"
 msgstr ""
@@ -545,7 +540,7 @@ msgstr ""
 msgid "Create project"
 msgstr ""
 
-#: lib/tuist_web/components/app_layout_components.ex:666
+#: lib/tuist_web/components/app_layout_components.ex:662
 #: lib/tuist_web/components/dashboard_navigation.ex:106
 #: lib/tuist_web/live/bazel_cache_live.ex:24
 #: lib/tuist_web/live/ops_cache_live.html.heex:3
@@ -684,7 +679,7 @@ msgstr ""
 msgid "Dashboard"
 msgstr ""
 
-#: lib/tuist_web/components/app_layout_components.ex:679
+#: lib/tuist_web/components/app_layout_components.ex:675
 #: lib/tuist_web/live/ops_accounts_live.ex:19
 #: lib/tuist_web/live/ops_accounts_live.html.heex:3
 #: lib/tuist_web/live/ops_accounts_live.html.heex:5
@@ -692,7 +687,7 @@ msgstr ""
 msgid "Accounts"
 msgstr ""
 
-#: lib/tuist_web/components/app_layout_components.ex:636
+#: lib/tuist_web/components/app_layout_components.ex:632
 #, elixir-autogen, elixir-format
 msgid "Authentication"
 msgstr ""
@@ -967,7 +962,7 @@ msgstr ""
 msgid "Japan"
 msgstr ""
 
-#: lib/tuist_web/components/app_layout_components.ex:672
+#: lib/tuist_web/components/app_layout_components.ex:668
 #: lib/tuist_web/live/ops_account_live.html.heex:25
 #, elixir-autogen, elixir-format
 msgid "Kura"
@@ -1477,7 +1472,7 @@ msgstr ""
 msgid "Could not read the cluster's Backup resources from the Kubernetes API — check the server ServiceAccount's RBAC on postgresql.cnpg.io."
 msgstr ""
 
-#: lib/tuist_web/components/app_layout_components.ex:691
+#: lib/tuist_web/components/app_layout_components.ex:687
 #: lib/tuist_web/live/ops_database_live.html.heex:3
 #: lib/tuist_web/live/ops_database_live.html.heex:58
 #, elixir-autogen, elixir-format
@@ -1867,7 +1862,7 @@ msgstr ""
 msgid "Usage"
 msgstr ""
 
-#: lib/tuist_web/components/app_layout_components.ex:805
+#: lib/tuist_web/components/app_layout_components.ex:801
 #: lib/tuist_web/components/dashboard_search.ex:93
 #, elixir-autogen, elixir-format
 msgid "Documentation"
@@ -3157,7 +3152,7 @@ msgstr ""
 msgid "Credit granted per dollar paid: the on-demand price per minute divided by the deal's prepaid price per minute."
 msgstr ""
 
-#: lib/tuist_web/components/app_layout_components.ex:652
+#: lib/tuist_web/components/app_layout_components.ex:648
 #: lib/tuist_web/live/organization_ai_settings_live.ex:15
 #, elixir-autogen, elixir-format
 msgid "AI"
@@ -3436,7 +3431,7 @@ msgstr ""
 msgid "Search"
 msgstr ""
 
-#: lib/tuist_web/components/app_layout_components.ex:832
+#: lib/tuist_web/components/app_layout_components.ex:828
 #: lib/tuist_web/components/dashboard_search.ex:12
 #: lib/tuist_web/components/dashboard_search.ex:134
 #: lib/tuist_web/components/dashboard_search.ex:150
@@ -3559,7 +3554,7 @@ msgstr ""
 msgid "macOS vCPU limit"
 msgstr ""
 
-#: lib/tuist_web/components/app_layout_components.ex:642
+#: lib/tuist_web/components/app_layout_components.ex:638
 #, elixir-autogen, elixir-format
 msgid "Sandboxes"
 msgstr ""
@@ -3619,6 +3614,7 @@ msgid "Code coverage"
 msgstr ""
 
 #: lib/tuist_web/components/account_dropdown.ex:26
+#: lib/tuist_web/components/account_dropdown.ex:73
 #, elixir-autogen, elixir-format
 msgid "Personal settings"
 msgstr ""
