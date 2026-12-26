@@ -79,6 +79,32 @@ private actor StandardErrorCollector {
     }
 }
 
+/// On Windows Subprocess closes only the underlying HANDLE. Close the CRT descriptors
+/// ourselves, once after spawning or on failure, so their slots can be reused.
+private final class ProcessPipes: Sendable {
+    let stdout: (readEnd: FileDescriptor, writeEnd: FileDescriptor)
+    let stderr: (readEnd: FileDescriptor, writeEnd: FileDescriptor)
+    private let closed = Mutex(false)
+
+    init() throws {
+        stdout = try FileDescriptor.pipe()
+        do { stderr = try FileDescriptor.pipe() } catch {
+            try? stdout.readEnd.close()
+            try? stdout.writeEnd.close()
+            throw error
+        }
+    }
+
+    func closeWriters() {
+        closed.withLock { closed in
+            guard !closed else { return }
+            closed = true
+            try? stdout.writeEnd.close()
+            try? stderr.writeEnd.close()
+        }
+    }
+}
+
 private final class ProcessOutputDrain: Sendable {
     private struct State {
         var exited = false
@@ -372,19 +398,13 @@ public struct CommandRunner: CommandRunning {
                 environment: subprocessEnvironment,
                 workingDirectory: workingDirectory.map { FilePath($0.pathString) }, platformOptions: options
             )
-            let stdout = try FileDescriptor.pipe()
-            let stderr: (readEnd: FileDescriptor, writeEnd: FileDescriptor)
-            do { stderr = try FileDescriptor.pipe() } catch {
-                try? stdout.readEnd.close()
-                try? stdout.writeEnd.close()
-                throw error
-            }
+            let pipes = try ProcessPipes()
             let drain = ProcessOutputDrain()
-            let output = stdout.readEnd
+            let output = pipes.stdout.readEnd
                 .consumeOutput(shouldStop: { drain.shouldStop(hasBufferedData: $0, pipeline: .standardOutput) }) { bytes in
                     drain.forward(bytes: bytes.count, pipeline: .standardOutput) { onOutput(.standardOutput(Array(bytes))) }
                 }
-            let errors = stderr.readEnd
+            let errors = pipes.stderr.readEnd
                 .consumeOutput(shouldStop: { drain.shouldStop(hasBufferedData: $0, pipeline: .standardError) }) { bytes in
                     drain.forward(bytes: bytes.count, pipeline: .standardError) { onOutput(.standardError(Array(bytes))) }
                 }
@@ -392,9 +412,10 @@ public struct CommandRunner: CommandRunning {
             do {
                 let result = try await Subprocess.run(
                     configuration, input: .standardInput,
-                    output: .fileDescriptor(stdout.writeEnd, closeAfterSpawningProcess: true),
-                    error: .fileDescriptor(stderr.writeEnd, closeAfterSpawningProcess: true)
+                    output: .fileDescriptor(pipes.stdout.writeEnd, closeAfterSpawningProcess: false),
+                    error: .fileDescriptor(pipes.stderr.writeEnd, closeAfterSpawningProcess: false)
                 ) { _ in
+                    pipes.closeWriters()
                     processStartedHook?()
                 }
                 if !result.terminationStatus.isSuccess {
@@ -410,6 +431,7 @@ public struct CommandRunner: CommandRunning {
                     }
                 }
             } catch { executionError = error }
+            pipes.closeWriters()
             await drain.wait(stdout: output, stderr: errors, onIncompleteOutput: onIncompleteOutput)
             if let executionError { throw executionError }
         }
@@ -527,26 +549,20 @@ public struct CommandRunner: CommandRunning {
                             workingDirectory: workingDirectory.map { FilePath($0.pathString) },
                             platformOptions: platformOptions
                         )
-                        let standardOutputPipe = try FileDescriptor.pipe()
-                        let standardErrorPipe: (readEnd: FileDescriptor, writeEnd: FileDescriptor)
-                        do {
-                            standardErrorPipe = try FileDescriptor.pipe()
-                        } catch {
-                            try? standardOutputPipe.readEnd.close()
-                            try? standardOutputPipe.writeEnd.close()
-                            throw error
-                        }
+                        let pipes = try ProcessPipes()
+                        defer { pipes.closeWriters() }
                         let standardErrorCollector = StandardErrorCollector()
                         // Arm both dedicated readers before spawning. Starting them inside the consumption tasks
                         // leaves the child blocked on a full pipe when the cooperative pool is congested.
-                        let standardOutputStream = standardOutputPipe.readEnd.byteStream()
-                        let standardErrorStream = standardErrorPipe.readEnd.byteStream()
+                        let standardOutputStream = pipes.stdout.readEnd.byteStream()
+                        let standardErrorStream = pipes.stderr.readEnd.byteStream()
                         let result = try await Subprocess.run(
                             configuration,
                             input: .standardInput,
-                            output: .fileDescriptor(standardOutputPipe.writeEnd, closeAfterSpawningProcess: true),
-                            error: .fileDescriptor(standardErrorPipe.writeEnd, closeAfterSpawningProcess: true)
+                            output: .fileDescriptor(pipes.stdout.writeEnd, closeAfterSpawningProcess: false),
+                            error: .fileDescriptor(pipes.stderr.writeEnd, closeAfterSpawningProcess: false)
                         ) { execution in
+                            pipes.closeWriters()
                             processStartedHook?()
                             try await withTaskCancellationHandler {
                                 try await withThrowingTaskGroup(of: Void.self) { group in
