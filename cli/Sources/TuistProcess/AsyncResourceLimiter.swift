@@ -18,7 +18,7 @@ import Foundation
 
 actor AsyncResourceLimiter {
     private struct Waiter {
-        let id: UUID
+        let id: Foundation.UUID
         let continuation: CheckedContinuation<Bool, Never>
     }
 
@@ -54,7 +54,7 @@ actor AsyncResourceLimiter {
             return
         }
 
-        let waiterID = UUID()
+        let waiterID = Foundation.UUID()
         let wasGrantedPermit = await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
                 waiters.append(Waiter(id: waiterID, continuation: continuation))
@@ -85,7 +85,7 @@ actor AsyncResourceLimiter {
         }
     }
 
-    private func cancelWaiter(id: UUID) {
+    private func cancelWaiter(id: Foundation.UUID) {
         guard let index = waiters.firstIndex(where: { $0.id == id }) else { return }
         let waiter = waiters.remove(at: index)
         waiter.continuation.resume(returning: false)
