@@ -2046,5 +2046,5 @@ msgstr ""
 
 #: lib/tuist_web/live/runner_profiles_live.html.heex:312
 #, elixir-autogen, elixir-format
-msgid "Every successful job from the repository saves its changes, including pull requests but not merge queue jobs. Forks never save."
+msgid "Every successful job from the repository saves its changes, including pull requests and merge queue jobs. Forks never save."
 msgstr ""

@@ -3086,18 +3086,16 @@ defmodule Tuist.Runners.CacheVolumesTest do
       refute queue_use.can_publish
     end
 
-    test "a profile that names the queue saves the repository's own entries and records who wrote them", %{
-      job: job,
-      profile: profile
-    } do
+    test "a fork's queued pull request never saves, even when the profile names the queue", %{job: job, profile: profile} do
       set_policy(profile, %{cache_writer_branches: ["gh-readonly-queue/*"]})
-
       stub_queued_pull_request(456)
       running_job(job, "fork-pod", "merge_group", @queue_ref)
 
       assert {:ok, %{can_publish: false, read_only_reason: "no_writer_branch"}} =
                CacheVolumes.allocate(volume_params("fork-pod"))
+    end
 
+    test "a new profile saves the repository's own entries and records who wrote them", %{job: job} do
       stub_queued_pull_request(123)
       queued = running_job(job, "queue-pod", "merge_group", @queue_ref)
       assert {:ok, %{can_publish: true} = queue_use} = CacheVolumes.allocate(volume_params("queue-pod"))
@@ -3114,16 +3112,15 @@ defmodule Tuist.Runners.CacheVolumesTest do
       refute writer.writer_default_branch
     end
 
-    test "only a pattern that names the queue lets its jobs save, whatever else the profile allows", %{
+    test "a profile limited to specific branches saves the queue's jobs only when a pattern names the queue", %{
       job: job,
       profile: profile
     } do
       for {policy, saves?} <- [
-            {%{cache_writer_all_branches: true, cache_writer_branches: nil}, false},
-            {%{cache_writer_all_branches: true, cache_writer_branches: ["*", "gh-*"]}, false},
-            {%{cache_writer_all_branches: true, cache_writer_branches: ["gh-readonly-queue/release/*"]}, false},
-            {%{cache_writer_all_branches: true, cache_writer_branches: ["gh-readonly-queue/*"]}, true},
-            {%{cache_writer_all_branches: false, cache_writer_branches: ["*"]}, false},
+            {%{cache_writer_all_branches: true, cache_writer_branches: nil}, true},
+            {%{cache_writer_all_branches: false, cache_writer_branches: nil}, false},
+            {%{cache_writer_all_branches: false, cache_writer_branches: ["*", "gh-*"]}, false},
+            {%{cache_writer_all_branches: false, cache_writer_branches: ["gh-readonly-queue/release/*"]}, false},
             {%{cache_writer_all_branches: false, cache_writer_branches: ["gh-readonly-queue/main/*"]}, true}
           ] do
         set_policy(profile, policy)
@@ -3133,20 +3130,19 @@ defmodule Tuist.Runners.CacheVolumesTest do
         assert use.read_only_reason == if(saves?, do: nil, else: "runner_profile")
       end
 
-      set_policy(profile, %{cache_writer_all_branches: true, cache_writer_branches: ["gh-readonly-queue/*"]})
+      set_policy(profile, %{cache_writer_all_branches: true, cache_writer_branches: nil})
       assert {:ok, pending} = CacheVolumes.allocate_for_job(job, branch_identity(@queue_ref), attrs("pending"))
       assert pending.can_publish
-      set_policy(profile, %{cache_writer_branches: nil})
+      set_policy(profile, %{cache_writer_all_branches: false, cache_writer_branches: ["*"]})
       refute Repo.get!(Usage, pending.id).can_publish
 
       unprofiled = %{job | requested_dispatch_label: ""}
 
-      assert {:ok, %{can_publish: false}} =
+      assert {:ok, %{can_publish: true}} =
                CacheVolumes.allocate_for_job(unprofiled, branch_identity(@queue_ref), attrs("unprofiled"))
     end
 
-    test "a fork's queued pull request never starts a checkout master", %{job: job, profile: profile} do
-      set_policy(profile, %{cache_writer_branches: ["gh-readonly-queue/*"]})
+    test "a fork's queued pull request never starts a checkout master", %{job: job} do
       job = Map.put(job, :head_sha, String.duplicate("a", 40))
 
       stub_queued_pull_request(456)

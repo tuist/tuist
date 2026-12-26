@@ -978,12 +978,10 @@ defmodule Tuist.Runners.CacheVolumes do
 
   # Only same-repository jobs of qualifying events have a writer branch, so
   # forks and pull_request_target never save. Uses recorded before writer
-  # branches were recorded only carry the default-branch flag. A merge queue's
-  # branch needs a pattern that names the queue even when every branch saves.
+  # branches were recorded only carry the default-branch flag.
   defp writer_allowed?(%Profile{} = profile, default_branch?, branch) do
     (default_branch? and (profile.cache_writer_all_branches or profile.cache_writer_default_branch)) or
-      (profile.cache_writer_all_branches and is_binary(branch) and not Profile.merge_queue_branch?(branch)) or
-      Profile.cache_writer_branch?(profile.cache_writer_branches || [], branch)
+      Profile.cache_writer?(profile, branch)
   end
 
   defp ensure_job_capacity!(job, identity, attrs) do

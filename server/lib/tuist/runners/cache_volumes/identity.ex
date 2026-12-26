@@ -33,11 +33,11 @@ defmodule Tuist.Runners.CacheVolumes.Identity do
   The job's identity as its CI provider reports it. `writer_branch` is the
   branch whose changes the job may save, nil for a job that only reads.
 
-  A merge queue job has one only when its runner profile names the queue and
-  every pull request it builds comes from the repository itself. GitHub reports
-  the job's run as the repository's own even for a fork's pull request, so the
-  queue is read to tell them apart, and a job whose queue cannot be read saves
-  nothing. Without the profile's leave the queue is not read at all.
+  A merge queue job has one only when every pull request it builds comes from
+  the repository itself. GitHub reports the job's run as the repository's own
+  even for a fork's pull request, so the queue is read to tell them apart, and a
+  job whose queue cannot be read saves nothing. The queue is not read when the
+  job's runner profile doesn't let it save anyway.
   """
   def resolve(job) do
     with {:ok, %{writer_branch: branch} = identity} <- provider_identity(job) do
@@ -58,10 +58,8 @@ defmodule Tuist.Runners.CacheVolumes.Identity do
   end
 
   defp queue_allowed?(job, branch) do
-    case Profiles.get_for_dispatch_label(job.account_id, Map.get(job, :requested_dispatch_label)) do
-      %Profile{cache_writer_branches: patterns} -> Profile.cache_writer_branch?(patterns, branch)
-      nil -> false
-    end
+    profile = Profiles.get_for_dispatch_label(job.account_id, Map.get(job, :requested_dispatch_label))
+    Profile.cache_writer?(profile || %Profile{}, branch)
   end
 
   defp provider_identity(%{provider: "github"} = job) do

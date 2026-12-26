@@ -444,13 +444,13 @@ your own repository, on any branch:
 
 | Provider | Jobs that save changes |
 | --- | --- |
-| GitHub Actions | Push, schedule, manual dispatch and pull request jobs from the repository itself |
+| GitHub Actions | Push, schedule, manual dispatch, pull request and merge queue jobs from the repository itself |
 | Buildkite | Webhook and schedule builds of the pipeline's repository, including its pull requests |
 | GitLab CI | Push, schedule and web pipelines of the project, and pipelines of its own merge requests when the connection has an <.localized_link href="/guides/features/runners/ci-providers/gitlab-ci#merge-request-pipelines">API access token</.localized_link> |
 
 Other jobs can use the cache, but their changes are discarded. These include
-fork pull requests, `pull_request_target` jobs, merge queue jobs unless you
-[allow them](#choose-which-branches-save), Buildkite builds started from
+fork pull requests, merge queue jobs that build a fork's pull request,
+`pull_request_target` jobs, Buildkite builds started from
 the API or the dashboard, GitLab merge requests from forks or without an API
 access token, and Buildkite and GitLab tag builds. On GitHub Actions, jobs of a
 tag push save like jobs of a branch push. A job that doesn't change a volume leaves the saved
@@ -482,10 +482,11 @@ The jobs listed in [Saving changes](#saving-changes) save their changes when
 their branch matches. On GitHub Actions push and manual-dispatch runs, a tag
 with a matching name also matches.
 
-GitHub Actions merge queue jobs build changes that may never merge, so they save
-only when an additional branch names the queue, as `gh-readonly-queue/*` does;
-`*` alone doesn't include them. To keep every other branch saving, add both. A
-merge queue job that builds a fork's pull request never saves.
+With **Limit to specific branches** on, GitHub Actions merge queue jobs save only
+when an additional branch names the queue, as `gh-readonly-queue/*` does; `*`
+alone doesn't include them. A merge queue job saves nothing when any queued pull
+request it builds comes from a fork, or when Tuist can't confirm with GitHub
+that none does.
 
 Jobs on other branches can still use the cache, but their changes are
 discarded. Jobs that never save, such as fork pull requests, don't save on a
