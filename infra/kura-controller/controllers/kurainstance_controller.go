@@ -791,8 +791,8 @@ func (r *KuraInstanceReconciler) Reconcile(ctx context.Context, req ctrl.Request
 	instance.Status.ObservedImage = rollout.observedImage
 	instance.Status.ReadyReplicas = rollout.readyReplicas
 	instance.Status.Message = rollout.message
-	instance.Status.ImageHold = ""
-	if rollout.phase == "Pending" && instance.Spec.ReplicaSpreadTopologyKey != "" {
+	instance.Status.ImageHold = rollout.imageHold
+	if rollout.phase == "Pending" && rollout.imageHold == "" && instance.Spec.ReplicaSpreadTopologyKey != "" {
 		nodes := &corev1.NodeList{}
 		if err := r.List(ctx, nodes); err != nil {
 			return ctrl.Result{}, err
@@ -2860,7 +2860,8 @@ func (r *KuraInstanceReconciler) publishPeerRoles(
 // published as ReplicaMoveHeld and the rollout gate leaves the server out of
 // convergence instead of pausing the fleet at the wave deadline. The hold is
 // set only while no other hold applies, and cleared once the move proceeds or
-// the image is observed.
+// the image is observed. An operator's pause stops the resize here too, so
+// OperatorHold is published and withdrawn on this path as on a full pass.
 func (r *KuraInstanceReconciler) publishResizeStatus(
 	ctx context.Context,
 	instance *kurav1alpha1.KuraInstance,
@@ -2872,9 +2873,21 @@ func (r *KuraInstanceReconciler) publishResizeStatus(
 	reason, stalled := r.stalledMoves[key]
 	r.heldRebuildsMu.Unlock()
 
+	sts := &appsv1.StatefulSet{}
+	if err := r.Get(ctx, key, sts); err != nil && !apierrors.IsNotFound(err) {
+		return err
+	}
+
 	hold, message := instance.Status.ImageHold, instance.Status.Message
-	waiting := stalled && instance.Status.ObservedImage != instance.Spec.Image
+	if hold == imageHoldOperator {
+		hold = ""
+	}
+	imagePending := instance.Status.ObservedImage != instance.Spec.Image
+	waiting := stalled && imagePending
 	switch {
+	case imagePending && operatorImageHeld(sts):
+		hold = imageHoldOperator
+		message = fmt.Sprintf("Requested image %s waits on an operator's pause", instance.Spec.Image)
 	case waiting && (hold == "" || hold == imageHoldReplicaMoveHeld):
 		hold = imageHoldReplicaMoveHeld
 		message = fmt.Sprintf("Requested image %s waits on a held replica move (%s); a host in the pool needs room for the standby, or the spread must be dropped", instance.Spec.Image, reason)
@@ -3898,7 +3911,9 @@ func (r *KuraInstanceReconciler) reconcileDataStorageResize(ctx context.Context,
 	templateClass, hasTemplate := templateStorageClass(sts)
 	sizeChanged := !templateSize.IsZero() && templateSize.Cmp(desired) != 0
 	classChanged := hasTemplate && desiredClass != "" && templateClass != desiredClass
-	if sizeChanged || classChanged {
+	// The recreated StatefulSet starts on the resize's hold, which would replace
+	// pods under an operator's pause, so a paused one keeps its claim template.
+	if (sizeChanged || classChanged) && !rolloutPausedByOperator(sts) {
 		log.FromContext(ctx).Info(
 			"re-templating Kura StatefulSet for a changed claim",
 			"fromSize", templateSize.String(), "toSize", desired.String(),
@@ -4876,6 +4891,7 @@ type rolloutState struct {
 	observedImage string
 	readyReplicas int32
 	message       string
+	imageHold     string
 }
 
 func (r *KuraInstanceReconciler) rolloutStatus(ctx context.Context, instance *kurav1alpha1.KuraInstance) (rolloutState, error) {
@@ -4927,10 +4943,15 @@ func rolloutStatusFromStatefulSet(instance *kurav1alpha1.KuraInstance, sts *apps
 		}
 	}
 
+	imageHold := ""
+	if operatorImageHeld(sts) {
+		imageHold = imageHoldOperator
+	}
 	return rolloutState{
 		phase:         "Pending",
 		observedImage: observedImage,
 		readyReplicas: readyReplicas,
+		imageHold:     imageHold,
 		message: fmt.Sprintf(
 			"%d/%d replicas ready, %d/%d updated, observedGeneration=%t, revisionsMatch=%t",
 			readyReplicas,

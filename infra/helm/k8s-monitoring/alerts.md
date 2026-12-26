@@ -2476,8 +2476,12 @@ for StatefulSets that cannot roll:
 
 ```sh
 kubectl -n kura get sts -o json \
-  | jq -r '.items[] | select(.spec.updateStrategy.type == "OnDelete" or (.spec.updateStrategy.rollingUpdate.partition // 0) > 0) | .metadata.name'
+  | jq -r '.items[] | select(.spec.updateStrategy.type == "OnDelete" or (.spec.updateStrategy.rollingUpdate.partition // 0) > 0) | select(.metadata.annotations["kura.tuist.dev/operator-image-hold"] != "true") | .metadata.name'
 ```
+
+The query leaves out sets annotated `kura.tuist.dev/operator-image-hold=true`.
+An operator paused those on purpose, and restoring `RollingUpdate` on one
+restarts the replica the pause protects.
 
 Check `infra/kura-controller/incidents/` for a recovery that left them that
 way, and restore `RollingUpdate` one StatefulSet at a time
@@ -2485,11 +2489,12 @@ way, and restore `RollingUpdate` one StatefulSet at a time
 
 Instances that keep `OnDelete` by design do not cause this pause. The
 controller publishes `status.imageHold` for a required spread the pool cannot
-place (`SpreadUnplaceable`) and for a storage move no host has room for
-(`ReplicaMoveHeld`), and the rollout leaves those servers out of convergence,
+place (`SpreadUnplaceable`), for a storage move no host has room for
+(`ReplicaMoveHeld`) and for a pause annotated
+`kura.tuist.dev/operator-image-hold=true` (`OperatorHold`), and the rollout leaves those servers out of convergence,
 recording `server_held` in the rollout's trail and counting them in the waves
-table's Held column. They wait on an operator to add a host or drop the
-spread. The canary wave pauses here when every canary server is held, because
+table's Held column. They wait on an operator to add a host, drop the
+spread or lift the pause. The canary wave pauses here when every canary server is held, because
 it then has no evidence about the target.
 
 **Why 15 minutes, and why warning.** The orchestrator itself decides when to
