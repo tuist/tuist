@@ -294,6 +294,82 @@ defmodule TuistWeb.AccountSettingsLive do
     end
   end
 
+  attr(:rename_account_form, Form, required: true)
+
+  def username_section(assigns) do
+    ~H"""
+    <.card_section data-part="rename-card-section">
+      <div data-part="header">
+        <span data-part="title">
+          {dgettext("dashboard_account", "Update username")}
+        </span>
+        <span data-part="subtitle">
+          {dgettext(
+            "dashboard_account",
+            "Updating your username can have unintended consequences."
+          )}
+        </span>
+      </div>
+      <div data-part="content">
+        <.form
+          data-part="form"
+          for={@rename_account_form}
+          id="rename-account"
+          phx-submit="rename_account"
+        >
+          <.modal
+            id="rename-account-modal"
+            title={dgettext("dashboard_account", "Update your username?")}
+            header_size="large"
+            on_dismiss="close-rename-account-modal"
+          >
+            <:trigger :let={attrs}>
+              <.button
+                label={dgettext("dashboard_account", "Update username")}
+                variant="destructive"
+                size="medium"
+                {attrs}
+              />
+            </:trigger>
+            <.content_divider />
+            <.alert
+              status="error"
+              type="secondary"
+              size="small"
+              title={dgettext("dashboard_account", "Renaming can have unexpected consequences")}
+            />
+            <.text_input
+              field={@rename_account_form[:name]}
+              type="basic"
+              placeholder={dgettext("dashboard_account", "Username")}
+            />
+            <.content_divider />
+            <:footer>
+              <.modal_footer>
+                <:action>
+                  <.button
+                    type="reset"
+                    label={dgettext("dashboard_account", "Cancel")}
+                    variant="secondary"
+                    phx-click="close-rename-account-modal"
+                  />
+                </:action>
+                <:action>
+                  <.button
+                    type="submit"
+                    label={dgettext("dashboard_account", "Rename")}
+                    variant="destructive"
+                  />
+                </:action>
+              </.modal_footer>
+            </:footer>
+          </.modal>
+        </.form>
+      </div>
+    </.card_section>
+    """
+  end
+
   attr(:preferred_locale_form, :any, required: true)
 
   def preferred_locale_section(assigns) do
