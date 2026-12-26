@@ -5099,7 +5099,7 @@ impl Store {
     // for reclamation while holding the writer barrier (or a promotion pin).
     fn check_segment_headroom(&self, incoming_size: u64) -> Result<(), String> {
         let required = segment_rotation_required_bytes(incoming_size);
-        let target = required.saturating_add(2 * MAX_SEGMENT_BYTES);
+        let target = segment_headroom_target_bytes(incoming_size);
         let Some(available) = self.available_segment_disk_bytes() else {
             return Ok(());
         };
@@ -5207,6 +5207,16 @@ impl Store {
                 _ = self.disk_pressure_notify.notified() => {},
                 _ = tokio::time::sleep(Duration::from_secs(1)) => {},
             }
+            // Metadata shares the volume and can fill it without a rotation:
+            // a backfill of small records appends to RocksDB alone. Once the
+            // volume is full the retirement itself can no longer be written,
+            // so the worker watches free space instead of waiting to be asked.
+            if self
+                .available_segment_disk_bytes()
+                .is_some_and(|available| available < segment_headroom_target_bytes(1))
+            {
+                self.disk_pressure_requested.fetch_max(1, Ordering::AcqRel);
+            }
             let requested = self.disk_pressure_requested.load(Ordering::Acquire);
             if requested == 0 {
                 // Drain the whole backlog: rotations hand their retired
@@ -5257,8 +5267,7 @@ impl Store {
     // At most one segment per pass. Returns true only when the headroom target
     // is met. Never wait for cleanup with either segment writer lock held.
     async fn reclaim_segment_headroom(&self, incoming_size: u64) -> Result<bool, String> {
-        let target =
-            segment_rotation_required_bytes(incoming_size).saturating_add(2 * MAX_SEGMENT_BYTES);
+        let target = segment_headroom_target_bytes(incoming_size);
         let mut recovery = self.disk_pressure_reclamation.lock().await;
         if self.segment_reclamation_quiesced.load(Ordering::Acquire) {
             return Ok(false);
@@ -12901,6 +12910,12 @@ fn segment_rotation_required_bytes(incoming_size: u64) -> u64 {
     MAX_SEGMENT_BYTES
         .max(incoming_size)
         .saturating_mul(SEGMENT_FREE_SPACE_MARGIN)
+}
+
+/// Free bytes reclamation restores: what a rotation requires plus two segments,
+/// so pressure is relieved before a rotation is refused.
+fn segment_headroom_target_bytes(incoming_size: u64) -> u64 {
+    segment_rotation_required_bytes(incoming_size).saturating_add(2 * MAX_SEGMENT_BYTES)
 }
 
 /// Components `Store::data_dir_usage_bytes` reports, in order.
@@ -26248,6 +26263,36 @@ mod tests {
             )
             .await
             .unwrap();
+    }
+
+    #[tokio::test]
+    async fn metadata_growth_reclaims_segments_without_a_rotation() {
+        let (_temp, _config, mut store) = temp_store_with(|config| {
+            config.cas_capacity_bytes = Some(12 * MAX_SEGMENT_BYTES);
+        });
+        let manifests = seed_pressure_segments(&store, 8).await;
+        let oldest = store.segment_path(manifests[0].segment_id.as_ref().unwrap());
+        // One segment short of the headroom target, with rotation still allowed.
+        store.disk_available_override = Some(Arc::new(move || {
+            (3 + u64::from(!oldest.exists())) * MAX_SEGMENT_BYTES
+        }));
+        let evicted = async {
+            while store.manifest(&manifests[0].artifact_id).unwrap().is_some()
+                || store.disk_pressure_requested.load(Ordering::Acquire) != 0
+            {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+        tokio::select! {
+            _ = store.run_segment_reclamation_worker() => unreachable!("the worker never returns"),
+            result = tokio::time::timeout(Duration::from_secs(30), evicted) => {
+                result.expect("the worker must reclaim without a rotation asking for it");
+            }
+        }
+        assert_eq!(store.segment_state_snapshot().generations.len(), 7);
+        for manifest in &manifests[1..] {
+            assert_eq!(read_manifest_bytes(&store, manifest).await, b"payload");
+        }
     }
 
     #[tokio::test]
