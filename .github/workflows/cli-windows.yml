@@ -2,14 +2,49 @@ name: Windows CLI
 
 on:
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      ref:
+        type: string
+        required: true
+      version:
+        type: string
+        required: true
+    outputs:
+      archive:
+        value: ${{ jobs.source.outputs.archive }}
   push:
     branches: [windows-cli]
 
 permissions:
   contents: read
 
+env:
+  CLI_VERSION: ${{ inputs.version || '0.0.0-windows.1' }}
+
 jobs:
+  source:
+    runs-on: tuist-linux
+    outputs:
+      archive: ${{ steps.check.outputs.archive }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+          sparse-checkout: .github/workflows
+      - id: check
+        # Backports may target a release line from before Windows support.
+        run: |
+          if [[ -f .github/workflows/cli-windows.yml ]]; then
+            echo 'archive=tuist-windows-x86_64.zip' >> "$GITHUB_OUTPUT"
+          else
+            echo 'Legacy release without Windows support'
+          fi
+
   windows:
+    needs: source
+    if: needs.source.outputs.archive != ''
     runs-on: windows-2022
     timeout-minutes: 90
     steps:
@@ -18,7 +53,14 @@ jobs:
           git config --global core.autocrlf false
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          ref: ${{ inputs.ref || github.sha }}
           persist-credentials: false
+      - name: Stamp CLI version
+        run: |
+          $file = 'cli/Sources/tuist/ReleaseVersion.swift'
+          $source = Get-Content -Raw $file
+          if (!$source.Contains('let releaseVersion = "x.y.z"')) { throw 'Missing version sentinel' }
+          $source.Replace('"x.y.z"', "`"$env:CLI_VERSION`"") | Set-Content $file
       - name: Materialize embedded manifest sources on checkouts without symlinks
         run: |
           $link = 'cli\Sources\TuistDumpCommand\ProjectDescription'
@@ -32,6 +74,7 @@ jobs:
           swift-build: 6.4.1-RELEASE
       - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         id: swift-cache
+        if: inputs.version == ''
         with:
           path: D:\b
           key: windows-cli-swift-6.4.1-${{ hashFiles('Package.resolved') }}-${{ github.sha }}
@@ -40,6 +83,7 @@ jobs:
         run: swift package --scratch-path D:\b --replace-scm-with-registry --force-resolved-versions resolve
       - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         id: native
+        if: inputs.version == ''
         with:
           path: ~/AppData/Local/vcpkg/archives
           key: windows-cli-libzip-curl-openssl-${{ runner.arch }}-v1
@@ -52,7 +96,7 @@ jobs:
           "$root\bin" >> $env:GITHUB_PATH
           "VCPKG_PREFIX=$root" >> $env:GITHUB_ENV
       - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        if: steps.native.outputs.cache-hit != 'true'
+        if: inputs.version == '' && steps.native.outputs.cache-hit != 'true'
         with:
           path: ~/AppData/Local/vcpkg/archives
           key: ${{ steps.native.outputs.cache-primary-key }}
@@ -60,20 +104,20 @@ jobs:
         id: build
         run: |
           swift --version
-          swift build --product tuist --replace-scm-with-registry --force-resolved-versions --scratch-path D:\b --jobs 3 `
+          swift build -c release --product tuist --replace-scm-with-registry --force-resolved-versions --scratch-path D:\b --jobs 3 `
             -Xcc "-I$env:VCPKG_PREFIX\include" -Xlinker "/LIBPATH:$env:VCPKG_PREFIX\lib"
       - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        if: ${{ !cancelled() && steps.build.outcome != 'skipped' && steps.swift-cache.outputs.cache-hit != 'true' }}
+        if: ${{ !cancelled() && inputs.version == '' && steps.build.outcome != 'skipped' && steps.swift-cache.outputs.cache-hit != 'true' }}
         with:
           path: D:\b
           key: ${{ steps.swift-cache.outputs.cache-primary-key }}
       - name: Smoke test the shared CLI
         run: |
-          $bin = swift build --show-bin-path --replace-scm-with-registry --scratch-path D:\b
+          $bin = swift build -c release --show-bin-path --replace-scm-with-registry --scratch-path D:\b
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $tuist = Join-Path $bin 'tuist.exe'
           $version = & $tuist version
-          if ($LASTEXITCODE -or !$version) { throw 'tuist version failed' }
+          if ($LASTEXITCODE -or $version -ne $env:CLI_VERSION) { throw "Unexpected version: $version" }
           & $tuist --help
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & $tuist auth login --help
@@ -96,3 +140,48 @@ jobs:
           $manifest | Write-Host
           if ($exitCode) { throw "tuist dump exited with $exitCode" }
           if (($manifest | ConvertFrom-Json).name -ne 'NativeWindows') { throw 'Unexpected manifest name' }
+      - name: Bundle the Swift runtime and native dependencies
+        run: |
+          $bin = swift build -c release --show-bin-path --replace-scm-with-registry --scratch-path D:\b
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $runtime = Split-Path (where.exe swiftCore.dll | Select-Object -First 1)
+          New-Item -ItemType Directory bundle, bundle/licenses
+          Copy-Item "$bin/tuist.exe", "$runtime/*.dll", "$env:VCPKG_PREFIX/bin/*.dll", LICENSE.md bundle
+          Get-ChildItem "$env:VCPKG_PREFIX/share/*/copyright" | ForEach-Object {
+            Copy-Item $_.FullName "bundle/licenses/$($_.Directory.Name).txt"
+          }
+          Compress-Archive -Path bundle/* -DestinationPath tuist-windows-x86_64.zip
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: cli-windows-artifacts
+          path: tuist-windows-x86_64.zip
+          if-no-files-found: error
+          compression-level: 0
+
+  install:
+    needs: windows
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: cli-windows-artifacts
+          path: ${{ runner.temp }}
+      - name: Install through mise without the Swift toolchain
+        working-directory: ${{ runner.temp }}
+        run: |
+          Invoke-WebRequest https://github.com/jdx/mise/releases/download/v2026.12.19/mise-v2026.12.19-windows-x64.zip -OutFile mise.zip
+          if ((Get-FileHash mise.zip).Hash -ne 'c381eb0de2044dac9c2eb7e42702ff00987e7d14dc8e65d282098d7e51f61309') { throw 'Invalid mise checksum' }
+          Expand-Archive mise.zip mise
+          $mise = (Get-ChildItem mise -Recurse -Filter mise.exe).FullName
+          $url = ([uri](Resolve-Path tuist-windows-x86_64.zip).Path).AbsoluteUri
+          $tool = "http:tuist-windows[url=$url]@$env:CLI_VERSION"
+          & $mise install $tool
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $version = & $mise exec $tool -- tuist version
+          if ($LASTEXITCODE -or $version -ne $env:CLI_VERSION) { throw "Unexpected installed version: $version" }
+          & $mise exec $tool -- python "$env:GITHUB_WORKSPACE/.github/scripts/cli-project-api.py" tuist.exe
