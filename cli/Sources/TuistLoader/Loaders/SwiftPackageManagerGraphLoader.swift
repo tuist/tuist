@@ -135,8 +135,7 @@ public struct SwiftPackageManagerGraphLoader: SwiftPackageManagerGraphLoading { 
         workspaceState: SwiftPackageManagerWorkspaceState,
         externalDependencyNames: Set<String>
     ) async throws -> (TuistLoader.DependenciesGraph, [LintingIssue]) {
-        let path = scratchDirectory
-        let checkoutsFolder = path.appending(component: "checkouts")
+        let checkoutsFolder = SwiftPackageManagerPaths.checkoutsDirectory(in: scratchDirectory)
         let packageInfoCache = await SwifterPMPackageInfoCache.load(
             scratchDirectory: scratchDirectory,
             fileSystem: fileSystem
@@ -150,6 +149,7 @@ public struct SwiftPackageManagerGraphLoader: SwiftPackageManagerGraphLoading { 
             try await manifestLoader.loadPackage(at: packagePath.parentDirectory, disableSandbox: disableSandbox)
         }
 
+        let artifacts = Dictionary(grouping: workspaceState.object.artifacts, by: \.packageRef.identity)
         var packageInfos: [SwiftPackageManagerResolvedPackageInfo] = try await workspaceState.object.dependencies
             .concurrentMap { dependency in
                 let name = dependency.packageRef.name
@@ -175,7 +175,7 @@ public struct SwiftPackageManagerGraphLoader: SwiftPackageManagerGraphLoading { 
                     hash = nil
                     resolution = .local
                 case "registry":
-                    let registryFolder = path.appending(try RelativePath(validating: "registry/downloads"))
+                    let registryFolder = SwiftPackageManagerPaths.registryDownloadsDirectory(in: scratchDirectory)
                     packageFolder = registryFolder.appending(
                         try RelativePath(validating: sanitizedSwiftPackageManagerPath(dependency.subpath))
                     )
@@ -204,20 +204,17 @@ public struct SwiftPackageManagerGraphLoader: SwiftPackageManagerGraphLoading { 
                         )
                     }
                 }
-                let targetToArtifactPaths = try workspaceState.object.artifacts
-                    .filter { $0.packageRef.identity == dependency.packageRef.identity }
-                    .reduce(into: [:]) { result, artifact in
-                        result[artifact.targetName] = try AbsolutePath(
-                            validating: sanitizedSwiftPackageManagerPath(artifact.path, spelledLike: scratchDirectory),
-                            relativeTo: scratchDirectory
-                        )
-                    }
 
                 return SwiftPackageManagerResolvedPackageInfo(
                     id: dependency.packageRef.identity.lowercased(),
                     name: name,
                     folder: packageFolder,
-                    targetToArtifactPaths: targetToArtifactPaths,
+                    targetToArtifactPaths: try await mapPackageArtifacts(
+                        artifacts[dependency.packageRef.identity, default: []],
+                        packageFolder: packageFolder,
+                        scratchDirectory: scratchDirectory,
+                        fileSystem: fileSystem
+                    ),
                     info: packageInfo,
                     hash: hash,
                     kind: dependency.packageRef.kind
@@ -303,7 +300,7 @@ public struct SwiftPackageManagerGraphLoader: SwiftPackageManagerGraphLoading { 
         }
 
         let externalDependencies = try await packageInfoMapper.resolveExternalDependencies(
-            path: path,
+            path: scratchDirectory,
             packagePath: packagePath.parentDirectory,
             packageInfos: packageInfoDictionary,
             packageToFolder: packageToFolder,
@@ -540,6 +537,47 @@ private struct SwiftPackageManagerResolvedPackageInfo {
         guard kind == "registry" else { return id }
         return String(id.split(separator: ".").last ?? "")
     }
+}
+
+/// SwiftPM records absolute paths even for artifacts it installs inside the scratch directory. After a copy, the
+/// original can still exist, so resolve managed binaries under the current scratch without probing the original.
+private func mapPackageArtifacts(
+    _ artifacts: [SwiftPackageManagerWorkspaceState.Artifact],
+    packageFolder: AbsolutePath,
+    scratchDirectory: AbsolutePath,
+    fileSystem: FileSysteming
+) async throws -> [String: AbsolutePath] {
+    var paths: [String: AbsolutePath] = [:]
+    for artifact in artifacts {
+        let recorded = sanitizedSwiftPackageManagerPath(artifact.path, spelledLike: scratchDirectory)
+        let path = try AbsolutePath(validating: recorded, relativeTo: scratchDirectory)
+        paths[artifact.targetName] = path
+        guard recorded.hasPrefix("/"), let source = artifact.source else { continue }
+
+        let directory: [String]
+        if source.type == "remote" || (source.type == "local" && source.checksum != nil) {
+            // SwiftPM extracts both downloads and local ZIPs here. Only extracted local artifacts have a checksum.
+            directory = ["artifacts", artifact.packageRef.identity, artifact.targetName]
+        } else if source.type == "local", SwiftPackageManagerPaths.isPath(packageFolder, inPackageSourcesOf: scratchDirectory) {
+            directory = packageFolder.relative(to: scratchDirectory).components
+        } else {
+            continue
+        }
+
+        let components = path.components
+        guard !components.starts(with: scratchDirectory.components + directory) else { continue }
+        let candidates = components.ranges(of: directory).map { match in
+            scratchDirectory.appending(components: Array(components[match.lowerBound...]))
+        }
+        guard !candidates.isEmpty else { continue }
+        // The same layout can occur above the old scratch directory or inside the extracted archive.
+        let matches = candidates.count == 1 ? candidates : try await candidates.concurrentFilter {
+            try await fileSystem.exists($0)
+        }
+        guard matches.count == 1 else { throw SwiftPackageManagerGraphGeneratorError.installRequired }
+        paths[artifact.targetName] = matches.first
+    }
+    return paths
 }
 
 /// SwiftPM records the prebuilts of the `swift` that `tuist install` resolved with, in a directory named after that

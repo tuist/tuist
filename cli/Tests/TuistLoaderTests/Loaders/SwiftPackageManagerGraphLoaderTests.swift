@@ -1284,11 +1284,133 @@ struct SwiftPackageManagerGraphLoaderTests {
         }
     }
 
+    @Test(.inTemporaryDirectory, .withMockedDependencies(), arguments: [false, true])
+    func `Copied workspaces use active scratch for managed binaries`(
+        originalScratchStillExists: Bool
+    ) async throws {
+        let temporaryDirectory = try #require(FileSystem.temporaryTestDirectory)
+        let scratchDirectory = temporaryDirectory.appending(component: "custom-build")
+        let originalScratch = (originalScratchStillExists ? scratchDirectory : temporaryDirectory)
+            .appending(components: "original", "checkouts", "CheckoutSDK", ".build")
+        let localPackage = temporaryDirectory.appending(component: "local-sdk")
+        let checkout = [
+            "identity": "checkout-sdk", "kind": "remoteSourceControl",
+            "location": "https://example.com/CheckoutSDK.git", "name": "CheckoutSDK",
+        ]
+        let registry = [
+            "identity": "example.registrysdk", "kind": "registry",
+            "location": "example.registrysdk", "name": "RegistrySDK",
+        ]
+        let local = [
+            "identity": "local-sdk", "kind": "fileSystem",
+            "location": localPackage.pathString, "name": "LocalSDK",
+        ]
+        let dependencies: [[String: Any]] = [
+            [
+                "packageRef": checkout, "subpath": "CheckoutSDK",
+                "state": ["name": "sourceControlCheckout", "checkoutState": ["revision": "abcdef1234567890"]] as [String: Any],
+            ],
+            [
+                "packageRef": registry, "subpath": "example/registrysdk/1.2.3",
+                "state": ["name": "registryDownload", "version": "1.2.3"],
+            ],
+            [
+                "packageRef": local, "subpath": "local-sdk",
+                "state": ["name": "fileSystem", "path": localPackage.pathString],
+            ],
+        ]
+        let downloaded = ["type": "remote", "checksum": "deadbeef", "url": "https://example.com/SDK.zip"]
+        let extracted = ["type": "local", "checksum": "deadbeef"]
+        let unpacked = ["type": "local"]
+        var expectedPaths: [String: [String: Path.AbsolutePath]] = [:]
+
+        func artifact(
+            _ packageRef: [String: String],
+            _ target: String,
+            _ source: [String: String],
+            _ subpath: String,
+            outsideScratch: Bool = false,
+            relocates: Bool = true
+        ) async throws -> [String: Any] {
+            let suffix = try Path.RelativePath(validating: subpath)
+            let recorded = (outsideScratch ? localPackage : originalScratch).appending(suffix)
+            let copied = scratchDirectory.appending(suffix)
+            if originalScratchStillExists || outsideScratch {
+                try await fileSystem.makeDirectory(at: recorded)
+            }
+            // Even the paths that must be preserved have a decoy in the active scratch directory.
+            try await fileSystem.makeDirectory(at: copied)
+            let identity = try #require(packageRef["identity"])
+            expectedPaths[identity, default: [:]][target] = relocates ? copied : recorded
+            return [
+                "packageRef": packageRef,
+                "targetName": target,
+                "source": source,
+                "kind": ["xcframework": [String: String]()],
+                "path": recorded.pathString,
+            ]
+        }
+
+        let artifacts = try await [
+            artifact(checkout, "Download", downloaded, "artifacts/checkout-sdk/Download/Download.xcframework"),
+            artifact(
+                local, "Archive", extracted,
+                "artifacts/local-sdk/Archive/nested/artifacts/local-sdk/Archive/VendorSDK.xcframework"
+            ),
+            artifact(checkout, "CheckedIn", unpacked, "checkouts/CheckoutSDK/Vendor/CheckedIn.xcframework"),
+            artifact(registry, "Bundled", unpacked, "registry/downloads/example/registrysdk/1.2.3/Bundled.xcframework"),
+            artifact(
+                local, "Unpacked", unpacked, "artifacts/local-sdk/Unpacked/Unpacked.xcframework",
+                outsideScratch: true, relocates: false
+            ),
+            artifact(
+                checkout, "DifferentTarget", downloaded, "artifacts/checkout-sdk/DifferentTargetExtra/SDK.xcframework",
+                relocates: false
+            ),
+            artifact(
+                registry, "DifferentVersion", unpacked, "registry/downloads/example/registrysdk/1.2.30/SDK.xcframework",
+                relocates: false
+            ),
+        ]
+        let workspaceState: [String: Any] = [
+            "version": 7,
+            "object": ["dependencies": dependencies, "artifacts": artifacts],
+        ]
+        try await fileSystem.writeText(
+            String(decoding: JSONSerialization.data(withJSONObject: workspaceState), as: UTF8.self),
+            at: scratchDirectory.appending(component: "workspace-state.json")
+        )
+
+        let mappedPaths = Mutex<[String: [String: Path.AbsolutePath]]?>(nil)
+        given(packageInfoMapper)
+            .resolveExternalDependencies(
+                path: .any,
+                packagePath: .any,
+                packageInfos: .any,
+                packageToFolder: .any,
+                packageToTargetsToArtifactPaths: .any,
+                packageModuleAliases: .any,
+                packageSettings: .any
+            )
+            .willProduce { _, _, _, _, artifactPaths, _, _ in
+                mappedPaths.withLock { $0 = artifactPaths }
+                return ResolvedExternalDependencies(products: [:], packageProducts: [:])
+            }
+
+        _ = try await subject.load(
+            packagePath: temporaryDirectory.appending(component: "Package.swift"),
+            packageSettings: .test(),
+            disableSandbox: true,
+            swiftPackageManagerArguments: ["--scratch-path", scratchDirectory.pathString]
+        )
+
+        let actualPaths = mappedPaths.withLock { $0 }
+        #expect(actualPaths == expectedPaths)
+    }
+
     @Test(.inTemporaryDirectory, .withMockedDependencies())
     func load_whenWorkspaceStatePathsAreRelativeToScratchDirectory_resolvesAgainstScratchDir() async throws {
-        // Regression: swifterpm now emits paths in workspace-state.json relative to the
-        // scratch directory so a cached `.build/` stays portable across hosts. The loader
-        // must anchor those relative strings against scratchDirectory when resolving.
+        // A workspace state can record paths relative to scratch, not the package root.
         let temporaryDirectory = try #require(FileSystem.temporaryTestDirectory)
 
         let packageSettings = PackageSettings.test()
@@ -1305,9 +1427,6 @@ struct SwiftPackageManagerGraphLoaderTests {
             try RelativePath(validating: "swifterpm/artifacts/foo/Foo/Foo.xcframework")
         )
 
-        // packageRef.path and state.path are written by swifterpm as
-        // `localPackagePath.relative(to: scratchDirectory)` (= "../LocalDep" when
-        // scratch is `<temp>/.build`). artifact.path is "swifterpm/artifacts/...".
         try await fileSystem.writeText(
             """
             {

@@ -54,10 +54,15 @@ struct SwiftPackageManagerWorkspaceState: Decodable, Equatable {
     }
 
     struct Artifact: Decodable, Equatable {
+        struct Source: Decodable, Equatable {
+            let type: String
+            let checksum: String?
+        }
+
         /// The package reference of the artifact
         let packageRef: PackageRef
 
-        /// The absolute path to the artifact (in local file system)
+        let source: Source?
         let path: String
 
         /// Name of the target to which this artifact belongs
