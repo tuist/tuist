@@ -38,6 +38,8 @@ const (
 	// the host's tools share (tart-kubelet's provisionClaudeCode), or downloads
 	// it when the host has not fetched it yet.
 	claudeCodeBakedPath = "/usr/local/bin/claude"
+	// The linux-x64 build's size, from the same manifest.json as its checksum.
+	claudeCodeBakedSize = 293776752
 	// Linux execs run as root, which Claude Code refuses to bypass permissions
 	// as; the runner runs as the template's unprivileged user instead.
 	claudeCodeLinuxUser = "user"
@@ -120,11 +122,13 @@ func runClaudeCode(ctx context.Context, logger *slog.Logger, workdir, workOrder 
 		}
 	}
 
+	start := time.Now()
 	binary, err := claudeBinary(ctx, home, claudeCodeDownloadBase)
 	if err != nil {
 		logger.Error("claude code unavailable", slog.Any("error", err))
 		return 1
 	}
+	logger.Info("claude code found", slog.String("path", binary), slog.Duration("duration", time.Since(start)))
 
 	// A failed checkout only costs the runner its clone, so it never stops the session.
 	checkout, err := checkoutFromEnv(baseDir, credential)
@@ -295,11 +299,18 @@ var claudeCodeSharedDir = "/Volumes/My Shared Files/sandbox-tools/claude-code"
 // claudeBinary returns the pinned build: the template's copy when it is that
 // build, else one copied once into home from the host's share or downloaded,
 // either verified against the release checksum.
+//
+// While the disks still load, the template's copy is recognized by its size:
+// hashing it fetches all 280 MiB from the archive, one chunk at a time, before
+// the runner can start.
 func claudeBinary(ctx context.Context, home, downloadBase string) (string, error) {
 	platform := claudePlatform()
 	checksum, ok := claudeCodeChecksums[platform]
 	if !ok {
 		return "", fmt.Errorf("no claude code build for %s", platform)
+	}
+	if os.Getenv(disksLoadingEnv) != "" && isBakedClaude(claudeCodeBakedPath) {
+		return claudeCodeBakedPath, nil
 	}
 	if fileSHA256(claudeCodeBakedPath) == checksum {
 		return claudeCodeBakedPath, nil
@@ -315,6 +326,11 @@ func claudeBinary(ctx context.Context, home, downloadBase string) (string, error
 		return "", err
 	}
 	return path, nil
+}
+
+func isBakedClaude(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.Mode().IsRegular() && info.Size() == claudeCodeBakedSize
 }
 
 func fileSHA256(path string) string {

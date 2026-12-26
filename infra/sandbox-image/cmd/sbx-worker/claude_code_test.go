@@ -106,6 +106,24 @@ func TestClaudeBinaryCopiesTheHostSharedBuildInsteadOfDownloading(t *testing.T) 
 	}
 }
 
+func TestBakedClaudeIsRecognizedByThePinnedSize(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "claude")
+	if isBakedClaude(path) {
+		t.Error("a missing file was taken for the pinned build")
+	}
+	for size, want := range map[int64]bool{claudeCodeBakedSize: true, claudeCodeBakedSize - 1: false} {
+		if err := os.WriteFile(path, nil, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Truncate(path, size); err != nil {
+			t.Fatal(err)
+		}
+		if got := isBakedClaude(path); got != want {
+			t.Errorf("size %d: got %v, want %v", size, got, want)
+		}
+	}
+}
+
 func TestRunnerStartsTheSessionWrapperOnlyWhenGiven(t *testing.T) {
 	args, _ := runnerCommand(claudeCodeOptions{baseDir: "/workspace/claude-code", execPath: "/usr/local/bin/sbx-worker"}, nil)
 	if !slices.Contains(args, "--exec-path") || args[len(args)-1] != "/usr/local/bin/sbx-worker" {
