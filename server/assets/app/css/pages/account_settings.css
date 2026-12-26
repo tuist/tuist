@@ -253,8 +253,32 @@
   }
 }
 
+@media (max-width: 1024px) {
+  #personal-sidebar {
+    display: block;
+    border-top: 1px solid var(--noora-content-divider-line);
+    width: 100%;
+
+    & > [data-part="viewport"] {
+      flex-flow: row wrap;
+      justify-content: space-evenly;
+      gap: var(--noora-spacing-2);
+      padding: var(--noora-spacing-3);
+    }
+
+    & .noora-tab-menu-vertical {
+      flex-direction: column;
+      gap: var(--noora-spacing-2);
+      padding-inline: var(--noora-spacing-2);
+      height: auto;
+    }
+  }
+}
+
 @media (max-width: 768px) {
-  #user-settings > [data-part="dashboard-language-card-section"] {
+  #user-settings > [data-part="dashboard-language-card-section"],
+  #user-settings > [data-part="delete-user-card-section"],
+  #user-settings > [data-part="rename-card-section"] {
     flex-direction: column;
     align-items: stretch;
 

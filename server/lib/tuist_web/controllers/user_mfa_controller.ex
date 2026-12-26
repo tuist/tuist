@@ -94,7 +94,7 @@ defmodule TuistWeb.UserMFAController do
   defp mfa_purpose(_pending), do: {:mfa, nil}
 
   def show(conn, _params) do
-    redirect(conn, to: ~p"/users/settings")
+    redirect(conn, to: ~p"/users/settings/security")
   end
 
   def enroll(conn, _params) do

@@ -35,7 +35,7 @@ defmodule TuistWeb.AuthenticationSettingsLive do
         %{assigns: %{selected_account: %{organization_deleted_at: %DateTime{}, user_id: id}, current_user: %{id: id}}} =
           socket
       ) do
-    {:ok, redirect(socket, to: ~p"/users/settings")}
+    {:ok, redirect(socket, to: ~p"/users/settings/security")}
   end
 
   def mount(_params, _uri, %{assigns: %{selected_account: account}} = socket) do

@@ -817,6 +817,30 @@ defmodule TuistWeb.Authentication do
     conn |> assign(:sso_members_only?, true) |> require_sso_authentication(opts)
   end
 
+  # Personal settings have no account in the URL. Deleting a person can still
+  # destroy a workspace, so enforce the same requirements as its Settings page.
+  def authorize_personal_deletion(%{assigns: assigns}, account) do
+    cond do
+      Accounts.organization_deleted?(account) ->
+        :ok
+
+      Authorization.authorize(:account_update, assigns.current_user, account) != :ok ->
+        {:error, :sign_in_required}
+
+      is_nil(account.organization_id) ->
+        :ok
+
+      true ->
+        with {:ok, organization} <- Accounts.get_organization_by_id(account.organization_id),
+             false <- sso_required?(assigns, organization, assigns.current_user_session),
+             false <- mfa_required?(assigns, organization, assigns.current_user_session) do
+          :ok
+        else
+          _ -> {:error, :sign_in_required}
+        end
+    end
+  end
+
   # What the session still needs before it can use the account in the path:
   # `{:sso, organization}` to sign in through the organization's provider, or
   # `{:mfa, organization}` to pass a second factor. `nil` when nothing.

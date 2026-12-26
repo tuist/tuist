@@ -45,15 +45,19 @@ defmodule TuistWeb.AccountSettingsLiveTest do
 
     {:ok, view, _html} = conn |> log_in_user(admin) |> live(~p"/#{account.name}/settings")
     refute has_element?(view, "#rename-account")
+    refute has_element?(view, "#rename-organization")
     refute has_element?(view, "#delete-user-form")
     assert has_element?(view, "#delete-organization-form")
-    render_hook(view, "delete_user", %{"name" => account.name})
-    assert Accounts.get_user_by_id(owner.id)
 
     {:ok, view, _html} = conn |> log_in_user(owner) |> live(~p"/#{account.name}/settings")
-    assert has_element?(view, "#rename-account")
+    assert has_element?(view, "#rename-organization")
+    assert render(view) =~ "also changes your username"
+    refute has_element?(view, "#rename-account")
+    refute has_element?(view, "#dashboard-language-selection")
+    refute has_element?(view, "#delete-user-form")
+    {:ok, view, _html} = conn |> log_in_user(owner) |> live(~p"/users/settings")
     render_hook(view, "delete_user", %{"name" => account.name})
-    assert has_element?(view, "#account-settings-error", "Remove the other members")
+    assert render(view) =~ "Remove the other members"
     assert Accounts.get_user_by_id(owner.id)
   end
 
@@ -68,18 +72,16 @@ defmodule TuistWeb.AccountSettingsLiveTest do
     view |> form("#delete-organization-form", %{"name" => account.name}) |> render_submit()
     assert Accounts.organization_deleted?(Accounts.get_account_from_user(user))
 
-    {:ok, view, _html} = live(conn, ~p"/#{account.name}/settings")
+    assert conn |> get(~p"/#{account.name}/settings") |> redirected_to() == ~p"/users/settings"
+    {:ok, view, _html} = live(conn, ~p"/users/settings")
     assert has_element?(view, "#dashboard-language-selection")
     assert has_element?(view, "#rename-account")
     assert has_element?(view, "#delete-user-form")
     refute has_element?(view, "#delete-organization-form")
     refute has_element?(view, "#region-selection")
 
-    render_hook(view, "create_cache_endpoint", %{"account_cache_endpoint" => %{"url" => "https://cache.example.com"}})
-    assert Accounts.list_account_cache_endpoints(account) == []
-
-    assert conn |> get(~p"/#{account.name}/settings/authentication") |> redirected_to() == ~p"/users/settings"
-    {:ok, view, _html} = live(conn, ~p"/users/settings")
+    assert conn |> get(~p"/#{account.name}/settings/authentication") |> redirected_to() == ~p"/users/settings/security"
+    {:ok, view, _html} = live(conn, ~p"/users/settings/security")
     assert has_element?(view, "#two-factor-settings")
     refute has_element?(view, "#sso-form")
     refute has_element?(view, "#oidc-trust-policies")
@@ -96,7 +98,7 @@ defmodule TuistWeb.AccountSettingsLiveTest do
     conn = log_in_user(build_conn(), user)
     user.account |> Ecto.Changeset.change(user_id: nil) |> Tuist.Repo.update!()
     {:ok, view, _} = live(conn, ~p"/users/settings")
-    assert has_element?(view, "#two-factor-settings")
+    assert has_element?(view, "#personal-sidebar a[href='/users/settings/security']")
     refute has_element?(view, "#delete-user-form")
     refute has_element?(view, "a[href='/#{user.account.name}/settings']")
     assert has_element?(view, ".headerbar a[href='/organizations/new']")
@@ -108,6 +110,35 @@ defmodule TuistWeb.AccountSettingsLiveTest do
     assert Accounts.get_user_by_id(user.id).preferred_locale == "en"
   end
 
+  test "personal deletion confirms the current username, never the selected organization", %{
+    conn: conn,
+    user: user,
+    account: other
+  } do
+    {:ok, view, _} = live(conn, ~p"/users/settings")
+    assert has_element?(view, "#dashboard-language-selection")
+    refute has_element?(view, "#rename-account")
+    refute has_element?(view, "#two-factor-settings")
+    render_hook(view, "rename_account", %{"account" => %{"name" => "forged"}})
+    assert Accounts.get_account_from_user(user).name == user.account.name
+    render_hook(view, "delete_user", %{"name" => other.name})
+    assert Accounts.get_user_by_id(user.id)
+    {:ok, renamed} = Accounts.update_account(user.account, %{name: "new-handle"})
+    render_hook(view, "delete_user", %{"name" => user.account.name})
+    assert Accounts.get_user_by_id(user.id)
+    render_hook(view, "delete_user", %{"name" => renamed.name})
+    refute Accounts.get_user_by_id(user.id)
+    assert {:ok, _} = Accounts.get_account_by_id(other.id)
+  end
+
+  test "personal deletion rechecks the workspace MFA requirement", %{conn: conn, user: user} do
+    {:ok, view, _} = live(conn, ~p"/users/settings")
+    {:ok, organization} = Accounts.get_organization_by_id(user.account.organization_id)
+    {:ok, _} = Accounts.update_organization_mfa_requirement(organization, DateTime.utc_now(:second))
+    render_hook(view, "delete_user", %{"name" => user.account.name})
+    assert Accounts.get_user_by_id(user.id)
+  end
+
   test "personal and workspace settings have separate links", %{conn: conn} do
     user = AccountsFixtures.user_fixture(preload: [:account])
     conn = log_in_user(conn, user)
@@ -116,19 +147,25 @@ defmodule TuistWeb.AccountSettingsLiveTest do
     refute has_element?(view, "#passkeys-settings")
     refute has_element?(view, "#two-factor-settings")
     assert has_element?(view, "a[href='/#{user.account.name}/settings/authentication']", "Authentication")
-    assert has_element?(view, ".noora-tab-menu-horizontal a[href='/users/settings']", "Personal settings")
+    assert has_element?(view, "a[href='/users/settings']", "Personal settings")
+    refute has_element?(view, "a", "Account settings")
+    {:ok, view, _} = live(conn, ~p"/#{user.account.name}/settings/authentication")
+    assert has_element?(view, "a[href='/users/settings/security']", "Security")
   end
 
-  test "credential management uses personal settings and action-specific confirmation dialogs", %{
+  test "credential management uses personal security settings and action-specific confirmation dialogs", %{
     conn: conn
   } do
     user = AccountsFixtures.user_fixture(preload: [:account])
     conn = log_in_user(conn, user)
 
-    assert conn |> get(~p"/users/settings/passkeys") |> redirected_to() == ~p"/users/settings"
-    assert conn |> get(~p"/users/settings/mfa") |> redirected_to() == ~p"/users/settings"
+    assert conn |> get(~p"/users/settings/passkeys") |> redirected_to() ==
+             ~p"/users/settings/security"
 
-    {:ok, view, html} = live(conn, ~p"/users/settings")
+    assert conn |> get(~p"/users/settings/mfa") |> redirected_to() ==
+             ~p"/users/settings/security"
+
+    {:ok, view, html} = live(conn, ~p"/users/settings/security")
     assert has_element?(view, "#user-settings #passkeys-settings")
     assert has_element?(view, "#passkey-add", "Add passkey")
     refute html =~ "passkey-registration"
@@ -140,7 +177,7 @@ defmodule TuistWeb.AccountSettingsLiveTest do
       UserMFA.confirm_enrollment(user, session, NimbleTOTP.verification_code(factor.secret))
 
     conn = put_session(conn, :user_token, result.session.token)
-    {:ok, view, html} = live(conn, ~p"/users/settings")
+    {:ok, view, html} = live(conn, ~p"/users/settings/security")
     refute has_element?(view, "#mfa-recovery-count")
     document = Floki.parse_document!(html)
 
@@ -289,13 +326,9 @@ defmodule TuistWeb.AccountSettingsLiveTest do
     assert has_element?(lv, "button", "Rename organization")
   end
 
-  test "displays the 'Update username' button when the selected account is a user account",
-       %{
-         conn: conn,
-         user: user
-       } do
-    # When
-    {:ok, lv, _html} = live(conn, ~p"/#{user.account.name}/settings")
+  test "a legacy personal workspace keeps its username control", %{conn: conn} do
+    user = AccountsFixtures.personal_user_fixture()
+    {:ok, lv, _html} = conn |> log_in_user(user) |> live(~p"/#{user.account.name}/settings")
 
     # Then
     assert has_element?(lv, "button", "Update username")

@@ -9,6 +9,28 @@
   />
 
   <.alert
+    :if={@current_user.id == @selected_account.user_id}
+    status="information"
+    type="secondary"
+    size="large"
+    title={dgettext("dashboard_account", "Manage your sign-in methods in Personal settings.")}
+  >
+    <:action>
+      <.button
+        navigate={~p"/users/settings/security"}
+        label={dgettext("dashboard_account", "Security")}
+        variant="secondary"
+      />
+      <.button
+        :if={Environment.sandbox_ssh_host()}
+        navigate={~p"/users/settings/ssh-keys"}
+        label={dgettext("dashboard_account", "SSH keys")}
+        variant="secondary"
+      />
+    </:action>
+  </.alert>
+
+  <.alert
     :if={@flash_message}
     status={elem(@flash_message, 0)}
     type="secondary"

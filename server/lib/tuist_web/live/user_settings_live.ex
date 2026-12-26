@@ -7,29 +7,120 @@ defmodule TuistWeb.UserSettingsLive do
 
   alias Ecto.Changeset
   alias Tuist.Accounts
+  alias Tuist.Accounts.Account
   alias Tuist.Accounts.UserMFA
   alias Tuist.Accounts.UserPasskey
   alias Tuist.Accounts.UserSSHKey
   alias Tuist.Environment
+  alias Tuist.Locale, as: SharedLocale
+  alias TuistWeb.Authentication
 
   @impl true
-  def mount(_params, _session, %{assigns: %{current_user: current_user}} = socket) do
-    {:ok,
-     socket
-     |> TuistWeb.LayoutLive.assign_latest_app_release()
-     |> assign(:head_title, "#{dgettext("dashboard_account", "Personal settings")} · Tuist")
-     |> assign(:flash_message, nil)
-     |> assign(preferred_locale_form: to_form(%{"preferred_locale" => current_user.preferred_locale || "browser"}))
-     |> assign(passkeys_enabled?: TuistWeb.UserPasskeyController.enabled?(), mfa_secret: nil)
-     |> assign(:fresh_session?, UserMFA.fresh_session?(socket.assigns.current_user_session, current_user))
-     |> assign(:mfa_enabled?, UserMFA.enabled?(current_user))
-     |> assign(:passkeys, UserPasskey.list(current_user))
-     |> assign(:ssh_keys, UserSSHKey.list(current_user))
-     |> assign(:ssh_key_form, to_form(%{"name" => "", "public_key" => ""}, as: :ssh_key))
-     |> assign(:ssh_host, Environment.sandbox_ssh_host()), layout: false}
+  def mount(_params, _session, socket) do
+    pages = [
+      {:general, dgettext("dashboard_account", "General"), "settings", ~p"/users/settings"},
+      {:security, dgettext("dashboard_account", "Security"), "lock", ~p"/users/settings/security"},
+      {:ssh_keys, dgettext("dashboard_account", "SSH keys"), "server", ~p"/users/settings/ssh-keys"}
+    ]
+
+    host = Environment.sandbox_ssh_host()
+    pages = if host, do: pages, else: List.keydelete(pages, :ssh_keys, 0)
+
+    case List.keyfind(pages, socket.assigns.live_action, 0) do
+      nil ->
+        {:ok, redirect(socket, to: ~p"/users/settings")}
+
+      {action, title, _, _} ->
+        {:ok,
+         socket
+         |> TuistWeb.LayoutLive.assign_latest_app_release()
+         |> assign(:head_title, "#{title} · #{dgettext("dashboard_account", "Personal settings")} · Tuist")
+         |> assign(pages: pages, page_title: title, ssh_host: host)
+         |> assign(:flash_message, nil)
+         |> assign_page(action, socket.assigns.current_user), layout: false}
+    end
+  end
+
+  defp assign_page(socket, :general, current_user) do
+    account = current_user.account
+
+    rename_form =
+      if account && Accounts.organization_deleted?(account), do: to_form(Account.update_changeset(account, %{}))
+
+    socket
+    |> assign(rename_account_form: rename_form, delete_user_form: to_form(%{"name" => ""}, id: "delete-user"))
+    |> assign(preferred_locale_form: to_form(%{"preferred_locale" => current_user.preferred_locale || "browser"}))
+  end
+
+  defp assign_page(socket, :security, current_user) do
+    socket
+    |> assign(passkeys_enabled?: TuistWeb.UserPasskeyController.enabled?(), mfa_secret: nil)
+    |> assign(:fresh_session?, UserMFA.fresh_session?(socket.assigns.current_user_session, current_user))
+    |> assign(:mfa_enabled?, UserMFA.enabled?(current_user))
+    |> assign(:passkeys, UserPasskey.list(current_user))
+  end
+
+  defp assign_page(socket, :ssh_keys, current_user) do
+    socket
+    |> assign(:fresh_session?, UserMFA.fresh_session?(socket.assigns.current_user_session, current_user))
+    |> assign(:ssh_keys, UserSSHKey.list(current_user))
+    |> assign(:ssh_key_form, to_form(%{"name" => "", "public_key" => ""}, as: :ssh_key))
   end
 
   @impl true
+  def handle_event("delete_user", %{"name" => name}, socket) do
+    user = socket.assigns.current_user
+
+    with %Account{id: id} <- user.account,
+         %Account{id: ^id, name: ^name} = account <- Accounts.get_account_from_user(user),
+         :ok <- Authentication.authorize_personal_deletion(socket, account),
+         {:ok, _} <- Accounts.delete_user(user) do
+      {:noreply, redirect(socket, to: ~p"/")}
+    else
+      {:error, :organization_has_members} ->
+        {:noreply,
+         socket
+         |> push_event("close-modal", %{id: "delete-user-modal"})
+         |> put_flash(:error, dgettext("dashboard_account", "Remove the other members before deleting your account."))}
+
+      {:error, :sign_in_required} ->
+        {:noreply, redirect(socket, to: ~p"/#{user.account.name}/settings")}
+
+      _ ->
+        form =
+          to_form(%{"name" => name},
+            id: "delete-user",
+            errors: [name: {dgettext("dashboard_account", "Enter your current username."), []}]
+          )
+
+        {:noreply, assign(socket, delete_user_form: form)}
+    end
+  end
+
+  def handle_event("close-delete-user-modal", _, socket) do
+    {:noreply,
+     socket
+     |> push_event("close-modal", %{id: "delete-user-modal"})
+     |> assign(delete_user_form: to_form(%{"name" => ""}, id: "delete-user"))}
+  end
+
+  def handle_event("rename_account", %{"account" => %{"name" => name}}, socket) do
+    user = socket.assigns.current_user
+
+    with %Account{id: id} <- user.account,
+         %Account{id: ^id, organization_deleted_at: %DateTime{}} = account <- Accounts.get_account_from_user(user),
+         {:ok, _} <- Accounts.update_account(account, %{name: name}) do
+      {:noreply, redirect(socket, to: ~p"/users/settings")}
+    else
+      {:error, %Changeset{} = changeset} -> {:noreply, assign(socket, rename_account_form: to_form(changeset))}
+      _ -> {:noreply, socket}
+    end
+  end
+
+  def handle_event("close-rename-account-modal", _, socket) do
+    {:noreply, push_event(socket, "close-modal", %{id: "rename-account-modal"})}
+  end
+
   def handle_event("setup_authenticator", _params, socket) do
     case UserMFA.begin_enrollment(socket.assigns.current_user, socket.assigns.current_user_session) do
       {:ok, factor} -> {:noreply, assign(socket, mfa_secret: factor.secret, fresh_session?: true)}
@@ -125,5 +216,45 @@ defmodule TuistWeb.UserSettingsLive do
       {:ok, _user} -> {:noreply, redirect(socket, to: ~p"/users/settings")}
       {:error, _changeset} -> {:noreply, socket}
     end
+  end
+
+  attr(:preferred_locale_form, :any, required: true)
+
+  def preferred_locale_section(assigns) do
+    languages = [%{code: "browser", label: dgettext("dashboard_account", "Browser default")} | SharedLocale.languages()]
+    assigns = assign(assigns, :languages, languages)
+
+    ~H"""
+    <.card_section data-part="dashboard-language-card-section">
+      <div data-part="header">
+        <span data-part="title">
+          {dgettext("dashboard_account", "Dashboard language")}
+        </span>
+        <span data-part="subtitle">
+          {dgettext("dashboard_account", "Choose your preferred dashboard language.")}
+        </span>
+      </div>
+      <div data-part="content">
+        <label data-part="select-label">
+          {dgettext("dashboard_account", "Language")}
+        </label>
+        <.select
+          id="dashboard-language-selection"
+          field={@preferred_locale_form[:preferred_locale]}
+          label={dgettext("dashboard_account", "Language")}
+          on_value_change="select_preferred_locale"
+        >
+          <:item
+            :for={lang <- @languages}
+            value={lang.code}
+            label={
+              if Map.has_key?(lang, :native), do: "#{lang.native} (#{lang.label})", else: lang.label
+            }
+            icon="language"
+          />
+        </.select>
+      </div>
+    </.card_section>
+    """
   end
 end

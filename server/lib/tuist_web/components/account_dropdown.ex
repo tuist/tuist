@@ -15,7 +15,7 @@ defmodule TuistWeb.AccountDropdown do
   attr :current_user, :map, required: true
   attr :avatar_size, :string, default: "medium"
   attr :log_out_return_to, :string, default: nil
-  attr :primary_action, :string, values: ~w(account_settings dashboard), default: "account_settings"
+  attr :primary_action, :string, values: ~w(personal_settings dashboard), default: "personal_settings"
   attr :show_theme_switcher, :boolean, default: true
 
   def account_dropdown(assigns) do
@@ -68,17 +68,9 @@ defmodule TuistWeb.AccountDropdown do
             <.content_divider />
             <div data-part="actions">
               <.button
-                :if={@primary_action == "account_settings"}
+                :if={@primary_action == "personal_settings"}
                 navigate={~p"/users/settings"}
                 label={dgettext("dashboard", "Personal settings")}
-                variant="secondary"
-              >
-                <:icon_left><.settings /></:icon_left>
-              </.button>
-              <.button
-                :if={@primary_action == "account_settings" && @current_user.account}
-                navigate={~p"/#{@current_user.account.name}/settings"}
-                label={dgettext("dashboard", "Account settings")}
                 variant="secondary"
               >
                 <:icon_left><.settings /></:icon_left>

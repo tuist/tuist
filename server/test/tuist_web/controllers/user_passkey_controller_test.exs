@@ -32,11 +32,22 @@ defmodule TuistWeb.UserPasskeyControllerTest do
     %{user: user_fixture(preload: [:account]), now: current}
   end
 
+  test "registration and credential bookmarks work after unlinking", %{user: user} do
+    signed_in = login(user)
+    user.account |> Ecto.Changeset.change(user_id: nil) |> Repo.update!()
+    registered = register(signed_in, authenticator(), "Laptop")
+    assert redirected_to(registered) == ~p"/users/settings/security"
+
+    for path <- [~p"/users/settings/passkeys", ~p"/users/settings/mfa"] do
+      assert registered |> recycle() |> get(path) |> redirected_to() == ~p"/users/settings/security"
+    end
+  end
+
   test "a registered passkey signs in without a password and satisfies MFA", %{user: user, now: now} do
     authenticator = authenticator()
     registered = register(login(user), authenticator, "MacBook")
 
-    assert redirected_to(registered) == ~p"/users/settings"
+    assert redirected_to(registered) == ~p"/users/settings/security"
     assert_enqueued(worker: SecurityNotificationWorker, args: %{user_id: user.id, event: "passkey_added"})
 
     assert [%UserPasskey{name: "MacBook", backup_eligible: true, transports: ["hybrid", "internal"]}] =
@@ -45,12 +56,12 @@ defmodule TuistWeb.UserPasskeyControllerTest do
     assert Phoenix.Flash.get(registered.assigns.flash, :info) == "Passkey added."
 
     authentication =
-      registered |> recycle() |> get(~p"/users/settings") |> html_response(200)
+      registered |> recycle() |> get(~p"/users/settings/security") |> html_response(200)
 
     assert authentication =~ "Passkey added."
 
     assert registered |> recycle() |> get(~p"/users/settings/passkeys") |> redirected_to() ==
-             ~p"/users/settings"
+             ~p"/users/settings/security"
 
     document = Floki.parse_document!(authentication)
 
@@ -211,7 +222,7 @@ defmodule TuistWeb.UserPasskeyControllerTest do
 
     stub(Time, :utc_now, fn -> DateTime.add(now, 301) end)
 
-    settings = current |> recycle() |> get(~p"/users/settings") |> html_response(200)
+    settings = current |> recycle() |> get(~p"/users/settings/security") |> html_response(200)
     document = Floki.parse_document!(settings)
     assert Floki.text(Floki.find(document, "#passkey-list")) =~ "MacBook"
     assert Floki.find(document, "#passkey-list button") == []
@@ -705,7 +716,7 @@ defmodule TuistWeb.UserPasskeyControllerTest do
     refute settings =~ ~s(id="passkey-name")
 
     conn = register(conn, authenticator(), nil)
-    assert redirected_to(conn) == ~p"/users/settings"
+    assert redirected_to(conn) == ~p"/users/settings/security"
     assert [%UserPasskey{name: "Passkey"} = first] = UserPasskey.list(user)
 
     conn = register(conn, authenticator(), nil)

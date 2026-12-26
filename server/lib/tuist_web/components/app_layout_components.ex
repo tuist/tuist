@@ -649,12 +649,6 @@ defmodule TuistWeb.AppLayoutComponents do
         selected={String.starts_with?(@current_path, ai_path)}
         navigate={ai_path}
       />
-      <.tab_menu_horizontal_item
-        :if={@current_user.id == @selected_account.user_id}
-        label={dgettext("dashboard", "Personal settings")}
-        selected={false}
-        navigate={~p"/users/settings"}
-      />
     </.tab_menu_horizontal>
     """
   end
