@@ -83,4 +83,7 @@ jobs:
           $fixture = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP\Tuist Windows fixture"
           'import ProjectDescription', 'let project = Project(name: "NativeWindows")' | Set-Content "$fixture\Project.swift"
           $manifest = & $tuist dump --path $fixture.FullName
-          if ($LASTEXITCODE -or ($manifest | ConvertFrom-Json).name -ne 'NativeWindows') { throw 'Manifest evaluation failed' }
+          $exitCode = $LASTEXITCODE
+          $manifest | Write-Host
+          if ($exitCode) { throw "tuist dump exited with $exitCode" }
+          if (($manifest | ConvertFrom-Json).name -ne 'NativeWindows') { throw 'Unexpected manifest name' }
