@@ -6075,6 +6075,8 @@ impl Store {
         self.io
             .remove_file_if_exists_result(&self.segment_path(segment_id))
             .await?;
+        // Again, for a reader that opened the file before it was deleted.
+        self.remove_segment_handle(segment_id).await;
         self.mutate_segment_state(|state| state.remove_segment(segment_id))
             .await?;
         let mut total_artifacts = 0;
@@ -6659,6 +6661,13 @@ impl Store {
                 self.set_segment_handle_fast_path(retained_key, existing.clone());
             }
             return Ok(existing);
+        }
+        // Eviction may have deleted the file since it was opened. Caching the
+        // handle now would keep the disk space until the cache lets go of it.
+        // A file deleted from here on is dropped by the eviction itself, which
+        // clears the cache after the delete.
+        if handle.is_deleted() {
+            return Ok(handle);
         }
         let (retained_key, evicted) = cache.insert(cache_key, handle.clone());
         if let Some(retained_key) = retained_key {
@@ -8049,6 +8058,7 @@ impl Store {
         for path in blob_paths {
             self.remove_blob_handle(&path).await;
             self.io.remove_file_if_exists(Path::new(&path)).await;
+            self.remove_blob_handle(&path).await;
         }
 
         self.hit_failpoint(FailpointName::AfterApplyReplicatedTombstone)
@@ -18641,6 +18651,49 @@ mod tests {
         store.remove_cached_file_handle("c", "test").await;
         assert!(store.segment_handle_hot.load().is_none());
         assert!(store.segment_handle_cache_get("c").is_none());
+    }
+
+    // The one blocking thread opens the file for the reader before it deletes
+    // it for the eviction, and the reader resumes only once both are done.
+    #[cfg(unix)]
+    #[test]
+    fn a_segment_evicted_while_a_reader_opens_it_is_not_kept_open() {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .max_blocking_threads(1)
+            .enable_all()
+            .build()
+            .expect("runtime");
+        runtime.block_on(async {
+            let (_temp_dir, _config, store) = temp_store();
+            let manifest = store
+                .persist_artifact_from_bytes(
+                    ArtifactProducer::Xcode,
+                    "ios",
+                    "artifact",
+                    "application/octet-stream",
+                    b"bytes",
+                )
+                .await
+                .expect("artifact should persist");
+            let segment_id = manifest.segment_id.as_deref().expect("segment-backed");
+            store.remove_segment_handle(segment_id).await;
+
+            let mut open = std::pin::pin!(store.segment_handle(segment_id));
+            assert!(futures_util::poll!(&mut open).is_pending());
+            store
+                .evict_segment(segment_id)
+                .await
+                .expect("segment should be evicted");
+            let handle = open.await.expect("the file was opened before the delete");
+            assert!(handle.is_deleted());
+            assert!(
+                store
+                    .segment_handle_cache_get(&segment_handle_cache_key(segment_id))
+                    .is_none(),
+                "the cache keeps a deleted segment open"
+            );
+        });
     }
 
     #[tokio::test]

@@ -647,6 +647,18 @@ impl PersistentFile {
         &self.file
     }
 
+    /// Whether the file has been deleted, so that only open handles still
+    /// keep its disk space.
+    pub(crate) fn is_deleted(&self) -> bool {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt as _;
+            self.file.metadata().is_ok_and(|file| file.nlink() == 0)
+        }
+        #[cfg(not(unix))]
+        false
+    }
+
     pub(crate) fn cached_reads_unsupported(&self) -> bool {
         self.cached_reads_unsupported
             .load(std::sync::atomic::Ordering::Relaxed)
