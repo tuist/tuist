@@ -184,6 +184,13 @@ spec:
           metadata:
             labels:
               node.cluster.x-k8s.io/pool: general
+          # Collect images from 70% disk use instead of 85%: deploys' server
+          # image pulls put md-0 nodes in DiskPressure about 50 times in the
+          # 30 days to 2026-12-24. Turning it on replaced each node once.
+          variables:
+            overrides:
+              - name: imageGCHeadroom
+                value: true
         # Dedicated stable-egress gateway pool (HA, ≥2 nodes). The Phoenix
         # server's public egress is SNAT'd through the active node's Hetzner
         # Floating IP by the CiliumEgressGatewayPolicy in the platform chart.
