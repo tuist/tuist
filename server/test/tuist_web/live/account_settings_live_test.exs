@@ -90,7 +90,53 @@ defmodule TuistWeb.AccountSettingsLiveTest do
     end
   end
 
-  test "personal general settings leave sign-in management to the authentication tab", %{conn: conn} do
+  test "an existing session manages its own settings without a linked workspace" do
+    user = AccountsFixtures.user_fixture(preload: [:account])
+    conn = log_in_user(build_conn(), user)
+    user.account |> Ecto.Changeset.change(user_id: nil) |> Tuist.Repo.update!()
+    {:ok, view, _} = live(conn, ~p"/users/settings")
+    assert has_element?(view, "#personal-sidebar a[href='/users/settings/security']")
+    refute has_element?(view, "#delete-user-form")
+    refute has_element?(view, "a[href='/#{user.account.name}/settings']")
+    assert has_element?(view, ".headerbar a[href='/organizations/new']")
+    assert {:ok, _, _} = live(conn, ~p"/organizations/new")
+
+    assert {:error, {:redirect, %{to: "/users/settings"}}} =
+             render_hook(view, "select_preferred_locale", %{"value" => ["en"]})
+
+    assert Accounts.get_user_by_id(user.id).preferred_locale == "en"
+  end
+
+  test "personal deletion confirms the current username, never the selected organization", %{
+    conn: conn,
+    user: user,
+    account: other
+  } do
+    {:ok, view, _} = live(conn, ~p"/users/settings")
+    assert has_element?(view, "#dashboard-language-selection")
+    refute has_element?(view, "#rename-account")
+    refute has_element?(view, "#two-factor-settings")
+    render_hook(view, "rename_account", %{"account" => %{"name" => "forged"}})
+    assert Accounts.get_account_from_user(user).name == user.account.name
+    render_hook(view, "delete_user", %{"name" => other.name})
+    assert Accounts.get_user_by_id(user.id)
+    {:ok, renamed} = Accounts.update_account(user.account, %{name: "new-handle"})
+    render_hook(view, "delete_user", %{"name" => user.account.name})
+    assert Accounts.get_user_by_id(user.id)
+    render_hook(view, "delete_user", %{"name" => renamed.name})
+    refute Accounts.get_user_by_id(user.id)
+    assert {:ok, _} = Accounts.get_account_by_id(other.id)
+  end
+
+  test "personal deletion rechecks the workspace MFA requirement", %{conn: conn, user: user} do
+    {:ok, view, _} = live(conn, ~p"/users/settings")
+    {:ok, organization} = Accounts.get_organization_by_id(user.account.organization_id)
+    {:ok, _} = Accounts.update_organization_mfa_requirement(organization, DateTime.utc_now(:second))
+    render_hook(view, "delete_user", %{"name" => user.account.name})
+    assert Accounts.get_user_by_id(user.id)
+  end
+
+  test "personal and workspace settings have separate links", %{conn: conn} do
     user = AccountsFixtures.user_fixture(preload: [:account])
     conn = log_in_user(conn, user)
     {:ok, view, _html} = live(conn, ~p"/#{user.account.name}/settings")

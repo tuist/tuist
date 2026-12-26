@@ -64,7 +64,7 @@
 
       & [data-part="actions"] {
         display: flex;
-        flex-direction: row;
+        flex-wrap: wrap;
         align-self: stretch;
         gap: var(--noora-spacing-4);
         @media (max-width: 768px) {
@@ -73,16 +73,17 @@
           }
         }
 
-        & span {
+        & span,
+        & svg {
           flex-shrink: 0;
         }
 
         & > * {
-          flex: 1;
+          flex: 1 0 auto;
         }
 
         & .noora-button {
-          width: 100%;
+          width: auto;
         }
       }
 

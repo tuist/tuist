@@ -520,6 +520,7 @@ msgstr ""
 #: lib/tuist_web/live/choose_username_live.ex:293
 #: lib/tuist_web/live/choose_username_live.ex:321
 #: lib/tuist_web/live/choose_username_live.ex:332
+#: lib/tuist_web/live/user_settings_live.html.heex:174
 #, elixir-autogen, elixir-format
 msgid "Something went wrong. Please try again."
 msgstr ""
@@ -586,6 +587,8 @@ msgstr ""
 #: lib/tuist_web/live/authentication_settings_live.html.heex:204
 #: lib/tuist_web/live/authentication_settings_live.html.heex:304
 #: lib/tuist_web/live/ssh_key_link_live.ex:173
+#: lib/tuist_web/live/user_settings_live.html.heex:202
+#: lib/tuist_web/live/user_settings_live.html.heex:305
 #, elixir-autogen, elixir-format
 msgid "Cancel"
 msgstr ""
@@ -766,6 +769,7 @@ msgstr ""
 
 #: lib/tuist_web/controllers/user_mfa_html/settings.html.heex:121
 #: lib/tuist_web/live/authentication_settings_live.html.heex:188
+#: lib/tuist_web/live/user_settings_live.html.heex:186
 #, elixir-autogen, elixir-format
 msgid "Authentication code"
 msgstr ""
@@ -819,6 +823,7 @@ msgstr ""
 
 #: lib/tuist_web/controllers/user_mfa_html/recovery.html.heex:2
 #: lib/tuist_web/live/authentication_settings_live.html.heex:219
+#: lib/tuist_web/live/user_settings_live.html.heex:222
 #, elixir-autogen, elixir-format
 msgid "Save your recovery codes"
 msgstr ""
@@ -878,11 +883,12 @@ msgstr ""
 #: lib/tuist_web/controllers/user_passkey_controller.ex:181
 #: lib/tuist_web/controllers/user_passkey_html/settings.html.heex:37
 #: lib/tuist_web/live/authentication_settings_live.html.heex:96
+#: lib/tuist_web/live/user_settings_live.html.heex:83
 #, elixir-autogen, elixir-format
 msgid "This passkey is already registered."
 msgstr ""
 
-#: lib/tuist_web/authentication.ex:934
+#: lib/tuist_web/authentication.ex:958
 #, elixir-autogen, elixir-format
 msgid "Your organizations each require their own single sign-on, so this session can't sign in to the Tuist CLI, app, or MCP clients. Ask an organization admin for help."
 msgstr ""
@@ -894,6 +900,7 @@ msgstr ""
 
 #: lib/tuist_web/controllers/user_passkey_html/settings.html.heex:34
 #: lib/tuist_web/live/authentication_settings_live.html.heex:93
+#: lib/tuist_web/live/user_settings_live.html.heex:78
 #, elixir-autogen, elixir-format
 msgid "Adding the passkey was cancelled."
 msgstr ""
@@ -932,6 +939,7 @@ msgstr ""
 
 #: lib/tuist_web/controllers/user_passkey_html/settings.html.heex:35
 #: lib/tuist_web/live/authentication_settings_live.html.heex:94
+#: lib/tuist_web/live/user_settings_live.html.heex:80
 #, elixir-autogen, elixir-format
 msgid "The passkey could not be added. Try again."
 msgstr ""
@@ -947,6 +955,7 @@ msgstr ""
 #: lib/tuist_web/controllers/user_mfa_html/reauthenticate.html.heex:44
 #: lib/tuist_web/controllers/user_passkey_html/settings.html.heex:39
 #: lib/tuist_web/live/authentication_settings_live.html.heex:98
+#: lib/tuist_web/live/user_settings_live.html.heex:86
 #, elixir-autogen, elixir-format
 msgid "This browser does not support passkeys."
 msgstr ""
@@ -1032,12 +1041,14 @@ msgstr ""
 
 #: lib/tuist_web/controllers/user_mfa_html/settings.html.heex:56
 #: lib/tuist_web/live/authentication_settings_live.html.heex:159
+#: lib/tuist_web/live/user_settings_live.html.heex:151
 #, elixir-autogen, elixir-format
 msgid "Authenticator setup QR code"
 msgstr ""
 
 #: lib/tuist_web/controllers/user_mfa_html/settings.html.heex:59
 #: lib/tuist_web/live/authentication_settings_live.html.heex:162
+#: lib/tuist_web/live/user_settings_live.html.heex:154
 #, elixir-autogen, elixir-format
 msgid "Can't scan the QR code?"
 msgstr ""
@@ -1079,6 +1090,7 @@ msgstr ""
 
 #: lib/tuist_web/controllers/user_passkey_html/settings.html.heex:41
 #: lib/tuist_web/live/authentication_settings_live.html.heex:100
+#: lib/tuist_web/live/user_settings_live.html.heex:89
 #, elixir-autogen, elixir-format
 msgid "JavaScript is required to use passkeys."
 msgstr ""
@@ -1139,6 +1151,7 @@ msgstr ""
 
 #: lib/tuist_web/controllers/user_mfa_html/settings.html.heex:65
 #: lib/tuist_web/live/authentication_settings_live.html.heex:167
+#: lib/tuist_web/live/user_settings_live.html.heex:159
 #, elixir-autogen, elixir-format
 msgid "Setup key"
 msgstr ""
@@ -1207,12 +1220,14 @@ msgstr ""
 
 #: lib/tuist_web/controllers/user_mfa_html/recovery.html.heex:4
 #: lib/tuist_web/live/authentication_settings_live.html.heex:221
+#: lib/tuist_web/live/user_settings_live.html.heex:225
 #, elixir-autogen, elixir-format
 msgid "Save these codes somewhere safe. You won't see them again."
 msgstr ""
 
 #: lib/tuist_web/controllers/user_mfa_html/settings.html.heex:46
 #: lib/tuist_web/live/authentication_settings_live.html.heex:140
+#: lib/tuist_web/live/user_settings_live.html.heex:132
 #, elixir-autogen, elixir-format
 msgid "Scan the QR code, then enter the six-digit code."
 msgstr ""
@@ -1296,22 +1311,27 @@ msgstr ""
 #: lib/tuist_web/components/user_security.ex:171
 #: lib/tuist_web/live/authentication_settings_live.html.heex:292
 #: lib/tuist_web/live/ssh_key_link_live.ex:156
+#: lib/tuist_web/live/user_settings_live.html.heex:293
 #, elixir-autogen, elixir-format
 msgid "Name"
 msgstr ""
 
 #: lib/tuist_web/live/authentication_settings_live.html.heex:75
 #: lib/tuist_web/live/authentication_settings_live.html.heex:83
+#: lib/tuist_web/live/user_settings_live.html.heex:60
+#: lib/tuist_web/live/user_settings_live.html.heex:68
 #, elixir-autogen, elixir-format
 msgid "Add passkey"
 msgstr ""
 
 #: lib/tuist_web/live/authentication_settings_live.html.heex:192
+#: lib/tuist_web/live/user_settings_live.html.heex:190
 #, elixir-autogen, elixir-format
 msgid "XXXXXX"
 msgstr ""
 
 #: lib/tuist_web/live/authentication_settings_live.html.heex:212
+#: lib/tuist_web/live/user_settings_live.html.heex:210
 #, elixir-autogen, elixir-format
 msgid "Enable"
 msgstr ""
@@ -1319,6 +1339,9 @@ msgstr ""
 #: lib/tuist_web/live/authentication_settings_live.html.heex:130
 #: lib/tuist_web/live/authentication_settings_live.html.heex:138
 #: lib/tuist_web/live/authentication_settings_live.html.heex:147
+#: lib/tuist_web/live/user_settings_live.html.heex:122
+#: lib/tuist_web/live/user_settings_live.html.heex:130
+#: lib/tuist_web/live/user_settings_live.html.heex:139
 #, elixir-autogen, elixir-format
 msgid "Enable 2FA"
 msgstr ""
@@ -1339,6 +1362,7 @@ msgid "Regenerate"
 msgstr ""
 
 #: lib/tuist_web/live/authentication_settings_live.html.heex:129
+#: lib/tuist_web/live/user_settings_live.html.heex:121
 #, elixir-autogen, elixir-format
 msgid "Manage 2FA"
 msgstr ""
@@ -1454,6 +1478,7 @@ msgid "%{name} will no longer connect to your sandboxes. Open sessions stay conn
 msgstr ""
 
 #: lib/tuist_web/live/authentication_settings_live.html.heex:312
+#: lib/tuist_web/live/user_settings_live.html.heex:313
 #, elixir-autogen, elixir-format
 msgid "Add"
 msgstr ""
@@ -1462,22 +1487,29 @@ msgstr ""
 #: lib/tuist_web/live/authentication_settings_live.html.heex:256
 #: lib/tuist_web/live/authentication_settings_live.html.heex:269
 #: lib/tuist_web/live/ssh_key_link_live.ex:33
+#: lib/tuist_web/live/user_settings_live.html.heex:252
+#: lib/tuist_web/live/user_settings_live.html.heex:257
+#: lib/tuist_web/live/user_settings_live.html.heex:270
 #, elixir-autogen, elixir-format
 msgid "Add SSH key"
 msgstr ""
 
 #: lib/tuist_web/live/authentication_settings_live.html.heex:293
+#: lib/tuist_web/live/user_settings_live.html.heex:294
 #, elixir-autogen, elixir-format
 msgid "Defaults to the key's comment"
 msgstr ""
 
 #: lib/tuist_web/live/authentication_settings_live.html.heex:258
+#: lib/tuist_web/live/user_settings_live.html.heex:259
 #, elixir-autogen, elixir-format
 msgid "Paste a public key, such as the contents of ~/.ssh/id_ed25519.pub."
 msgstr ""
 
 #: lib/tuist_web/live/authentication_settings_live.html.heex:281
 #: lib/tuist_web/live/authentication_settings_live.html.heex:282
+#: lib/tuist_web/live/user_settings_live.html.heex:282
+#: lib/tuist_web/live/user_settings_live.html.heex:283
 #, elixir-autogen, elixir-format
 msgid "Public key"
 msgstr ""
@@ -1498,22 +1530,26 @@ msgid "Remove SSH key?"
 msgstr ""
 
 #: lib/tuist_web/live/authentication_settings_live.ex:156
+#: lib/tuist_web/live/user_settings_live.ex:159
 #, elixir-autogen, elixir-format
 msgid "SSH key added."
 msgstr ""
 
 #: lib/tuist_web/live/authentication_settings_live.ex:198
+#: lib/tuist_web/live/user_settings_live.ex:200
 #, elixir-autogen, elixir-format
 msgid "SSH key removed."
 msgstr ""
 
 #: lib/tuist_web/live/authentication_settings_live.ex:179
+#: lib/tuist_web/live/user_settings_live.ex:182
 #, elixir-autogen, elixir-format
 msgid "You can add up to %{count} SSH keys."
 msgstr ""
 
 #: lib/tuist_web/live/authentication_settings_live.ex:169
 #: lib/tuist_web/live/ssh_key_link_live.ex:51
+#: lib/tuist_web/live/user_settings_live.ex:172
 #, elixir-autogen, elixir-format
 msgid "Sign in with your organization's single sign-on and two-factor requirements before adding an SSH key."
 msgstr ""
@@ -1609,12 +1645,12 @@ msgstr ""
 msgid "This GitHub connection was started for the Tuist account %{handle}. Sign out, then sign in as %{handle} with email, Google or a passkey to connect GitHub."
 msgstr ""
 
-#: lib/tuist_web/authentication.ex:987
+#: lib/tuist_web/authentication.ex:1011
 #, elixir-autogen, elixir-format
 msgid "%{organization} requires two-factor authentication. Set up an authenticator app to continue."
 msgstr ""
 
-#: lib/tuist_web/authentication.ex:956
+#: lib/tuist_web/authentication.ex:980
 #, elixir-autogen, elixir-format
 msgid "%{organization} requires two-factor authentication. Use your passkey to continue."
 msgstr ""

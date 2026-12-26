@@ -32,6 +32,17 @@ defmodule TuistWeb.UserPasskeyControllerTest do
     %{user: user_fixture(preload: [:account]), now: current}
   end
 
+  test "registration and credential bookmarks work after unlinking", %{user: user} do
+    signed_in = login(user)
+    user.account |> Ecto.Changeset.change(user_id: nil) |> Repo.update!()
+    registered = register(signed_in, authenticator(), "Laptop")
+    assert redirected_to(registered) == ~p"/users/settings/security"
+
+    for path <- [~p"/users/settings/passkeys", ~p"/users/settings/mfa"] do
+      assert registered |> recycle() |> get(path) |> redirected_to() == ~p"/users/settings/security"
+    end
+  end
+
   test "a registered passkey signs in without a password and satisfies MFA", %{user: user, now: now} do
     authenticator = authenticator()
     registered = register(login(user), authenticator, "MacBook")

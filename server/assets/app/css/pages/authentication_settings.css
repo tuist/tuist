@@ -54,7 +54,8 @@
   }
 }
 
-#authentication-settings {
+#authentication-settings,
+#user-settings {
   --authentication-modal-width: min(560px, 90vw);
 
   display: flex;
@@ -114,6 +115,23 @@
     padding: var(--noora-spacing-6) var(--noora-spacing-8);
     width: 100%;
     min-width: 0;
+  }
+
+  & #ssh-key-list {
+    & table {
+      min-width: 0;
+    }
+
+    & td:first-child > [data-part="cell"] {
+      flex-direction: column;
+      align-items: flex-start;
+      min-width: 12rem;
+      overflow-wrap: anywhere;
+
+      & [data-part="label"] {
+        white-space: normal;
+      }
+    }
   }
 
   & #passkey-list {
@@ -202,7 +220,7 @@
       display: flex;
       flex-direction: column;
       gap: var(--noora-spacing-2);
-      padding: var(--noora-spacing-6) var(--noora-spacing-6) var(--noora-spacing-3);
+      padding: var(--noora-spacing-8);
 
       & > [data-part="title"] {
         color: var(--noora-surface-label-primary);
@@ -225,7 +243,7 @@
       flex-wrap: wrap;
       gap: var(--noora-spacing-3);
       box-sizing: border-box;
-      padding: var(--noora-spacing-6);
+      padding: var(--noora-spacing-8);
       max-width: 100%;
       color: var(--noora-surface-label-primary);
       font: var(--noora-font-body-medium);
@@ -247,17 +265,6 @@
         padding-top: 0;
       }
     }
-  }
-
-  & #two-factor-settings {
-    & > [data-part="header"],
-    & > [data-part="content"] {
-      padding-block: var(--noora-spacing-7);
-    }
-  }
-
-  & #passkeys-settings:not(:has([data-part="security-details"])) > [data-part="header"] {
-    padding-bottom: var(--noora-spacing-6);
   }
 
   & [data-part="sso-card"],
