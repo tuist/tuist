@@ -1407,6 +1407,43 @@ defmodule Tuist.SandboxesTest do
       assert events(sandbox) == ["failed", "deleted"]
     end
 
+    test "reports retry a failing delete less often the longer it fails, and the failures add no events" do
+      sandbox = sandbox_fixture(state: :running, node_name: "node-a")
+      report = %{"sandboxes" => [%{"id" => sandbox.id, "state" => "running"}]}
+      etcd_full = "etcdserver: mvcc: database space exceeded"
+
+      expect(Nodes, :call, fn "node-a", "delete", _args, _opts -> {:error, etcd_full} end)
+      assert {:error, ^etcd_full} = Sandboxes.delete(sandbox)
+      requested_at = DateTime.add(DateTime.utc_now(:second), -600, :second)
+
+      # Failing for 10 minutes, last tried 30 s ago: the next try waits for the minute.
+      Repo.update_all(from(s in Sandbox, where: s.id == ^sandbox.id), set: [delete_requested_at: requested_at])
+      backdate(sandbox, 30)
+      assert :ok = Sandboxes.reconcile_node_report("node-a", report)
+
+      # Failing for 10 minutes, last tried 61 s ago: it goes again, keeping the request's time.
+      backdate(sandbox, 61)
+      expect(Nodes, :call, fn "node-a", "delete", _args, _opts -> {:error, etcd_full} end)
+      assert :ok = Sandboxes.reconcile_node_report("node-a", report)
+      assert %Sandbox{state: :error, delete_requested_at: ^requested_at} = Repo.reload!(sandbox)
+
+      # Failing for 1 minute, last tried 5 s ago: still too soon after a minute of failures.
+      Repo.update_all(from(s in Sandbox, where: s.id == ^sandbox.id),
+        set: [delete_requested_at: DateTime.add(DateTime.utc_now(:second), -65, :second)]
+      )
+
+      backdate(sandbox, 5)
+      assert :ok = Sandboxes.reconcile_node_report("node-a", report)
+
+      # Once the node can delete again, the next due retry finishes it.
+      backdate(sandbox, 60)
+      expect(Nodes, :call, fn "node-a", "delete", _args, _opts -> {:ok, %{}} end)
+      assert :ok = Sandboxes.reconcile_node_report("node-a", report)
+
+      assert Repo.get(Sandbox, sandbox.id) == nil
+      assert events(sandbox) == ["failed", "deleted"]
+    end
+
     test "a delayed paused report cannot end a freshly started turn" do
       sandbox =
         sandbox_fixture(state: :running, node_name: "node-a", residency_work_id: "amp:new", residency_epoch: 7)
