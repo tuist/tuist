@@ -206,6 +206,13 @@ k8s-monitoring:
         // been folding into what reads as a production SLO. They become
         // production-only.
         write_relabel_config {
+          source_labels = ["__name__", "cronjob"]
+          regex = "kube_cronjob_status_last_successful_time;etcd-defrag"
+          target_label = "__tmp_nonprod_keep"
+          replacement = "keep"
+          action = "replace"
+        }
+        write_relabel_config {
           source_labels = ["__name__"]
           regex = "kube_(customresource_.*|job_status_failed|lease_renew_time|node_labels|node_status_allocatable|node_status_capacity|pod_container_resource_requests|pod_container_status_restarts_total|pod_info|pod_status_unschedulable|statefulset_replicas|statefulset_status_replicas_ready|deployment_spec_replicas|deployment_status_replicas_available)|kura_(node_info|node_geo_info|volumes_thin_pool_.*|http_requests_total_total|artifact_reads_total_total|rocksdb_write_buffer_usage_bytes|rocksdb_write_buffer_capacity_bytes|backfill_ring_fullness_percent|memory_pressure_state|migration_bridge_armed|migration_bridge_ready|migration_bridge_last_proof_age_seconds)|tuist_clickhouse_.*|tuist_repo_.*|tuist_runner_cache_volume_.*|tuist_vm_network_guard_ports|node_(filesystem_avail_bytes|filesystem_size_bytes|network_carrier_changes_total|load1)"
           target_label = "__tmp_nonprod_keep"
@@ -474,6 +481,7 @@ k8s-monitoring:
         includeMetrics:
           - kube_pod_status_unschedulable
           - kube_lease_renew_time
+          - kube_cronjob_status_last_successful_time
           # KuraInstance status, from the customResourceState block below.
           # Custom-resource series are not in the default allow list and are
           # not named kube_<builtin>, so without this they are collected and
@@ -1479,7 +1487,7 @@ k8s-monitoring:
         prometheus.relabel "tuist_etcd" {
           rule {
             source_labels = ["__name__"]
-            regex = "up|scrape_samples_scraped|process_cpu_seconds_total|process_resident_memory_bytes|process_open_fds|process_max_fds|go_goroutines|go_gc_duration_seconds(_sum|_count)?|etcd_server_has_leader|etcd_server_is_leader|etcd_server_leader_changes_seen_total|etcd_server_proposals_failed_total|etcd_server_proposals_pending|etcd_server_slow_apply_total|etcd_disk_wal_fsync_duration_seconds_(bucket|count|sum)|etcd_disk_backend_commit_duration_seconds_(bucket|count|sum)|etcd_network_peer_round_trip_time_seconds_(bucket|count|sum)|etcd_mvcc_db_total_size_in_bytes|etcd_mvcc_db_total_size_in_use_in_bytes"
+            regex = "up|scrape_samples_scraped|process_cpu_seconds_total|process_resident_memory_bytes|process_open_fds|process_max_fds|go_goroutines|go_gc_duration_seconds(_sum|_count)?|etcd_server_has_leader|etcd_server_is_leader|etcd_server_leader_changes_seen_total|etcd_server_proposals_failed_total|etcd_server_proposals_pending|etcd_server_slow_apply_total|etcd_disk_wal_fsync_duration_seconds_(bucket|count|sum)|etcd_disk_backend_commit_duration_seconds_(bucket|count|sum)|etcd_network_peer_round_trip_time_seconds_(bucket|count|sum)|etcd_mvcc_db_total_size_in_bytes|etcd_mvcc_db_total_size_in_use_in_bytes|etcd_server_quota_backend_bytes|etcd_debugging_server_alarms"
             action = "keep"
           }
 

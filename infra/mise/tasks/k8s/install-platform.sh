@@ -168,6 +168,13 @@ if [ -f "$CLUSTER_VALUES_FILE" ]; then
   HELM_VALUES_ARGS+=(-f "$CLUSTER_VALUES_FILE")
 fi
 
+# etcd-defrag uses a single quota for the cluster. Keep the 2 GiB trigger
+# during a mixed control-plane rollout or if any member is missing.
+if KUBECONFIG="$WL_KUBECONFIG" kubectl -n kube-system get pods -l component=etcd -o json |
+  jq -e '.items | length == 3 and all(.[]; .spec.containers[0].command | index("--quota-backend-bytes=4294967296") != null)' >/dev/null; then
+  HELM_VALUES_ARGS+=(--set-string etcdDefrag.quotaBytes=4294967296)
+fi
+
 # Sized for a cold cluster: cert-manager CRDs, webhooks, and, on app
 # clusters, ingress-nginx admission hooks and LB provision can take
 # several minutes. 15m absorbs that with headroom; steady-state runs

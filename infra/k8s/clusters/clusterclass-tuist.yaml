@@ -511,6 +511,13 @@ spec:
         openAPIV3Schema:
           type: boolean
           default: true
+    # Opt in per Cluster: changing kubeadm flags replaces control-plane machines.
+    - name: etcdLargeQuota
+      required: false
+      schema:
+        openAPIV3Schema:
+          type: boolean
+          default: false
     # Encryption at rest for Secrets in the workload cluster's etcd, with
     # secretbox (XSalsa20-Poly1305, 256-bit key). The key comes from the
     # Secret `<cluster>-etcd-encryption` (key `key`) in org-tuist on the mgmt
@@ -785,6 +792,20 @@ spec:
               path: "/spec/template/spec/installImage/swraidLevel"
               valueFrom:
                 variable: statefulRaidLevel
+    - name: EtcdBackendQuota
+      enabledIf: '{{ if .etcdLargeQuota }}true{{end}}'
+      definitions:
+        - selector:
+            apiVersion: controlplane.cluster.x-k8s.io/v1beta2
+            kind: KubeadmControlPlaneTemplate
+            matchResources:
+              controlPlane: true
+          jsonPatches:
+            - op: add
+              path: /spec/template/spec/kubeadmConfigSpec/clusterConfiguration/etcd/local/extraArgs
+              value:
+                - name: quota-backend-bytes
+                  value: "4294967296"
     # Rebuilds the apiserver extraArgs array (CAPI ClusterClass patches can't
     # index array elements) with kubelet-preferred-address-types set from the
     # per-cluster variable. No-op while the variable equals the template

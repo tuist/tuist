@@ -183,6 +183,8 @@ jobs:
           mise use -g aqua:prometheus/prometheus@3.5.0
           bash infra/helm/k8s-monitoring/test-kura-latency-query.sh
       # Uses the promtool installed by the step above.
+      - name: Test etcd quota and maintenance alerts
+        run: bash infra/helm/k8s-monitoring/test-etcd-maintenance.sh
       - name: Test Symptoms watcher and backstop alerts
         run: bash infra/helm/k8s-monitoring/test-symptoms-alerts.sh
       - name: Test Symptoms runtime telemetry dependencies

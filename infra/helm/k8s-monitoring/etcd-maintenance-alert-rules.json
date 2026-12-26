@@ -1,0 +1,1315 @@
+[
+  {
+    "annotations": {
+      "summary": "etcd backend at 70% of quota in {{ $labels.cluster }}",
+      "description": "Check fragmentation on {{ $labels.instance }} and the last hourly etcd-defrag run.",
+      "runbook_url": "https://github.com/tuist/tuist/blob/main/infra/helm/k8s-monitoring/alerts.md#etcd-backend-quota-and-maintenance"
+    },
+    "condition": "C",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 600,
+          "to": 0
+        },
+        "datasourceUid": "cg3i1jh2k1v5sb",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "cg3i1jh2k1v5sb"
+          },
+          "editorMode": "code",
+          "expr": "max by (cluster, instance) (etcd_mvcc_db_total_size_in_bytes{job=\"tuist-etcd\"}) / max by (cluster, instance) (etcd_server_quota_backend_bytes{job=\"tuist-etcd\"}) >= bool 0.70",
+          "instant": true,
+          "intervalMs": 1000,
+          "legendFormat": "__auto",
+          "maxDataPoints": 43200,
+          "range": false,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "expression",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [
+                  0
+                ],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "C"
+                ]
+              },
+              "reducer": {
+                "type": "last"
+              }
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "A",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "C",
+          "type": "threshold"
+        }
+      }
+    ],
+    "execErrState": "KeepLast",
+    "folderUID": "df5dn1g4rckxsf",
+    "for": "0s",
+    "isPaused": false,
+    "keep_firing_for": "0s",
+    "labels": {
+      "severity": "warning"
+    },
+    "noDataState": "Alerting",
+    "orgID": 1,
+    "ruleGroup": "etcd maintenance",
+    "title": "etcd backend at 70% of quota",
+    "uid": "etcd-quota-warning-prod"
+  },
+  {
+    "annotations": {
+      "summary": "etcd backend at 70% of quota in {{ $labels.cluster }}",
+      "description": "Check fragmentation on {{ $labels.instance }} and the last hourly etcd-defrag run.",
+      "runbook_url": "https://github.com/tuist/tuist/blob/main/infra/helm/k8s-monitoring/alerts.md#etcd-backend-quota-and-maintenance"
+    },
+    "condition": "C",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 600,
+          "to": 0
+        },
+        "datasourceUid": "pulse-metrics-staging",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pulse-metrics-staging"
+          },
+          "editorMode": "code",
+          "expr": "max by (cluster, instance) (etcd_mvcc_db_total_size_in_bytes{job=\"tuist-etcd\"}) / max by (cluster, instance) (etcd_server_quota_backend_bytes{job=\"tuist-etcd\"}) >= bool 0.70",
+          "instant": true,
+          "intervalMs": 1000,
+          "legendFormat": "__auto",
+          "maxDataPoints": 43200,
+          "range": false,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "expression",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [
+                  0
+                ],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "C"
+                ]
+              },
+              "reducer": {
+                "type": "last"
+              }
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "A",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "C",
+          "type": "threshold"
+        }
+      }
+    ],
+    "execErrState": "KeepLast",
+    "folderUID": "df5dn1g4rckxsf",
+    "for": "0s",
+    "isPaused": false,
+    "keep_firing_for": "0s",
+    "labels": {
+      "severity": "warning",
+      "env": "staging"
+    },
+    "noDataState": "Alerting",
+    "orgID": 1,
+    "ruleGroup": "etcd maintenance",
+    "title": "etcd backend at 70% of quota",
+    "uid": "etcd-quota-warning-stg"
+  },
+  {
+    "annotations": {
+      "summary": "etcd backend at 70% of quota in {{ $labels.cluster }}",
+      "description": "Check fragmentation on {{ $labels.instance }} and the last hourly etcd-defrag run.",
+      "runbook_url": "https://github.com/tuist/tuist/blob/main/infra/helm/k8s-monitoring/alerts.md#etcd-backend-quota-and-maintenance"
+    },
+    "condition": "C",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 600,
+          "to": 0
+        },
+        "datasourceUid": "pulse-metrics-canary",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pulse-metrics-canary"
+          },
+          "editorMode": "code",
+          "expr": "max by (cluster, instance) (etcd_mvcc_db_total_size_in_bytes{job=\"tuist-etcd\"}) / max by (cluster, instance) (etcd_server_quota_backend_bytes{job=\"tuist-etcd\"}) >= bool 0.70",
+          "instant": true,
+          "intervalMs": 1000,
+          "legendFormat": "__auto",
+          "maxDataPoints": 43200,
+          "range": false,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "expression",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [
+                  0
+                ],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "C"
+                ]
+              },
+              "reducer": {
+                "type": "last"
+              }
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "A",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "C",
+          "type": "threshold"
+        }
+      }
+    ],
+    "execErrState": "KeepLast",
+    "folderUID": "df5dn1g4rckxsf",
+    "for": "0s",
+    "isPaused": false,
+    "keep_firing_for": "0s",
+    "labels": {
+      "severity": "warning"
+    },
+    "noDataState": "Alerting",
+    "orgID": 1,
+    "ruleGroup": "etcd maintenance",
+    "title": "etcd backend at 70% of quota",
+    "uid": "etcd-quota-warning-can"
+  },
+  {
+    "annotations": {
+      "summary": "etcd backend at 85% of quota in {{ $labels.cluster }}",
+      "description": "Check {{ $labels.instance }} now. A single member at quota stops writes across the cluster.",
+      "runbook_url": "https://github.com/tuist/tuist/blob/main/infra/helm/k8s-monitoring/alerts.md#etcd-backend-quota-and-maintenance"
+    },
+    "condition": "C",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 600,
+          "to": 0
+        },
+        "datasourceUid": "cg3i1jh2k1v5sb",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "cg3i1jh2k1v5sb"
+          },
+          "editorMode": "code",
+          "expr": "max by (cluster, instance) (etcd_mvcc_db_total_size_in_bytes{job=\"tuist-etcd\"}) / max by (cluster, instance) (etcd_server_quota_backend_bytes{job=\"tuist-etcd\"}) >= bool 0.85",
+          "instant": true,
+          "intervalMs": 1000,
+          "legendFormat": "__auto",
+          "maxDataPoints": 43200,
+          "range": false,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "expression",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [
+                  0
+                ],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "C"
+                ]
+              },
+              "reducer": {
+                "type": "last"
+              }
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "A",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "C",
+          "type": "threshold"
+        }
+      }
+    ],
+    "execErrState": "KeepLast",
+    "folderUID": "df5dn1g4rckxsf",
+    "for": "0s",
+    "isPaused": false,
+    "keep_firing_for": "0s",
+    "labels": {
+      "severity": "critical"
+    },
+    "noDataState": "Alerting",
+    "orgID": 1,
+    "ruleGroup": "etcd maintenance",
+    "title": "etcd backend at 85% of quota",
+    "uid": "etcd-quota-critical-prod"
+  },
+  {
+    "annotations": {
+      "summary": "etcd backend at 85% of quota in {{ $labels.cluster }}",
+      "description": "Check {{ $labels.instance }} now. A single member at quota stops writes across the cluster.",
+      "runbook_url": "https://github.com/tuist/tuist/blob/main/infra/helm/k8s-monitoring/alerts.md#etcd-backend-quota-and-maintenance"
+    },
+    "condition": "C",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 600,
+          "to": 0
+        },
+        "datasourceUid": "pulse-metrics-staging",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pulse-metrics-staging"
+          },
+          "editorMode": "code",
+          "expr": "max by (cluster, instance) (etcd_mvcc_db_total_size_in_bytes{job=\"tuist-etcd\"}) / max by (cluster, instance) (etcd_server_quota_backend_bytes{job=\"tuist-etcd\"}) >= bool 0.85",
+          "instant": true,
+          "intervalMs": 1000,
+          "legendFormat": "__auto",
+          "maxDataPoints": 43200,
+          "range": false,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "expression",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [
+                  0
+                ],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "C"
+                ]
+              },
+              "reducer": {
+                "type": "last"
+              }
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "A",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "C",
+          "type": "threshold"
+        }
+      }
+    ],
+    "execErrState": "KeepLast",
+    "folderUID": "df5dn1g4rckxsf",
+    "for": "0s",
+    "isPaused": false,
+    "keep_firing_for": "0s",
+    "labels": {
+      "severity": "critical",
+      "env": "staging"
+    },
+    "noDataState": "Alerting",
+    "orgID": 1,
+    "ruleGroup": "etcd maintenance",
+    "title": "etcd backend at 85% of quota",
+    "uid": "etcd-quota-critical-stg"
+  },
+  {
+    "annotations": {
+      "summary": "etcd backend at 85% of quota in {{ $labels.cluster }}",
+      "description": "Check {{ $labels.instance }} now. A single member at quota stops writes across the cluster.",
+      "runbook_url": "https://github.com/tuist/tuist/blob/main/infra/helm/k8s-monitoring/alerts.md#etcd-backend-quota-and-maintenance"
+    },
+    "condition": "C",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 600,
+          "to": 0
+        },
+        "datasourceUid": "pulse-metrics-canary",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pulse-metrics-canary"
+          },
+          "editorMode": "code",
+          "expr": "max by (cluster, instance) (etcd_mvcc_db_total_size_in_bytes{job=\"tuist-etcd\"}) / max by (cluster, instance) (etcd_server_quota_backend_bytes{job=\"tuist-etcd\"}) >= bool 0.85",
+          "instant": true,
+          "intervalMs": 1000,
+          "legendFormat": "__auto",
+          "maxDataPoints": 43200,
+          "range": false,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "expression",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [
+                  0
+                ],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "C"
+                ]
+              },
+              "reducer": {
+                "type": "last"
+              }
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "A",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "C",
+          "type": "threshold"
+        }
+      }
+    ],
+    "execErrState": "KeepLast",
+    "folderUID": "df5dn1g4rckxsf",
+    "for": "0s",
+    "isPaused": false,
+    "keep_firing_for": "0s",
+    "labels": {
+      "severity": "critical"
+    },
+    "noDataState": "Alerting",
+    "orgID": 1,
+    "ruleGroup": "etcd maintenance",
+    "title": "etcd backend at 85% of quota",
+    "uid": "etcd-quota-critical-can"
+  },
+  {
+    "annotations": {
+      "summary": "etcd maintenance job failed in {{ $labels.cluster }}",
+      "description": "Inspect kube-system job {{ $labels.job_name }} and check all voters before retrying.",
+      "runbook_url": "https://github.com/tuist/tuist/blob/main/infra/helm/k8s-monitoring/alerts.md#etcd-backend-quota-and-maintenance"
+    },
+    "condition": "C",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 600,
+          "to": 0
+        },
+        "datasourceUid": "cg3i1jh2k1v5sb",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "cg3i1jh2k1v5sb"
+          },
+          "editorMode": "code",
+          "expr": "max by (cluster, job_name) (kube_job_status_failed{namespace=\"kube-system\",job_name=~\"etcd-defrag-[0-9]+\"})",
+          "instant": true,
+          "intervalMs": 1000,
+          "legendFormat": "__auto",
+          "maxDataPoints": 43200,
+          "range": false,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "expression",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [
+                  0
+                ],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "C"
+                ]
+              },
+              "reducer": {
+                "type": "last"
+              }
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "A",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "C",
+          "type": "threshold"
+        }
+      }
+    ],
+    "execErrState": "KeepLast",
+    "folderUID": "df5dn1g4rckxsf",
+    "for": "0s",
+    "isPaused": false,
+    "keep_firing_for": "0s",
+    "labels": {
+      "severity": "critical"
+    },
+    "noDataState": "OK",
+    "orgID": 1,
+    "ruleGroup": "etcd maintenance",
+    "title": "etcd maintenance job failed",
+    "uid": "etcd-defrag-failed-prod"
+  },
+  {
+    "annotations": {
+      "summary": "etcd maintenance job failed in {{ $labels.cluster }}",
+      "description": "Inspect kube-system job {{ $labels.job_name }} and check all voters before retrying.",
+      "runbook_url": "https://github.com/tuist/tuist/blob/main/infra/helm/k8s-monitoring/alerts.md#etcd-backend-quota-and-maintenance"
+    },
+    "condition": "C",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 600,
+          "to": 0
+        },
+        "datasourceUid": "pulse-metrics-staging",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pulse-metrics-staging"
+          },
+          "editorMode": "code",
+          "expr": "max by (cluster, job_name) (kube_job_status_failed{namespace=\"kube-system\",job_name=~\"etcd-defrag-[0-9]+\"})",
+          "instant": true,
+          "intervalMs": 1000,
+          "legendFormat": "__auto",
+          "maxDataPoints": 43200,
+          "range": false,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "expression",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [
+                  0
+                ],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "C"
+                ]
+              },
+              "reducer": {
+                "type": "last"
+              }
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "A",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "C",
+          "type": "threshold"
+        }
+      }
+    ],
+    "execErrState": "KeepLast",
+    "folderUID": "df5dn1g4rckxsf",
+    "for": "0s",
+    "isPaused": false,
+    "keep_firing_for": "0s",
+    "labels": {
+      "severity": "critical",
+      "env": "staging"
+    },
+    "noDataState": "OK",
+    "orgID": 1,
+    "ruleGroup": "etcd maintenance",
+    "title": "etcd maintenance job failed",
+    "uid": "etcd-defrag-failed-stg"
+  },
+  {
+    "annotations": {
+      "summary": "etcd maintenance job failed in {{ $labels.cluster }}",
+      "description": "Inspect kube-system job {{ $labels.job_name }} and check all voters before retrying.",
+      "runbook_url": "https://github.com/tuist/tuist/blob/main/infra/helm/k8s-monitoring/alerts.md#etcd-backend-quota-and-maintenance"
+    },
+    "condition": "C",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 600,
+          "to": 0
+        },
+        "datasourceUid": "pulse-metrics-canary",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pulse-metrics-canary"
+          },
+          "editorMode": "code",
+          "expr": "max by (cluster, job_name) (kube_job_status_failed{namespace=\"kube-system\",job_name=~\"etcd-defrag-[0-9]+\"})",
+          "instant": true,
+          "intervalMs": 1000,
+          "legendFormat": "__auto",
+          "maxDataPoints": 43200,
+          "range": false,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "expression",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [
+                  0
+                ],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "C"
+                ]
+              },
+              "reducer": {
+                "type": "last"
+              }
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "A",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "C",
+          "type": "threshold"
+        }
+      }
+    ],
+    "execErrState": "KeepLast",
+    "folderUID": "df5dn1g4rckxsf",
+    "for": "0s",
+    "isPaused": false,
+    "keep_firing_for": "0s",
+    "labels": {
+      "severity": "critical"
+    },
+    "noDataState": "OK",
+    "orgID": 1,
+    "ruleGroup": "etcd maintenance",
+    "title": "etcd maintenance job failed",
+    "uid": "etcd-defrag-failed-can"
+  },
+  {
+    "annotations": {
+      "summary": "etcd maintenance missed its hourly run in {{ $labels.cluster }}",
+      "description": "No successful etcd-defrag check in 90 minutes. Check CronJob scheduling and kube-state-metrics.",
+      "runbook_url": "https://github.com/tuist/tuist/blob/main/infra/helm/k8s-monitoring/alerts.md#etcd-backend-quota-and-maintenance"
+    },
+    "condition": "C",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 600,
+          "to": 0
+        },
+        "datasourceUid": "cg3i1jh2k1v5sb",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "cg3i1jh2k1v5sb"
+          },
+          "editorMode": "code",
+          "expr": "time() - max by (cluster) (kube_cronjob_status_last_successful_time{namespace=\"kube-system\",cronjob=\"etcd-defrag\"}) > bool 5400",
+          "instant": true,
+          "intervalMs": 1000,
+          "legendFormat": "__auto",
+          "maxDataPoints": 43200,
+          "range": false,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "expression",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [
+                  0
+                ],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "C"
+                ]
+              },
+              "reducer": {
+                "type": "last"
+              }
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "A",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "C",
+          "type": "threshold"
+        }
+      }
+    ],
+    "execErrState": "KeepLast",
+    "folderUID": "df5dn1g4rckxsf",
+    "for": "0s",
+    "isPaused": false,
+    "keep_firing_for": "0s",
+    "labels": {
+      "severity": "warning"
+    },
+    "noDataState": "Alerting",
+    "orgID": 1,
+    "ruleGroup": "etcd maintenance",
+    "title": "etcd maintenance missed its hourly run",
+    "uid": "etcd-defrag-stale-prod"
+  },
+  {
+    "annotations": {
+      "summary": "etcd maintenance missed its hourly run in {{ $labels.cluster }}",
+      "description": "No successful etcd-defrag check in 90 minutes. Check CronJob scheduling and kube-state-metrics.",
+      "runbook_url": "https://github.com/tuist/tuist/blob/main/infra/helm/k8s-monitoring/alerts.md#etcd-backend-quota-and-maintenance"
+    },
+    "condition": "C",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 600,
+          "to": 0
+        },
+        "datasourceUid": "pulse-metrics-staging",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pulse-metrics-staging"
+          },
+          "editorMode": "code",
+          "expr": "time() - max by (cluster) (kube_cronjob_status_last_successful_time{namespace=\"kube-system\",cronjob=\"etcd-defrag\"}) > bool 5400",
+          "instant": true,
+          "intervalMs": 1000,
+          "legendFormat": "__auto",
+          "maxDataPoints": 43200,
+          "range": false,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "expression",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [
+                  0
+                ],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "C"
+                ]
+              },
+              "reducer": {
+                "type": "last"
+              }
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "A",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "C",
+          "type": "threshold"
+        }
+      }
+    ],
+    "execErrState": "KeepLast",
+    "folderUID": "df5dn1g4rckxsf",
+    "for": "0s",
+    "isPaused": false,
+    "keep_firing_for": "0s",
+    "labels": {
+      "severity": "warning",
+      "env": "staging"
+    },
+    "noDataState": "Alerting",
+    "orgID": 1,
+    "ruleGroup": "etcd maintenance",
+    "title": "etcd maintenance missed its hourly run",
+    "uid": "etcd-defrag-stale-stg"
+  },
+  {
+    "annotations": {
+      "summary": "etcd maintenance missed its hourly run in {{ $labels.cluster }}",
+      "description": "No successful etcd-defrag check in 90 minutes. Check CronJob scheduling and kube-state-metrics.",
+      "runbook_url": "https://github.com/tuist/tuist/blob/main/infra/helm/k8s-monitoring/alerts.md#etcd-backend-quota-and-maintenance"
+    },
+    "condition": "C",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 600,
+          "to": 0
+        },
+        "datasourceUid": "pulse-metrics-canary",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pulse-metrics-canary"
+          },
+          "editorMode": "code",
+          "expr": "time() - max by (cluster) (kube_cronjob_status_last_successful_time{namespace=\"kube-system\",cronjob=\"etcd-defrag\"}) > bool 5400",
+          "instant": true,
+          "intervalMs": 1000,
+          "legendFormat": "__auto",
+          "maxDataPoints": 43200,
+          "range": false,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "expression",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [
+                  0
+                ],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "C"
+                ]
+              },
+              "reducer": {
+                "type": "last"
+              }
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "A",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "C",
+          "type": "threshold"
+        }
+      }
+    ],
+    "execErrState": "KeepLast",
+    "folderUID": "df5dn1g4rckxsf",
+    "for": "0s",
+    "isPaused": false,
+    "keep_firing_for": "0s",
+    "labels": {
+      "severity": "warning"
+    },
+    "noDataState": "Alerting",
+    "orgID": 1,
+    "ruleGroup": "etcd maintenance",
+    "title": "etcd maintenance missed its hourly run",
+    "uid": "etcd-defrag-stale-can"
+  },
+  {
+    "annotations": {
+      "summary": "etcd NOSPACE blocks Kubernetes writes in {{ $labels.cluster }}",
+      "description": "Sandbox and runner scheduling can stop. Check all voters and start approved recovery immediately.",
+      "runbook_url": "https://github.com/tuist/tuist/blob/main/infra/helm/k8s-monitoring/alerts.md#etcd-backend-quota-and-maintenance"
+    },
+    "condition": "C",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 600,
+          "to": 0
+        },
+        "datasourceUid": "cg3i1jh2k1v5sb",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "cg3i1jh2k1v5sb"
+          },
+          "editorMode": "code",
+          "expr": "max by (cluster) (etcd_debugging_server_alarms{job=\"tuist-etcd\",alarm_type=\"NOSPACE\"})",
+          "instant": true,
+          "intervalMs": 1000,
+          "legendFormat": "__auto",
+          "maxDataPoints": 43200,
+          "range": false,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "expression",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [
+                  0
+                ],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "C"
+                ]
+              },
+              "reducer": {
+                "type": "last"
+              }
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "A",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "C",
+          "type": "threshold"
+        }
+      }
+    ],
+    "execErrState": "KeepLast",
+    "folderUID": "df5dn1g4rckxsf",
+    "for": "0s",
+    "isPaused": false,
+    "keep_firing_for": "0s",
+    "labels": {
+      "severity": "critical",
+      "affected_service": "API"
+    },
+    "noDataState": "OK",
+    "orgID": 1,
+    "ruleGroup": "etcd alarms",
+    "title": "etcd NOSPACE blocks Kubernetes writes",
+    "uid": "etcd-nospace-prod"
+  },
+  {
+    "annotations": {
+      "summary": "etcd NOSPACE blocks Kubernetes writes in {{ $labels.cluster }}",
+      "description": "Sandbox and runner scheduling can stop. Check all voters and start approved recovery immediately.",
+      "runbook_url": "https://github.com/tuist/tuist/blob/main/infra/helm/k8s-monitoring/alerts.md#etcd-backend-quota-and-maintenance"
+    },
+    "condition": "C",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 600,
+          "to": 0
+        },
+        "datasourceUid": "pulse-metrics-staging",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pulse-metrics-staging"
+          },
+          "editorMode": "code",
+          "expr": "max by (cluster) (etcd_debugging_server_alarms{job=\"tuist-etcd\",alarm_type=\"NOSPACE\"})",
+          "instant": true,
+          "intervalMs": 1000,
+          "legendFormat": "__auto",
+          "maxDataPoints": 43200,
+          "range": false,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "expression",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [
+                  0
+                ],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "C"
+                ]
+              },
+              "reducer": {
+                "type": "last"
+              }
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "A",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "C",
+          "type": "threshold"
+        }
+      }
+    ],
+    "execErrState": "KeepLast",
+    "folderUID": "df5dn1g4rckxsf",
+    "for": "0s",
+    "isPaused": false,
+    "keep_firing_for": "0s",
+    "labels": {
+      "severity": "critical",
+      "env": "staging",
+      "affected_service": "API"
+    },
+    "noDataState": "OK",
+    "orgID": 1,
+    "ruleGroup": "etcd alarms",
+    "title": "etcd NOSPACE blocks Kubernetes writes",
+    "uid": "etcd-nospace-stg"
+  },
+  {
+    "annotations": {
+      "summary": "etcd NOSPACE blocks Kubernetes writes in {{ $labels.cluster }}",
+      "description": "Sandbox and runner scheduling can stop. Check all voters and start approved recovery immediately.",
+      "runbook_url": "https://github.com/tuist/tuist/blob/main/infra/helm/k8s-monitoring/alerts.md#etcd-backend-quota-and-maintenance"
+    },
+    "condition": "C",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 600,
+          "to": 0
+        },
+        "datasourceUid": "pulse-metrics-canary",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pulse-metrics-canary"
+          },
+          "editorMode": "code",
+          "expr": "max by (cluster) (etcd_debugging_server_alarms{job=\"tuist-etcd\",alarm_type=\"NOSPACE\"})",
+          "instant": true,
+          "intervalMs": 1000,
+          "legendFormat": "__auto",
+          "maxDataPoints": 43200,
+          "range": false,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "expression",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [
+                  0
+                ],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "C"
+                ]
+              },
+              "reducer": {
+                "type": "last"
+              }
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "A",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "C",
+          "type": "threshold"
+        }
+      }
+    ],
+    "execErrState": "KeepLast",
+    "folderUID": "df5dn1g4rckxsf",
+    "for": "0s",
+    "isPaused": false,
+    "keep_firing_for": "0s",
+    "labels": {
+      "severity": "critical",
+      "affected_service": "API"
+    },
+    "noDataState": "OK",
+    "orgID": 1,
+    "ruleGroup": "etcd alarms",
+    "title": "etcd NOSPACE blocks Kubernetes writes",
+    "uid": "etcd-nospace-can"
+  }
+]

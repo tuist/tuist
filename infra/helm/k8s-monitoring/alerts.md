@@ -337,6 +337,43 @@ The same aggregation is why the value is a fleet-wide count of leaderless
 members and the rule cannot name the cluster or the member. Identify those by
 hand from the management cluster.
 
+### etcd backend quota and maintenance
+
+Provision [these Grafana rules](etcd-maintenance-alert-rules.json) separately
+from Helm, one environment at a time, in `Infrastructure` / `etcd maintenance`
+at a one-minute interval. After the [first scheduled check](../platform/README.md#workload-etcd-maintenance),
+run the queries against that environment's Pulse. Expect one quota result per
+member and one last-success result per cluster. Missing data on these rules
+alerts. The failed Job query can be empty when Kubernetes has cleaned up Jobs.
+
+Evaluate `etcd alarms` every 30 seconds with no pending period. etcd emits
+`etcd_debugging_server_alarms{alarm_type="NOSPACE"}` only after the first
+alarm. Absence is normal. Take the maximum across reporting members to send
+one alert per cluster. The quota checks provide independent early warning.
+
+Before enabling production, add the [IRM route](etcd-nospace-incident-route.json)
+ahead of the default in the Alerts integration, then merge the [Grafana route](etcd-nospace-notification-route.json)
+into the existing policy tree after staging exceptions. Never replace the tree.
+Only the critical production NOSPACE alert goes to `Incidents` with zero group
+wait. The Production HTTP availability chain declares a Critical incident and
+pages Engineering. Confirm the declaration step and preview the route with
+production and non-production labels before activation. An alert clearing does
+not verify recovery or close the incident.
+
+- At 70% (warning) or 85% (critical), compare `etcd_mvcc_db_total_size_in_bytes`
+  with `etcd_mvcc_db_total_size_in_use_in_bytes` on that instance. The rules use
+  each member's reported quota, including during replacement. If both sizes are
+  high, investigate live object growth and revision retention. Defrag only
+  reclaims the difference.
+- On failure (critical) or no success for over 90 minutes (warning), inspect
+  `kube-system/etcd-defrag` scheduling, Job events and logs, and check
+  kube-state-metrics. Jobs expire after 30 minutes. Check quorum and free disk
+  before retrying. A manual Job bypasses the CronJob's concurrency guard.
+- If NOSPACE has blocked writes, escalate for approved recovery. Check all
+  voters, reclaim space one member at a time with the leader last, verify all
+  members are below quota before disarming, then verify writes and schedule a
+  sandbox. Do not wait for the hourly Job: Kubernetes may be unable to create it.
+
 ### etcd scrape unavailable
 
 ```promql
