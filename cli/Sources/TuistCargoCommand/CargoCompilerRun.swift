@@ -273,7 +273,8 @@ final class CargoCompilerRun: CargoHookRun { // swiftlint:disable:this type_body
     }
 
     func finish(succeeded: Bool) async {
-        await settle(succeeded: succeeded)()
+        let publish = await settle(succeeded: succeeded)
+        await publish()
     }
 
     func abandon() async {
