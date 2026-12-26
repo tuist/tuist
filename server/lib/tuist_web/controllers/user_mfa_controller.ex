@@ -93,12 +93,8 @@ defmodule TuistWeb.UserMFAController do
   defp mfa_purpose(pending) when is_binary(pending), do: {:mfa, :crypto.hash(:sha256, pending)}
   defp mfa_purpose(_pending), do: {:mfa, nil}
 
-  def show(%{assigns: %{current_user: %{account: nil}}} = conn, _params) do
-    redirect(conn, to: ~p"/users/settings/security")
-  end
-
   def show(conn, _params) do
-    redirect(conn, to: ~p"/#{conn.assigns.current_user.account.name}/settings/authentication")
+    redirect(conn, to: ~p"/users/settings/security")
   end
 
   def enroll(conn, _params) do

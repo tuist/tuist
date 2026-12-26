@@ -135,7 +135,7 @@ Reach your sandboxes with plain `ssh` and the SSH keys on your Tuist profile. Yo
 ssh tuist.run
 ```
 
-The first time, check that ssh shows the host key fingerprint `SHA256:6VIg9iEeqjM+pdowZfik8EWTGog+OE4N5V8KL7m6DBQ` before you accept it. If your key isn't on your profile yet, the terminal prints a link and a code. Open the link, sign in to Tuist, check that the page shows the same code, and approve. The page then shows a confirmation code: type it into the terminal, and the same SSH session continues. Only open a link your own terminal printed, and never share the confirmation code. You can also add keys under **Settings > Authentication > SSH keys**, and remove them there or with `ssh-key rm`. Security keys (`sk-` keys) aren't supported.
+The first time, check that ssh shows the host key fingerprint `SHA256:6VIg9iEeqjM+pdowZfik8EWTGog+OE4N5V8KL7m6DBQ` before you accept it. If your key isn't on your profile yet, the terminal prints a link and a code. Open the link, sign in to Tuist, check that the page shows the same code, and approve. The page then shows a confirmation code: type it into the terminal, and the same SSH session continues. Only open a link your own terminal printed, and never share the confirmation code. You can also add keys under **Personal settings > SSH keys**, and remove them there or with `ssh-key rm`. Security keys (`sk-` keys) aren't supported.
 
 `ssh tuist.run` opens a prompt for managing your sandboxes. It isn't a shell:
 

@@ -10,13 +10,20 @@ defmodule TuistWeb.AccountSettingsLive do
   alias Tuist.Accounts.Account
   alias Tuist.Accounts.AccountCacheEndpoint
   alias Tuist.Authorization
-  alias Tuist.Locale, as: SharedLocale
   alias TuistWeb.Errors.UnauthorizedError
 
   @impl true
+  def mount(
+        _,
+        _,
+        %{assigns: %{selected_account: %{organization_deleted_at: %DateTime{}, user_id: id}, current_user: %{id: id}}} =
+          socket
+      ) do
+    {:ok, redirect(socket, to: ~p"/users/settings")}
+  end
+
   def mount(_params, _uri, %{assigns: %{selected_account: selected_account, current_user: current_user}} = socket) do
-    if Authorization.authorize(:account_update, current_user, selected_account) != :ok and
-         not own_deleted_organization?(current_user, selected_account) do
+    if Authorization.authorize(:account_update, current_user, selected_account) != :ok do
       raise UnauthorizedError,
             dgettext("dashboard_account", "You are not authorized to perform this action.")
     end
@@ -25,46 +32,25 @@ defmodule TuistWeb.AccountSettingsLive do
     can_change_cache? = Authorization.authorize(:account_cache_settings_update, current_user, selected_account) == :ok
     rename_account_form = to_form(Account.update_changeset(selected_account, %{}))
     delete_organization_form = confirmation_form("delete-organization")
-    delete_user_form = confirmation_form("delete-user")
     region_form = to_form(Account.update_changeset(selected_account, %{region: Atom.to_string(selected_account.region)}))
     add_cache_endpoint_form = to_form(AccountCacheEndpoint.create_changeset(%{}))
     cache_endpoints = Accounts.list_account_cache_endpoints(selected_account)
     cache_endpoints_visible? = can_change_cache? and Accounts.custom_cache_endpoints_available?(selected_account)
 
-    preferred_locale_form =
-      to_form(%{"preferred_locale" => current_user.preferred_locale || "browser"})
-
     socket =
       socket
       |> assign(rename_account_form: rename_account_form)
       |> assign(delete_organization_form: delete_organization_form)
-      |> assign(delete_user_form: delete_user_form)
       |> assign(region_form: region_form)
       |> assign(add_cache_endpoint_form: add_cache_endpoint_form)
       |> assign(cache_endpoints: cache_endpoints)
       |> assign(can_delete?: can_delete?, cache_endpoints_visible?: cache_endpoints_visible?)
-      |> assign(preferred_locale_form: preferred_locale_form)
       |> assign(:head_title, "#{dgettext("dashboard_account", "Settings")} · #{selected_account.name} · Tuist")
 
     {:ok, socket}
   end
 
-  @personal_events ~w(
-    rename_account close-rename-account-modal
-    delete_user close-delete-user-modal
-    select_preferred_locale
-  )
-
   @impl true
-  def handle_event(
-        event,
-        _params,
-        %{assigns: %{selected_account: %Account{organization_deleted_at: %DateTime{}}}} = socket
-      )
-      when event not in @personal_events do
-    {:noreply, socket}
-  end
-
   def handle_event("rename_account", params, %{assigns: %{selected_account: selected_account}} = socket) do
     %{"account" => %{"name" => name}} = params
 
@@ -123,46 +109,6 @@ defmodule TuistWeb.AccountSettingsLive do
     socket = push_event(socket, "close-modal", %{id: "rename-account-modal"})
 
     {:noreply, socket}
-  end
-
-  def handle_event("delete_user", %{"name" => name} = _params, %{assigns: %{selected_account: account}} = socket) do
-    socket =
-      if name == account.name and manages_user?(socket.assigns.current_user, account) do
-        case account.user_id |> Accounts.get_user_by_id() |> Accounts.delete_user() do
-          {:ok, _} ->
-            push_navigate(socket, to: ~p"/")
-
-          {:error, :organization_has_members} ->
-            socket
-            |> push_event("close-modal", %{id: "delete-user-modal"})
-            |> put_flash(:error, dgettext("dashboard_account", "Remove the other members before deleting your account."))
-        end
-      else
-        assign(socket, delete_user_form: confirmation_form("delete-user"))
-      end
-
-    {:noreply, socket}
-  end
-
-  def handle_event("close-delete-user-modal", _, socket) do
-    socket =
-      socket
-      |> push_event("close-modal", %{id: "delete-user-modal"})
-      |> assign(delete_user_form: confirmation_form("delete-user"))
-
-    {:noreply, socket}
-  end
-
-  def handle_event(
-        "select_preferred_locale",
-        %{"value" => [value]},
-        %{assigns: %{current_user: current_user, selected_account: selected_account}} = socket
-      ) do
-    preferred_locale = if value == "browser", do: nil, else: value
-
-    {:ok, _user} = Accounts.update_user_preferred_locale(current_user, preferred_locale)
-
-    {:noreply, push_navigate(socket, to: ~p"/#{selected_account.name}/settings")}
   end
 
   def handle_event("select_region", %{"value" => [value]}, %{assigns: %{selected_account: selected_account}} = socket) do
@@ -268,14 +214,7 @@ defmodule TuistWeb.AccountSettingsLive do
     end
   end
 
-  # Both deletions ask for the name, on the same page when the organization is
-  # also a person's account, so each input needs its own ID.
   defp confirmation_form(id), do: to_form(%{"name" => ""}, id: id)
-
-  # Nobody holds a permission on what is left of the account, but its person
-  # still has a username, a language and a sign-in to manage or delete.
-  defp own_deleted_organization?(user, account),
-    do: Accounts.organization_deleted?(account) and account.user_id == user.id
 
   # Other admins of an organization that is also a person's account can delete
   # the organization, but must not rename or delete the person.
@@ -365,46 +304,6 @@ defmodule TuistWeb.AccountSettingsLive do
             </:footer>
           </.modal>
         </.form>
-      </div>
-    </.card_section>
-    """
-  end
-
-  attr(:preferred_locale_form, :any, required: true)
-
-  def preferred_locale_section(assigns) do
-    languages = [%{code: "browser", label: dgettext("dashboard_account", "Browser default")} | SharedLocale.languages()]
-    assigns = assign(assigns, :languages, languages)
-
-    ~H"""
-    <.card_section data-part="dashboard-language-card-section">
-      <div data-part="header">
-        <span data-part="title">
-          {dgettext("dashboard_account", "Dashboard language")}
-        </span>
-        <span data-part="subtitle">
-          {dgettext("dashboard_account", "Choose your preferred dashboard language.")}
-        </span>
-      </div>
-      <div data-part="content">
-        <label data-part="select-label">
-          {dgettext("dashboard_account", "Language")}
-        </label>
-        <.select
-          id="dashboard-language-selection"
-          field={@preferred_locale_form[:preferred_locale]}
-          label={dgettext("dashboard_account", "Language")}
-          on_value_change="select_preferred_locale"
-        >
-          <:item
-            :for={lang <- @languages}
-            value={lang.code}
-            label={
-              if Map.has_key?(lang, :native), do: "#{lang.native} (#{lang.label})", else: lang.label
-            }
-            icon="language"
-          />
-        </.select>
       </div>
     </.card_section>
     """

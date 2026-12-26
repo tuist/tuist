@@ -12,6 +12,7 @@ defmodule TuistWeb.UserSettingsLive do
   alias Tuist.Accounts.UserPasskey
   alias Tuist.Accounts.UserSSHKey
   alias Tuist.Environment
+  alias Tuist.Locale, as: SharedLocale
   alias TuistWeb.Authentication
 
   @impl true
@@ -238,5 +239,45 @@ defmodule TuistWeb.UserSettingsLive do
           "Deleting your account permanently deletes your personal projects and any previews you published in other workspaces."
         )
     end
+  end
+
+  attr(:preferred_locale_form, :any, required: true)
+
+  def preferred_locale_section(assigns) do
+    languages = [%{code: "browser", label: dgettext("dashboard_account", "Browser default")} | SharedLocale.languages()]
+    assigns = assign(assigns, :languages, languages)
+
+    ~H"""
+    <.card_section data-part="dashboard-language-card-section">
+      <div data-part="header">
+        <span data-part="title">
+          {dgettext("dashboard_account", "Dashboard language")}
+        </span>
+        <span data-part="subtitle">
+          {dgettext("dashboard_account", "Choose your preferred dashboard language.")}
+        </span>
+      </div>
+      <div data-part="content">
+        <label data-part="select-label">
+          {dgettext("dashboard_account", "Language")}
+        </label>
+        <.select
+          id="dashboard-language-selection"
+          field={@preferred_locale_form[:preferred_locale]}
+          label={dgettext("dashboard_account", "Language")}
+          on_value_change="select_preferred_locale"
+        >
+          <:item
+            :for={lang <- @languages}
+            value={lang.code}
+            label={
+              if Map.has_key?(lang, :native), do: "#{lang.native} (#{lang.label})", else: lang.label
+            }
+            icon="language"
+          />
+        </.select>
+      </div>
+    </.card_section>
+    """
   end
 end
