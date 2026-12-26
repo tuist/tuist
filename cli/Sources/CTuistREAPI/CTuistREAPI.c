@@ -1,4 +1,7 @@
 #include "CTuistREAPI.h"
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
 #include <curl/curl.h>
 #include <openssl/ssl.h>
 #include <openssl/err.h>
@@ -9,6 +12,8 @@
 struct TuistConnection {
     CURL *handle;
     struct curl_slist *headers;
+    // Reused SSL contexts may outlive a single perform call.
+    TuistCallbacks tls;
 };
 
 bool tuist_curl_init(void) {
@@ -45,7 +50,7 @@ bool tuist_add_header(TuistConnection *connection, const char *header) {
 // chain, including anchors omitted by the peer, before either CONNECT or POST.
 static int verify_chain(X509_STORE_CTX *store, void *arg) {
     TuistCallbacks *callbacks = arg;
-    if (X509_verify_cert(store) != 1) return 0;
+    if (!callbacks->context || X509_verify_cert(store) != 1) return 0;
     STACK_OF(X509) *chain = X509_STORE_CTX_get0_chain(store);
     for (int i = 0; i < sk_X509_num(chain); i++) {
         unsigned char *der = NULL;
@@ -118,6 +123,7 @@ const char *tuist_perform(TuistConnection *connection, const char *url, const ch
                           int32_t timeoutMS, TuistCallbacks callbacks, bool *timedOut) {
     CURL *handle = connection->handle;
     CURLcode code;
+    connection->tls = callbacks;
     SET(URL, url);
     SET(HTTP_VERSION, (long)CURL_HTTP_VERSION_2_PRIOR_KNOWLEDGE);
     SET(PROXY, proxy);
@@ -127,7 +133,7 @@ const char *tuist_perform(TuistConnection *connection, const char *url, const ch
     SET(SSL_OPTIONS, (long)CURLSSLOPT_NATIVE_CA);
     SET(PROXY_SSL_OPTIONS, (long)CURLSSLOPT_NATIVE_CA);
     SET(SSL_CTX_FUNCTION, configure_tls);
-    SET(SSL_CTX_DATA, &callbacks);
+    SET(SSL_CTX_DATA, &connection->tls);
     SET(CA_CACHE_TIMEOUT, 0L);
     SET(TIMEOUT_MS, (long)timeoutMS);
     SET(POST, 1L);
@@ -143,6 +149,7 @@ const char *tuist_perform(TuistConnection *connection, const char *url, const ch
     SET(XFERINFODATA, &callbacks);
     code = curl_easy_perform(handle);
 done:
+    memset(&connection->tls, 0, sizeof(connection->tls));
     *timedOut = code == CURLE_OPERATION_TIMEDOUT;
     curl_easy_reset(handle);
     curl_slist_free_all(connection->headers);

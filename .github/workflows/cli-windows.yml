@@ -30,6 +30,12 @@ jobs:
         with:
           swift-version: swift-6.4.1-release
           swift-build: 6.4.1-RELEASE
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        id: swift-cache
+        with:
+          path: D:\b
+          key: windows-cli-swift-6.4.1-${{ hashFiles('Package.resolved') }}-${{ github.sha }}
+          restore-keys: windows-cli-swift-6.4.1-${{ hashFiles('Package.resolved') }}-
       - name: Resolve the shared package graph
         run: swift package --scratch-path D:\b --replace-scm-with-registry --force-resolved-versions resolve
       - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
@@ -51,10 +57,16 @@ jobs:
           path: ~/AppData/Local/vcpkg/archives
           key: ${{ steps.native.outputs.cache-primary-key }}
       - name: Build native CLI
+        id: build
         run: |
           swift --version
           swift build --product tuist --replace-scm-with-registry --force-resolved-versions --scratch-path D:\b --jobs 3 `
             -Xcc "-I$env:VCPKG_PREFIX\include" -Xlinker "/LIBPATH:$env:VCPKG_PREFIX\lib"
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        if: ${{ !cancelled() && steps.build.outcome != 'skipped' && steps.swift-cache.outputs.cache-hit != 'true' }}
+        with:
+          path: D:\b
+          key: ${{ steps.swift-cache.outputs.cache-primary-key }}
       - name: Smoke test the shared CLI
         run: |
           $bin = swift build --show-bin-path --replace-scm-with-registry --scratch-path D:\b
