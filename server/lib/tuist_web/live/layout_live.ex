@@ -198,6 +198,14 @@ defmodule TuistWeb.LayoutLive do
         do: {user_accounts(user), if(project, do: get_projects(account, user), else: [])},
         else: {[], []}
 
+    home =
+      cond do
+        project -> ~p"/#{account.name}/#{project.name}"
+        account -> ~p"/#{account.name}/projects"
+        true -> ~p"/organizations/new"
+      end
+
+    socket = assign(socket, :personal_home, home)
     socket = if account, do: append_breadcrumb(socket, account_breadcrumb(account, accounts)), else: socket
     if project, do: append_breadcrumb(socket, project_breadcrumb(project, projects)), else: socket
   end

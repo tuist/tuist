@@ -278,7 +278,21 @@ defmodule TuistWeb.AuthenticationSettingsLiveTest do
     end
 
     assert [_] = portal_form.()
+
+    keys =
+      for n <- 1..UserSSHKey.max_keys() do
+        Repo.insert!(%UserSSHKey{user_id: user.id, name: "Key #{n}", public_key: "key-#{n}", fingerprint: "key-#{n}"})
+      end
+
+    limit_message = "You can add up to #{length(keys)} SSH keys."
+    render_submit(view, "add_ssh_key", %{"ssh_key" => %{"public_key" => line, "name" => "Laptop"}})
+    assert Floki.text(portal_form.()) =~ limit_message
+    assert Floki.find(portal_form.(), "input[value='Laptop']") != []
+    assert length(UserSSHKey.list(user)) == length(keys)
+
+    Enum.each(keys, &Repo.delete!/1)
     render_submit(view, "add_ssh_key", %{"ssh_key" => %{"public_key" => "nope", "name" => ""}})
+    refute Floki.text(portal_form.()) =~ limit_message
     assert portal_form.() |> Floki.text() |> String.contains?("is not a supported OpenSSH public key")
     refute has_element?(view, "#ssh-key-list")
 
