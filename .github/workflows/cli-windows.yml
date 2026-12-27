@@ -1,9 +1,6 @@
 name: Windows CLI
 
 on:
-  push:
-    branches: [windows-cli]
-  workflow_dispatch:
   workflow_call:
     inputs:
       ref:
@@ -21,7 +18,7 @@ permissions:
   actions: read
 
 env:
-  CLI_VERSION: ${{ inputs.version || format('0.0.0-windows.{0}', github.run_number) }}
+  CLI_VERSION: ${{ inputs.version }}
 
 jobs:
   source:
@@ -31,7 +28,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          ref: ${{ inputs.ref || github.sha }}
+          ref: ${{ inputs.ref }}
           persist-credentials: false
           sparse-checkout: .github/workflows
       - id: check
@@ -56,7 +53,7 @@ jobs:
           git config --global core.autocrlf false
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          ref: ${{ inputs.ref || github.sha }}
+          ref: ${{ inputs.ref }}
           persist-credentials: false
       - name: Stamp CLI version
         run: |
@@ -76,19 +73,17 @@ jobs:
           swift-version: swift-6.4.1-release
           swift-build: 6.4.1-RELEASE
       # Any workflow can write an Actions cache. Only consume immutable artifacts
-      # from successful main canaries; branch smoke builds use a separate lineage.
+      # from successful main canaries.
       - name: Find a compatible Windows build
         id: snapshot
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           KEY: windows-x64-swift-6.4.1-v1-${{ hashFiles('Package.swift', 'Package.resolved', '.github/workflows/cli-windows.yml') }}
-          BRANCH: ${{ inputs.version && 'main' || 'windows-cli' }}
-          WORKFLOW: ${{ inputs.version && 'cli-release.yml' || 'cli-windows.yml' }}
         run: |
           echo "key=$KEY" >> "$GITHUB_OUTPUT"
           api="repos/$GITHUB_REPOSITORY/actions"
-          runs=$(gh api "$api/workflows/$WORKFLOW/runs?branch=$BRANCH&event=push&status=success&per_page=50" \
+          runs=$(gh api "$api/workflows/cli-release.yml/runs?branch=main&event=push&status=success&per_page=50" \
             --jq '.workflow_runs[].id') || exit 0
           for run in $(gh api "$api/artifacts?name=$KEY" --jq '.artifacts[] | select(.expired == false) | .workflow_run.id'); do
             if grep -Fxq "$run" <<< "$runs"; then
@@ -124,7 +119,6 @@ jobs:
           vcpkg install zlib:x64-windows 'libzip[core]:x64-windows' 'curl[core,http2,openssl]:x64-windows'
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $root = Join-Path $env:VCPKG_INSTALLATION_ROOT 'installed\x64-windows'
-          Get-ChildItem "$root\lib\*.lib" -Name
           "$root\bin" >> $env:GITHUB_PATH
           "VCPKG_PREFIX=$root" >> $env:GITHUB_ENV
       - name: Build native CLI
@@ -137,7 +131,6 @@ jobs:
           $bin = swift build -c release --show-bin-path --replace-scm-with-registry --scratch-path D:\b
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $tuist = Join-Path $bin 'tuist.exe'
-          Write-Host "Executable bytes: $((Get-Item $tuist).Length)"
           $version = & $tuist version
           if ($LASTEXITCODE -or $version -ne $env:CLI_VERSION) { throw "Unexpected version: $version" }
           & $tuist --help
@@ -158,9 +151,7 @@ jobs:
           }
           'import ProjectDescription', 'let project = Project(name: "NativeWindows")' | Set-Content "$fixture\Project.swift"
           $manifest = & $tuist dump --path $fixture.FullName
-          $exitCode = $LASTEXITCODE
-          $manifest | Write-Host
-          if ($exitCode) { throw "tuist dump exited with $exitCode" }
+          if ($LASTEXITCODE) { throw "tuist dump exited with $LASTEXITCODE" }
           if (($manifest | ConvertFrom-Json).name -ne 'NativeWindows') { throw 'Unexpected manifest name' }
       - name: Bundle the Swift runtime and native dependencies
         run: |
@@ -183,7 +174,7 @@ jobs:
           compression-level: 0
       - name: Snapshot dependencies after a cold build
         id: save
-        if: github.event_name == 'push' && (inputs.version == '' || inputs.ref == github.sha) && steps.restore.outputs.hit != 'true'
+        if: github.event_name == 'push' && inputs.ref == github.sha && steps.restore.outputs.hit != 'true'
         continue-on-error: true
         shell: bash
         run: |
