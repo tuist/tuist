@@ -86,7 +86,9 @@ Barındırılan `tuist.dev` sunucusuna bağlanıyorsanız veya kullanıcı aray�
 
 `KURA_TENANT_ID` , kalıcı bir depolama ve eş kimliğidir ve başlangıçta hesabın orijinal tanıtıcısından türetilir. Hiç yeniden adlandırılmamış bir hesap için mevcut tanıtıcıyla eşleşir. **Hesap yeniden adlandırıldıktan sonra orijinal değerini koru**, aynı mesh'e yedek düğümler veya başka bir düğüm eklerken de dahil. Örneğin, yeniden adlandırmak `original` şuna `renamed` değerini korur `KURA_TENANT_ID=original` her düğümde. Değiştirmek farklı bir nesne anahtarı ad alanı seçer; hesabı yeniden adlandırmak depolanan artefaktları veya eş kimliğini taşımaz.
 
-Değiştir `<permanent-kura-tenant>` aşağıdaki örneklerde bu değerle. Mevcut doğru yapılandırılmış bir düğümden kiracıyı yeniden kullanın veya `tenant_id` kayıt tarafından döndürülen. Kendi kendine barındırılan bir Tuist sunucusunun operatörü, hesabın `kura_tenant_id` veritabanı alanını inceleyebilir. Değeri yeniden adlandırılmış bir hesabın URL'sinden tahmin etmeyin.
+Yetkilendirmeye sahip bir düğümün de yeni adı öğrenmesi gerekir, aksi takdirde her iki ad altındaki istekleri de reddeder. Bir hesabı yeniden adlandırmadan önce <.localized_link href="/guides/features/cache/self-hosting#authorize-requests">İstekleri yetkilendirme</.localized_link> bölümünü okuyun.
+
+Aşağıdaki örneklerde `<permanent-kura-tenant>` yerine yeni adı değil, kalıcı tenant'ı kullanın. Tenant değerini, doğru yapılandırılmış mevcut bir düğümden veya kayıt işlemi sonucunda döndürülen `tenant_id` değerinden yeniden kullanın. Kendi barındırdığı Tuist sunucusunun yöneticisi, hesabın `kura_tenant_id` veritabanı alanını inceleyebilir. Bu değeri yeniden adlandırılmış bir hesabın URL'sinden tahmin etmeyin.
 
 Geçerli bir dağıtım düzeyinde kontrol düzlemi kimlik bilgisiyle, kayıt ve eş keşfi **409 Conflict** ile `error: "tenant_mismatch"` ve `expected_tenant_id` düğüm kalıcı kiracısından farklı bir geçerli veya saklı tanıtıcı sağlarsa. Düğümü kaydetmezler veya sessizce farklı bir depolama kimliği yerine koymazlar. Geçersiz kimlik bilgileri ve bilinmeyen kiracılar hala **401 Unauthorized** kiracıyı ifşa etmeden döndürür. Bir düğüm zaten farklı bir kiracıyla veri yazdıysa, değiştirmeden önce yapılandırmasını ve depolama geçmişini inceleyin; hata yanıtı bir depolama geçişi gerçekleştirmez.
 
@@ -337,7 +339,7 @@ Yerleştirin `KURA_DATA_DIR` adanan bir birime. Hem varsayılan bütçe hem de �
 
 ## Önbellek isteklerinin kimlik doğrulaması {#cache-auth}
 
-Varsayılan olarak bir düğüm, HTTP önbellek API'sini ağınızda ona ulaşabilen herkese sunar. Arayanların geçerli bir Tuist belirteci sunmasını zorunlu kılmak ve böylece yalnızca kuruluşunuzun kimliği doğrulanmış üyelerinin okuyup yazabilmesini sağlamak için düğümü Tuist sunucunuza yönlendirin. Yukarıdaki bağımsız kurulum bunu yapar.
+Varsayılan olarak bir düğüm, ağınızda kendisine erişebilen herkese HTTP önbellek API'sini sunar. Çağrı yapanların geçerli bir Tuist belirteci sunmasını zorunlu kılmak ve böylece yalnızca kuruluşunuzun kimliği doğrulanmış üyelerinin okuma ve yazma yapmasını sağlamak için düğümü Tuist sunucunuza yönlendirin. Yukarıdaki bağımsız kurulum tam olarak bunu yapar. Aşağıdaki değişkenlerin hiçbiri tanımlanmamış bir düğüm, kimin istekte bulunduğunu ayırt edemediği için `tuist clean --remote` komutunu reddeder ve daha sonraki bir sürümde hiç başlatılmaz. Ağınız düğüme kimin erişebileceğini zaten kontrol ediyorsa ve düğümün herkese açık olmasını istiyorsanız, `KURA_AUTH_ENABLED=false` olarak ayarlayın ve `KURA_AUTH_TUIST_URL` değişkenini tanımsız bırakın. Bu durumda düğüme erişebilen herkes önbelleği de temizleyebilir.
 
 | Değişken | Değer |
 |---|---|

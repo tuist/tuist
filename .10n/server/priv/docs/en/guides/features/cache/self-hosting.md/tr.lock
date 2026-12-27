@@ -1,8 +1,8 @@
 {
-  "hash": "fd89f49f147bb958f649d71dc9a36262504c24b6689670ac985acf4ca7f7766c",
+  "hash": "9b4184511c4466e4bd884f252ef95a2e022c0594a5646ce4ae6f9442df0bf1ae",
   "source_path": "server/priv/docs/en/guides/features/cache/self-hosting.md",
   "output_path": "server/priv/docs/tr/guides/features/cache/self-hosting.md",
-  "output_hash": "7495dea07dcedbf1134c0011cf1b3845c0c39fcaa2b67ab48c1c558b3925874d",
+  "output_hash": "0eb8d8eb453ed55b413dad0a7012860211726d5a05df773430a356a16e7e9868",
   "hash_tree": {
     "root": {
       "kind": "translation_input",
@@ -13,10 +13,10 @@
           "kind": "source",
           "label": "server/priv/docs/en/guides/features/cache/self-hosting.md",
           "metadata": {
-            "content_hash": "9c92945d925388d06c104b49fb66f42a009419eb161e7c62be8006664a91c48c"
+            "content_hash": "2338f4872e767264494f4459ca97318c5d51d51e774477ea8388246a5430705e"
           },
           "children": [],
-          "hash": "e3a76adc6530178a391342001887dd6a987dbc1277feb26936a1c539b425de8c"
+          "hash": "2c1c2285631f0d09bee1563b7cadaae9890bc8e4a4f46a78203769481045d9e7"
         },
         {
           "kind": "translation_config",
@@ -48,7 +48,7 @@
           "hash": "d022cba771ea32606b3177f09564db45327c29cba4daef6c59982c29835c2f52"
         }
       ],
-      "hash": "fd89f49f147bb958f649d71dc9a36262504c24b6689670ac985acf4ca7f7766c"
+      "hash": "9b4184511c4466e4bd884f252ef95a2e022c0594a5646ce4ae6f9442df0bf1ae"
     }
   },
   "baseline_schema_version": 1,
@@ -56,7 +56,7 @@
   "protection_state": "recorded",
   "provider": "openai-compatible",
   "server_context": null,
-  "source_commit_sha": "6ed6a4b19504c545c9a78c1004c8ba4940de9c21",
-  "translated_at": "2026-12-26T18:39:30Z",
+  "source_commit_sha": "ef1de5306b3e0291e171a080f6e530ee492f3393",
+  "translated_at": "2026-12-27T00:13:37Z",
   "translation_session_id": null
 }

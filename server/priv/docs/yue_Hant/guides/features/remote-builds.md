@@ -36,6 +36,7 @@
 
 - **你嘅 source，唔係 clone。** CLI 會上傳你所在嘅 commit 同埋未提交改動嘅 patch，包括 untracked files。Runner 永遠唔會 clone 個 repository，所以構建適用於私有 repository 以及只存在於你部機嘅 commit。上傳嘅 source 會喺構建完成大約一日後刪除。
 - **CI 嘅快取，唯讀。** Job 會掛載你嘅 CI 喺 Tuist Runners 上保留嘅快取，所以一開始就係熱嘅。佢會讀取快取但永遠唔會儲存，因為你嘅改動仲未經過 review。
+- **僅限成員使用嘅 Previews** Build 產生嘅 Preview 包含未提交嘅工作，所以即使專案係公開，都只有擁有存取權限嘅成員先可以開啟。
 - **你嘅設定。** Repository 入面嘅 script 會準備好 runner，而帳戶嘅 [build secrets](#secrets) 會賦予佢存取私有 dependencies 嘅權限。
 
 一個 job 最多可以運行 60 分鐘，並會同你嘅 CI jobs 一齊顯示喺帳戶嘅 Runners dashboard 入面。

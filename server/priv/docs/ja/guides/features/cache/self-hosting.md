@@ -27,20 +27,68 @@ export TUIST_CACHE_ENDPOINT=https://cache.example.com
 
 このオーバーライドは両方のサーバータイプで優先され、セルフホストTuistサーバーではオプションです。Xcodeキャッシュデーモンの場合は、 `tuist setup cache` を設定した後に再実行し、LaunchAgentが更新された環境を受け取るようにします。
 
-セルフホストTuistサーバーは静的構成からエンドポイントを取得します。Tuistホスト型サーバーでは、ノードはクレデンシャルで認証し、自身を登録します。まず以下の2つのセクションのいずれかを使用してノードをデプロイし、次に [ノードをTuistに接続する](#connect-nodes-to-tuist).
+セルフホストされたTuistサーバーは、静的な設定からエンドポイントを取得します。Tuistがホストするサーバーでは、ノードがクレデンシャルを使用して認証を行い、自身を登録します。ノードがどのように [リクエストを認可するか](#authorize-requests)を決定し、その後の2つのセクションのいずれかを使用してデプロイし、次に [ノードをTuistに接続する](#connect-nodes-to-tuist).
+
+## リクエストの認可 {#authorize-requests}
+
+`KURA_AUTH_TUIST_URL` は、ノードに対してトークンを検証するTuistサーバーを指示します。以下のデプロイ例ではこれが設定されるため、パブリックポートでのキャッシュリクエストには、アカウントの有効なTuistトークンが必要です。
+
+> [!WARNING]
+> **`KURA_AUTH_TUIST_URL` が設定されていないノードはオープンな状態になります。** そのポートにアクセスできる誰でもビルド成果物を読み取って上書きでき、開発者やCIのビルドに独自のコードを混入させることができます。セルフホストサーバーでは、<.localized_link href="/guides/server/self-host/server#network-trusted-access">ネットワーク内からの信頼済みアクセス</.localized_link> を介してネットワーク上の誰でもサインインせずにキャッシュの読み取りと上書きが可能になりますが、ノードは無効なトークンや他のアカウントへのリクエストは引き続き拒否します。いずれの場合も、信頼できるネットワークでのみ使用してください。
+
+以下の3つの値が必要です。
+
+- **TuistサーバーのURL:** `https://tuist.dev`、またはセルフホストサーバーのURL。
+- **クライアントIDとシークレット**, 。ノードはこれらを使用してそのサーバーでトークンを検証します。Tuistがホストするサーバーでは、 [ノードクレデンシャルを生成し](#generate-a-node-credential)ます。セルフホストサーバーでは、<.localized_link href="/guides/cache/self-host#control-plane-client">ペアを自分で作成</.localized_link> し、サーバー側にも設定します。
+- **アカウントの [永続的なテナント識別子](#match-the-tenant-identifier).** ノードは他のアカウントへのリクエストを拒否するため、認可を有効にするとデフォルト値の `default` は機能しません。
+
+> [!WARNING]
+> **アカウント名を変更すると、認可が有効なノードから全員がロックアウトされる可能性があります。** ノードが新しい名前を認識するまで、古い名前と新しい名前の両方でのリクエストを拒否します。`KURA_TENANT_ID` は元の値のままにしてください。 [登録した](#enroll-the-node-on-boot) ノードは自動的に新しい名前を認識しますが、登録にはダッシュボードで生成したクレデンシャルとTuist管理のキャッシュリージョンが必要です。それらがない場合（ほとんどのセルフホストサーバーが含まれます）、 [contact@tuist.dev](mailto:contact@tuist.dev) に、アカウント名を変更する前、またはすでに変更されたアカウントの認可を有効にする前にご連絡ください。
+
+> [!IMPORTANT]
+> `KURA_AUTH_TUIST_URL` はパブリックポートのみを保護します。ピアポート（これらの例では7443）はトークンを一切検証せず、そこにアクセスできる誰でもキャッシュの読み取り、書き込み、削除が可能です。他のノードのみがアクセスできるようにするか、 [mTLSで保護してください](#build-a-cache-mesh).
+
+テナント `default` ですでに実行されているノードの認可を有効にするには、そのテナントも変更する必要があります。成果物はテナントごとに保存されるため、ノードはすでに持っている成果物を使用しなくなります。メッシュ構成の場合はすべてのノードを変更してください。ノードは互いに成果物をコピーするため、オープンなノードに書き込まれた成果物が他のノードに到達する可能性があります。
+
+オープンな状態の間に信頼できない人物がキャッシュにアクセスできた可能性がある場合は、すべてのノードを停止し、すべてのデータボリュームを空にしてから、再度起動してください。他のノードが稼働中に空にしたノードは、古い成果物を再びコピーしてしまいます。ノードを登録済みの場合、Tuist管理のノードにもそれらの成果物が残っている可能性があるため、 [contact@tuist.dev](mailto:contact@tuist.dev) に事前にご連絡ください。
+
+ネットワークですでにノードへのアクセスを制御している場合、またはローカルで試行している場合は、ノードをオープンなままにできます。`KURA_AUTH_ENABLED=false` を設定し、`KURA_AUTH_TUIST_URL` は未設定のままにします。すると、ノードにアクセスできる誰でもキャッシュの読み取り、上書き、クリーンアップが可能になります。
+
+Helmチャートを使用する場合は、`auth.enabled` をデフォルトのままにし、valuesファイルで変数を設定します。`auth.enabled: false` だけでは設定されません。
+
+```yaml
+extraEnv:
+  - name: KURA_AUTH_ENABLED
+    value: "false"
+```
+
+> [!IMPORTANT]
+> **各ノードで2つの変数のいずれかを設定します。** どちらも設定されていないノードもキャッシュを提供しますが、起動時に毎回警告をログに記録し、誰がリクエストしているか判別できないため `tuist clean --remote` を拒否します。今後のバージョンでは、いずれかがないと起動しなくなります。
 
 ## Kubernetesへのデプロイ {#deploy-on-kubernetes}
 
 KuraはGitHub Container Registryを通じてHelmチャートとして配布されます。Kuraを `StatefulSet` としてデプロイします。これには永続ボリューム、ピア検出用のヘッドレスサービス、およびHTTPおよびgRPCトラフィック用の通常サービスが含まれます。
 
+ノードのクレデンシャルをSecretに保存し、認可を有効にしてチャートをインストールします。
+
 ```bash
+kubectl create namespace kura
+kubectl --namespace kura create secret generic kura-credentials \
+  --from-literal=KURA_CONTROL_PLANE_CLIENT_ID=<client ID> \
+  --from-literal=KURA_CONTROL_PLANE_CLIENT_SECRET=<client secret>
+
 helm upgrade --install kura oci://ghcr.io/tuist/charts/kura \
   --namespace kura \
-  --create-namespace \
   --version <version> \
   --set image.tag=<tag> \
-  --set config.region=local
+  --set config.region=local \
+  --set config.tenantId=<permanent-kura-tenant> \
+  --set auth.enabled=true \
+  --set auth.tuistUrl=https://tuist.dev \
+  --set 'extraEnvFrom[0].secretRef.name=kura-credentials'
 ```
+
+`auth.enabled` と `auth.tuistUrl` を一緒に設定します。URLだけではチャートは認可をオフのままにします。`auth.enabled` だけではノードが起動しません。
 
 同じクラスター内のセルフホストTuistサーバーの場合は、メインのキャッシュエンドポイントを構成します。
 
@@ -67,12 +115,17 @@ docker run -d --name kura \
   -v /var/lib/kura:/var/cache/kura \
   -e KURA_PORT=4000 \
   -e KURA_INTERNAL_PORT=7443 \
-  -e KURA_TENANT_ID=default \
+  -e KURA_TENANT_ID=<permanent-kura-tenant> \
   -e KURA_REGION=local \
   -e KURA_TMP_DIR=/var/cache/kura/tmp \
   -e KURA_DATA_DIR=/var/cache/kura \
   -e KURA_NODE_URL=http://kura-1.internal:7443 \
   -e KURA_PEERS=http://kura-1.internal:7443,http://kura-2.internal:7443 \
+  -e KURA_OTEL_SERVICE_NAME=kura-1 \
+  -e KURA_OTEL_DEPLOYMENT_ENVIRONMENT=production \
+  -e KURA_AUTH_TUIST_URL=https://tuist.dev \
+  -e KURA_CONTROL_PLANE_CLIENT_ID=<client ID> \
+  -e KURA_CONTROL_PLANE_CLIENT_SECRET=<client secret> \
   ghcr.io/tuist/kura:<tag>
 ```
 
@@ -205,13 +258,18 @@ Tuistダッシュボードでアカウントを開き、 **キャッシュ**, �
 
 ```bash
 KURA_ENROLL_ON_BOOT=true
+KURA_AUTH_TUIST_URL=https://tuist.dev
 KURA_CONTROL_PLANE_URL=https://tuist.dev
 KURA_CONTROL_PLANE_CLIENT_ID=<client ID>
 KURA_CONTROL_PLANE_CLIENT_SECRET=<client secret>
 KURA_NODE_URL=https://kura-1.internal:7443
 ```
 
-ノードはローカルでキーペアを生成するため、秘密鍵が外部に漏れることはなく、署名済みピア証明書、アカウントCA、テナント識別子、ピアリストを受け取ります。これは通常手動で設定する必要があるすべてのものです。エンロールされたノードには `KURA_TENANT_ID`も、 `KURA_PEERS`も、ピアTLSの設定も必要ありません。
+これらをノードの他の必須設定（ポート、リージョン、データおよび一時ディレクトリ、`KURA_OTEL_*` 変数）に追加します。`http://` のピアURLは登録済みノードの起動を妨げるため、`KURA_PEERS` は未設定のままにします。`KURA_TENANT_ID` も未設定のままにするか、永続的なテナントに設定します。登録しても、手動で設定した値は置き換えられません。
+
+ノードを登録するには、コンテナとして実行します。Helmチャートには登録用の設定がなく、デフォルトの `http://` ピアURLは登録済みノードの起動を妨げます。
+
+ノードはローカルでキーペアを生成するため、秘密鍵が外部に出ることはなく、署名済みピア証明書、アカウントCA、テナント識別子、ピアリストを受け取ります。これは通常手動で設定するすべての内容です。登録済みノードには `KURA_TENANT_ID`、`KURA_PEERS`、ピアTLS設定は不要です。ただし `KURA_AUTH_TUIST_URL` は必要です。登録しても [認証](#authorize-requests).
 
 を未設定のままにし `KURA_INTERNAL_TLS_*` : エンロールにより、証明書マテリアルが `tls` ディレクトリに `KURA_DATA_DIR`書き込まれます。これらのパスを手動で設定するのは、エンロールせずに証明書を独自に用意する場合のみです。詳細は [キャッシュメッシュの構築](#build-a-cache-mesh).
 
@@ -234,14 +292,14 @@ KURA_ADVERTISED_HTTP_URL=https://kura-1.example.com:4443
 
 ### アカウントの永続的なテナント識別子を使用する {#match-the-tenant-identifier}
 
-`KURA_TENANT_ID` はアカウントの永続的なキャッシュIDです。名前変更されたことのないアカウントの場合、これはアカウントハンドルと等しくなります。名前変更後は、置き換えノードを含め、すべてのノードで元の値を維持してください。これを変更すると別のストレージ名前空間が選択され、アカウントの名前変更しても保存されたアーティファクトは移行されません。既存のノードのテナントまたは、エンロール時に返される `tenant_id` を再利用し、アカウントの現在のURLから推測しないでください。
+`KURA_TENANT_ID` はアカウントの永続的なキャッシュ識別子です。名前変更の履歴がないアカウントの場合、これは小文字のアカウントハンドルと一致します。名前変更後は、置き換えノードを含めすべてのノードで元の値を維持してください。この値を変更すると別のストレージ名前空間が選択され、アカウント名を変更しても保存済みのアーティファクトは移行されません。アカウントの現在のURLから推測するのではなく、すでにリクエストを認証しているノードのテナントを再利用するか、登録（enrollment）時に返される `tenant_id` を使用してください。セルフホストサーバーでは、アカウントの `kura_tenant_id` データベースフィールドを参照することもできます。オープンノードから `default` をコピーしないでください。
 
 コントロールプレーンは、ハートビートのテナントをクレデンシャルから解決されたアカウントと比較し、不一致がある場合は `409 tenant_mismatch`で拒否します。そのため、誤った値を持つノードは認証に成功しても、登録されることはありません。
 
 > [!IMPORTANT]
-> このガイドの前半にあるHelmチャートとコンテナの例では、どちらもこれがデフォルトで `default`に設定されています。ノードを登録する前に、これをアカウントのテナント識別子に置き換えてください。ノードをエンロールすれば、コントロールプレーンが値を提供するため、この問題を完全に回避できます。
+> Helmチャートのデフォルト値は `default` です。ノードを登録する前に、アカウントのテナント識別子に置き換えてください。登録（enrollment）を行うコンテナは、登録処理で値が設定されるため、未設定のままにすることができます。
 
-が未設定の場合、 `KURA_TENANT_ID` チェックがスキップされるわけではありません。登録が完全に無効化されます。ノードはキャッシュトラフィックの提供を続けますが、ダッシュボードには何も表示されず、エラーも報告されません。ノードが正常なのに **登録済みノード**, に表示されない場合は、まずこの変数を確認してください。
+登録（enrollment）を行わないノードには `KURA_TENANT_ID` が必要であり、未設定では起動しません。変数が設定されていても空の場合、登録は無効になります。ダッシュボードには何も表示されず、エラーも報告されません。ノードが正常にもかかわらず、 **登録済みノード**, に表示されない場合は、まずこの変数を確認してください。
 
 ### クライアントが到達可能な公開URLを選択する {#choose-an-advertised-url}
 
@@ -354,7 +412,7 @@ Helmチャートは、 `values.yaml`から共通のランタイム設定をレ�
 | `KURA_SENTRY_DSN` | パニックおよびエラーレポート用のSentry DSN | いいえ | 無効 | `extraEnv` または `extraEnvFrom` |
 | `KURA_NODE_COUNTRY` | ノードが実行されるデータセンターのISO 3166-1 alpha-2国コード。エクスポートされたトレースには次のようにスタンプされます `geo.country.iso_code`. | いいえ | 派生元 `KURA_REGION` プレフィックスが国コードの場合 | `extraEnv` |
 | `KURA_NODE_SUBDIVISION` | そのデータセンターのISO 3166-2区分（例: `US-CA`）。次のようにスタンプされます `geo.region.iso_code`. | いいえ | 未設定 | `extraEnv` |
-| `KURA_AUTH_ENABLED` | 呼び出し元は有効なTuistトークンを提示する必要があります。 `KURA_AUTH_TUIST_URL` を設定するだけで認証が有効になり、これを `false` に設定しても無効化されません。認証なしでノードを実行するには、URLを未設定にしてください。 | いいえ | 無効 | `auth.enabled` |
+| `KURA_AUTH_ENABLED` | 呼び出し元に有効なTuistトークンの提示を要求します。 `KURA_AUTH_TUIST_URL` を設定するだけで認証が有効になります。これを `false` に設定しても無効化されないため、認証なしでノードを実行するにはURLの設定を解除してください。URLが未設定の状態で `false` を指定すると、起動時の警告を表示せずに意図的にノードをオープンな状態に保ち、アクセス可能なすべてのユーザーがキャッシュをクリーンアップできるようにします。 | いいえ | 無効 | `auth.enabled`、または `false` の場合は `extraEnv` |
 | `KURA_AUTH_TUIST_URL` | ノードが認証を行うTuistサーバー。これを設定するだけで認証が有効になります。 | 認証が有効な場合に必須 | デフォルトなし | `auth.tuistUrl` |
 | `KURA_AUTH_TUIST_CONNECT_TIMEOUT_MS` | そのサーバーへの呼び出しの接続タイムアウト | いいえ | `500` | `extraEnv` |
 | `KURA_AUTH_TUIST_REQUEST_TIMEOUT_MS` | そのサーバーへの呼び出しのリクエストタイムアウト | いいえ | `1500` | `extraEnv` |
@@ -364,10 +422,10 @@ Helmチャートは、 `values.yaml`から共通のランタイム設定をレ�
 | `KURA_AUTH_JWT_ISSUER` | トークンに含める必要があるIssuer。 | いいえ | 未チェック | `extraEnv` |
 | `KURA_AUTH_JWT_AUDIENCES` | トークンに含める必要がある、カンマ区切りのaudience。 | いいえ | 未チェック | `extraEnv` |
 | `KURA_AUTH_CACHE_MAX_ENTRIES` | 認証および認可キャッシュのそれぞれに保持される最大エントリ数。 | いいえ | `100000` | `extraEnv` |
-| `KURA_ENROLL_ON_BOOT` | 起動時に毎回コントロールプレーンにノードを登録し、ピア証明書のプロビジョニングと `KURA_TENANT_ID` および `KURA_PEERS`. | いいえ | 無効 | `extraEnv` |
+| `KURA_ENROLL_ON_BOOT` | 起動時に毎回コントロールプレーンにノードを登録し、ピア証明書のプロビジョニングと `KURA_TENANT_ID` および `KURA_PEERS`. | いいえ | 無効 | チャートではサポートされていません |
 | `KURA_CONTROL_PLANE_URL` | ノードが登録するTuistサーバー。 | 登録時に必須 | デフォルトなし | `extraEnv` |
-| `KURA_CONTROL_PLANE_CLIENT_ID` | ダッシュボードで生成されたノードクレデンシャルのクライアントID。 | 登録時に必須 | デフォルトなし | `extraEnv` |
-| `KURA_CONTROL_PLANE_CLIENT_SECRET` | とペアになるクライアントシークレット `KURA_CONTROL_PLANE_CLIENT_ID`. | 登録時に必須 | デフォルトなし | `extraEnv` |
+| `KURA_CONTROL_PLANE_CLIENT_ID` | ダッシュボードで生成されたノードクレデンシャルのクライアントID。 | 認証、登録、またはノード登録時に必要 | デフォルトなし | `extraEnv` または `extraEnvFrom` |
+| `KURA_CONTROL_PLANE_CLIENT_SECRET` | とペアになるクライアントシークレット `KURA_CONTROL_PLANE_CLIENT_ID`. | 認証、登録、またはノード登録時に必要 | デフォルトなし | `extraEnv` または `extraEnvFrom` |
 | `KURA_REGISTRATION_URL` | ノードがクライアント向けエンドポイントを通知するために登録ハートビートを送信する絶対URL。 | 登録時に必須 | デフォルトなし | `extraEnv` |
 | `KURA_ADVERTISED_HTTP_URL` | コントロールプレーンがクライアントに渡す、クライアント向けキャッシュURL。アカウント内のすべてのクライアントから到達可能である必要があります。 | 登録時に必須 | デフォルトなし | `extraEnv` |
 | `KURA_REGISTRATION_INTERVAL_MS` | 登録ハートビートの間隔。リースは複数のハートビート欠落を許容する幅を持つため、1回のハートビート欠落ではエンドポイントは削除されません。 | いいえ | `60000` | `extraEnv` |
