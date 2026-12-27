@@ -78,6 +78,9 @@ type controlError struct {
 	Status  int
 	Code    string `json:"code"`
 	Message string `json:"message"`
+	ID      string `json:"id"`
+	URL     string `json:"url"`
+	Account string `json:"account"`
 }
 
 func (e *controlError) Error() string {
@@ -266,7 +269,7 @@ func (g *gateway) serve(listener net.Listener, hostKey ssh.Signer) error {
 			defer conn.Close()
 			go ssh.DiscardRequests(requests)
 			// Ends the forwards of a client that went away.
-			ctx, cancel := context.WithCancel(context.Background())
+			ctx, cancel := context.WithCancel(transportContext(conn))
 			defer cancel()
 			forwards := make(chan struct{}, maxForwards)
 			for next := range channels {
@@ -372,6 +375,44 @@ const (
 	wakeTimeout    = 10 * time.Minute
 )
 
+type transportKey struct{}
+
+var skipConfirmation = errors.New("SSH confirmation cancelled")
+
+// The handshake, never a client-supplied parameter, identifies the transport
+// shared by its sessions and forwarded channels, including after rekeying.
+func transportContext(conn *ssh.ServerConn) context.Context {
+	return context.WithValue(context.Background(), transportKey{}, base64.RawURLEncoding.EncodeToString(conn.SessionID()))
+}
+
+// Only interactive operations can ask for a code. Never read a command's stdin
+// or retry a write after anything other than an explicit pre-operation refusal.
+func (g *gateway) interactive(ctx context.Context, operation, key string, values map[string]string, out any, channel ssh.Channel, pty bool) error {
+	if !pty {
+		return g.control(ctx, operation, key, values, out)
+	}
+	values["interactive"] = "true"
+	err := g.control(ctx, operation, key, values, out)
+	var challenge *controlError
+	if !errors.As(err, &challenge) || challenge.Status != 403 || challenge.Code != "sign_in_required" || challenge.ID == "" || challenge.URL == "" {
+		return err
+	}
+	fmt.Fprintf(channel, "%s Open this link within ten minutes:\r\n%s\r\n", challenge.Message, challenge.URL)
+	code, err := term.NewTerminal(channel, "").ReadPassword("Confirmation code (Enter to skip): ")
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(code) == "" {
+		return skipConfirmation
+	}
+	if err := g.control(ctx, "confirm", key, map[string]string{"id": challenge.ID, "confirmation_token": strings.TrimSpace(code)}, nil); err != nil {
+		return err
+	}
+	delete(values, "interactive")
+	values["expected_account"] = challenge.Account
+	return g.control(ctx, operation, key, values, out)
+}
+
 // control posts one operation for the member behind publicKey.
 func (g *gateway) control(ctx context.Context, operation, publicKey string, values map[string]string, out any) error {
 	token, err := os.ReadFile(g.tokenFile) // Projected tokens rotate in place.
@@ -379,6 +420,9 @@ func (g *gateway) control(ctx context.Context, operation, publicKey string, valu
 		return err
 	}
 	body := map[string]string{"operation": operation, "public_key": publicKey}
+	if id, ok := ctx.Value(transportKey{}).(string); ok {
+		body["connection_token"] = id
+	}
 	for k, v := range values {
 		body[k] = v
 	}
@@ -518,7 +562,7 @@ func (g *gateway) run(conn *ssh.ServerConn, channel ssh.Channel, req *request) i
 		conn.Permissions.Extensions = perms.Extensions
 	}
 	key := conn.Permissions.Extensions["public_key"]
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(transportContext(conn))
 	defer cancel()
 
 	var resolved struct {
@@ -526,7 +570,11 @@ func (g *gateway) run(conn *ssh.ServerConn, channel ssh.Channel, req *request) i
 		Sandbox sandbox `json:"sandbox"`
 		Account string  `json:"account"`
 	}
-	if err := g.control(ctx, "resolve", key, map[string]string{"target": targetOf(conn.User())}, &resolved); err != nil {
+	if err := g.interactive(ctx, "resolve", key, map[string]string{"target": targetOf(conn.User())}, &resolved, channel, req.pty); err != nil {
+		// OpenSSH may have sent a local username matching a protected handle.
+		if errors.Is(err, skipConfirmation) && req.command == "" {
+			return g.lobby(ctx, conn, key, channel, req, out)
+		}
 		fmt.Fprintf(notes, "%v\n", err)
 		return 1
 	}
@@ -539,12 +587,15 @@ func (g *gateway) run(conn *ssh.ServerConn, channel ssh.Channel, req *request) i
 			return 1
 		}
 		t := term.NewTerminal(channel, "")
-		answer, _ := ask(t, fmt.Sprintf("%s has no running or paused sandbox. Create a Linux one? [Y/n/macos] ", resolved.Account))
+		answer, err := ask(t, fmt.Sprintf("%s has no running or paused sandbox. Create a Linux one? [Y/n/macos] ", resolved.Account))
+		if err != nil {
+			return 1
+		}
 		platform := map[string]string{"": "linux", "y": "linux", "yes": "linux", "macos": "macos", "mac": "macos"}[strings.ToLower(strings.TrimSpace(answer))]
 		if platform == "" {
 			return 1
 		}
-		created, err := g.create(ctx, key, resolved.Account, platform, "", "", notes)
+		created, err := g.create(ctx, key, resolved.Account, platform, "", "", notes, channel, req.pty)
 		if err != nil {
 			return 1
 		}
@@ -791,7 +842,7 @@ func ask(t *term.Terminal, prompt string) (string, error) {
 
 // create makes a sandbox in account, or for a repository without one, in
 // whichever of the member's accounts has a project connected to it.
-func (g *gateway) create(ctx context.Context, key, account, platform, name, repository string, out io.Writer) (sandbox, error) {
+func (g *gateway) create(ctx context.Context, key, account, platform, name, repository string, out io.Writer, channel ssh.Channel, pty bool) (sandbox, error) {
 	if account == "" {
 		fmt.Fprintf(out, "Creating a %s sandbox for %s...\n", platform, repository)
 	} else {
@@ -807,11 +858,11 @@ func (g *gateway) create(ctx context.Context, key, account, platform, name, repo
 	if repository != "" {
 		values["repository"] = repository
 	}
-	if err := g.control(ctx, "create", key, values, &created); err != nil {
+	if err := g.interactive(ctx, "create", key, values, &created, channel, pty); err != nil {
 		var refusal *controlError
 		switch {
 		case errors.As(err, &refusal) && refusal.Code == "repository_not_connected" && account == "":
-			fmt.Fprintf(out, "No Tuist project you can reach is connected to %s. Connect one under Project settings > Integrations.\n", repository)
+			fmt.Fprintf(out, "No Tuist project you can reach is connected to %s. For a protected workspace, use new --account <handle> --repository %s in the lobby.\n", repository, repository)
 		case errors.As(err, &refusal) && refusal.Code == "repository_not_connected":
 			fmt.Fprintf(out, "No Tuist project of %s is connected to %s. Connect one under Project settings > Integrations, or leave out --account to use the account that has one.\n", account, repository)
 		default:
@@ -819,11 +870,7 @@ func (g *gateway) create(ctx context.Context, key, account, platform, name, repo
 		}
 		return sandbox{}, err
 	}
-	if account == "" {
-		fmt.Fprintf(out, "Created %s in %s. Next time: ssh %s@%s\n", created.Sandbox.ID, created.Sandbox.Account, target(created.Sandbox), hostName)
-	} else {
-		fmt.Fprintf(out, "Created %s. Next time: ssh %s@%s\n", created.Sandbox.ID, target(created.Sandbox), hostName)
-	}
+	fmt.Fprintf(out, "Created %s in %s. Next time: ssh %s+%s@%s\n", created.Sandbox.ID, created.Sandbox.Account, created.Sandbox.Account, target(created.Sandbox), hostName)
 	// A connected repository without a ready prebuild still gets a bare
 	// sandbox, as the API makes; say so instead of leaving the member to
 	// look for a checkout.
@@ -839,7 +886,6 @@ func (g *gateway) create(ctx context.Context, key, account, platform, name, repo
 	case repository != "":
 		fmt.Fprintf(out, "%s has no ready [sandbox.linux] prebuild, so this sandbox has no checkout. If its tuist.toml has one, it is building now; try again in a few minutes.\n", repository)
 	}
-	fmt.Fprintf(out, "Or ssh %s.%s, once ~/.ssh/config has the rule `%s` prints (OpenSSH 10+).\n", target(created.Sandbox), hostName, sshConfigCommand())
 	return created.Sandbox, nil
 }
 
@@ -888,7 +934,7 @@ func (g *gateway) lobby(ctx context.Context, conn *ssh.ServerConn, key string, c
 			}
 			// Take the form `new` and `ls` print for the shell too: <id>@host.
 			target, _, _ := strings.Cut(args[1], "@")
-			if err := g.control(ctx, "resolve", key, map[string]string{"target": targetOf(target)}, &resolved); err != nil || resolved.Result != "sandbox" {
+			if err := g.interactive(ctx, "resolve", key, map[string]string{"target": targetOf(target)}, &resolved, channel, true); err != nil || resolved.Result != "sandbox" {
 				fmt.Fprintf(out, "%s\n", orMessage(err, "No sandbox matches that."))
 				continue
 			}
@@ -911,6 +957,10 @@ func sshConfigCommand() string {
 // `<name>.tuist.run`, since SSH doesn't tell the server the hostname the
 // client typed.
 func targetOf(user string) string {
+	// A qualified username isn't a hostname. Its suffix belongs to the guest.
+	if strings.Contains(user, "+") {
+		return user
+	}
 	return strings.TrimSuffix(user, "."+hostName)
 }
 
@@ -951,6 +1001,17 @@ func (g *gateway) lobbyCommand(ctx context.Context, conn *ssh.ServerConn, key st
 		rest = []string{"help"}
 	}
 	switch rest[0] {
+	case "login":
+		if len(rest) != 2 {
+			fmt.Fprintln(out, "usage: login <handle>")
+			return 1
+		}
+		if err := g.interactive(ctx, "login", key, map[string]string{"account": rest[1]}, nil, channel, req.pty); err != nil {
+			fmt.Fprintln(out, err)
+			return 1
+		}
+		fmt.Fprintln(out, "Signed in for this SSH connection.")
+		return 0
 	case "ls", "list":
 		var listed struct {
 			Sandboxes []sandbox `json:"sandboxes"`
@@ -974,7 +1035,7 @@ func (g *gateway) lobbyCommand(ctx context.Context, conn *ssh.ServerConn, key st
 		for _, s := range listed.Sandboxes {
 			fmt.Fprintf(out, "%-10s %-24s %-20s %-7s %-9s\n", short(s.ID), cmp.Or(s.Name, "-"), s.Account, s.Platform, s.State)
 		}
-		fmt.Fprintf(out, "\nConnect with: ssh <name or id>@%s\n", hostName)
+		fmt.Fprintf(out, "\nConnect with: ssh <account>+<name or id>@%s\n", hostName)
 		return 0
 	case "new":
 		account, platform, name, repository := "", "linux", "", ""
@@ -1004,7 +1065,7 @@ func (g *gateway) lobbyCommand(ctx context.Context, conn *ssh.ServerConn, key st
 		if account == "" && repository == "" {
 			account = conn.Permissions.Extensions["handle"]
 		}
-		created, err := g.create(ctx, key, account, platform, name, repository, out)
+		created, err := g.create(ctx, key, account, platform, name, repository, out, channel, req.pty)
 		if err != nil {
 			return 1
 		}
@@ -1031,7 +1092,8 @@ func (g *gateway) lobbyCommand(ctx context.Context, conn *ssh.ServerConn, key st
 		return g.sshKeyCommand(key, rest[1:], asJSON, channel, req, out)
 	case "help":
 		fmt.Fprintf(out, "Commands:\n"+
-			"  ls [--json]                          your sandboxes in every account\n"+
+			"  ls [--json]                          your accessible sandboxes\n"+
+			"  login <handle>                       sign in to a protected workspace\n"+
 			"  new [--account <handle>] [--macos] [--name <name>]\n"+
 			"      [--repository <owner/name>]      create a sandbox; a repository gives\n"+
 			"                                       one with it cloned and prebuilt\n"+
@@ -1040,6 +1102,7 @@ func (g *gateway) lobbyCommand(ctx context.Context, conn *ssh.ServerConn, key st
 			"  ssh-key ls [--json]                  the SSH keys on your profile\n"+
 			"  ssh-key rm <fingerprint or name>     remove a key\n"+
 			"\nOr connect directly:\n"+
+			"  ssh <account>+<name or id>@%[1]s  select a workspace, signing in if needed\n"+
 			"  ssh <name or id prefix>@%[1]s  that sandbox, resumed if paused\n"+
 			"  ssh <account>@%[1]s            the account's newest sandbox\n"+
 			"  ssh <name or id prefix>.%[1]s  that sandbox, once ~/.ssh/config has the rule\n"+
@@ -1163,9 +1226,9 @@ func (g *gateway) attach(ctx context.Context, key, id, via string, channel ssh.C
 		fmt.Fprintf(out, "Could not connect: %v\n", err)
 		return 1
 	}
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	go g.keepAlive(ctx, cancel, key, id, channel.Stderr())
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	go g.keepAlive(ctx, cancel, key, id)
 	var code int
 	var err error
 	switch target.Kind {
@@ -1180,7 +1243,9 @@ func (g *gateway) attach(ctx context.Context, key, id, via string, channel ssh.C
 		err = fmt.Errorf("unsupported sandbox connection %q", target.Kind)
 	}
 	if ctx.Err() != nil {
-		return 255 // keepAlive said why.
+		// The guest relay is closed before a slow client can block stderr.
+		fmt.Fprintf(channel.Stderr(), "\r\nAccess to this sandbox ended: %v\r\n", context.Cause(ctx))
+		return 255
 	}
 	if err != nil {
 		fmt.Fprintf(out, "\nConnection to %s ended: %v\n", short(id), err)
@@ -1191,24 +1256,36 @@ func (g *gateway) attach(ctx context.Context, key, id, via string, channel ssh.C
 
 // keepAlive rechecks access every few minutes, so removing the key or
 // leaving the account ends open sessions, and keeps the sandbox from the
-// idle pause. Only a refusal about this member ends the session: a rate limit
-// or a failing server says nothing about their access. The server exempts
-// keepalives from the member's own limit, so nobody can hold a revoked
-// session open by using that limit up.
-func (g *gateway) keepAlive(ctx context.Context, cancel context.CancelFunc, key, id string, out io.Writer) {
+// idle pause. Allow two transient failures, but never let a stalled control
+// request or blocked stderr keep a shell or port open beyond its lease.
+func (g *gateway) keepAlive(ctx context.Context, cancel context.CancelCauseFunc, key, id string) {
 	ticker := time.NewTicker(g.keepalive)
 	defer ticker.Stop()
+	unavailable := errors.New("could not verify access; reconnect to try again")
+	lease := time.AfterFunc(4*g.keepalive, func() { cancel(unavailable) })
+	defer lease.Stop()
+	failures := 0
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
 			var refusal *controlError
-			if err := g.control(ctx, "keepalive", key, map[string]string{"id": id}, nil); errors.As(err, &refusal) && refusal.Status < 500 && refusal.Status != http.StatusTooManyRequests {
-				fmt.Fprintf(out, "\r\nAccess to this sandbox ended: %v\r\n", err)
-				cancel()
-				return
+			err := g.control(ctx, "keepalive", key, map[string]string{"id": id}, nil)
+			if err == nil {
+				lease.Reset(4 * g.keepalive)
+				failures = 0
+				continue
 			}
+			if !errors.As(err, &refusal) || refusal.Status >= 500 || refusal.Status == http.StatusTooManyRequests {
+				failures++
+				if failures < 3 {
+					continue
+				}
+				err = unavailable
+			}
+			cancel(err)
+			return
 		}
 	}
 }
@@ -1477,13 +1554,13 @@ func (g *gateway) forward(ctx context.Context, conn *ssh.ServerConn, next ssh.Ne
 	defer func() {
 		log.Printf("forward from %s closed after %s: key=%s sandbox=%s port=%d", conn.RemoteAddr(), time.Since(opened).Round(time.Millisecond), fingerprintOf(conn), target.Sandbox.ID, to.Port)
 	}()
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
 	go func() { <-ctx.Done(); raw.Close() }()
 	// The requests end when the client closes the channel, which its reads
 	// cannot tell from a half-close.
-	go func() { ssh.DiscardRequests(reqs); cancel() }()
-	go g.keepAlive(ctx, cancel, key, target.Sandbox.ID, io.Discard)
+	go func() { ssh.DiscardRequests(reqs); cancel(nil) }()
+	go g.keepAlive(ctx, cancel, key, target.Sandbox.ID)
 	go func() {
 		_, _ = io.Copy(raw, channel)
 		if half, ok := raw.(interface{ CloseWrite() error }); ok {

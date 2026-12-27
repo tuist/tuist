@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -49,7 +50,8 @@ type fakeControl struct {
 	authStatus int
 	// unanswered are the statuses the keepalives after the first get, with
 	// no body, before the member's access is gone.
-	unanswered []int
+	unanswered  []int
+	stallChecks bool
 	// approve makes link_status add the polled key, as a member confirming
 	// the link page would.
 	approve bool
@@ -108,6 +110,10 @@ func (f *fakeControl) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]string{"status": "added"})
 		return
 	}
+	if body["operation"] == "keepalive" && f.stallChecks {
+		<-r.Context().Done()
+		return
+	}
 	if !f.knows(body["public_key"]) {
 		w.WriteHeader(http.StatusUnauthorized)
 		return
@@ -149,7 +155,9 @@ func (f *fakeControl) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]string{"code": "browser_required", "message": "Add keys at https://tuist.dev/."})
 		return
 	case "resolve":
-		if body["target"] != "abcd" {
+		if body["target"] == "empty-org" {
+			answers["resolve"] = map[string]any{"result": "none", "account": "empty-org"}
+		} else if body["target"] != "abcd" {
 			answers["resolve"] = map[string]any{"result": "lobby"}
 		}
 	case "forward":
@@ -290,6 +298,58 @@ func run(t *testing.T, client *ssh.Client, command, stdin string) (string, int) 
 		t.Fatal(err)
 	}
 	return string(out), 0
+}
+
+func TestProtectedWorkspaceUsesOnlyTheRequestingTransport(t *testing.T) {
+	signer := newSigner(t)
+	var confirmed atomic.Bool
+	var transport string
+	addr := startGateway(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]string
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		switch body["operation"] {
+		case "authenticate":
+			fmt.Fprint(w, `{"handle":"owner"}`)
+		case "resolve":
+			fmt.Fprint(w, `{"result":"lobby"}`)
+		case "login":
+			if body["interactive"] == "true" {
+				transport = body["connection_token"]
+			} else if confirmed.Load() && body["connection_token"] == transport {
+				fmt.Fprint(w, `{}`)
+				return
+			}
+			w.WriteHeader(403)
+			fmt.Fprint(w, `{"code":"sign_in_required","url":"https://tuist.dev/auth/ssh/team/request","id":"request","account":"42"}`)
+		case "confirm":
+			if len(transport) < 32 || body["connection_token"] != transport || body["id"] != "request" || body["confirmation_token"] != "AABBCCDDEEFF" {
+				t.Error("confirmation was not bound to the original transport and challenge")
+			}
+			confirmed.Store(true)
+			fmt.Fprint(w, `{}`)
+		default:
+			t.Errorf("unexpected operation: %s", body["operation"])
+		}
+	}), time.Minute)
+	client := dial(t, addr, "", signer)
+	session, err := client.NewSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := session.RequestPty("xterm", 24, 80, ssh.TerminalModes{}); err != nil {
+		t.Fatal(err)
+	}
+	session.Stdin = strings.NewReader("AABBCCDDEEFF\r")
+	out, err := session.CombinedOutput("login team")
+	if err != nil || !confirmed.Load() || !strings.Contains(string(out), "https://tuist.dev/auth/ssh/team/request") || strings.Contains(string(out), "AABBCCDDEEFF") {
+		t.Fatalf("interactive login: %v, %q", err, out)
+	}
+	if _, code := run(t, client, "login team", ""); code != 0 {
+		t.Fatal("same transport was refused")
+	}
+	if _, code := run(t, dial(t, addr, "", signer), "login team", "AABBCCDDEEFF\r"); code == 0 {
+		t.Fatal("second transport inherited confirmation or consumed stdin")
+	}
 }
 
 func TestUnknownKeyWaitsForTheLinkThenContinues(t *testing.T) {
@@ -541,17 +601,46 @@ func TestLobbyListsSandboxesAsJSON(t *testing.T) {
 
 // A shell command sent to the lobby, the usual first try, comes back as the
 // command that runs it in a sandbox.
-func TestHelpAndNewShowTheHostnameForm(t *testing.T) {
+func TestHelpAndNewShowWorkspaceQualifiedTargets(t *testing.T) {
 	member := newSigner(t)
 	addr := startGateway(t, &fakeControl{known: keyLine(member.PublicKey())}, time.Minute)
 
 	out, code := run(t, dial(t, addr, "", member), "help", "")
-	if code != 0 || !strings.Contains(out, "ssh <name or id prefix>.tuist.run") || !strings.Contains(out, "`tuist sandbox ssh-config`") {
+	if code != 0 || !strings.Contains(out, "ssh <account>+<name or id>@tuist.run") || !strings.Contains(out, "ssh <name or id prefix>.tuist.run") || !strings.Contains(out, "`tuist sandbox ssh-config`") {
 		t.Fatalf("code %d, output %q", code, out)
 	}
 	out, code = run(t, dial(t, addr, "", member), "new", "")
-	if code != 0 || !strings.Contains(out, "Next time: ssh brisk-otter@tuist.run") || !strings.Contains(out, "Or ssh brisk-otter.tuist.run, once ~/.ssh/config has the rule `tuist sandbox ssh-config` prints") {
+	if code != 0 || !strings.Contains(out, "Next time: ssh marek+brisk-otter@tuist.run") {
 		t.Fatalf("code %d, output %q", code, out)
+	}
+}
+
+func TestEmptyAccountDoesNotCreateOnCancel(t *testing.T) {
+	for _, cancel := range []string{"\x03", "\x04"} {
+		member := newSigner(t)
+		calls := make(chan map[string]string, 16)
+		addr := startGateway(t, &fakeControl{known: keyLine(member.PublicKey()), calls: calls}, time.Minute)
+		session, err := dial(t, addr, "empty-org", member).NewSession()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := session.RequestPty("xterm", 24, 80, ssh.TerminalModes{}); err != nil {
+			t.Fatal(err)
+		}
+		session.Stdin = strings.NewReader(cancel)
+		var out bytes.Buffer
+		session.Stdout = &out
+		if err := session.Shell(); err != nil {
+			t.Fatal(err)
+		}
+		if err := session.Wait(); err == nil || !strings.Contains(out.String(), "empty-org") {
+			t.Fatalf("expected refusal, got %v: %q", err, out.String())
+		}
+		for len(calls) > 0 {
+			if call := <-calls; call["operation"] == "create" {
+				t.Fatalf("unexpected create: %v", call)
+			}
+		}
 	}
 }
 
@@ -644,6 +733,27 @@ func TestTerminalSizeReachesTheSandbox(t *testing.T) {
 	}
 	if !strings.Contains(seen, "term=xterm-256color size=40x120") {
 		t.Fatalf("got %q", seen)
+	}
+}
+
+func TestAccessChecksCannotFailIndefinitely(t *testing.T) {
+	member := newSigner(t)
+	control := &fakeControl{known: keyLine(member.PublicKey()), relay: fakePTY(t, true), unanswered: []int{503, 429, 503, 503, 503}}
+	addr := startGateway(t, control, 50*time.Millisecond)
+	out, code := run(t, dial(t, addr, "abcd", member), "sleep 100", "")
+	if code != 255 || !strings.Contains(out, "could not verify access") {
+		t.Fatalf("code %d, output %q", code, out)
+	}
+}
+
+func TestStalledAccessCheckExpiresTheSession(t *testing.T) {
+	member := newSigner(t)
+	control := &fakeControl{known: keyLine(member.PublicKey()), relay: fakePTY(t, true), stallChecks: true}
+	addr := startGateway(t, control, 50*time.Millisecond)
+	start := time.Now()
+	out, code := run(t, dial(t, addr, "abcd", member), "sleep 100", "")
+	if time.Since(start) > 3*time.Second || code != 255 || !strings.Contains(out, "could not verify access") {
+		t.Fatalf("elapsed %s, code %d, output %q", time.Since(start), code, out)
 	}
 }
 
@@ -895,6 +1005,23 @@ func TestProxyHeaderGivesTheClientAddress(t *testing.T) {
 	if _, err := ssh.Dial("tcp", addr, &ssh.ClientConfig{User: "x", Auth: []ssh.AuthMethod{ssh.PublicKeys(member)}, HostKeyCallback: ssh.InsecureIgnoreHostKey(), Timeout: 5 * time.Second}); err == nil { //nolint:gosec
 		t.Fatal("a connection without a PROXY header got in")
 	}
+}
+
+func TestQualifiedNameKeepsHostnameSuffix(t *testing.T) {
+	member := newSigner(t)
+	calls := make(chan map[string]string, 16)
+	addr := startGateway(t, &fakeControl{known: keyLine(member.PublicKey()), calls: calls}, time.Minute)
+	target := "team+build." + hostName
+	run(t, dial(t, addr, target, member), "whoami", "")
+	for len(calls) > 0 {
+		if call := <-calls; call["operation"] == "resolve" {
+			if call["target"] != target {
+				t.Fatalf("resolved %q instead of %q", call["target"], target)
+			}
+			return
+		}
+	}
+	t.Fatal("missing resolve request")
 }
 
 func TestHostnameFormReachesTheSandbox(t *testing.T) {

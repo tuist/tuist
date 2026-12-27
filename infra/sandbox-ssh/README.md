@@ -43,11 +43,19 @@ offered key to Phoenix (`POST /_internal/sandboxes/ssh`, authenticated by a
 projected ServiceAccount token with audience `tuist-sandbox-ssh`), and every
 later call names that key again, so `Tuist.Sandboxes.SSH` rechecks it each
 time: removing a key, deactivating the user, leaving the organization or the
-organization tightening SSO or two-factor (against the sign-in that added the
-key) takes effect on the next call. Access follows the API's rules:
+organization tightening SSO or two-factor takes effect on the next call.
+For a protected workspace, use `ssh <workspace>+<sandbox>@tuist.run` or
+`login <workspace>` in the lobby. The gateway sends the SSH handshake's
+session ID with every operation on the connection. The browser shows a
+one-time code only to the key owner after workspace sign-in. Entering it
+in the requesting terminal confirms that transport, key and membership for
+up to eight hours, subject to the browser session remaining valid.
+Access follows the API's rules:
 sandboxes enabled for the account, `:sandboxes_write`, and
 `Ports.authorize/2` inside it. Open sessions recheck every two minutes, which
-also keeps the sandbox from the idle pause, and close on a refusal.
+also keeps the sandbox from the idle pause. A refusal ends the session. Three
+consecutive transient errors or eight minutes without a successful check also
+close the shell or forward, even if the control endpoint stops responding.
 
 A key no profile holds is answered with partial success, which x/crypto
 grants only after the client's signature verifies, so only the holder of the
@@ -71,14 +79,12 @@ approvals, wrong confirmations and key additions and removals.
 All members' control calls come from the gateway's few Pod addresses, so the
 server limits each caller, not each peer: 600 calls a minute per key, and 600
 sign-ins a minute per client address, since anyone can offer any key.
-Keepalives don't count: the gateway keeps a session open through a 429, so a
-member who lost access could otherwise stay by using up their own limit. Only
+Keepalives don't count: hitting a rate limit must not interfere with access checks. Only
 failed gateway sign-ins count per peer address. One client connection holds at
 most 64 `ssh -L` connections at once (`maxForwards`).
 
-When Kubernetes cannot review the gateway's token, the server answers 503 and
-open sessions stay open, so access removed meanwhile ends at the first check
-after Kubernetes recovers.
+When Kubernetes cannot review the gateway's token, the server answers 503.
+The gateway treats this as a transient failure subject to the same limits above.
 
 ## Where sessions go
 
@@ -153,6 +159,14 @@ The tests run the gateway against a fake control endpoint and a fake
 `/v1/pty`, with an in-process SSH client.
 
 ## Rolling out
+
+For SSH browser confirmation, deploy the migration and compatible server to
+every replica first. It retains registration-time checks only for gateways
+without transport IDs. Next deploy the gateway and drain all older gateways,
+including open transports. Only then deploy personal registration and remove
+the legacy reader. Roll back to the compatible server with the new gateway;
+older servers cannot redeem confirmations or authorize newly registered keys
+for protected workspaces. Keep the additive table until no readers use it.
 
 Deploy the server before a gateway that calls a new operation: `forward`
 needs a server that knows it, and an older one refuses each `ssh -L`
