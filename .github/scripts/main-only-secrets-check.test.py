@@ -99,10 +99,10 @@ class LayerCaches(unittest.TestCase):
         on = lambda runner, more="": f"build:\n  runs-on: {runner}\n{more}  steps:\n    - uses: docker/build-push-action@v6\n"
         for runner in ("tuist-linux", "tuist-linux-large", "tuist-linux-publisher", "[self-hosted, Tuist-Linux]"):
             self.rejects(reason, on(runner))
-        self.rejects(reason, on("${{ matrix.runner }}", "  strategy: {matrix: {runner: [ubuntu-latest, tuist-linux-xlarge]}}\n"))
+        self.rejects(reason, on("${{ matrix.runner }}", "  strategy: {matrix: {runner: [ubuntu-latest, tuist-linux-large]}}\n"))
         for command in ("docker push app", "docker --context x build .", "|\n        docker \\\n          build ."):
             self.rejects(reason, f"build:\n  runs-on: tuist-linux\n  steps:\n    - run: {command}\n")
-        for runner in ("tuist-linux-publish", "tuist-linux-publish-large", "ubuntu-latest"):
+        for runner in ("tuist-linux-publish", "tuist-linux-publish-large", "tuist-linux-xlarge", "ubuntu-latest"):
             self.accepts(on(runner))
         self.accepts("build:\n  runs-on: tuist-linux\n  steps:\n    - run: |\n        # docker build .\n        docker login ghcr.io\n")
         self.accepts(on("tuist-linux"), permissions="{contents: read}")
@@ -123,6 +123,19 @@ class LayerCaches(unittest.TestCase):
         self.rejects("job image publishes and restores", jobs("tuist-linux-publish", cache))
         self.accepts(jobs("tuist-linux-publish"))
 
+    def test_a_release_is_built_in_a_container_there_too(self):
+        def jobs(runner, container="  container: {image: swift}\n", token="contents: write"):
+            return (
+                f"build:\n  runs-on: ${{{{ matrix.runner }}}}\n{container}  permissions: {{contents: read}}\n"
+                f"  strategy: {{matrix: {{include: [{{runner: ubuntu-latest}}, {{runner: {runner}}}]}}}}\n  steps: []\n"
+                f"release:\n  needs: build\n  runs-on: tuist-linux\n  permissions: {{{token}}}\n  steps: []\n"
+            )
+
+        self.rejects("job build builds published images", jobs("tuist-linux-large"))
+        self.accepts(jobs("tuist-linux-xlarge"))
+        self.accepts(jobs("tuist-linux-large", container=""))
+        self.accepts(jobs("tuist-linux-large", token="contents: read"))
+
     def test_a_publishing_job_restores_no_cache(self):
         volume = "build:\n  steps:\n    - uses: tuist/cache-volume@v1\n      with: {key: app, path: _build}\n"
         self.rejects("restores a cache any job can save", volume)
@@ -139,10 +152,6 @@ class LayerCaches(unittest.TestCase):
             self.accepts(step + f"      with: {{{setting}: {off}}}\n")
             self.accepts(step, permissions="{contents: read}")
         self.accepts(volume, permissions="{contents: read}")
-        excepted = volume.replace("build:", "release-app:", 1)
-        for action, rejected in (("tuist/cache-volume", False), ("actions/cache", True)):
-            found = errors(excepted.replace("tuist/cache-volume", action), file="app-release.yml")
-            self.assertEqual(any("restores a cache any job can save" in error for error in found), rejected, action)
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
             for path, body in {
@@ -153,6 +162,23 @@ class LayerCaches(unittest.TestCase):
                 file.parent.mkdir(parents=True)
                 file.write_text(body)
             self.assertTrue(any("restores a cache any job can save" in error for error in module.check(root)))
+
+    def test_a_signed_release_compiles_without_the_remote_cache(self):
+        reason = "set TUIST_ENABLE_CACHING"
+
+        def on(environment, value, step="{}"):
+            return f"build:\n  runs-on: macos-latest\n  environment: {environment}\n  env: {{TUIST_ENABLE_CACHING: {value}}}\n  steps:\n    - run: tuist auth login\n      env: {step}\n"
+
+        for value in ("'true'", "true", "\"${{ github.ref == 'refs/heads/main' }}\""):
+            self.rejects(reason, on("apple-signing", value))
+        self.rejects(reason, on("app-release", "'false'", "{TUIST_ENABLE_CACHING: 'true'}"))
+        self.accepts(on("app-release", "'false'"))
+        self.accepts(on("github-automation", "'true'"))
+        self.accepts(on("apple-signing", "'true'"), permissions="{contents: read}")
+        self.rejects(reason, on("apple-signing", "'true'"), permissions="{contents: write}")
+        self.rejects(reason, on("apple-signing", "'false'").replace("  env: {TUIST_ENABLE_CACHING: 'false'}\n", "", 1))
+        volume = on("apple-signing", "'false'") + "    - uses: tuist/xcode-cache@v1\n"
+        self.rejects("restores a cache any job can save", volume, permissions="{contents: write}")
 
 
 class SigningRunners(unittest.TestCase):
