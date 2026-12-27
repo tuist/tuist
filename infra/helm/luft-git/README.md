@@ -139,6 +139,10 @@ Enroute version. A restore loses the writes after it, up to an hour.
 - A backup container that cannot start, keeps crashing or outgrows its work volume
   makes the whole pod unready or evicts it, which takes Enroute out of service.
 - Nothing alerts when backups stop, and archives expire after 30 days.
+- One key can list, read and overwrite every archive, and each archive holds every
+  organization's repository, not encrypted before upload. Turn on bucket versioning or object
+  lock so that a leaked key can't destroy the history, and decide whether to encrypt
+  archives before upload with a key this pod doesn't hold.
 
 When enabled, look for a recent `backup complete` line:
 
@@ -180,7 +184,8 @@ elevation.
 
 3. Restore it. This creates each repository under its old key and pushes its
    branches. It never forces, so a repository with newer commits is reported as
-   `not restored` and left alone, and running it again is safe.
+   `not restored` and left alone, and running it again is safe. An archive with a
+   repository key or default branch that Luft would never write is refused whole.
 
    ```sh
    kubectl -n luft exec luft-git-0 -c backup -- sh /scripts/backup.sh restore <name>
