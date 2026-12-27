@@ -184,7 +184,7 @@ msgstr "已生成項目"
 msgid "Get help when you need it through various support channels."
 msgstr "需要幫助時，可以透過各種支援渠道獲取協助。"
 
-#: lib/tuist_web/marketing/controllers/marketing_html/about.html.heex:210 lib/tuist_web/marketing/controllers/marketing_html/case_study.html.heex:162 lib/tuist_web/marketing/controllers/marketing_html/download.html.heex:1191 lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:55 lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:1093 lib/tuist_web/marketing/controllers/marketing_html/newsletter.html.heex:144 lib/tuist_web/marketing/controllers/marketing_html/previews.html.heex:638 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:14 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:681 lib/tuist_web/marketing/controllers/marketing_html/runners.html.heex:36 lib/tuist_web/marketing/controllers/marketing_html/runners/runners_cta.html.heex:29 lib/tuist_web/marketing/controllers/marketing_html/runners_provider.html.heex:18 lib/tuist_web/marketing/controllers/marketing_html/sandboxes.html.heex:33 lib/tuist_web/marketing/controllers/marketing_html/sandboxes.html.heex:405 lib/tuist_web/marketing/controllers/marketing_html/tests.html.heex:386 lib/tuist_web/marketing/live/marketing_blog_post_live/blog_post.html.heex:118 lib/tuist_web/marketing/live/marketing_cache_live/cache.html.heex:36 lib/tuist_web/marketing/live/marketing_customers_live/customers.html.heex:109
+#: lib/tuist_web/marketing/controllers/marketing_html/about.html.heex:210 lib/tuist_web/marketing/controllers/marketing_html/case_study.html.heex:162 lib/tuist_web/marketing/controllers/marketing_html/download.html.heex:1191 lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:55 lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:1093 lib/tuist_web/marketing/controllers/marketing_html/newsletter.html.heex:144 lib/tuist_web/marketing/controllers/marketing_html/previews.html.heex:638 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:14 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:681 lib/tuist_web/marketing/controllers/marketing_html/runners.html.heex:36 lib/tuist_web/marketing/controllers/marketing_html/runners/runners_cta.html.heex:29 lib/tuist_web/marketing/controllers/marketing_html/runners_provider.html.heex:18 lib/tuist_web/marketing/controllers/marketing_html/sandboxes.html.heex:33 lib/tuist_web/marketing/controllers/marketing_html/sandboxes.html.heex:431 lib/tuist_web/marketing/controllers/marketing_html/tests.html.heex:386 lib/tuist_web/marketing/live/marketing_blog_post_live/blog_post.html.heex:118 lib/tuist_web/marketing/live/marketing_cache_live/cache.html.heex:36 lib/tuist_web/marketing/live/marketing_customers_live/customers.html.heex:109
 #, elixir-autogen, elixir-format
 msgid "Get started"
 msgstr "立即開始"
@@ -279,7 +279,7 @@ msgstr "Mastodon"
 msgid "Newsletter"
 msgstr "電子報"
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1487 lib/tuist_web/marketing/controllers/marketing_html/newsletter_verify.html.heex:12
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1509 lib/tuist_web/marketing/controllers/marketing_html/newsletter_verify.html.heex:12
 #, elixir-autogen, elixir-format
 msgid "Newsletter Verification Failed"
 msgstr "電子報驗證失敗"
@@ -314,7 +314,7 @@ msgstr "按每項功能實際用量付費"
 msgid "Please check your email to confirm your subscription."
 msgstr "請檢查你的電郵以確認訂閱。"
 
-#: lib/tuist_web/marketing/components/marketing_layout_components/footer.html.heex:22 lib/tuist_web/marketing/components/marketing_layout_components/navbar.html.heex:35 lib/tuist_web/marketing/controllers/marketing_controller.ex:1244 lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:597 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:105
+#: lib/tuist_web/marketing/components/marketing_layout_components/footer.html.heex:22 lib/tuist_web/marketing/components/marketing_layout_components/navbar.html.heex:35 lib/tuist_web/marketing/controllers/marketing_controller.ex:1266 lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:597 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:105
 #, elixir-autogen, elixir-format
 msgid "Previews"
 msgstr "Previews"
@@ -464,7 +464,7 @@ msgstr "通訊期數 %{issue_number} 唔係有效數字。"
 msgid "Track and reduce app size by spotting duplicate assets and bloated resources."
 msgstr "搵出重複資產同臃腫資源，追蹤並縮減 App 大小。"
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:481 lib/tuist_web/marketing/controllers/marketing_controller.ex:554 lib/tuist_web/marketing/controllers/marketing_controller.ex:597 lib/tuist_web/marketing/controllers/marketing_controller.ex:652 lib/tuist_web/marketing/controllers/marketing_controller.ex:1048 lib/tuist_web/marketing/controllers/marketing_controller.ex:1148 lib/tuist_web/marketing/controllers/marketing_controller.ex:1273 lib/tuist_web/marketing/controllers/marketing_controller.ex:1288 lib/tuist_web/marketing/live/marketing_blog_post_live.ex:87 lib/tuist_web/marketing/live/marketing_changelog_entry_live.ex:61
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:481 lib/tuist_web/marketing/controllers/marketing_controller.ex:554 lib/tuist_web/marketing/controllers/marketing_controller.ex:597 lib/tuist_web/marketing/controllers/marketing_controller.ex:652 lib/tuist_web/marketing/controllers/marketing_controller.ex:1048 lib/tuist_web/marketing/controllers/marketing_controller.ex:1148 lib/tuist_web/marketing/controllers/marketing_controller.ex:1295 lib/tuist_web/marketing/controllers/marketing_controller.ex:1310 lib/tuist_web/marketing/live/marketing_blog_post_live.ex:87 lib/tuist_web/marketing/live/marketing_changelog_entry_live.ex:61
 #, elixir-autogen, elixir-format
 msgid "Tuist"
 msgstr "Tuist"
@@ -714,7 +714,7 @@ msgstr "客戶"
 msgid "Tuist Customers"
 msgstr "Tuist 客戶"
 
-#: lib/tuist_web/marketing/components/marketing_layout_components/footer.html.heex:18 lib/tuist_web/marketing/components/marketing_layout_components/navbar.html.heex:29 lib/tuist_web/marketing/controllers/marketing_controller.ex:1228 lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:534
+#: lib/tuist_web/marketing/components/marketing_layout_components/footer.html.heex:18 lib/tuist_web/marketing/components/marketing_layout_components/navbar.html.heex:29 lib/tuist_web/marketing/controllers/marketing_controller.ex:1250 lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:534
 #, elixir-autogen, elixir-format
 msgid "Tests"
 msgstr "測試"
@@ -1239,7 +1239,7 @@ msgstr "Tuist 讓我哋龐大嘅程式碼庫可以實際運用 git worktree。�
 msgid "Upload artifacts"
 msgstr "上載構建產物"
 
-#: lib/tuist_web/marketing/controllers/marketing_html/case_study.html.heex:159 lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:1088 lib/tuist_web/marketing/controllers/marketing_html/newsletter.html.heex:139 lib/tuist_web/marketing/controllers/marketing_html/previews.html.heex:635 lib/tuist_web/marketing/controllers/marketing_html/runners/runners_cta.html.heex:24 lib/tuist_web/marketing/controllers/marketing_html/sandboxes.html.heex:398 lib/tuist_web/marketing/controllers/marketing_html/tests.html.heex:383 lib/tuist_web/marketing/live/marketing_blog_post_live/blog_post.html.heex:113
+#: lib/tuist_web/marketing/controllers/marketing_html/case_study.html.heex:159 lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:1088 lib/tuist_web/marketing/controllers/marketing_html/newsletter.html.heex:139 lib/tuist_web/marketing/controllers/marketing_html/previews.html.heex:635 lib/tuist_web/marketing/controllers/marketing_html/runners/runners_cta.html.heex:24 lib/tuist_web/marketing/controllers/marketing_html/sandboxes.html.heex:424 lib/tuist_web/marketing/controllers/marketing_html/tests.html.heex:383 lib/tuist_web/marketing/live/marketing_blog_post_live/blog_post.html.heex:113
 #, elixir-autogen, elixir-format
 msgid "What are you waiting for?"
 msgstr "仲等緊乜？"
@@ -1534,12 +1534,12 @@ msgstr "目前方案"
 msgid "Explore what is making your builds slow and speed up your builds."
 msgstr "探索拖慢編譯嘅原因並加快編譯速度。"
 
-#: lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:633 lib/tuist_web/marketing/controllers/marketing_html/runners_provider.html.heex:34
+#: lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:633 lib/tuist_web/marketing/controllers/marketing_html/runners_provider.html.heex:34 lib/tuist_web/marketing/controllers/marketing_html/sandboxes.html.heex:380
 #, elixir-autogen, elixir-format
 msgid "FAQs"
 msgstr "常見問題"
 
-#: lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:635 lib/tuist_web/marketing/controllers/marketing_html/runners_provider.html.heex:36
+#: lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:635 lib/tuist_web/marketing/controllers/marketing_html/runners_provider.html.heex:36 lib/tuist_web/marketing/controllers/marketing_html/sandboxes.html.heex:382
 #, elixir-autogen, elixir-format
 msgid "Frequently asked questions"
 msgstr "常見問題"
@@ -2434,12 +2434,12 @@ msgstr "CI 成本上漲"
 msgid "See how Tuist works with your build system"
 msgstr "了解 Tuist 如何配合你嘅構建系統"
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1234
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1256
 #, elixir-autogen, elixir-format
 msgid "Share iOS and Android app builds from a link. Run them on compatible simulators, emulators, or devices, subject to platform and signing requirements."
 msgstr "透過連結分享 iOS 同 Android 應用程式構建。喺相容嘅模擬器、模擬器或裝置上執行，需符合平台同簽署要求。"
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1240
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1262
 #, elixir-autogen, elixir-format
 msgid "Share iOS and Android app previews from a link · Tuist"
 msgstr "透過連結分享 iOS 同 Android 應用程式預覽 · Tuist"
@@ -2519,7 +2519,7 @@ msgstr "喺開發、CI 同編碼代理之間重用相容嘅編譯輸出。由現
 msgid "Reuse what you've"
 msgstr "重用你已經"
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1221
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1243
 #, elixir-autogen, elixir-format
 msgid "Test insights, sharding, and trustworthy feedback · Tuist"
 msgstr "測試洞察、分片同可信反饋 · Tuist"
@@ -2529,7 +2529,7 @@ msgstr "測試洞察、分片同可信反饋 · Tuist"
 msgid "Tuist Blog: engineering and build infrastructure"
 msgstr "Tuist 網誌：工程同建置基礎設施"
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1214
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1236
 #, elixir-autogen, elixir-format
 msgid "Understand slow and flaky tests, distribute test work, and use selective testing where supported. Keep your CI and adopt Tuist incrementally."
 msgstr "了解緩慢同不穩定測試，分配測試工作，並喺支援嘅地方使用選擇性測試。保留你嘅 CI 並逐步採用 Tuist。"
@@ -2789,7 +2789,7 @@ msgstr "輸出流量指建置從 Tuist 快取下載的資料，涵蓋 Module、X
 msgid "Already caching?"
 msgstr "已經在使用快取？"
 
-#: lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:1100 lib/tuist_web/marketing/controllers/marketing_html/runners/runners_cta.html.heex:36 lib/tuist_web/marketing/controllers/marketing_html/sandboxes.html.heex:412 lib/tuist_web/marketing/live/marketing_cache_live/cache.html.heex:181
+#: lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:1100 lib/tuist_web/marketing/controllers/marketing_html/runners/runners_cta.html.heex:36 lib/tuist_web/marketing/controllers/marketing_html/sandboxes.html.heex:438 lib/tuist_web/marketing/live/marketing_cache_live/cache.html.heex:181
 #, elixir-autogen, elixir-format
 msgid "Book a call"
 msgstr "預約諮詢"
@@ -2934,7 +2934,7 @@ msgstr "畀你嘅代理一部 Mac"
 msgid "Give your agent a dedicated machine to edit, build, and test your project."
 msgstr "為你嘅代理提供專屬機器，用嚟編輯、建構同測試你嘅專案。"
 
-#: lib/tuist_web/marketing/controllers/marketing_html/sandboxes.html.heex:400
+#: lib/tuist_web/marketing/controllers/marketing_html/sandboxes.html.heex:426
 #, elixir-autogen, elixir-format
 msgid "Give your agents a machine that knows your build"
 msgstr "為你嘅代理提供了解你建構嘅機器"
@@ -3074,12 +3074,12 @@ msgstr "每月運行時數"
 msgid "Sandbox usage"
 msgstr "沙盒用量"
 
-#: lib/tuist_web/marketing/components/marketing_layout_components/footer.html.heex:10 lib/tuist_web/marketing/components/marketing_layout_components/navbar.html.heex:12 lib/tuist_web/marketing/controllers/marketing_controller.ex:1202 lib/tuist_web/marketing/controllers/marketing_controller.ex:1208 lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:433
+#: lib/tuist_web/marketing/components/marketing_layout_components/footer.html.heex:10 lib/tuist_web/marketing/components/marketing_layout_components/navbar.html.heex:12 lib/tuist_web/marketing/controllers/marketing_controller.ex:1224 lib/tuist_web/marketing/controllers/marketing_controller.ex:1230 lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:433
 #, elixir-autogen, elixir-format
 msgid "Sandboxes"
 msgstr "沙盒"
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1196
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1218
 #, elixir-autogen, elixir-format
 msgid "Sandboxes for coding agents · Tuist"
 msgstr "編碼代理沙盒 · Tuist"
@@ -3198,3 +3198,33 @@ msgstr "註冊嘗試次數過多。請稍後再試。"
 #, elixir-autogen, elixir-format
 msgid "Please complete the security check below."
 msgstr "請完成以下安全檢查。"
+
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1197
+#, elixir-autogen, elixir-format
+msgid "All four give an agent an isolated cloud machine that can keep its files between tasks. E2B runs Linux. Daytona and Namespace also document macOS and Windows machines. Tuist Sandboxes run Linux and macOS and share one build cache for Xcode, Gradle, Bazel, Rust, and Elixir with your CI and laptops, so an agent can reuse what they already built and ask why a test failed. See <a href=\"%{namespace_url}\">Tuist and Namespace compared</a> and the <a href=\"%{macos_url}\">macOS sandbox options</a>."
+msgstr "呢四個平台都為 coding agent 提供獨立嘅雲端機器，可以喺唔同任務之間保留檔案。E2B 運行 Linux。Daytona 同 Namespace 亦都支援 macOS 同 Windows 機器。Tuist Sandboxes 運行 Linux 同 macOS，並同你嘅 CI 同電腦共享一個 Xcode、Gradle、Bazel、Rust 同 Elixir 嘅 build cache，令 agent 可以重用已經 build 好嘅內容，同埋分析測試失敗嘅原因。請參閱 <a href=\"%{namespace_url}\">Tuist 同 Namespace 嘅比較</a>同 <a href=\"%{macos_url}\">macOS sandbox 選項</a>。"
+
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1203
+#, elixir-autogen, elixir-format
+msgid "Can a coding agent build and test iOS apps in a sandbox?"
+msgstr "coding agent 可以喺 sandbox 入面 build 同測試 iOS app 嗎？"
+
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1196
+#, elixir-autogen, elixir-format
+msgid "How do Tuist Sandboxes compare with E2B, Daytona, and Namespace Devboxes?"
+msgstr "Tuist Sandboxes 同 E2B、Daytona 同 Namespace Devboxes 比較起嚟點樣？"
+
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1208
+#, elixir-autogen, elixir-format
+msgid "What happens to an idle sandbox?"
+msgstr "閒置嘅 sandbox 會點？"
+
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1204
+#, elixir-autogen, elixir-format
+msgid "Yes. A macOS sandbox runs on Apple silicon with the Xcode version you choose and the iOS Simulator. An agent can work entirely on the Mac, or stay on Linux and use a Mac only to build, test, and take screenshots."
+msgstr "可以。macOS sandbox 運行喺 Apple silicon 上，配備你選擇嘅 Xcode 版本同 iOS Simulator。Agent 可以完全喺 Mac 上工作，或者留喺 Linux 並只係用 Mac 嚟 build、測試同截圖。"
+
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1209
+#, elixir-autogen, elixir-format
+msgid "It pauses and keeps its checkout, tools, and build products for the next message. A sandbox paused for 30 days is deleted with its disks, unless you created it as a persistent sandbox."
+msgstr "佢會暫停並保留 checkout、工具同 build 產物，等緊下一個訊息。暫停咗 30 日嘅 sandbox 會連同磁碟一齊刪除，除非你建立佢時設定為 persistent sandbox。"
