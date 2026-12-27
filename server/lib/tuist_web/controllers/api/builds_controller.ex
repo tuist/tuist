@@ -1073,6 +1073,7 @@ defmodule TuistWeb.API.BuildsController do
 
         build_attrs = %{
           id: params.id,
+          inserted_at: NaiveDateTime.utc_now(),
           duration: Map.get(params, :duration, 0),
           macos_version: Map.get(params, :macos_version),
           xcode_version: Map.get(params, :xcode_version),
@@ -1130,6 +1131,7 @@ defmodule TuistWeb.API.BuildsController do
     |> Tuist.Builds.Workers.ProcessBuildWorker.new(
       meta: %{
         build_metadata: %{
+          inserted_at: build.inserted_at,
           actor_account_id: params.actor_account_id,
           claimed_actor_id: params.claimed_actor_id,
           submission_auth: params.submission_auth,

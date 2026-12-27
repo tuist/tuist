@@ -561,9 +561,7 @@ defmodule TuistWeb.API.AnalyticsController do
     request_id = Map.get(body_params, :id)
 
     case IdempotentRequests.run("command_event", selected_project.id, request_id, fn record ->
-           if CommandEvents.id_of_another_project?(request_id, selected_project.id) do
-             {:error, :id_conflict}
-           else
+           with :ok <- reserve_id(request_id, selected_project) do
              response = create_command_event(conn, body_params, selected_project, record)
              {:ok, %{body: response, followed_up: true}}
            end
@@ -588,6 +586,16 @@ defmodule TuistWeb.API.AnalyticsController do
         conn
         |> put_status(:bad_request)
         |> json(%{message: "The request parameters are invalid"})
+    end
+  end
+
+  # The lookup misses a run another project just reported, until its buffer
+  # flushes, and accepts any id when ClickHouse can't be read.
+  defp reserve_id(request_id, selected_project) do
+    if CommandEvents.id_of_another_project?(request_id, selected_project.id) do
+      {:error, :id_conflict}
+    else
+      IdempotentRequests.reserve("command_event", selected_project.id, request_id)
     end
   end
 

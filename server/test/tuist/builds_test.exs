@@ -152,6 +152,24 @@ defmodule Tuist.BuildsTest do
     end
   end
 
+  describe "get_build/2 with an id two projects hold" do
+    for {owner_days, other_days} <- [{0, 0}, {30, 1}, {400, 120}] do
+      test "returns it only to the first, #{owner_days} days old, not to one #{other_days} days old" do
+        owner_at = NaiveDateTime.add(NaiveDateTime.utc_now(), -unquote(owner_days) * 86_400 - 60)
+        other_at = NaiveDateTime.add(NaiveDateTime.utc_now(), -unquote(other_days) * 86_400 - 30)
+        other_project = ProjectsFixtures.project_fixture()
+        {:ok, build} = RunsFixtures.build_fixture(inserted_at: owner_at, scheme: "Owner")
+
+        copy = %{build | project_id: other_project.id, scheme: "Other", inserted_at: other_at, updated_at: nil}
+        {:ok, _} = Build.Buffer.insert(Build.to_buffer_map(copy))
+
+        assert {:ok, %{scheme: "Owner"}} = Builds.get_build(build.id, project_id: build.project_id)
+        assert {:error, :not_found} = Builds.get_build(build.id, project_id: other_project.id)
+        assert {:error, :not_found} = Builds.get_build(build.id)
+      end
+    end
+  end
+
   describe "create_build/1" do
     test "creates a build" do
       # Given

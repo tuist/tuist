@@ -107,9 +107,11 @@ defmodule Tuist.CommandEvents do
   allowed even when another project shares it from before this check.
 
   When the check fails or takes too long, for any reason, the id is accepted
-  rather than the report lost. Two first reports of one id can also both pass until the first is
-  flushed and replicated. `get_command_event_by_id/1` then resolves the id to the
-  first.
+  rather than the report lost. Two first reports of one id can also both pass
+  until the first is flushed and replicated. Callers therefore also reserve the
+  id (`Tuist.IdempotentRequests.reserve/3`), which refuses one reported within the
+  last day. An older one that passes resolves to the first report in
+  `get_command_event_by_id/1`.
   """
   def id_of_another_project?(id, project_id) do
     with {:ok, uuid} <- Ecto.UUID.cast(id),

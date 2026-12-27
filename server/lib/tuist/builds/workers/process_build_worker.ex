@@ -87,8 +87,10 @@ defmodule Tuist.Builds.Workers.ProcessBuildWorker do
 
     consume = fn parsed_data ->
       parsed_data = Map.put(parsed_data, "project_id", project_id)
-      :ok = replace_build_run(build_id, parsed_data, account_id, project_id, build_metadata)
-      {:ok, :processed}
+
+      with :ok <- replace_build_run(build_id, parsed_data, account_id, project_id, build_metadata) do
+        {:ok, :processed}
+      end
     end
 
     case process_build(build_id, storage_key, project_id, xcode_cache_upload_enabled, consume) do
@@ -98,9 +100,10 @@ defmodule Tuist.Builds.Workers.ProcessBuildWorker do
           _ -> :ok
         end
 
-      {:error, :project_not_found} ->
-        Logger.warning("Build processing skipped: project #{project_id} not found for build #{build_id}")
-        {:discard, :project_not_found}
+      # `:id_conflict`: another project reported the build id first.
+      {:error, reason} when reason in [:project_not_found, :id_conflict] ->
+        Logger.warning("Build processing skipped: #{reason} for project #{project_id} and build #{build_id}")
+        {:discard, reason}
 
       # A corrupt archive, or one that extracts past the size limits, is a bad
       # upload that retries won't heal. So is a damaged activity log: extraction
@@ -188,8 +191,14 @@ defmodule Tuist.Builds.Workers.ProcessBuildWorker do
         build_steps: Stream.map(Map.get(parsed, :build_steps, []), &atomize_keys/1)
       })
 
-    {:ok, _build} = Builds.create_build(attrs)
-    :ok
+    store_build(attrs)
+  end
+
+  defp store_build(attrs) do
+    case Builds.create_build(attrs) do
+      {:ok, _build} -> :ok
+      {:error, %Ecto.Changeset{errors: [id: _]}} -> {:error, :id_conflict}
+    end
   end
 
   defp mark_failed_build_processing(build_id, project_id, account_id, build_metadata) do
@@ -209,12 +218,15 @@ defmodule Tuist.Builds.Workers.ProcessBuildWorker do
   # different monthly partition, where it could never dedup. Ordering the two
   # rows is `updated_at`'s job: a placeholder has the lowest version, and a row
   # this write can see is beaten by its own version, not by this pod's clock.
+  # The job's metadata carries it for a placeholder that isn't readable yet. A
+  # merge drops the placeholder, and its timestamp says which project reported
+  # the id first (`Builds.get_build/2`).
   defp base_build_attrs(build_id, project_id, account_id, build_metadata) do
     case Builds.get_build(build_id, project_id: project_id) do
       {:error, :not_found} ->
         Map.merge(
           %{id: build_id, account_id: account_id, is_ci: false},
-          atomize_keys(build_metadata)
+          build_metadata |> atomize_keys() |> Map.replace_lazy(:inserted_at, &NaiveDateTime.from_iso8601!/1)
         )
 
       {:ok, existing_build} ->
