@@ -32,7 +32,7 @@ The example uses an Xcode workflow, but runners do not require Xcode or Tuist-ge
 
 ## macOS runner rates compared
 
-Rates checked on **2026-12-03** from GitHub's [runner pricing](https://docs.github.com/en/billing/reference/actions-runner-pricing) and [larger runner](https://docs.github.com/en/actions/reference/runners/larger-runners) references and Tuist's [pricing page](/pricing). The pricing page has the current Tuist rates.
+Rates checked on **2026-12-27** from GitHub's [runner pricing](https://docs.github.com/en/billing/reference/actions-runner-pricing) and [larger runner](https://docs.github.com/en/actions/reference/runners/larger-runners) references and Tuist's [pricing page](/pricing). The pricing page has the current Tuist rates.
 
 | Runner | CPU and memory | Per minute |
 | --- | --- | --- |
@@ -44,9 +44,39 @@ Rates checked on **2026-12-03** from GitHub's [runner pricing](https://docs.gith
 
 A per-minute rate is only part of the bill. A job that reuses cached outputs runs fewer minutes, so compare what whole jobs cost before and after you switch.
 
+## Linux runner rates compared
+
+Rates checked on **2026-12-27** from the same GitHub references and Tuist's [pricing page](/pricing). All are x64.
+
+| Runner | CPU and memory | Per minute |
+| --- | --- | --- |
+| GitHub `ubuntu-latest`, `ubuntu-24.04` in private repositories | 2 vCPU, 8 GB | $0.006 |
+| GitHub 4-core larger runner | 4 vCPU, 16 GB | $0.012 |
+| Tuist Linux | 2 vCPU, 8 GB | $0.0024 |
+| Tuist Linux | 4 vCPU, 16 GB | $0.0048 |
+
+GitHub rounds each job up to a whole minute; Tuist does not. GitHub's standard runners are free in public repositories, where `ubuntu-latest` has 4 vCPUs and 16 GB.
+
+## Independent benchmark results
+
+[RunnersBench](https://runnersbench.com/about) runs the same script on many GitHub Actions runner providers and publishes its code and raw results. These are its medians from **2026-12-23**, from up to [three runs per runner](https://github.com/lockyer-labs/runnersbench/actions/runs/51334474671):
+
+| Platform | Tuist | GitHub-hosted | Tuist's place |
+| --- | --- | --- | --- |
+| Linux x64, 4 vCPU | 216 s | 612 s | 3rd of 28 |
+| macOS, smallest Apple silicon | 36 s | 179 s | 7th of 10 |
+
+The time covers a Redis build, PostHog's lint, and Zod's tests; Linux adds PostHog's type check and two Docker builds.
+
+**Results move.** In the daily results from December 14 to 23, Tuist's Mac took 31 to 38 seconds and GitHub's 141 to 179. Linux totals start on December 19 and are missing for both on December 22: Tuist took 216 to 234 seconds and GitHub 430 to 612, so December 23 was GitHub's slowest day. Its Mac result that day comes from a single run.
+
+**The machines are not identical.** The Mac test uses each provider's smallest size: 9 vCPUs and 24 GB on Tuist, 3 cores and 7 GB on GitHub. The GitHub Linux runner is the 4 vCPU one that public repositories get, not the 2 vCPU one in private repositories.
+
+**It is not your workflow.** The benchmark does not measure Xcode builds or a shared build cache. Time your own slowest job on both before you move.
+
 ## Sources and review
 
-Sources checked on **2026-12-03**. Written by Tuist from its own documentation and the provider's public documentation; not an independent benchmark. Primary sources: [GitHub-hosted runners](https://docs.github.com/en/actions/concepts/runners/github-hosted-runners), [larger runners](https://docs.github.com/en/actions/reference/runners/larger-runners), [Actions runner pricing](https://docs.github.com/en/billing/reference/actions-runner-pricing), [dependency caching](https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching), and the Tuist [GitHub Actions setup guide](/en/docs-markdown/guides/features/runners/ci-providers/github-actions).
+Sources checked on **2026-12-27**. Written by Tuist from its own documentation and the provider's public documentation; not an independent benchmark. Primary sources: [GitHub-hosted runners](https://docs.github.com/en/actions/concepts/runners/github-hosted-runners), [larger runners](https://docs.github.com/en/actions/reference/runners/larger-runners), [Actions runner pricing](https://docs.github.com/en/billing/reference/actions-runner-pricing), [dependency caching](https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching), RunnersBench's [results](https://runnersbench.com/data.json) and [daily history](https://runnersbench.com/history.json), and the Tuist [GitHub Actions setup guide](/en/docs-markdown/guides/features/runners/ci-providers/github-actions).
 
 ## Further reading
 
@@ -83,4 +113,4 @@ Yes. Linux runners expose `/dev/kvm`, so x86_64 Android emulators and Gradle Man
 
 ### How is it priced?
 
-Runners are billed per minute by machine shape. The macOS rates are compared with GitHub's in the table above, and the [pricing page](/pricing) lists current rates for every macOS and Linux machine. Compare what whole jobs cost, not only the per-minute price.
+Runners are billed per minute by machine shape. Common macOS and Linux rates are compared with GitHub's in the tables above, and the [pricing page](/pricing) lists current rates for every macOS and Linux machine. Compare what whole jobs cost, not only the per-minute price.

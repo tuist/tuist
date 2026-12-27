@@ -1192,7 +1192,29 @@ defmodule TuistWeb.Marketing.MarketingController do
         "Linux and macOS sandboxes for coding agents, next to your team's build cache. Sessions pause when idle and resume with their files intact."
       )
 
+    faqs = [
+      {dgettext("marketing", "How do Tuist Sandboxes compare with E2B, Daytona, and Namespace Devboxes?"),
+       dgettext(
+         "marketing",
+         ~s(All four give an agent an isolated cloud machine that can keep its files between tasks. E2B runs Linux. Daytona and Namespace also document macOS and Windows machines. Tuist Sandboxes run Linux and macOS and share one build cache for Xcode, Gradle, Bazel, Rust, and Elixir with your CI and laptops, so an agent can reuse what they already built and ask why a test failed. See <a href="%{namespace_url}">Tuist and Namespace compared</a> and the <a href="%{macos_url}">macOS sandbox options</a>.),
+         namespace_url: "/compare/namespace",
+         macos_url: "/compare/macos-agent-sandboxes"
+       )},
+      {dgettext("marketing", "Can a coding agent build and test iOS apps in a sandbox?"),
+       dgettext(
+         "marketing",
+         "Yes. A macOS sandbox runs on Apple silicon with the Xcode version you choose and the iOS Simulator. An agent can work entirely on the Mac, or stay on Linux and use a Mac only to build, test, and take screenshots."
+       )},
+      {dgettext("marketing", "What happens to an idle sandbox?"),
+       dgettext(
+         "marketing",
+         "It pauses and keeps its checkout, tools, and build products for the next message. A sandbox paused for 30 days is deleted with its disks, unless you created it as a persistent sandbox."
+       )}
+    ]
+
     conn
+    |> assign(:faqs, faqs)
+    |> assign_structured_data(get_faq_structured_data(faqs))
     |> assign(:head_title, dgettext("marketing", "Sandboxes for coding agents · Tuist"))
     # Rendered title card until a designed `sandboxes` card ships, as on the
     # runners page.

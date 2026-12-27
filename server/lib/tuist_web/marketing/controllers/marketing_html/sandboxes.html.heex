@@ -373,6 +373,32 @@ artwork lands. --%>
       }
     />
 
+    <%!-- The pricing page's accordion; the rows live in
+    css/layouts/components/faq.css and the frame in css/routes/switch.css. --%>
+    <section data-part="faq" aria-labelledby="sandboxes-faq-title">
+      <div data-part="text">
+        <span data-part="eyebrow">{dgettext("marketing", "FAQs")}</span>
+        <h2 data-part="title" id="sandboxes-faq-title">
+          {dgettext("marketing", "Frequently asked questions")}
+        </h2>
+      </div>
+      <div data-part="questions">
+        <details :for={{question, answer} <- @faqs} data-part="question">
+          <summary data-part="summary">
+            <span data-part="label">{question}</span>
+            <span
+              data-part="chevron"
+              class="noora-ghost-button"
+              data-size="medium"
+              data-icon-only
+              aria-hidden="true"
+            ><.chevron_down /></span>
+          </summary>
+          <div data-part="answer">{raw(HtmlSanitizeEx.basic_html(answer))}</div>
+        </details>
+      </div>
+    </section>
+
     <%!-- CTA framed by dithered divider bands, same recipe as the cache
     page's closing CTA. --%>
     <div data-part="features-divider" aria-hidden="true">
