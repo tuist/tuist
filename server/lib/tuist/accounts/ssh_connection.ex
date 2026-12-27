@@ -168,9 +168,6 @@ defmodule Tuist.Accounts.SSHConnection do
     )
   end
 
-  # Only the previous gateway omits the transport. Remove this bridge once
-  # those gateways have drained, before enabling personal registration.
-  def proofs(%{connection_token: nil} = key), do: {:legacy, UserSSHKey.sign_in(key)}
   def proofs(_), do: []
 
   defp now, do: DateTime.truncate(Tuist.Time.utc_now(), :second)

@@ -14,10 +14,8 @@ defmodule Tuist.Accounts.UserSSHKey do
   import Ecto.Changeset
   import Ecto.Query
 
-  alias Tuist.Accounts
   alias Tuist.Accounts.User
   alias Tuist.Accounts.UserMFA
-  alias Tuist.Accounts.UserToken
   alias Tuist.Accounts.Workers.SecurityNotificationWorker
   alias Tuist.Repo
 
@@ -61,48 +59,34 @@ defmodule Tuist.Accounts.UserSSHKey do
       UserMFA.lock_user(user.id)
 
       with :ok <- check_sign_in(user, session) do
-        insert(user, session, public_key, name)
+        insert(user, public_key, name)
       end
     end)
   end
 
   @doc """
-  Whether `session` may add an SSH key for `user`: a fresh sign-in that meets
-  every organization's SSO and two-factor rules. A key acts for the user in
-  every account they reach, like a CLI device code.
+  Registration is personal. Organization policies apply when using the key.
   """
   def check_sign_in(user, session) do
-    cond do
-      not UserMFA.fresh_session?(session, user) -> {:error, :reauthentication_required}
-      Accounts.sso_requirement(user, session) != :ok -> {:error, :sign_in_requirement}
-      Accounts.mfa_requirement(user, session) != :ok -> {:error, :sign_in_requirement}
-      true -> :ok
-    end
+    if UserMFA.fresh_session?(session, user), do: :ok, else: {:error, :reauthentication_required}
   end
 
   @doc """
-  Adds `public_key` with `sign_in`, a sign-in `check_sign_in/2` accepted when
-  the user approved it in the browser (`Tuist.Accounts.SSHKeyRequest`). Errors
-  as `add/4`, without the fresh-session ones.
+  Redeems a confirmed terminal request without inheriting any sign-in
+  proof recorded by a pre-upgrade server.
   """
-  def add_with_sign_in(%User{} = user, %UserToken{} = sign_in, public_key, name \\ nil) do
+  def add_confirmed(%User{} = user, public_key, name) do
     transaction(fn ->
       UserMFA.lock_user(user.id)
-      insert(user, sign_in, public_key, name)
+      insert(user, public_key, name)
     end)
   end
 
-  defp insert(user, sign_in, public_key, name) do
+  defp insert(user, public_key, name) do
     if Repo.aggregate(from(key in __MODULE__, where: key.user_id == ^user.id), :count) >= @max_keys do
       {:error, :too_many_keys}
     else
-      key = %__MODULE__{
-        user_id: user.id,
-        auth_provider: sign_in.auth_provider,
-        auth_provider_organization_id: sign_in.auth_provider_organization_id,
-        auth_organization_id: sign_in.auth_organization_id,
-        mfa_verified_at: sign_in.mfa_verified_at
-      }
+      key = %__MODULE__{user_id: user.id}
 
       case key |> changeset(%{public_key: public_key, name: name}) |> Repo.insert() do
         {:ok, key} ->
@@ -166,20 +150,6 @@ defmodule Tuist.Accounts.UserSSHKey do
   def get_by_public_key(public_key) do
     fingerprint = fingerprint(public_key)
     Repo.one(from key in __MODULE__, where: key.fingerprint == ^fingerprint, preload: [:user])
-  end
-
-  @doc """
-  The sign-in that added `key`, as a session `UserToken` for
-  `UserToken.satisfies_sso?/2` and `UserToken.satisfies_mfa?/2`.
-  """
-  def sign_in(%__MODULE__{} = key) do
-    %UserToken{
-      user_id: key.user_id,
-      auth_provider: key.auth_provider,
-      auth_provider_organization_id: key.auth_provider_organization_id,
-      auth_organization_id: key.auth_organization_id,
-      mfa_verified_at: key.mfa_verified_at
-    }
   end
 
   def touch(%__MODULE__{id: id}) do

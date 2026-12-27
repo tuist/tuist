@@ -2,8 +2,7 @@ defmodule TuistWeb.SSHKeyLinkLive do
   @moduledoc """
   Where a member approves the SSH key `ssh tuist.run` did not know, from the
   link its terminal showed (`Tuist.Accounts.SSHKeyRequest`). Approving needs a
-  fresh sign-in that meets the member's organizations' SSO and two-factor
-  rules, as on the settings page, and shows a confirmation code: the key is
+  fresh personal sign-in and shows a confirmation code: the key is
   added only once the member types it into the waiting terminal, so a link
   someone else forwarded adds nothing on its own.
   """
@@ -43,16 +42,6 @@ defmodule TuistWeb.SSHKeyLinkLive do
 
       {:error, :reauthentication_required} ->
         {:noreply, assign(socket, fresh_session?: false)}
-
-      {:error, :sign_in_requirement} ->
-        {:noreply,
-         assign(socket,
-           error:
-             dgettext(
-               "dashboard_auth",
-               "Sign in with your organization's single sign-on and two-factor requirements before adding an SSH key."
-             )
-         )}
 
       {:error, :invalid_name} ->
         {:noreply,

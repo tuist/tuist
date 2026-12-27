@@ -2,11 +2,10 @@ defmodule Tuist.Accounts.SSHKeyRequest do
   @moduledoc """
   A public key `ssh tuist.run` does not know yet, waiting for a member to add
   it to their profile. The terminal shows a link with a one-time code; the
-  member signs in on that page, with the SSO and two-factor sign-in their
-  organizations require, and approves (`approve/4`). Approving adds nothing:
+  member signs in on that page and approves (`approve/4`). Approving adds nothing:
   the page shows a confirmation code the member types into the waiting
   terminal, and only that terminal, which proved it holds the key, adds it
-  (`confirm/3`) with the sign-in the approval recorded. A link someone else
+  (`confirm/3`). A link someone else
   started and forwarded therefore never puts their key on the approver's
   profile unless the approver also hands them the confirmation code.
 
@@ -150,10 +149,11 @@ defmodule Tuist.Accounts.SSHKeyRequest do
             name: name,
             confirmation_hash: hash(confirmation),
             confirmation_attempts: 0,
-            auth_provider: session.auth_provider,
-            auth_provider_organization_id: session.auth_provider_organization_id,
-            auth_organization_id: session.auth_organization_id,
-            mfa_verified_at: session.mfa_verified_at,
+            # Clear any earlier approval, including when an old replica redeems it.
+            auth_provider: nil,
+            auth_provider_organization_id: nil,
+            auth_organization_id: nil,
+            mfa_verified_at: nil,
             approved_at: now,
             expires_at: expires_at
           ]
@@ -183,7 +183,7 @@ defmodule Tuist.Accounts.SSHKeyRequest do
   Adds the approved request's key, for the terminal that started it with
   `public_key`, when `confirmation` is the code the approving page showed.
   Five wrong codes end the request; the fifth answers `:not_found`. Errors: `:not_found` (unknown, expired or
-  not approved), `:invalid_confirmation`, and `UserSSHKey.add_with_sign_in/4`'s.
+  not approved), `:invalid_confirmation`, and `UserSSHKey.add_confirmed/3`'s.
   """
   def confirm(code, public_key, confirmation) when is_binary(confirmation) do
     with {:ok, key, _line, _comment} <- parse(public_key),
@@ -242,7 +242,7 @@ defmodule Tuist.Accounts.SSHKeyRequest do
   defp add_key(request) do
     user = Repo.get!(User, request.user_id)
 
-    case UserSSHKey.add_with_sign_in(user, sign_in(request), request.public_key, request.name) do
+    case UserSSHKey.add_confirmed(user, request.public_key, request.name) do
       {:ok, added} ->
         Repo.delete!(request)
         added
@@ -250,16 +250,6 @@ defmodule Tuist.Accounts.SSHKeyRequest do
       {:error, reason} ->
         Repo.rollback(reason)
     end
-  end
-
-  defp sign_in(request) do
-    %UserToken{
-      user_id: request.user_id,
-      auth_provider: request.auth_provider,
-      auth_provider_organization_id: request.auth_provider_organization_id,
-      auth_organization_id: request.auth_organization_id,
-      mfa_verified_at: request.mfa_verified_at
-    }
   end
 
   @doc "`code` grouped for reading, such as `BCDF-GHJK`."

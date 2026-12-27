@@ -161,17 +161,6 @@ defmodule TuistWeb.AuthenticationSettingsLive do
       {:error, %Changeset{} = changeset} ->
         {:noreply, assign(socket, :ssh_key_form, to_form(%{changeset | action: :insert}, as: :ssh_key))}
 
-      {:error, :sign_in_requirement} ->
-        {:noreply,
-         assign(socket,
-           flash_message:
-             {"error",
-              dgettext(
-                "dashboard_auth",
-                "Sign in with your organization's single sign-on and two-factor requirements before adding an SSH key."
-              )}
-         )}
-
       {:error, :too_many_keys} ->
         {:noreply,
          assign(socket,

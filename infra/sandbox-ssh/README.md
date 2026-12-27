@@ -18,8 +18,7 @@ ssh tuist.run ssh-key rm <fingerprint or name>
 
 The first `ssh tuist.run` with a key no profile holds prints a one-time link
 (`https://tuist.dev/auth/ssh/<code>`) and waits up to ten minutes. The member
-opens it, signs in with a session that meets their organizations' SSO and
-two-factor rules, checks the code, fingerprint and connecting address, and
+opens it, signs in to their profile, checks the code, fingerprint and connecting address, and
 approves. Approving adds nothing yet: the page shows a confirmation code the
 member types into the waiting terminal (`link_confirm`), and only then is the
 key added, so a link someone else started and forwarded never puts their key
