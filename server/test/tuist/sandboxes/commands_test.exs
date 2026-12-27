@@ -236,6 +236,18 @@ defmodule Tuist.Sandboxes.CommandsTest do
       assert Repo.all(SandboxCommand) == []
       assert [] = all_enqueued(worker: CommandWatchWorker)
     end
+
+    test "answers the node's error when the sandbox is deleted, with its commands, while the command starts" do
+      sandbox = sandbox_fixture(state: :running, node_name: "node-a")
+
+      expect(Nodes, :call, fn "node-a", "exec", _args, _opts ->
+        sandbox |> Repo.reload!() |> Repo.delete!()
+        {:error, "sandbox not found"}
+      end)
+
+      assert {:error, "sandbox not found"} = Commands.start(sandbox, %{command: "true"})
+      assert Repo.all(SandboxCommand) == []
+    end
   end
 
   describe "read/3" do

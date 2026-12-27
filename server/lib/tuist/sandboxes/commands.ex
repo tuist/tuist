@@ -564,7 +564,9 @@ defmodule Tuist.Sandboxes.Commands do
         {:ok, step(:record, fn -> with_read(held, command, read) end)}
 
       {:error, reason} ->
-        Repo.delete!(command)
+        # A delete of the sandbox that made the start fail may have removed
+        # the command with it (StaleEntryError, production, 2026-12-24).
+        Repo.delete!(command, allow_stale: true)
         # A start that failed does not begin a session, but it leaves one
         # that was already leased alone.
         release_if_idle(sandbox, lease: sandbox.residency_work_id == @residency)
