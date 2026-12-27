@@ -180,9 +180,8 @@ defmodule TuistWeb.CheckTargets do
     """
   end
 
-  @doc "The `Noora` badge status of a target's status."
-  def badge_status(status) when status in [:passed, :cached], do: "success"
-  def badge_status(:failed), do: "error"
-  def badge_status(:running), do: "in_progress"
-  def badge_status(_status), do: "disabled"
+  defp badge_status(status) when status in [:passed, :cached], do: "success"
+  defp badge_status(:failed), do: "error"
+  defp badge_status(:running), do: "in_progress"
+  defp badge_status(_status), do: "disabled"
 end

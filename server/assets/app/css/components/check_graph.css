@@ -580,59 +580,20 @@
   /* Clear of the page's header when it is brought into view. */
   scroll-margin-block: var(--noora-spacing-10);
 
+  gap: var(--noora-spacing-7);
+
   & [data-part="header"] {
     display: flex;
     justify-content: space-between;
-    align-items: flex-start;
+    align-items: center;
     gap: var(--noora-spacing-4);
-
-    & > [data-part="actions"] {
-      display: flex;
-      flex-shrink: 0;
-      gap: var(--noora-spacing-4);
-    }
   }
 
   & [data-part="heading"] {
     display: flex;
-    flex-direction: column;
-    gap: var(--noora-spacing-2);
+    align-items: center;
+    gap: var(--noora-spacing-5);
     min-width: 0;
-  }
-
-  & [data-part="route"] {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--noora-spacing-1);
-    color: var(--noora-surface-label-tertiary);
-    font: var(--noora-font-weight-regular) var(--noora-font-body-xsmall);
-
-    & > a {
-      max-width: 100%;
-      overflow: hidden;
-      color: var(--noora-surface-label-secondary);
-      text-overflow: ellipsis;
-      white-space: nowrap;
-
-      &:hover {
-        color: var(--noora-surface-label-primary);
-        text-decoration: underline;
-      }
-    }
-
-    & > svg {
-      flex-shrink: 0;
-      width: var(--noora-icon-size-small);
-      height: var(--noora-icon-size-small);
-    }
-  }
-
-  & [data-part="title"] {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--noora-spacing-2) var(--noora-spacing-4);
 
     & > h3 {
       margin: 0;
@@ -641,18 +602,46 @@
       overflow-wrap: anywhere;
     }
 
-    & > [data-part="duration"] {
+    /* The icon of a runner job's steps. */
+    & > [data-part="icon"] {
       display: flex;
-      align-items: center;
-      gap: var(--noora-spacing-1);
+      flex-shrink: 0;
+      border-radius: var(--noora-radius-3);
+      background: var(--noora-surface-background-secondary);
+      padding: var(--noora-spacing-3);
       color: var(--noora-surface-label-secondary);
-      font: var(--noora-font-weight-regular) var(--noora-font-body-small);
-      font-variant-numeric: tabular-nums;
 
       & > svg {
-        width: var(--noora-icon-size-small);
-        height: var(--noora-icon-size-small);
+        width: var(--noora-icon-size-medium);
+        height: var(--noora-icon-size-medium);
       }
+
+      &[data-status="passed"],
+      &[data-status="cached"] {
+        background: var(--noora-icon-success-background);
+        color: var(--noora-icon-success-label);
+      }
+
+      &[data-status="failed"] {
+        background: var(--noora-icon-destructive-background);
+        color: var(--noora-icon-destructive-label);
+      }
+    }
+  }
+
+  & [data-part="route"] {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--noora-spacing-2);
+    max-width: 100%;
+    color: var(--noora-surface-label-secondary);
+    font: var(--noora-font-weight-regular) var(--noora-font-body-medium);
+
+    & > svg {
+      flex-shrink: 0;
+      width: var(--noora-icon-size-small);
+      height: var(--noora-icon-size-small);
     }
   }
 
