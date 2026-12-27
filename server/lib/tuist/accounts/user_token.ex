@@ -6,6 +6,7 @@ defmodule Tuist.Accounts.UserToken do
 
   import Ecto.Query
 
+  alias Tuist.Accounts.Organization
   alias Tuist.Accounts.UserToken
 
   @hash_algorithm :sha256
@@ -29,7 +30,7 @@ defmodule Tuist.Accounts.UserToken do
     field :mfa_verified_at, :utc_datetime
     # See `Tuist.Accounts.UserMFA.reauthenticate/3`.
     field :reauthenticated_at, :utc_datetime
-    belongs_to :auth_organization, Tuist.Accounts.Organization
+    belongs_to :auth_organization, Organization
     belongs_to :user, Tuist.Accounts.User
 
     # credo:disable-for-next-line Credo.Checks.TimestampsType
@@ -109,6 +110,11 @@ defmodule Tuist.Accounts.UserToken do
 
   def satisfies_mfa?(_, _), do: false
 
+  def satisfies_policy?(session, organization) do
+    (not organization.sso_enforced or satisfies_sso?(session, organization)) and
+      (not Organization.mfa_required?(organization) or satisfies_mfa?(session, organization))
+  end
+
   @doc """
   The single sign-on `proof` (a session, or a device code its session
   approved) as claims for the credentials it issues, so refreshing them can
@@ -167,12 +173,17 @@ defmodule Tuist.Accounts.UserToken do
   end
 
   def valid_session_query(token) do
+    from session in valid_session_query(), where: session.token == ^token
+  end
+
+  def valid_session_query do
     now = DateTime.truncate(Tuist.Time.utc_now(), :second)
     idle_cutoff = DateTime.add(now, -@session_idle_seconds)
     absolute_cutoff = now |> DateTime.add(-@session_absolute_seconds) |> DateTime.to_naive()
     legacy_idle_cutoff = DateTime.to_naive(idle_cutoff)
 
-    from session in by_token_and_context_query(token, "session"),
+    from session in UserToken,
+      where: session.context == "session",
       where: session.inserted_at > ^absolute_cutoff,
       where:
         session.last_active_at > ^idle_cutoff or

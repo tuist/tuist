@@ -3,6 +3,7 @@ defmodule Tuist.Sandboxes.SSHTest do
   use Mimic
 
   alias Tuist.Accounts
+  alias Tuist.Accounts.SSHConnection
   alias Tuist.Accounts.UserSSHKey
   alias Tuist.FeatureFlags
   alias Tuist.Repo
@@ -21,7 +22,7 @@ defmodule Tuist.Sandboxes.SSHTest do
     session = user |> Accounts.generate_user_session_token() |> Accounts.get_user_session()
     {:ok, _} = UserSSHKey.add(user, session, @line)
     {:ok, key} = SSH.authenticate(@line)
-    %{user: user, key: key}
+    %{user: user, key: %{key | connection_token: Ecto.UUID.generate()}}
   end
 
   test "only an added key of an active user authenticates", %{user: user, key: key} do
@@ -36,6 +37,21 @@ defmodule Tuist.Sandboxes.SSHTest do
     assert {:error, :unauthorized} = SSH.authenticate(@line)
   end
 
+  test "a full UUID reaches an older personal sandbox without probing a protected workspace", %{user: user, key: key} do
+    org = AccountsFixtures.organization_fixture(preload: [:account])
+    :ok = Accounts.add_user_to_organization(user, org, role: :user)
+    {:ok, _} = Accounts.update_organization_mfa_requirement(org, Tuist.Time.utc_now())
+    hidden = SandboxesFixtures.sandbox_fixture(account: org.account, state: :running)
+    past = DateTime.add(Tuist.Time.utc_now(), -3600)
+    %{id: id} = SandboxesFixtures.sandbox_fixture(account: user.account, state: :running, inserted_at: past)
+    for _ <- 1..50, do: SandboxesFixtures.sandbox_fixture(account: user.account, state: :running)
+
+    assert {:error, :not_found} = SSH.resolve(key, hidden.id)
+    assert {:ok, %{id: ^id}} = SSH.resolve(key, String.upcase(id))
+    assert {:ok, %{id: ^id}} = SSH.resolve(key, user.account.name <> "+" <> id)
+    assert {:error, :not_found} = SSH.resolve(%{key | connection_token: nil}, user.account.name <> "+" <> id)
+  end
+
   # Finding: `connect` looked sandboxes up by bare id, without the API's
   # purpose and legacy-thread filters, so an account admin's key reached
   # remote-execution VMs the API never exposes.
@@ -43,6 +59,7 @@ defmodule Tuist.Sandboxes.SSHTest do
     executor = SandboxesFixtures.sandbox_fixture(account: user.account, purpose: :remote_execution, state: :running)
     reject(&Sandboxes.open_pty/1)
 
+    assert {:error, :not_found} = SSH.resolve(key, executor.id)
     assert {:error, :not_found} = SSH.connect(key, executor.id)
     assert {:error, :not_found} = SSH.keepalive(key, executor.id)
   end
@@ -118,7 +135,38 @@ defmodule Tuist.Sandboxes.SSHTest do
     assert {:ok, %{id: ^prefixed_id}} = SSH.resolve(key, "AAAA")
   end
 
-  test "organizations follow membership, integration sandboxes and the key's sign-in", %{user: user, key: key} do
+  test "a protected handle cannot redirect a shell or port to another workspace's guest", %{user: user, key: key} do
+    org = AccountsFixtures.organization_fixture(name: "northwind", preload: [:account])
+    :ok = Accounts.add_user_to_organization(user, org, role: :user)
+    {:ok, _} = Accounts.update_organization_mfa_requirement(org, Tuist.Time.utc_now())
+    assert {:error, {:sign_in_required, _}} = SSH.resolve(key, "northwind")
+    guest = SandboxesFixtures.sandbox_fixture(account: user.account, name: "northwind", state: :running)
+    assert {:error, {:sign_in_required, _}} = SSH.resolve(key, "northwind")
+    assert {:error, {:sign_in_required, _}} = SSH.forward(key, "northwind", 8080)
+    Accounts.UserMFA.issue_session(user, %{})
+    stub(FeatureFlags, :sandboxes_enabled?, fn account -> account.id != org.account.id end)
+    assert :lobby = SSH.resolve(key, "northwind")
+    assert {:error, :not_found} = SSH.forward(key, "northwind", 8080)
+    assert {:ok, %{id: id}} = SSH.resolve(key, guest.id)
+    assert id == guest.id
+  end
+
+  test "a handle matching a protected guest ID cannot capture shells or forwards", %{user: user, key: key} do
+    org = AccountsFixtures.organization_fixture(preload: [:account])
+    :ok = Accounts.add_user_to_organization(user, org, role: :user)
+    SandboxesFixtures.sandbox_fixture(account: org.account, id: "abcd1234-0000-4000-8000-000000000000")
+    other = AccountsFixtures.organization_fixture(name: "abcd1234", preload: [:account])
+    :ok = Accounts.add_user_to_organization(user, other, role: :user)
+    assert {:error, :ambiguous} = SSH.resolve(key, "abcd1234")
+    {:ok, _} = Accounts.update_organization_mfa_requirement(org, Tuist.Time.utc_now())
+    assert {:error, :workspace_required} = SSH.resolve(key, "abcd1234")
+    SandboxesFixtures.sandbox_fixture(account: other.account, name: "other-guest", state: :running)
+    assert {:error, :workspace_required} = SSH.resolve(key, "ABCD1234")
+    assert {:error, :workspace_required} = SSH.forward(key, "abcd1234", 8080)
+    assert {:ok, %{name: "other-guest"}} = SSH.resolve(key, "abcd1234+other-guest")
+  end
+
+  test "organization access follows only the confirmed session and original membership", %{user: user, key: key} do
     organization = AccountsFixtures.organization_fixture(preload: [:account])
 
     outsider =
@@ -139,16 +187,115 @@ defmodule Tuist.Sandboxes.SSHTest do
 
     assert {:error, :not_found} = SSH.resolve(key, "dddd1")
 
-    # The key was added with a password sign-in, so an organization that now
-    # requires a second factor drops out until the member adds a key again.
+    # Neither a different user's session nor a legacy key's proof counts.
+    Accounts.UserMFA.issue_session(AccountsFixtures.user_fixture(), %{})
+
+    key =
+      key |> Ecto.Changeset.change(mfa_verified_at: DateTime.truncate(Tuist.Time.utc_now(), :second)) |> Repo.update!()
+
     organization
     |> Ecto.Changeset.change(mfa_required_at: DateTime.truncate(Tuist.Time.utc_now(), :second))
     |> Repo.update!()
 
     assert {:error, :not_found} = SSH.resolve(key, "cccc1")
+    assert {:error, {:sign_in_required, _}} = SSH.resolve(key, organization.account.name <> "+cccc1")
+    assert {:error, {:sign_in_required, _}} = SSH.resolve(key, organization.account.name <> "+absent")
     assert Enum.map(SSH.accounts(key), & &1.id) == [user.account.id]
-    assert {:error, :not_found} = SSH.connect(key, outsider.id)
+    assert {:ok, %{id: ^id}} = SSH.resolve(%{key | connection_token: nil}, "cccc1")
+    local = SandboxesFixtures.sandbox_fixture(account: user.account, name: "work-guest", state: :running)
+    local_id = local.id
+    assert {:error, :workspace_required} = SSH.resolve(key, local.name)
+    assert {:error, :workspace_required} = SSH.resolve(key, String.slice(local.id, 0, 12))
+    assert {:ok, %{id: ^local_id}} = SSH.resolve(key, local.id)
+    SandboxesFixtures.sandbox_fixture(account: organization.account, name: local.name, state: :running)
+    assert {:error, :workspace_required} = SSH.resolve(key, local.name)
+    assert {:error, :workspace_required} = SSH.forward(key, local.name, 8080)
+    assert {:ok, %{id: local_id}} = SSH.resolve(key, user.account.name <> "+" <> local.name)
+    assert local_id == local.id
+    assert {:error, :sign_in_required} = SSH.connect(key, outsider.id)
+    assert {:error, :sign_in_required} = SSH.keepalive(key, outsider.id)
+    assert {:error, {:sign_in_required, _}} = SSH.create(key, organization.account.name, "linux")
+    session = Accounts.UserMFA.issue_session(user, %{})
+    {:ok, request} = SSHConnection.start(key, organization.account)
+    {:ok, code} = SSHConnection.approve(request.id, organization.account.name, session)
+    assert :error = SSHConnection.confirm(key, request.id, "wrong")
+    assert {:error, :sign_in_required} = SSH.keepalive(key, outsider.id)
+    assert :ok = SSHConnection.confirm(key, request.id, code)
+    assert :error = SSHConnection.confirm(key, request.id, code)
+    assert {:ok, %{id: ^id}} = SSH.resolve(key, "cccc1")
+    other = Accounts.UserMFA.issue_session(user, %{})
+    :ok = Accounts.delete_user_session_token(session.token)
+    assert {:error, :sign_in_required} = SSH.keepalive(key, outsider.id)
+    {:ok, request} = SSHConnection.start(key, organization.account)
+    {:ok, code} = SSHConnection.approve(request.id, organization.account.name, other)
+    :ok = SSHConnection.confirm(key, request.id, code)
+    assert {:ok, %{id: ^id}} = SSH.resolve(key, "cccc1")
+    :ok = Accounts.remove_user_from_organization(user, organization)
     assert {:error, :not_found} = SSH.keepalive(key, outsider.id)
+    :ok = Accounts.add_user_to_organization(user, organization, role: :user)
+    assert {:error, :sign_in_required} = SSH.keepalive(key, outsider.id)
+  end
+
+  test "expired sessions and pending MFA challenges cannot satisfy the owner’s policy", %{user: user, key: key} do
+    org = AccountsFixtures.organization_fixture(preload: [:account])
+    :ok = Accounts.add_user_to_organization(user, org, role: :user)
+    {:ok, _} = Accounts.update_organization_mfa_requirement(org, Tuist.Time.utc_now())
+    now = DateTime.truncate(Tuist.Time.utc_now(), :second)
+
+    for attrs <- [
+          [last_active_at: DateTime.add(now, -7, :day)],
+          [inserted_at: DateTime.to_naive(DateTime.add(now, -30, :day))],
+          [context: "mfa"]
+        ] do
+      session = user |> Accounts.UserMFA.issue_session(%{}) |> Ecto.Changeset.change(attrs) |> Repo.update!()
+      {:ok, request} = SSHConnection.start(key, org.account)
+      assert :error = SSHConnection.approve(request.id, org.account.name, session)
+    end
+  end
+
+  test "SSO confirmation is scoped to one key, transport, tenant and time window", %{user: user, key: key} do
+    line = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICaLxZWLon+NJbB8bawzpXbfgO67soLkia2RXJAAKvKV"
+    {:ok, added} = UserSSHKey.add(user, Accounts.UserMFA.issue_session(user, %{}), line)
+
+    [a, b] =
+      for domain <- ["first.example", "second.example"] do
+        org = AccountsFixtures.organization_fixture(preload: [:account])
+        :ok = Accounts.add_user_to_organization(user, org, role: :user)
+
+        org
+        |> Ecto.Changeset.change(sso_enforced: true, sso_provider: :google, sso_organization_id: domain)
+        |> Repo.update!()
+      end
+
+    session = fn org ->
+      user
+      |> Accounts.generate_user_session_token(%{auth_method: :google, provider_organization_id: org.sso_organization_id})
+      |> Accounts.get_user_session()
+    end
+
+    first = session.(a)
+    {:ok, second_key} = SSH.authenticate(added.public_key)
+    second_key = %{second_key | connection_token: key.connection_token}
+    other = %{key | connection_token: Ecto.UUID.generate()}
+    {:ok, request} = SSHConnection.start(key, a.account)
+    second = session.(b)
+    assert :error = SSHConnection.approve(request.id, a.account.name, second)
+    assert :error = SSHConnection.approve(request.id, b.account.name, first)
+    {:ok, code} = SSHConnection.approve(request.id, a.account.name, first)
+    assert :error = SSHConnection.confirm(second_key, request.id, code)
+    assert :error = SSHConnection.confirm(other, request.id, code)
+    :ok = SSHConnection.confirm(key, request.id, code)
+    assert Enum.map(SSH.accounts(key), & &1.id) == [user.account.id, a.account.id]
+    assert Enum.map(SSH.accounts(other), & &1.id) == [user.account.id]
+    assert SSH.accounts(second_key) == SSH.accounts(other)
+    {:ok, request} = SSHConnection.start(key, b.account)
+    {:ok, code} = SSHConnection.approve(request.id, b.account.name, second)
+    :ok = SSHConnection.confirm(key, request.id, code)
+    assert length(SSH.accounts(key)) == 3
+    a |> Ecto.Changeset.change(sso_organization_id: "changed.example") |> Repo.update!()
+    assert Enum.map(SSH.accounts(key), & &1.id) == [user.account.id, b.account.id]
+    request |> Ecto.Changeset.change(expires_at: DateTime.truncate(Tuist.Time.utc_now(), :second)) |> Repo.update!()
+    assert Enum.map(SSH.accounts(key), & &1.id) == [user.account.id]
   end
 
   test "connect resumes through the relay to sshd on macOS and a terminal on Linux", %{user: user, key: key} do
@@ -199,6 +346,27 @@ defmodule Tuist.Sandboxes.SSHTest do
     assert %{last_active_at: %DateTime{}} = Repo.get!(Sandboxes.Sandbox, linux.id)
   end
 
+  test "repository creation never switches billing accounts when a confirmation expires", %{user: user, key: key} do
+    [a, b] =
+      for name <- ["alpha-team", "beta-team"] do
+        org = AccountsFixtures.organization_fixture(name: name, preload: [:account])
+        :ok = Accounts.add_user_to_organization(user, org, role: :user)
+        ProjectsFixtures.project_fixture(account: org.account, vcs_connection: [repository_full_handle: "acme/app"])
+        SandboxesFixtures.sandbox_fixture(account: org.account, name: "taken")
+        org
+      end
+
+    {:ok, _} = Accounts.update_organization_mfa_requirement(a, Tuist.Time.utc_now())
+    opts = [repository: "acme/app", name: "taken"]
+    assert {:error, :account_required} = SSH.create(key, nil, "macos", opts)
+    assert {:error, {:sign_in_required, _}} = SSH.create(key, a.account.name, "macos", opts)
+    assert {:error, {:name_taken, "taken", _}} = SSH.create(key, b.account.name, "macos", opts)
+    {:ok, request} = SSHConnection.start(key, a.account)
+    {:ok, code} = SSHConnection.approve(request.id, a.account.name, Accounts.UserMFA.issue_session(user, %{}))
+    :ok = SSHConnection.confirm(key, request.id, code)
+    assert {:error, :account_required} = SSH.create(key, nil, "macos", opts)
+  end
+
   test "a repository picks the account that connects it, and one none connects makes no sandbox", %{user: user, key: key} do
     organization = AccountsFixtures.organization_fixture(preload: [:account])
     :ok = Accounts.add_user_to_organization(user, organization, role: :user)
@@ -215,6 +383,14 @@ defmodule Tuist.Sandboxes.SSHTest do
 
     assert {:error, :repository_not_connected} = SSH.create(key, nil, "macos", repository: "acme/other")
     assert {:error, :repository_not_connected} = SSH.create(key, nil, "macos", repository: "not a repository")
+    assert {:error, :account_required} = SSH.create(key, nil, "macos", repository: "https://gitlab.com/acme/app.git")
+
+    Repo.delete!(user.account)
+    {:ok, unlinked} = SSH.authenticate(@line)
+    assert {:error, :account_required} = SSH.create(unlinked, nil, "macos", repository: "acme/app", name: "taken")
+
+    assert {:error, {:name_taken, "taken", ^id}} =
+             SSH.create(unlinked, organization.account.name, "macos", repository: "acme/app", name: "taken")
   end
 
   test "another member's sandbox or account named after a sandbox's id prefix does not take its place", %{

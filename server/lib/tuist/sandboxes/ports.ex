@@ -27,7 +27,6 @@ defmodule Tuist.Sandboxes.Ports do
   alias Tuist.Accounts.AmpWorkspaceConnection
   alias Tuist.Accounts.AuthenticatedAccount
   alias Tuist.Accounts.OIDCTrustPolicy
-  alias Tuist.Accounts.Organization
   alias Tuist.Accounts.User
   alias Tuist.Accounts.UserToken
   alias Tuist.Authorization
@@ -580,8 +579,7 @@ defmodule Tuist.Sandboxes.Ports do
 
   def session_policy(session, %{organization_id: id}) do
     with {:ok, organization} <- Accounts.get_organization_by_id(id),
-         true <- not organization.sso_enforced or UserToken.satisfies_sso?(session, organization),
-         true <- not Organization.mfa_required?(organization) or UserToken.satisfies_mfa?(session, organization) do
+         true <- UserToken.satisfies_policy?(session, organization) do
       :ok
     else
       _ -> {:error, :forbidden}

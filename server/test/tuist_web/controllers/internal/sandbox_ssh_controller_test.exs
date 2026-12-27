@@ -2,6 +2,8 @@ defmodule TuistWeb.Internal.SandboxSSHControllerTest do
   use TuistTestSupport.Cases.ConnCase, async: true
   use Mimic
 
+  import Phoenix.LiveViewTest
+
   alias Tuist.Accounts
   alias Tuist.Accounts.SSHKeyRequest
   alias Tuist.Accounts.UserSSHKey
@@ -35,6 +37,37 @@ defmodule TuistWeb.Internal.SandboxSSHControllerTest do
     conn
     |> put_req_header("authorization", "Bearer #{token}")
     |> post("/_internal/sandboxes/ssh", body)
+  end
+
+  test "a protected SSH connection needs the owner's browser and the original terminal", %{conn: conn, user: user} do
+    org = AccountsFixtures.organization_fixture(preload: [:account])
+    :ok = Accounts.add_user_to_organization(user, org, role: :user)
+    {:ok, _} = Accounts.update_organization_mfa_requirement(org, Tuist.Time.utc_now())
+    sandbox = SandboxesFixtures.sandbox_fixture(account: org.account, state: :running)
+    base = %{public_key: @line, connection_token: Ecto.UUID.generate()}
+    resolve = Map.merge(base, %{operation: "resolve", target: org.account.name})
+    legacy = json_response(call(conn, Map.delete(resolve, :connection_token)), 403)
+    refute legacy["message"] =~ "login <handle>"
+    refute Map.has_key?(json_response(call(conn, resolve), 403), "url")
+    %{"id" => id, "url" => url} = json_response(call(conn, Map.put(resolve, :interactive, "true")), 403)
+    path = URI.parse(url).path
+    assert redirected_to(get(log_in_user(conn, user), path)) =~ "mfa"
+    {:ok, _, denied} = conn |> log_in_user(AccountsFixtures.user_fixture()) |> live(path)
+    refute denied =~ "Get confirmation code"
+    browser = log_in_user(conn, user, %{mfa_verified_at: DateTime.truncate(Tuist.Time.utc_now(), :second)})
+    {:ok, view, _} = live(browser, path)
+    html = view |> element("#confirm-ssh") |> render_click()
+    code = html |> Floki.parse_document!() |> Floki.find("#ssh-code") |> Floki.text() |> String.trim()
+    assert byte_size(code) == 12
+    assert response(call(conn, resolve), 403)
+    confirm = Map.merge(base, %{operation: "confirm", id: id, confirmation_token: code})
+    assert response(call(conn, %{confirm | connection_token: Ecto.UUID.generate()}), 403)
+    assert response(call(conn, confirm), 200)
+    assert response(call(conn, confirm), 403)
+    assert json_response(call(conn, resolve), 200)["sandbox"]["id"] == sandbox.id
+    assert response(call(conn, Map.put(resolve, :expected_account, to_string(user.account.id))), 404)
+    assert response(call(conn, Map.put(resolve, :expected_account, to_string(org.account.id))), 200)
+    assert response(call(conn, %{resolve | connection_token: Ecto.UUID.generate()}), 403)
   end
 
   test "refuses callers that are not the gateway and keys nobody added", %{conn: conn} do

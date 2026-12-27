@@ -31,6 +31,7 @@ defmodule Tuist.Accounts.UserSSHKey do
   @primary_key {:id, :binary_id, autogenerate: true}
   schema "user_ssh_keys" do
     belongs_to :user, User
+    field :connection_token, :string, virtual: true, redact: true
     field :name, :string
     field :public_key, :string
     field :fingerprint, :string

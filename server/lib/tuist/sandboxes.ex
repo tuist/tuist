@@ -958,12 +958,16 @@ defmodule Tuist.Sandboxes do
     dynamic([sandbox: s], is_nil(s.provider_environment_id) or not exists(subquery(thread)))
   end
 
-  def get_sandbox(%Account{id: account_id}, id) do
+  def get_sandbox(%Account{} = account, id), do: get_sandbox_in_accounts([account], id)
+
+  def get_sandbox_in_accounts(accounts, id) do
+    account_ids = Enum.map(accounts, & &1.id)
+
     with {:ok, uuid} <- Ecto.UUID.cast(id),
          %Sandbox{} = sandbox <-
            from(s in Sandbox,
              as: :sandbox,
-             where: s.id == ^uuid and s.account_id == ^account_id and s.purpose == :agent,
+             where: s.id == ^uuid and s.account_id in ^account_ids and s.purpose == :agent,
              where: is_nil(s.bazel_migration_id)
            )
            |> where(^not_thread())

@@ -7,6 +7,7 @@ defmodule TuistWeb.Internal.SandboxSSHController do
   """
   use TuistWeb, :controller
 
+  alias Tuist.Accounts.SSHConnection
   alias Tuist.Accounts.SSHKeyRequest
   alias Tuist.Accounts.UserSSHKey
   alias Tuist.Environment
@@ -75,15 +76,31 @@ defmodule TuistWeb.Internal.SandboxSSHController do
 
   def create(conn, %{"operation" => operation, "public_key" => public_key} = params) do
     case SSH.authenticate(public_key) do
-      {:ok, key} -> run(conn, operation, key, params)
+      {:ok, key} -> run(conn, operation, %{key | connection_token: params["connection_token"]}, params)
       {:error, :unauthorized} -> send_resp(conn, :unauthorized, "")
     end
   end
 
   def create(conn, _params), do: send_resp(conn, :bad_request, "")
 
+  defp run(conn, "login", key, %{"account" => name}) when is_binary(name) do
+    case SSH.login(key, name) do
+      :ok -> json(conn, %{})
+      {:error, {:sign_in_required, account}} -> challenge(conn, key, account)
+      {:error, reason} -> sandbox_error(conn, reason)
+    end
+  end
+
+  defp run(conn, "confirm", key, %{"id" => id, "confirmation_token" => code}) do
+    case SSHConnection.confirm(key, id, code) do
+      :ok -> json(conn, %{})
+      :error -> refuse(conn, :forbidden, "invalid_confirmation", "Invalid or expired confirmation. Start again.")
+    end
+  end
+
   defp run(conn, "authenticate", key, _params) do
-    json(conn, %{handle: key.user.account.name, accounts: key |> SSH.accounts() |> Enum.map(& &1.name)})
+    handle = if key.user.account, do: key.user.account.name, else: ""
+    json(conn, %{handle: handle, accounts: key |> SSH.accounts() |> Enum.map(& &1.name)})
   end
 
   defp run(conn, "list", key, _params) do
@@ -91,7 +108,13 @@ defmodule TuistWeb.Internal.SandboxSSHController do
   end
 
   defp run(conn, "resolve", key, params) do
-    case SSH.resolve(key, params["target"]) do
+    case check_destination(SSH.resolve(key, params["target"]), params["expected_account"]) do
+      :changed ->
+        sandbox_error(conn, :not_found)
+
+      {:error, :workspace_required} ->
+        sandbox_error(conn, :workspace_required)
+
       :lobby ->
         json(conn, %{result: "lobby"})
 
@@ -100,6 +123,9 @@ defmodule TuistWeb.Internal.SandboxSSHController do
 
       {:none, account} ->
         json(conn, %{result: "none", account: account.name})
+
+      {:error, {:sign_in_required, account}} ->
+        challenge(conn, key, account)
 
       {:error, :ambiguous} ->
         refuse(conn, :conflict, "ambiguous", "Several sandboxes or accounts match that; type more of the id.")
@@ -110,8 +136,13 @@ defmodule TuistWeb.Internal.SandboxSSHController do
   end
 
   defp run(conn, "create", key, params) do
-    case SSH.create(key, params["account"], params["platform"], name: params["name"], repository: params["repository"]) do
+    case SSH.create(key, params["account"], params["platform"],
+           name: params["name"],
+           repository: params["repository"],
+           expected_account: params["expected_account"]
+         ) do
       {:ok, sandbox} -> json(conn, %{sandbox: SSH.serialize(sandbox)})
+      {:error, {:sign_in_required, account}} -> challenge(conn, key, account)
       {:error, reason} -> sandbox_error(conn, reason)
     end
   end
@@ -189,6 +220,37 @@ defmodule TuistWeb.Internal.SandboxSSHController do
 
   defp run(conn, _operation, _key, _params), do: send_resp(conn, :bad_request, "")
 
+  # A retry after confirmation must still reach the workspace the user approved.
+  defp check_destination(result, nil), do: result
+
+  defp check_destination(result, expected) do
+    actual =
+      case result do
+        {:ok, sandbox} -> to_string(sandbox.account.id)
+        {:none, account} -> to_string(account.id)
+        _ -> nil
+      end
+
+    if actual == expected, do: result, else: :changed
+  end
+
+  defp challenge(conn, key, account) do
+    with "true" <- conn.body_params["interactive"],
+         {:ok, request} <- SSHConnection.start(key, account) do
+      conn
+      |> put_status(:forbidden)
+      |> json(%{
+        code: "sign_in_required",
+        message: "Sign in to #{account.name} to continue.",
+        account: to_string(account.id),
+        id: request.id,
+        url: url(~p"/auth/ssh/#{account.name}/#{request.id}")
+      })
+    else
+      _ -> sandbox_error(conn, :sign_in_required)
+    end
+  end
+
   defp link(code, request) do
     %{
       status: "pending",
@@ -216,6 +278,26 @@ defmodule TuistWeb.Internal.SandboxSSHController do
   end
 
   defp sandbox_error(conn, :not_found), do: refuse(conn, :not_found, "not_found", "Sandbox not found.")
+
+  defp sandbox_error(conn, :workspace_required),
+    do: refuse(conn, :conflict, "workspace_required", "Use <workspace>+<sandbox name or id> to choose the workspace.")
+
+  defp sandbox_error(conn, {:sign_in_required, _}), do: sandbox_error(conn, :sign_in_required)
+
+  defp sandbox_error(%{body_params: params} = conn, :sign_in_required) when not is_map_key(params, "connection_token"),
+    do: refuse(conn, :forbidden, "sign_in_required", "This key does not meet the workspace sign-in requirements.")
+
+  defp sandbox_error(conn, :sign_in_required),
+    do:
+      refuse(
+        conn,
+        :forbidden,
+        "sign_in_required",
+        "Sign in from an interactive SSH session first. Use login <handle> in the lobby on the same connection."
+      )
+
+  defp sandbox_error(conn, :account_required),
+    do: refuse(conn, :unprocessable_entity, "account_required", "Choose a workspace with --account <handle>.")
 
   defp sandbox_error(conn, :pty_unsupported),
     do: refuse(conn, :conflict, "pty_unsupported", "This sandbox's node does not support SSH yet.")
