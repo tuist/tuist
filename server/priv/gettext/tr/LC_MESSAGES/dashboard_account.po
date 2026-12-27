@@ -383,7 +383,7 @@ msgstr "Merhaba %{name}, aşağıdaki düğmeye tıklayarak şifrenizi sıfırla
 msgid "If you didn't make this request, feel free to ignore this email."
 msgstr "Bu isteği siz yapmadıysanız, bu e-postayı dikkate almayabilirsiniz."
 
-#: lib/tuist_web/live/accept_invitation_live.ex:228
+#: lib/tuist_web/live/accept_invitation_live.ex:246
 #, elixir-autogen, elixir-format
 msgid "Invitation not found"
 msgstr "Davet bulunamadı"
@@ -1063,7 +1063,7 @@ msgstr "OAuth2"
 msgid "This invitation is addressed to %{email}. Log out and sign in with that account to accept it."
 msgstr "Bu davet %{email} adresine gönderildi. Kabul etmek için oturumu kapatın ve bu hesapla giriş yapın."
 
-#: lib/tuist_web/live/accept_invitation_live.ex:237
+#: lib/tuist_web/live/accept_invitation_live.ex:255
 #, elixir-autogen, elixir-format
 msgid "We could not find the invitation you are trying to accept. Please ask the inviter to send a new invitation."
 msgstr "Kabul etmeye çalıştığınız daveti bulamadık. Lütfen davet edenden yeni bir davet göndermesini isteyin."
@@ -1103,7 +1103,7 @@ msgstr "Tokeni kopyala"
 msgid "Created"
 msgstr "Oluşturuldu"
 
-#: lib/tuist_web/live/accept_invitation_live.ex:256
+#: lib/tuist_web/live/accept_invitation_live.ex:275
 #, elixir-autogen, elixir-format
 msgid "Dashboard"
 msgstr "Kontrol Paneli"
@@ -4351,3 +4351,13 @@ msgstr "Üyeler bu etki alanındaki Google hesaplarıyla oturum açar. Otomatik 
 #, elixir-autogen, elixir-format
 msgid "Only an admin can change another admin's role or remove them."
 msgstr "Yalnızca bir yönetici, başka bir yöneticinin rolünü değiştirebilir veya onu kaldırabilir."
+
+#: lib/tuist_web/live/accept_invitation_live.ex:228
+#, elixir-autogen, elixir-format
+msgid "Invitation no longer valid"
+msgstr "Davet artık geçerli değil"
+
+#: lib/tuist_web/live/accept_invitation_live.ex:237
+#, elixir-autogen, elixir-format
+msgid "The person who invited you is no longer an admin of the organization. Please ask a current admin to resend the invitation."
+msgstr "Sizi davet eden kişi artık organizasyonun yöneticisi değil. Lütfen geçerli bir yöneticiden daveti yeniden göndermesini isteyin."

@@ -383,7 +383,7 @@ msgstr "%{name}さん、下のボタンをクリックしてパスワードを�
 msgid "If you didn't make this request, feel free to ignore this email."
 msgstr "このリクエストに心当たりがない場合は、このメールを無視してください。"
 
-#: lib/tuist_web/live/accept_invitation_live.ex:228
+#: lib/tuist_web/live/accept_invitation_live.ex:246
 #, elixir-autogen, elixir-format
 msgid "Invitation not found"
 msgstr "招待が見つかりません"
@@ -1063,7 +1063,7 @@ msgstr "OAuth2"
 msgid "This invitation is addressed to %{email}. Log out and sign in with that account to accept it."
 msgstr "この招待は %{email} 宛です。ログアウトして、そのアカウントでサインインし、招待を承認してください。"
 
-#: lib/tuist_web/live/accept_invitation_live.ex:237
+#: lib/tuist_web/live/accept_invitation_live.ex:255
 #, elixir-autogen, elixir-format
 msgid "We could not find the invitation you are trying to accept. Please ask the inviter to send a new invitation."
 msgstr "承認しようとしている招待が見つかりませんでした。招待者に新しい招待を送るよう依頼してください。"
@@ -1103,7 +1103,7 @@ msgstr "トークンをコピー"
 msgid "Created"
 msgstr "作成"
 
-#: lib/tuist_web/live/accept_invitation_live.ex:256
+#: lib/tuist_web/live/accept_invitation_live.ex:275
 #, elixir-autogen, elixir-format
 msgid "Dashboard"
 msgstr "ダッシュボード"
@@ -4344,3 +4344,13 @@ msgstr "メンバーはこのドメインのGoogleアカウントでサインイ
 #, elixir-autogen, elixir-format
 msgid "Only an admin can change another admin's role or remove them."
 msgstr "管理者のみが他の管理者のロールを変更または削除できます。"
+
+#: lib/tuist_web/live/accept_invitation_live.ex:228
+#, elixir-autogen, elixir-format
+msgid "Invitation no longer valid"
+msgstr "招待は無効になりました"
+
+#: lib/tuist_web/live/accept_invitation_live.ex:237
+#, elixir-autogen, elixir-format
+msgid "The person who invited you is no longer an admin of the organization. Please ask a current admin to resend the invitation."
+msgstr "招待したユーザーは現在組織の管理者ではありません。現在の管理者に招待の再送を依頼してください。"

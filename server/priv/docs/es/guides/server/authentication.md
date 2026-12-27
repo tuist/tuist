@@ -283,7 +283,7 @@ El comando acepta las siguientes opciones:
 | `project:admin:read` | Leer proyectos y sus ajustes |
 | `project:admin:write` | Crear, actualizar y eliminar proyectos. Crear un proyecto requiere un token con acceso a todos los proyectos |
 | `project:cache:read` | Descargar binarios en caché |
-| `project:cache:write` | Subir binarios en caché |
+| `project:cache:write` | Sube binarios en caché y limpia la caché remota |
 | `project:bundles:read` | Ver paquetes |
 | `project:bundles:write` | Subir paquetes |
 | `project:tests:read` | Leer resultados de tests |
@@ -296,6 +296,8 @@ El comando acepta las siguientes opciones:
 ### Grupos de scopes {#scope-groups}
 
 Los grupos de scopes ofrecen una forma cómoda de conceder múltiples scopes relacionados con un solo identificador. Cuando usas un grupo de scopes, este se expande automáticamente para incluir todos los scopes individuales que contiene.
+
+El grupo `ci` y la autenticación OIDC de CI pueden leer y escribir en la caché remota. A partir del 4 de enero de 2027 no podrán limpiarla, así que elimina `tuist clean --remote` de los pipelines de CI: `tuist cache` sube solo lo que falta. Para limpiarla intencionadamente, usa un token de proyecto o un token de cuenta creado con el propio scope `project:cache:write`.
 
 | Grupo de scopes | Scopes incluidos |
 | --- | --- |

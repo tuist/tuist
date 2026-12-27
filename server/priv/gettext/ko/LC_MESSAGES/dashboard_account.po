@@ -382,7 +382,7 @@ msgstr "%{name}님, 아래 버튼을 클릭하여 비밀번호를 재설정할 �
 msgid "If you didn't make this request, feel free to ignore this email."
 msgstr "본인이 요청하지 않은 경우, 이 이메일을 무시하셔도 됩니다."
 
-#: lib/tuist_web/live/accept_invitation_live.ex:228
+#: lib/tuist_web/live/accept_invitation_live.ex:246
 #, elixir-autogen, elixir-format
 msgid "Invitation not found"
 msgstr "초대를 찾을 수 없습니다"
@@ -1062,7 +1062,7 @@ msgstr "OAuth2"
 msgid "This invitation is addressed to %{email}. Log out and sign in with that account to accept it."
 msgstr "이 초대장은 %{email} 주소로 전송되었습니다. 수락하려면 로그아웃한 후 해당 계정으로 로그인하세요."
 
-#: lib/tuist_web/live/accept_invitation_live.ex:237
+#: lib/tuist_web/live/accept_invitation_live.ex:255
 #, elixir-autogen, elixir-format
 msgid "We could not find the invitation you are trying to accept. Please ask the inviter to send a new invitation."
 msgstr "수락하려는 초대장을 찾을 수 없습니다. 초대자에게 새 초대장을 보내달라고 요청하세요."
@@ -1102,7 +1102,7 @@ msgstr "토큰 복사"
 msgid "Created"
 msgstr "생성됨"
 
-#: lib/tuist_web/live/accept_invitation_live.ex:256
+#: lib/tuist_web/live/accept_invitation_live.ex:275
 #, elixir-autogen, elixir-format
 msgid "Dashboard"
 msgstr "대시보드"
@@ -4343,3 +4343,13 @@ msgstr "멤버는 이 도메인의 Google 계정으로 로그인합니다. 자�
 #, elixir-autogen, elixir-format
 msgid "Only an admin can change another admin's role or remove them."
 msgstr "관리자만 다른 관리자의 역할을 변경하거나 제거할 수 있습니다."
+
+#: lib/tuist_web/live/accept_invitation_live.ex:228
+#, elixir-autogen, elixir-format
+msgid "Invitation no longer valid"
+msgstr "초대가 더 이상 유효하지 않습니다"
+
+#: lib/tuist_web/live/accept_invitation_live.ex:237
+#, elixir-autogen, elixir-format
+msgid "The person who invited you is no longer an admin of the organization. Please ask a current admin to resend the invitation."
+msgstr "초대한 사용자가 더 이상 조직의 관리자가 아닙니다. 현재 관리자에게 초대를 다시 요청해 주세요."

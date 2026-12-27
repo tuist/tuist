@@ -283,7 +283,7 @@ tuist account tokens create account-handle \
 | `project:admin:read` | 读取项目及其设置 |
 | `project:admin:write` | 创建、更新和删除项目。创建项目需要具有所有项目访问权限的令牌 |
 | `project:cache:read` | 下载缓存的二进制文件 |
-| `project:cache:write` | 上传缓存的二进制文件 |
+| `project:cache:write` | 上传已缓存的二进制文件并清理远程缓存 |
 | `project:bundles:read` | 查看 Bundle |
 | `project:bundles:write` | 上传 Bundle |
 | `project:tests:read` | 读取测试结果 |
@@ -296,6 +296,8 @@ tuist account tokens create account-handle \
 ### 作用域组 {#scope-groups}
 
 作用域组提供了一种便捷的方式，可通过单个标识符授予多个相关作用域的权限。使用作用域组时，它会自动展开以包含其所含的所有独立作用域。
+
+`ci` 组和 CI OIDC 身份验证可以读写远程缓存。自 2027 年 1 月 4 日起，它们将无法清理远程缓存，因此请从 CI 流水线中移除 `tuist clean --remote`：`tuist cache` 仅上传缺失的内容。如需主动清理，请使用项目令牌，或使用具有 `project:cache:write` 作用域的账户令牌。
 
 | 作用域组 | 包含的作用域 |
 | --- | --- |

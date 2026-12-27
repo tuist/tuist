@@ -382,7 +382,7 @@ msgstr "Hola, %{name}: puedes restablecer tu contraseña haciendo clic en el bot
 msgid "If you didn't make this request, feel free to ignore this email."
 msgstr "Si no has realizado esta solicitud, puedes ignorar este correo."
 
-#: lib/tuist_web/live/accept_invitation_live.ex:228
+#: lib/tuist_web/live/accept_invitation_live.ex:246
 #, elixir-autogen, elixir-format
 msgid "Invitation not found"
 msgstr "Invitación no encontrada"
@@ -1062,7 +1062,7 @@ msgstr "OAuth2"
 msgid "This invitation is addressed to %{email}. Log out and sign in with that account to accept it."
 msgstr "Esta invitación está dirigida a %{email}. Cierra sesión e inicia sesión con esa cuenta para aceptarla."
 
-#: lib/tuist_web/live/accept_invitation_live.ex:237
+#: lib/tuist_web/live/accept_invitation_live.ex:255
 #, elixir-autogen, elixir-format
 msgid "We could not find the invitation you are trying to accept. Please ask the inviter to send a new invitation."
 msgstr "No hemos encontrado la invitación que intentas aceptar. Pide a quien te invitó que te envíe una nueva."
@@ -1102,7 +1102,7 @@ msgstr "Copiar token"
 msgid "Created"
 msgstr "Creado"
 
-#: lib/tuist_web/live/accept_invitation_live.ex:256
+#: lib/tuist_web/live/accept_invitation_live.ex:275
 #, elixir-autogen, elixir-format
 msgid "Dashboard"
 msgstr "Panel"
@@ -4350,3 +4350,13 @@ msgstr "Los miembros inician sesión con cuentas de Google de este dominio. Los 
 #, elixir-autogen, elixir-format
 msgid "Only an admin can change another admin's role or remove them."
 msgstr "Solo un administrador puede cambiar el rol de otro administrador o eliminarlo."
+
+#: lib/tuist_web/live/accept_invitation_live.ex:228
+#, elixir-autogen, elixir-format
+msgid "Invitation no longer valid"
+msgstr "La invitación ya no es válida"
+
+#: lib/tuist_web/live/accept_invitation_live.ex:237
+#, elixir-autogen, elixir-format
+msgid "The person who invited you is no longer an admin of the organization. Please ask a current admin to resend the invitation."
+msgstr "La persona que te invitó ya no es administradora de la organización. Pide a un administrador actual que te reenvíe la invitación."

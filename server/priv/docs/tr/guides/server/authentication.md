@@ -283,7 +283,7 @@ Komut aşağıdaki seçenekleri kabul eder:
 | `project:admin:read` | Projeleri ve ayarlarını oku |
 | `project:admin:write` | Projeleri oluşturun, güncelleyin ve silin. Proje oluşturmak, tüm projelere erişimi olan bir belirteç gerektirir |
 | `project:cache:read` | Önbelleğe alınmış ikili dosyaları indir |
-| `project:cache:write` | Önbelleğe alınmış ikili dosyaları yükle |
+| `project:cache:write` | Önbelleğe alınmış ikili dosyaları yükleyin ve uzak önbelleği temizleyin |
 | `project:bundles:read` | Paketleri görüntüle |
 | `project:bundles:write` | Paketleri yükle |
 | `project:tests:read` | Test sonuçlarını oku |
@@ -296,6 +296,8 @@ Komut aşağıdaki seçenekleri kabul eder:
 ### Kapsam grupları {#scope-groups}
 
 Kapsam grupları, tek bir tanımlayıcıyla birden fazla ilgili kapsama erişim izni vermenin kullanışlı bir yolunu sunar. Bir kapsam grubu kullandığınızda, içerdiği tüm bireysel kapsamları kapsayacak şekilde otomatik olarak genişler.
+
+`ci` grubu ve CI OIDC kimlik doğrulaması uzak önbelleği okuyabilir ve yazabilir. 4 Ocak 2027 tarihinden itibaren bu önbelleği temizleyemeyecekleri için CI pipeline'larından `tuist clean --remote` komutunu kaldırın: `tuist cache` yalnızca eksik olanları yükler. Kasıtlı olarak temizlemek için bir proje token'ı veya doğrudan `project:cache:write` kapsamıyla oluşturulmuş bir hesap token'ı kullanın.
 
 | Kapsam Grubu | Dahil Edilen Kapsamlar |
 | --- | --- |

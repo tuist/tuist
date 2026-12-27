@@ -383,7 +383,7 @@ msgstr "Здравствуйте, %{name}! Вы можете сбросить п
 msgid "If you didn't make this request, feel free to ignore this email."
 msgstr "Если вы не отправляли этот запрос, просто проигнорируйте это письмо."
 
-#: lib/tuist_web/live/accept_invitation_live.ex:228
+#: lib/tuist_web/live/accept_invitation_live.ex:246
 #, elixir-autogen, elixir-format
 msgid "Invitation not found"
 msgstr "Приглашение не найдено"
@@ -1063,7 +1063,7 @@ msgstr "OAuth2"
 msgid "This invitation is addressed to %{email}. Log out and sign in with that account to accept it."
 msgstr "Это приглашение отправлено на адрес %{email}. Выйдите из системы и войдите под этой учетной записью, чтобы принять его."
 
-#: lib/tuist_web/live/accept_invitation_live.ex:237
+#: lib/tuist_web/live/accept_invitation_live.ex:255
 #, elixir-autogen, elixir-format
 msgid "We could not find the invitation you are trying to accept. Please ask the inviter to send a new invitation."
 msgstr "Не удалось найти приглашение, которое вы пытаетесь принять. Попросите отправителя выслать новое приглашение."
@@ -1103,7 +1103,7 @@ msgstr "Скопировать токен"
 msgid "Created"
 msgstr "Создано"
 
-#: lib/tuist_web/live/accept_invitation_live.ex:256
+#: lib/tuist_web/live/accept_invitation_live.ex:275
 #, elixir-autogen, elixir-format
 msgid "Dashboard"
 msgstr "Панель управления"
@@ -4358,3 +4358,13 @@ msgstr "Участники входят с помощью аккаунтов Goo
 #, elixir-autogen, elixir-format
 msgid "Only an admin can change another admin's role or remove them."
 msgstr "Только администратор может изменить роль другого администратора или удалить его."
+
+#: lib/tuist_web/live/accept_invitation_live.ex:228
+#, elixir-autogen, elixir-format
+msgid "Invitation no longer valid"
+msgstr "Приглашение больше недействительно"
+
+#: lib/tuist_web/live/accept_invitation_live.ex:237
+#, elixir-autogen, elixir-format
+msgid "The person who invited you is no longer an admin of the organization. Please ask a current admin to resend the invitation."
+msgstr "Пригласивший вас пользователь больше не является администратором организации. Попросите действующего администратора отправить приглашение повторно."

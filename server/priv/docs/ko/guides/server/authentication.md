@@ -283,7 +283,7 @@ tuist account tokens create account-handle \
 | `project:admin:read` | 프로젝트 및 해당 설정 읽기 |
 | `project:admin:write` | 프로젝트를 생성, 수정, 삭제합니다. 프로젝트 생성은 모든 프로젝트에 대한 액세스 권한이 있는 토큰이 필요합니다. |
 | `project:cache:read` | 캐시된 바이너리 다운로드 |
-| `project:cache:write` | 캐시된 바이너리 업로드 |
+| `project:cache:write` | 캐시된 바이너리 업로드 및 원격 캐시 정리 |
 | `project:bundles:read` | 번들 보기 |
 | `project:bundles:write` | 번들 업로드 |
 | `project:tests:read` | 테스트 결과 읽기 |
@@ -296,6 +296,8 @@ tuist account tokens create account-handle \
 ### 스코프 그룹 {#scope-groups}
 
 스코프 그룹은 단일 식별자로 여러 관련 스코프를 편리하게 부여하는 방법입니다. 스코프 그룹을 사용하면 포함된 모든 개별 스코프가 자동으로 확장되어 적용됩니다.
+
+`ci` 그룹 및 CI OIDC 인증은 원격 캐시를 읽고 쓸 수 있습니다. 2027년 1월 4일부터는 원격 캐시를 정리할 수 없으므로 CI 파이프라인에서 `tuist clean --remote`를 제거하세요. `tuist cache`는 누락된 항목만 업로드합니다. 의도적으로 캐시를 정리하려면 프로젝트 토큰이나 `project:cache:write` 스코프로 생성된 계정 토큰을 사용하세요.
 
 | 스코프 그룹 | 포함된 스코프 |
 | --- | --- |
