@@ -2177,9 +2177,10 @@ defmodule Tuist.Accounts do
   keep the organization's SSO identity linked. `:actor` and `:source`
   attribute the audit entry.
 
-  Callers acting for someone pass `:may_change_admins`, whether that person has
-  admin authority (`:admin_role_assign`). When false, removing a current admin is
-  refused with `{:error, :admin_required}`.
+  Removing a current admin is refused with `{:error, :admin_required}` unless
+  `:may_change_admins` is true. Callers acting for someone pass whether that
+  person has admin authority (`:admin_role_assign`); SCIM and Tuist itself pass
+  true.
   """
   def remove_user_from_organization(
         %User{id: user_id} = user,
@@ -2262,7 +2263,7 @@ defmodule Tuist.Accounts do
     enforce_last_admin? = Keyword.get(opts, :enforce_last_admin, true)
 
     cond do
-      admin? and not Keyword.get(opts, :may_change_admins, true) -> Repo.rollback(:admin_required)
+      admin? and not Keyword.get(opts, :may_change_admins, false) -> Repo.rollback(:admin_required)
       account_owner?(%User{id: user_id}, %Organization{id: organization_id}) -> Repo.rollback(:account_owner)
       enforce_last_admin? and admin? and last_admin?(organization_id) -> Repo.rollback(:last_admin)
       true -> :ok
@@ -2471,21 +2472,31 @@ defmodule Tuist.Accounts do
     invitation
   end
 
+  @doc """
+  Sends the invitation again with a new token. `inviter`, who resends it,
+  becomes its inviter: an admin invitation needs one who is still an admin.
+  """
   def resend_invitation(%Invitation{} = invitation, %{url: url_fun, inviter: %User{} = inviter}, opts \\ [])
       when is_function(url_fun, 1) do
     token = Keyword.get(opts, :token, Tuist.Tokens.generate_token(16))
-    invitation = Repo.preload(invitation, [:inviter, :organization])
+    invitation = Repo.preload(invitation, :organization)
     account = get_account_from_organization(invitation.organization)
 
-    result =
+    changeset =
       invitation
-      |> Invitation.resend_changeset(%{token: token})
+      |> Invitation.resend_changeset(%{token: token, inviter_id: inviter.id})
       |> limit_invitation_email(invitation.invitee_email, inviter.id, invitation.organization_id)
-      |> Repo.update()
+
+    # The new inviter's row before the invitation's, as in `accept_held_invitation/1`.
+    result =
+      Repo.transact(fn ->
+        hold_member(inviter.id)
+        Repo.update(changeset)
+      end)
 
     if match?({:ok, _invitation}, result) and Environment.mail_configured?() do
       UserNotifier.deliver_invitation(invitation.invitee_email, %{
-        inviter: invitation.inviter,
+        inviter: inviter,
         to: %{organization: invitation.organization, account: account},
         url: url_fun.(token)
       })
@@ -2587,7 +2598,9 @@ defmodule Tuist.Accounts do
 
   Returns `{:error, :credentials_revoked}` when the owner of the invitee's
   address claimed the account since `invitee` was read, so that whoever held
-  the account before can't accept for them.
+  the account before can't accept for them, and `{:error, :inviter_not_admin}`
+  when the invitation grants the Admin role and its inviter no longer
+  administers the organization.
   """
   def accept_invitation(%{invitee: %User{} = invitee} = attrs) do
     with {:ok, _} = accepted <- issue_account_access(invitee, fn -> accept_held_invitation(attrs) end) do
@@ -2602,7 +2615,14 @@ defmodule Tuist.Accounts do
          invitee: %User{} = invitee,
          organization: %Organization{} = organization
        }) do
-    case Repo.get(Invitation, invitation.id) do
+    query = from(i in Invitation, where: i.id == ^invitation.id)
+
+    # The inviter, then the invitation, then the inviter's role: the order an
+    # account claim takes them (`revoke_unproven_credentials/3`), so the two
+    # can't deadlock. A resend in between changes the token, which is refused.
+    if inviter_id = Repo.one(from(i in query, select: i.inviter_id)), do: hold_member(inviter_id)
+
+    case Repo.one(from(i in query, lock: "FOR UPDATE")) do
       nil ->
         {:error, :not_found}
 
@@ -2610,18 +2630,40 @@ defmodule Tuist.Accounts do
         {:error, :not_found}
 
       %Invitation{} = invitation ->
-        if Invitation.expired?(invitation) do
-          {:error, :expired}
-        else
-          add_user_to_organization(invitee, organization,
-            role: String.to_existing_atom(invitation.role),
-            actor: invitee,
-            source: :invitation
-          )
+        inviter = %User{id: invitation.inviter_id}
 
-          Repo.delete(invitation)
+        cond do
+          Invitation.expired?(invitation) ->
+            {:error, :expired}
+
+          invitation.role == "admin" and not hold_admin?(inviter, organization) ->
+            {:error, :inviter_not_admin}
+
+          true ->
+            # The event's member accepted; its actor is who granted the role.
+            add_user_to_organization(invitee, organization,
+              role: String.to_existing_atom(invitation.role),
+              actor: inviter,
+              source: :invitation
+            )
+
+            Repo.delete(invitation)
         end
     end
+  end
+
+  # Whether the user administers the organization. Share-locks their membership,
+  # so a demotion or removal under way commits before this reads it, and a later
+  # one waits for the caller's transaction.
+  defp hold_admin?(%User{id: user_id} = user, %Organization{id: organization_id} = organization) do
+    query =
+      from([_u, r] in membership_query(user_id, organization_id),
+        where: r.name == "admin",
+        select: r.id,
+        lock: "FOR SHARE"
+      )
+
+    not is_nil(Repo.one(query)) or account_owner?(user, organization)
   end
 
   def delete_invitation(%{invitation: %Invitation{} = invitation}) do
@@ -3059,25 +3101,28 @@ defmodule Tuist.Accounts do
 
       case role |> OrganizationRole.update_changeset(attrs) |> Repo.update() do
         {:ok, updated} ->
-          added = updated.permissions -- role.permissions
-          removed = role.permissions -- updated.permissions
-
-          if added != [] or removed != [] do
-            insert_role_event!(role.organization, :role_permissions_changed,
-              role: Atom.to_string(role.preset),
-              permissions_added: added,
-              permissions_removed: removed,
-              actor: Keyword.get(opts, :actor),
-              source: Keyword.get(opts, :source, :system)
-            )
-          end
-
+          record_permissions_change!(role.organization, role, updated.permissions, opts)
           updated
 
         {:error, changeset} ->
           Repo.rollback(changeset)
       end
     end)
+  end
+
+  defp record_permissions_change!(organization, %OrganizationRole{} = role, permissions, opts) do
+    added = permissions -- role.permissions
+    removed = role.permissions -- permissions
+
+    if added != [] or removed != [] do
+      insert_role_event!(organization, :role_permissions_changed,
+        role: Atom.to_string(role.preset),
+        permissions_added: added,
+        permissions_removed: removed,
+        actor: Keyword.get(opts, :actor),
+        source: Keyword.get(opts, :source, :system)
+      )
+    end
   end
 
   @doc """
@@ -3690,7 +3735,11 @@ defmodule Tuist.Accounts do
     with %Organization{} = organization <- Repo.get(Organization, organization_id),
          false <- issued_by_organization?(identity, organization),
          true <- other_members?(user, organization) do
-      remove_user_from_organization(user, organization, enforce_last_admin: false, actor: user)
+      remove_user_from_organization(user, organization,
+        enforce_last_admin: false,
+        may_change_admins: true,
+        actor: user
+      )
     end
 
     :ok
@@ -3877,7 +3926,7 @@ defmodule Tuist.Accounts do
     Repo.delete_all(from(i in Invitation, where: i.organization_id == ^organization_id))
 
     for member <- get_organization_members(organization), member.id != owner.id do
-      :ok = remove_user_from_organization(member, organization, enforce_last_admin: false)
+      :ok = remove_user_from_organization(member, organization, enforce_last_admin: false, may_change_admins: true)
     end
 
     Repo.update_all(from(o in Organization, where: o.id == ^organization_id),
@@ -3901,8 +3950,14 @@ defmodule Tuist.Accounts do
     )
 
     # An admin decides what the other roles allow, so those return to the defaults.
-    Repo.delete_all(from(r in OrganizationRole, where: r.organization_id == ^organization_id))
-    Repo.insert_all(OrganizationRole, OrganizationRole.preset_entries(organization_id))
+    defaults = OrganizationRole.preset_entries(organization_id)
+    {_, replaced} = Repo.delete_all(from(r in OrganizationRole, where: r.organization_id == ^organization_id, select: r))
+    Repo.insert_all(OrganizationRole, defaults)
+
+    for role <- replaced do
+      %{permissions: permissions} = Enum.find(defaults, &(&1.preset == role.preset))
+      record_permissions_change!(organization, role, permissions, source: :system)
+    end
 
     # Agents send code to these providers. Models and routes go with them.
     Repo.delete_all(from(c in OrganizationAIConnection, where: c.organization_id == ^organization_id))

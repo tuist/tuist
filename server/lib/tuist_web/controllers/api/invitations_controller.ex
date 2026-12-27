@@ -67,6 +67,7 @@ defmodule TuistWeb.API.InvitationsController do
       ) do
     subject = Authentication.authenticated_subject(conn)
     role = Map.get(body, :role, "user")
+    inviter = inviter_from_subject(subject)
 
     organization = Accounts.get_organization_by_handle(organization_name)
 
@@ -90,10 +91,17 @@ defmodule TuistWeb.API.InvitationsController do
         |> put_status(:forbidden)
         |> json(%{message: "The authenticated subject is not authorized to perform this action"})
 
-      is_nil(inviter_from_subject(subject)) ->
+      is_nil(inviter) ->
         conn
         |> put_status(:forbidden)
         |> json(%{message: "The authenticated subject is not authorized to perform this action"})
+
+      # An account token outlives its creator's admin role, but the invitation
+      # it sends in their name couldn't be accepted.
+      role == "admin" and Authorization.authorize(:admin_role_assign, inviter, organization.account) != :ok ->
+        conn
+        |> put_status(:forbidden)
+        |> json(%{message: "The creator of the token must be an admin of the organization to invite an admin."})
 
       !is_nil(
         Accounts.get_invitation_by_invitee_email_and_organization(
@@ -116,7 +124,6 @@ defmodule TuistWeb.API.InvitationsController do
         |> json(%{message: "The invitee email address is not a valid email address."})
 
       true ->
-        inviter = inviter_from_subject(subject)
         inviter_account = Accounts.get_account_from_user(inviter)
 
         result =

@@ -131,7 +131,7 @@ defmodule Tuist.Sandboxes.PortsTest do
     assert {:error, :unauthorized} = Ports.validate(port.id, token)
     organization = organization |> Ecto.Changeset.change(sso_enforced: false, mfa_required_at: nil) |> Repo.update!()
     assert {:ok, _} = Ports.validate(port.id, token)
-    :ok = Accounts.remove_user_from_organization(user, organization)
+    :ok = Accounts.remove_user_from_organization(user, organization, may_change_admins: true)
     assert {:error, :unauthorized} = Ports.validate(port.id, token)
   end
 

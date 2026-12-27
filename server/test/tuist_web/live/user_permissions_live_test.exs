@@ -93,7 +93,7 @@ defmodule TuistWeb.UserPermissionsLiveTest do
 
     other_admin = AccountsFixtures.user_fixture()
     Accounts.add_user_to_organization(other_admin, organization, role: :admin)
-    {:ok, _} = Accounts.update_user_role_in_organization(admin, organization, :user)
+    {:ok, _} = Accounts.update_user_role_in_organization(admin, organization, :user, may_change_admins: true)
 
     view |> element("#save-permissions") |> render_click()
 

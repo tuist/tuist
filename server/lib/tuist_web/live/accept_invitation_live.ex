@@ -222,6 +222,24 @@ defmodule TuistWeb.AcceptInvitationLive do
                     )
                   }
                 />
+              <% @invitee_state == :inviter_not_admin -> %>
+                <div data-part="header">
+                  <h1 data-part="title">
+                    {dgettext("dashboard_account", "Invitation no longer valid")}
+                  </h1>
+                </div>
+                <.alert
+                  id="invitation-inviter-not-admin"
+                  type="secondary"
+                  status="error"
+                  size="small"
+                  title={
+                    dgettext(
+                      "dashboard_account",
+                      "The person who invited you is no longer an admin of the organization. Please ask a current admin to resend the invitation."
+                    )
+                  }
+                />
               <% true -> %>
                 <div data-part="header">
                   <h1 data-part="title">
@@ -244,7 +262,8 @@ defmodule TuistWeb.AcceptInvitationLive do
 
             <div
               :if={
-                @invitee_state in [:not_found, :expired] or match?({:mismatched, _}, @invitee_state) or
+                @invitee_state in [:not_found, :expired, :inviter_not_admin] or
+                  match?({:mismatched, _}, @invitee_state) or
                   @accepted or
                   @declined
               }
@@ -305,6 +324,9 @@ defmodule TuistWeb.AcceptInvitationLive do
 
       {{:error, :not_found}, _path} ->
         resume_or_assign_invitation_state(socket, :not_found)
+
+      {{:error, :inviter_not_admin}, _path} ->
+        resume_or_assign_invitation_state(socket, :inviter_not_admin)
 
       # The owner of the address claimed the account, which ended this session.
       {{:error, :credentials_revoked}, _path} ->

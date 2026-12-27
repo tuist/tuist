@@ -83,8 +83,8 @@ defmodule TuistWeb.API.OrganizationsControllerTest do
 
       own_organization_only.(restricted_token)
 
-      Accounts.remove_user_from_organization(user, organization)
-      Accounts.remove_user_from_organization(user, other_organization)
+      Accounts.remove_user_from_organization(user, organization, may_change_admins: true)
+      Accounts.remove_user_from_organization(user, other_organization, may_change_admins: true)
 
       own_organization_only.(token)
 

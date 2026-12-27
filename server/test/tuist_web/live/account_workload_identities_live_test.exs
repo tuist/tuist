@@ -571,7 +571,10 @@ defmodule TuistWeb.AccountWorkloadIdentitiesLiveTest do
     lv = open(context)
 
     {:ok, _} =
-      Accounts.update_user_role_in_organization(context.user, context.organization, :viewer, enforce_last_admin: false)
+      Accounts.update_user_role_in_organization(context.user, context.organization, :viewer,
+        enforce_last_admin: false,
+        may_change_admins: true
+      )
 
     Process.flag(:trap_exit, true)
     assert catch_exit(submit(lv, context.params))
