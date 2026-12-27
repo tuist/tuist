@@ -62,8 +62,11 @@ defmodule Tuist.Sandboxes.DevinIntegrations do
 
       save = fn ->
         mutate(account_id, user, fn account ->
-          (get(account.id) || %DevinIntegration{account_id: account.id})
+          existing = get(account.id)
+
+          (existing || %DevinIntegration{account_id: account.id})
           |> DevinIntegration.changeset(attrs)
+          |> stamp_connection(existing)
           |> Repo.insert_or_update()
         end)
       end
@@ -138,21 +141,34 @@ defmodule Tuist.Sandboxes.DevinIntegrations do
 
   defp log_change(result, _change, _user), do: result
 
+  # A new connection, or one after a disconnect, starts now. Saving a
+  # connected integration again keeps its stamp, so its sessions' grants stand.
+  defp stamp_connection(changeset, %DevinIntegration{enabled: true}), do: changeset
+
+  defp stamp_connection(changeset, _existing),
+    do: Ecto.Changeset.put_change(changeset, :connected_at, DateTime.utc_now(:second))
+
   @doc """
   Whether an exchanged Devin grant (`devin_integration_id` and
-  `devin_org_id` in its claims) still stands: its integration is connected
-  to the account, to the Devin organization the grant was issued for.
-  Reconnecting keeps the row, so the organization is what tells another
-  Devin account's connection apart.
+  `devin_org_id` in its claims, issued at `issued_at`, its `iat`) still
+  stands: its integration is connected to the account, to the Devin
+  organization the grant was issued for, since before the grant was issued.
+  Reconnecting keeps the row, so the organization and the connection's
+  start are what tell a later connection apart. A row connected before the
+  stamp existed has none.
   """
-  def grant_stands?(id, account_id, org_id) do
+  def grant_stands?(id, account_id, org_id, issued_at) when is_integer(issued_at) do
+    issued_at = DateTime.from_unix!(issued_at)
+
     Repo.exists?(
       from i in DevinIntegration,
         where:
           i.id == ^id and i.account_id == ^account_id and i.devin_org_id == ^org_id and i.enabled and
-            not is_nil(i.api_token)
+            not is_nil(i.api_token) and (is_nil(i.connected_at) or i.connected_at <= ^issued_at)
     )
   end
+
+  def grant_stands?(_id, _account_id, _org_id, _issued_at), do: false
 
   @doc """
   The integration's sandboxes that still exist, running, paused or failed,

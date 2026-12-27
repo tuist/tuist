@@ -107,10 +107,11 @@ defmodule Tuist.Guardian do
 
   # A Devin session's grant ends with its integration: disconnecting Devin
   # revokes the CI tokens its sessions exchanged, not only new exchanges, and
-  # reconnecting another Devin organization (the same row) doesn't revive them.
+  # reconnecting (the same row, for the same or another Devin organization)
+  # doesn't revive them.
   defp connection_stands?(%{"devin_integration_id" => id} = claims, account) when is_binary(id) do
     case claims["devin_org_id"] do
-      org_id when is_binary(org_id) -> DevinIntegrations.grant_stands?(id, account.id, org_id)
+      org_id when is_binary(org_id) -> DevinIntegrations.grant_stands?(id, account.id, org_id, claims["iat"])
       _ -> false
     end
   end

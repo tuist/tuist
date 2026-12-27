@@ -21,6 +21,8 @@ defmodule Tuist.Sandboxes.DevinIntegration do
     field :linux_outpost_id, :string
     field :macos_outpost_id, :string
     field :devin_org_id, :string
+    # When the current connection started; grants issued before it don't stand.
+    field :connected_at, :utc_datetime
     field :xcode_version, :string
     field :max_sessions, :integer, default: 10
     field :last_error, :string

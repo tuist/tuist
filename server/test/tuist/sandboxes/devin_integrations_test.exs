@@ -124,6 +124,25 @@ defmodule Tuist.Sandboxes.DevinIntegrationsTest do
     refute log =~ token
   end
 
+  test "a connection is stamped when it starts, not when a connected integration is saved again", %{
+    user: user,
+    account: account
+  } do
+    stub(Client, :outposts, fn _ -> {:ok, [outpost("op_l", "tuist-linux"), outpost("op_m", "tuist-macos")]} end)
+
+    assert {:ok, %{connected_at: %DateTime{} = first}} =
+             DevinIntegrations.connect(account.id, user, %{"api_token" => "cog_a"})
+
+    stale = DateTime.add(first, -3600)
+    account.id |> DevinIntegrations.get() |> Ecto.Changeset.change(connected_at: stale) |> Repo.update!()
+
+    assert {:ok, %{connected_at: ^stale}} = DevinIntegrations.connect(account.id, user, %{"api_token" => "cog_a"})
+
+    assert {:ok, _} = DevinIntegrations.disconnect(account.id, user)
+    assert {:ok, %{connected_at: reconnected}} = DevinIntegrations.connect(account.id, user, %{"api_token" => "cog_a"})
+    assert DateTime.after?(reconnected, stale)
+  end
+
   test "disconnecting queues the cleanup of the integration's sandboxes", %{user: user, account: account} do
     stub(Client, :outposts, fn _ -> {:ok, [outpost("op_l", "tuist-linux"), outpost("op_m", "tuist-macos")]} end)
     {:ok, integration} = DevinIntegrations.connect(account.id, user, %{"api_token" => "cog_a"})

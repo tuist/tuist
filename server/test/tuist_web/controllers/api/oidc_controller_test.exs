@@ -692,6 +692,32 @@ defmodule TuistWeb.API.OIDCControllerTest do
       assert {:error, :credentials_revoked} = Tuist.Guardian.resource_from_token(token)
     end
 
+    test "a grant stays revoked when the account reconnects the same Devin organization", %{
+      conn: conn,
+      integration: integration
+    } do
+      %{"access_token" => token} = conn |> exchange_devin_token() |> json_response(:ok)
+      reconnected_at = :second |> DateTime.utc_now() |> DateTime.add(1)
+
+      integration
+      |> Ecto.Changeset.change(enabled: false, api_token: nil)
+      |> Tuist.Repo.update!()
+      |> Ecto.Changeset.change(enabled: true, api_token: "cog_again", connected_at: reconnected_at)
+      |> Tuist.Repo.update!()
+
+      assert {:error, :credentials_revoked} = Tuist.Guardian.resource_from_token(token)
+    end
+
+    test "a grant issued after the integration connected stands", %{conn: conn, integration: integration} do
+      integration
+      |> Ecto.Changeset.change(connected_at: :second |> DateTime.utc_now() |> DateTime.add(-60))
+      |> Tuist.Repo.update!()
+
+      %{"access_token" => token} = conn |> exchange_devin_token() |> json_response(:ok)
+
+      assert {:ok, _subject, _claims} = Tuist.Guardian.resource_from_token(token)
+    end
+
     test "logs who signed in and who was refused, without the token", %{
       conn: conn,
       account: account,
