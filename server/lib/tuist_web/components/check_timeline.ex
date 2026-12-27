@@ -61,8 +61,7 @@ defmodule TuistWeb.CheckTimeline do
           <.link
             patch={
               @path.(%{
-                "target" => if(row.target.target_id == @focus, do: "", else: row.target.target_id),
-                "page" => nil
+                "target" => if(row.target.target_id == @focus, do: "", else: row.target.target_id)
               })
             }
             aria-label={

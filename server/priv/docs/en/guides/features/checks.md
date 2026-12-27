@@ -80,7 +80,7 @@ Only members of your organization can read logs, including the job's own. If you
 
 ### All targets {#targets}
 
-The table under the graph lists every target, with what failed and what runs first. Search it or filter it by status or by the target its rows relate to. Choose a group to list its targets, or a target to list what it waits for and what waits for it. The address of the page keeps your choice, so you can share it.
+The table under the graph lists every target, with what failed and what runs first. Search it or filter it by status, and choose a target to open its log. A large graph draws some targets as a group: choose one to list only its targets. The address of the page keeps your choice, so you can share it.
 
 The graph needs the repository to be [connected to a Tuist project](#cache), because Struo reports its progress there. Without one, the page lists the run's jobs. When several jobs report targets, choose one with the **Job** dropdown.
 

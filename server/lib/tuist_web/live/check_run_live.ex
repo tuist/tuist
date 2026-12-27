@@ -1,7 +1,7 @@
 defmodule TuistWeb.CheckRunLive do
   @moduledoc """
   One check run and its jobs, kept current while the page is open. A job's
-  targets are a graph or a timeline, with the log of the chosen one next to it.
+  targets are a graph or a timeline, with the log of the chosen one under it.
   The log of a whole job is on its runner job's page. Any user can open a public
   account's runs, but only its members see what they printed
   (`Tuist.Checks.logs_readable?/2`).
@@ -35,7 +35,17 @@ defmodule TuistWeb.CheckRunLive do
   alias TuistWeb.Errors.NotFoundError
   alias TuistWeb.Utilities.SHA
 
-  @params ["job", "target", "view", "search", "page", "filter_status_op", "filter_status_val", "filter_target_op"]
+  @params [
+    "job",
+    "target",
+    "view",
+    "search",
+    "page",
+    "filter_status_op",
+    "filter_status_val",
+    "filter_group_op",
+    "filter_group_val"
+  ]
 
   # Struo reports a batch of events every 150 ms or so, and a job of a large
   # repository thousands of targets.
@@ -85,7 +95,7 @@ defmodule TuistWeb.CheckRunLive do
   end
 
   def handle_event("add_filter", %{"value" => filter_id}, socket) do
-    query = Filter.Operations.add_filter_to_query(filter_id, socket, filter_query(socket.assigns.params))
+    query = Filter.Operations.add_filter_to_query(filter_id, socket, socket.assigns.params)
 
     {:noreply,
      socket
@@ -94,7 +104,7 @@ defmodule TuistWeb.CheckRunLive do
   end
 
   def handle_event("update_filter", params, socket) do
-    query = Filter.Operations.update_filters_in_query(params, socket, filter_query(socket.assigns.params))
+    query = Filter.Operations.update_filters_in_query(params, socket, socket.assigns.params)
     {:noreply, socket |> push_filters(query) |> push_event("close-dropdown", %{id: "all", all: true})}
   end
 
@@ -174,12 +184,11 @@ defmodule TuistWeb.CheckRunLive do
   end
 
   defp list_targets(%{assigns: %{params: params} = assigns} = socket) do
-    available = CheckTargets.available_filters(assigns.graph_nodes, params["target"])
-    active = params |> filter_query() |> Filter.Operations.decode_filters_from_query(available)
+    available = CheckTargets.available_filters(assigns.graph_nodes)
+    active = Filter.Operations.decode_filters_from_query(params, available)
 
     list =
-      CheckTargets.list(assigns.targets, assigns.graph_nodes, assigns.graph_node_ids,
-        focus: params["target"],
+      CheckTargets.list(assigns.targets, assigns.graph_nodes,
         search: params["search"],
         filters: active,
         page: parse_page(params["page"])
@@ -188,20 +197,12 @@ defmodule TuistWeb.CheckRunLive do
     socket |> assign(available_filters: available, active_filters: active, target_list: list) |> open_log()
   end
 
-  # The chosen target is one of the table's filters, but `target` names it,
-  # since it also opens its log.
-  defp filter_query(%{"target" => target} = params) when target != "",
-    do: params |> Map.put("filter_target_val", target) |> Map.put_new("filter_target_op", "==")
+  defp push_filters(%{assigns: assigns} = socket, query),
+    do: push_patch(socket, to: run_path(%{assigns | params: %{}}, Map.delete(query, "page")))
 
-  defp filter_query(params), do: params
-
-  defp push_filters(%{assigns: %{params: params} = assigns} = socket, query) do
-    {target, query} = Map.pop(query, "filter_target_val")
-    # Without a target, an empty one keeps a log closed that the reader closed.
-    target = if target in [nil, ""], do: params["target"] && "", else: target
-    query = Map.delete(Map.put(query, "target", target), "page")
-    push_patch(socket, to: run_path(%{assigns | params: %{}}, query))
-  end
+  # The group the table lists, which the graph marks.
+  defp listed_group(filters),
+    do: Enum.find_value(filters, &(&1.field == :group and &1.operator == :== and &1.value)) || nil
 
   # The target the reader chose. Until they choose or close one, it is the one
   # that broke. An empty `target` is a closed log.
@@ -267,9 +268,7 @@ defmodule TuistWeb.CheckRunLive do
   end
 
   # The page's path with some of its params changed. nil removes one.
-  # Choosing another target lists what is around it, whatever the filter said.
   defp run_path(%{selected_account: account, run: run, params: params}, changes) do
-    changes = if Map.has_key?(changes, "target"), do: Map.put_new(changes, "filter_target_op", nil), else: changes
     params = for {name, value} <- Map.merge(params, changes), value != nil, do: {name, to_string(value)}
     ~p"/#{account.name}/checks/run/#{run.id}?#{params}"
   end
@@ -532,15 +531,17 @@ defmodule TuistWeb.CheckRunLive do
         </:actions>
         <.card_section data-part="graph-section">
           <.check_summary targets={@targets} />
-          <div data-part="graph-and-log" data-log-open={@log_target != nil}>
+          <div data-part="graph-and-log">
             <.check_graph
               :if={@params["view"] != "timeline"}
               id={"check-graph-#{@graph_job.id}"}
               nodes={@graph_nodes}
               selected={
-                (@log_target && @graph_node_ids[@log_target.target_id]) || @target_list.node_id
+                (@log_target && @graph_node_ids[@log_target.target_id]) ||
+                  listed_group(@active_filters)
               }
               focus={@params["target"]}
+              group={listed_group(@active_filters)}
               now={@now}
               path={&run_path(assigns, &1)}
             />
@@ -557,6 +558,7 @@ defmodule TuistWeb.CheckRunLive do
               :if={@log_target}
               id="check-log"
               target={@log_target}
+              chosen={@params["target"] != nil}
               targets={@targets}
               route={@log_route}
               log={@log}

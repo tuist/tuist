@@ -195,49 +195,20 @@
   }
 
   & [data-part="graph-section"] {
-    container-type: inline-size;
     gap: var(--noora-spacing-8);
   }
 
   & [data-part="graph-and-log"] {
     --check-graph-height: min(680px, 80vh);
 
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
+    display: flex;
+    flex-direction: column;
     gap: var(--noora-spacing-6);
 
     & > .check-log {
-      max-height: var(--check-graph-height);
-    }
-
-    /* Side by side, both are as tall, however short the graph or the log. */
-    @container (min-width: 900px) {
-      &[data-log-open] {
-        grid-template-columns: minmax(0, 1fr) minmax(400px, 44%);
-
-        & > * {
-          box-sizing: border-box;
-          height: min(560px, 80vh);
-        }
-
-        & > .check-graph > [data-part="viewport"] {
-          flex: 1;
-        }
-
-        /* A short timeline doesn't leave half the section empty. */
-        &:has(> .check-timeline) {
-          grid-template-rows: minmax(400px, auto);
-
-          & > * {
-            height: auto;
-            max-height: min(560px, 80vh);
-          }
-
-          & > .check-log {
-            contain: size;
-          }
-        }
-      }
+      max-height: min(480px, 60vh);
+      /* Clear of the page's header when it is brought into view. */
+      scroll-margin-block: var(--noora-spacing-10);
     }
   }
 

@@ -226,35 +226,31 @@ defmodule TuistWeb.ChecksLiveTest do
 
     view |> element("#check-targets-search-form") |> render_change(%{"search" => "crate40"})
     view |> element("#check-targets-table tbody tr", "crate40") |> render_click()
-    table = view |> element("#check-targets-table") |> render()
-
-    for {name, relation} <- [{"crate40", "Selected"}, {"crate39", "Dependent"}, {"crate41", "Dependency"}] do
-      assert table =~ name
-      assert table =~ relation
-    end
-
+    assert has_element?(view, "#check-log h3", "crate40")
     assert has_element?(view, "#{group}[data-selected]")
 
-    # The table's filters are Noora's, and the chosen target is one of them.
-    render_click(view, "add_filter", %{"value" => "status"})
+    # Choosing a target leaves the table and its filters as they are.
+    view |> element("#check-targets-search-form") |> render_change(%{"search" => ""})
+    assert has_element?(view, "#check-targets-table tbody tr", "crate33")
+    view |> element("[data-part=node][data-target='lib/core'] a") |> render_click()
+    assert has_element?(view, "#check-log h3", "lib/core")
+    assert has_element?(view, "#group", "cargo")
+    refute has_element?(view, "#check-targets-table td", "lib")
+
     change = &%{"type" => &1, "payload_filter_id" => &2, "value" => &3}
+    render_click(view, "update_filter", change.("change_operator", "group", "!="))
+    assert has_element?(view, "#check-targets-table td", "lib")
+    refute has_element?(view, "#check-targets-table tbody tr", "crate33")
+
+    view |> element("#group [data-part=delete-icon]") |> render_click()
+    render_click(view, "add_filter", %{"value" => "status"})
     render_click(view, "update_filter", change.("change_value", "status", "failed"))
-    refute has_element?(view, "#check-targets-table")
-    render_click(view, "update_filter", change.("change_operator", "target", "!="))
     assert has_element?(view, "#check-targets-table tbody tr", "crate33")
     refute has_element?(view, "#check-targets-table tbody tr", "crate34")
-    assert has_element?(view, "#check-log h3", "crate40")
-
-    view |> element("#target [data-part=delete-icon]") |> render_click()
-    refute has_element?(view, "[data-part=node][data-selected]")
-    refute has_element?(view, "#check-log")
-    assert has_element?(view, "#status", "Failed")
-
-    view |> element("#status [data-part=delete-icon]") |> render_click()
-    assert has_element?(view, "#check-targets-table tbody tr", "app")
+    assert has_element?(view, "#check-log h3", "lib/core")
   end
 
-  test "a failed run opens the log of the target that broke, next to the graph or the timeline", %{
+  test "a failed run opens the log of the target that broke, under the graph or the timeline", %{
     conn: conn,
     url: url,
     account: account

@@ -1,6 +1,6 @@
 defmodule TuistWeb.CheckLog do
   @moduledoc """
-  What one target of a check job printed (`Tuist.Checks.Logs`), next to the
+  What one target of a check job printed (`Tuist.Checks.Logs`), under the
   graph or the timeline it was chosen in.
   """
   use Phoenix.Component
@@ -46,6 +46,7 @@ defmodule TuistWeb.CheckLog do
 
   attr :id, :string, required: true
   attr :target, :map, required: true
+  attr :chosen, :boolean, default: false, doc: "Whether the reader chose the target, which brings its log into view."
   attr :targets, :list, required: true, doc: "Every target, as `TuistWeb.CheckGraph.resolve/2` returns them."
   attr :route, :list, required: true, doc: "What `route/3` returns."
 
@@ -68,6 +69,8 @@ defmodule TuistWeb.CheckLog do
     <section
       id={@id}
       class="check-log"
+      phx-hook="CheckLog"
+      data-chosen={@chosen && @target.target_id}
       aria-label={dgettext("dashboard_checks", "Log of %{target}", target: @target.target_id)}
     >
       <div data-part="header">
@@ -79,7 +82,7 @@ defmodule TuistWeb.CheckLog do
               </span>
               <.link
                 :if={is_binary(crumb)}
-                patch={@path.(%{"target" => crumb, "page" => nil})}
+                patch={@path.(%{"target" => crumb})}
                 title={crumb}
               >
                 {CheckGraph.name(crumb)}
@@ -103,7 +106,7 @@ defmodule TuistWeb.CheckLog do
           variant="secondary"
           size="small"
           icon_only
-          patch={@path.(%{"target" => "", "page" => nil})}
+          patch={@path.(%{"target" => ""})}
           aria-label={dgettext("dashboard_checks", "Close log")}
         >
           <.close />

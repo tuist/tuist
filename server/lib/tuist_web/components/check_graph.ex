@@ -56,7 +56,8 @@ defmodule TuistWeb.CheckGraph do
   attr :id, :string, required: true
   attr :nodes, :list, required: true, doc: "What to draw, from `TuistWeb.CheckGraph.Groups`."
   attr :selected, :string, default: nil, doc: "The ID of the chosen node."
-  attr :focus, :string, default: nil, doc: "The ID the reader chose, which choosing it again clears."
+  attr :focus, :string, default: nil, doc: "The ID of the target the reader chose, which choosing it again clears."
+  attr :group, :string, default: nil, doc: "The ID of the group the table lists, which choosing it again clears."
   attr :now, DateTime, required: true
   attr :path, :any, required: true, doc: "The page's path with these params changed; nil removes one."
 
@@ -104,12 +105,7 @@ defmodule TuistWeb.CheckGraph do
               title={title(target)}
             >
               <.link
-                patch={
-                  @path.(%{
-                    "target" => if(target.target_id == @focus, do: "", else: target.target_id),
-                    "page" => nil
-                  })
-                }
+                patch={@path.(choose(target, @focus, @group))}
                 aria-label={name(target.target_id)}
                 aria-current={target.target_id == @selected && "true"}
                 data-part="node-link"
@@ -207,6 +203,14 @@ defmodule TuistWeb.CheckGraph do
       {directory, _name} -> directory
     end
   end
+
+  # A group has no log, so choosing one lists its targets in the table instead.
+  defp choose(%{members: nil, target_id: id}, focus, _group), do: %{"target" => if(id == focus, do: "", else: id)}
+
+  defp choose(%{target_id: id}, _focus, id), do: %{"filter_group_op" => nil, "filter_group_val" => nil, "page" => nil}
+
+  defp choose(%{target_id: id}, _focus, _group),
+    do: %{"target" => "", "filter_group_op" => "==", "filter_group_val" => id, "page" => nil}
 
   defp description(%{members: [_ | _] = members, status: status}) do
     total = length(members)
