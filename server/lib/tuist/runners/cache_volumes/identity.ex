@@ -48,11 +48,37 @@ defmodule Tuist.Runners.CacheVolumes.Identity do
         not queue_allowed?(job, branch) ->
           {:ok, Map.merge(identity, %{writer_branch: nil, read_only_reason: "runner_profile"})}
 
-        same_repository_queue?(job, identity) ->
+        same_repository_queue(job, identity.repository_id, branch) == {:ok, true} ->
           {:ok, identity}
 
         true ->
           {:ok, %{identity | writer_branch: nil}}
+      end
+    end
+  end
+
+  @doc """
+  Whether a GitHub job whose run names the repository as its own head builds only
+  the repository's own pull requests. The run of a merge queue names it even for a
+  fork's, whatever event started the run, so trust that rests on the head
+  repository needs this check too. `resolve/1` doesn't make it for every job: it
+  leaves `same_repository` true, and skips the queue of a job that can't save.
+  """
+  def verify_merge_queue(job) do
+    branch = Map.get(job, :head_branch)
+
+    if is_binary(branch) and branch != "" and not Profile.merge_queue_branch?(branch) do
+      :ok
+    else
+      with {:ok, %{"head_branch" => branch, "repository" => %{"id" => repository_id}}}
+           when is_binary(branch) and is_integer(repository_id) <- github_run(job),
+           true <- Profile.merge_queue_branch?(branch),
+           {:ok, false} <- same_repository_queue(job, repository_id, branch) do
+        {:error, :merge_queue_fork}
+      else
+        false -> :ok
+        {:ok, true} -> :ok
+        _ -> {:error, :merge_queue_unverified}
       end
     end
   end
@@ -342,24 +368,23 @@ defmodule Tuist.Runners.CacheVolumes.Identity do
   # The answer holds for a queue ref's lifetime: the ref names its pull request
   # and the entry before it, and a pull request never changes its head repository.
   # Other providers build queue refs too, but don't say whose pull request it is.
-  defp same_repository_queue?(%{provider: "github"} = job, %{repository_id: repository_id, writer_branch: branch}) do
-    {:ok, true} ==
-      KeyValueStore.get_or_update(
-        ["runners", "github_merge_queue_same_repository", job.account_id, repository_id, branch],
-        [ttl: @merge_queue_ttl, cache_errors: false],
-        fn ->
-          with {:ok, installation} <- VCS.get_github_app_installation_for_account(job.account_id),
-               github = %{repository_full_handle: job.repository, installation: installation},
-               {:ok, pull_requests} <- queued_pull_requests(github, branch) do
-            same_repository_pull_requests(github, repository_id, pull_requests)
-          else
-            _ -> {:error, :unavailable}
-          end
+  defp same_repository_queue(%{provider: "github"} = job, repository_id, branch) do
+    KeyValueStore.get_or_update(
+      ["runners", "github_merge_queue_same_repository", job.account_id, repository_id, branch],
+      [ttl: @merge_queue_ttl, cache_errors: false],
+      fn ->
+        with {:ok, installation} <- VCS.get_github_app_installation_for_account(job.account_id),
+             github = %{repository_full_handle: job.repository, installation: installation},
+             {:ok, pull_requests} <- queued_pull_requests(github, branch) do
+          same_repository_pull_requests(github, repository_id, pull_requests)
+        else
+          _ -> {:error, :unavailable}
         end
-      )
+      end
+    )
   end
 
-  defp same_repository_queue?(_job, _identity), do: false
+  defp same_repository_queue(_job, _repository_id, _branch), do: {:error, :unavailable}
 
   # The pull requests a queue ref adds to its base branch. The ref
   # (`gh-readonly-queue/<base>/pr-<number>-<parent>`) names one and the commit it
