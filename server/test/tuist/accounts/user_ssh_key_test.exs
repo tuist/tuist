@@ -26,21 +26,6 @@ defmodule Tuist.Accounts.UserSSHKeyTest do
     assert_enqueued(worker: SecurityNotificationWorker, args: %{user_id: user.id, event: "ssh_key_added"})
   end
 
-  test "a key added with an approved sign-in keeps that sign-in", %{user: user} do
-    sso_session = UserMFA.issue_session(user, %{auth_method: :google, provider_organization_id: "tuist.dev"})
-
-    assert {:ok, added} =
-             UserSSHKey.add_with_sign_in(
-               user,
-               sso_session,
-               "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIM14XR8MGVyLBy+ll7yUvkDrbwOx1KYD2DY1f9grkk+6 desk"
-             )
-
-    assert added.name == "desk"
-    assert {added.auth_provider, added.auth_provider_organization_id} == {"google", "tuist.dev"}
-    assert added.mfa_verified_at == sso_session.mfa_verified_at
-  end
-
   test "finds the key and its user from the key an SSH client offers", %{user: user, session: session} do
     {:ok, _} = UserSSHKey.add(user, session, @ed25519, "Laptop")
     [{offered, _}] = :ssh_file.decode(@ed25519, :auth_keys)
@@ -75,7 +60,7 @@ defmodule Tuist.Accounts.UserSSHKeyTest do
     assert {:ok, _} = UserSSHKey.add(user, session, rsa_line(2048))
   end
 
-  test "adding needs the sign-in the user's organizations require", %{user: user} do
+  test "personal registration does not copy a sign-in or require organization MFA", %{user: user} do
     organization = organization_fixture()
     :ok = Tuist.Accounts.add_user_to_organization(user, organization, role: :user)
 
@@ -84,10 +69,9 @@ defmodule Tuist.Accounts.UserSSHKeyTest do
     |> Tuist.Repo.update!()
 
     password_session = user |> Tuist.Accounts.generate_user_session_token() |> Tuist.Accounts.get_user_session()
-    assert {:error, :sign_in_requirement} = UserSSHKey.add(user, password_session, @ed25519)
-
-    assert {:ok, key} = UserSSHKey.add(user, UserMFA.issue_session(user, %{auth_provider: "password"}), @ed25519)
-    assert %DateTime{} = UserSSHKey.sign_in(key).mfa_verified_at
+    assert {:ok, key} = UserSSHKey.add(user, password_session, @ed25519)
+    assert is_nil(key.auth_provider)
+    assert is_nil(key.mfa_verified_at)
   end
 
   test "adding and removing need a fresh session", %{user: user, session: session} do

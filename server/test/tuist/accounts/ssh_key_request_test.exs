@@ -17,7 +17,11 @@ defmodule Tuist.Accounts.SSHKeyRequestTest do
     %{user: user, session: UserMFA.issue_session(user, %{auth_provider: "password"})}
   end
 
-  test "a member adds the waiting key with their sign-in, once", %{user: user, session: session} do
+  test "a member adds the waiting key once without meeting organization MFA", %{user: user} do
+    session = user |> Tuist.Accounts.generate_user_session_token() |> Tuist.Accounts.get_user_session()
+    org = organization_fixture()
+    :ok = Tuist.Accounts.add_user_to_organization(user, org, role: :user)
+    {:ok, _} = Tuist.Accounts.update_organization_mfa_requirement(org, Tuist.Time.utc_now())
     assert {:ok, code, request} = SSHKeyRequest.start(@line, "203.0.113.7")
     assert request.fingerprint == @fingerprint
     assert code =~ ~r/\A[B-DF-HJ-NP-TV-XZ]{8}\z/
@@ -30,13 +34,26 @@ defmodule Tuist.Accounts.SSHKeyRequestTest do
     assert {:ok, key} =
              SSHKeyRequest.confirm(code, @line, String.downcase(SSHKeyRequest.format_confirmation(confirmation)))
 
-    assert %{name: "MacBook", fingerprint: @fingerprint, auth_provider: "password"} = key
+    assert %{name: "MacBook", fingerprint: @fingerprint, auth_provider: nil, mfa_verified_at: nil} = key
     assert key.user_id == user.id
 
     assert SSHKeyRequest.status(code, @line) == :added
     assert SSHKeyRequest.get(code) == nil
     assert {:error, :not_found} = SSHKeyRequest.approve(code, user, session)
     assert {:error, :not_found} = SSHKeyRequest.confirm(code, @line, confirmation)
+  end
+
+  test "a pending approval from an older server does not copy its proof on confirmation", %{user: user, session: session} do
+    {:ok, code, _} = SSHKeyRequest.start(@line, nil)
+    {:ok, confirmation} = SSHKeyRequest.approve(code, user, session)
+
+    code
+    |> SSHKeyRequest.get()
+    |> Ecto.Changeset.change(auth_provider: "password", mfa_verified_at: session.mfa_verified_at)
+    |> Tuist.Repo.update!()
+
+    assert {:ok, key} = SSHKeyRequest.confirm(code, @line, confirmation)
+    assert is_nil(key.mfa_verified_at)
   end
 
   test "a request needs its own key, a fresh sign-in and an unexpired code", %{user: user, session: session} do

@@ -15,6 +15,7 @@ defmodule TuistWeb.AuthenticationSettingsLiveTest do
   alias Tuist.Accounts.UserToken
   alias Tuist.Environment
   alias Tuist.Repo
+  alias Tuist.Sandboxes.SSH
   alias Tuist.SCIM
   alias TuistTestSupport.Fixtures.AccountsFixtures
   alias TuistWeb.Errors.UnauthorizedError
@@ -290,6 +291,32 @@ defmodule TuistWeb.AuthenticationSettingsLiveTest do
     render_click(view, "remove_ssh_key", %{"id" => key.id})
     refute has_element?(view, "#ssh-key-list")
     assert UserSSHKey.list(user) == []
+  end
+
+  test "a password-only registration cannot inherit another browser's corporate sign-in", %{user: user, organization: org} do
+    stub(Tuist.FeatureFlags, :sandboxes_enabled?, fn _ -> true end)
+    user = Repo.preload(user, :account)
+
+    org
+    |> Changeset.change(sso_enforced: true, sso_provider: :google, sso_organization_id: "work.example")
+    |> Repo.update!()
+
+    corporate =
+      Accounts.generate_user_session_token(user, %{auth_method: :google, provider_organization_id: "work.example"})
+
+    personal =
+      post(build_conn(), ~p"/users/log_in", %{
+        "user" => %{"email" => user.email, "password" => AccountsFixtures.valid_user_password()}
+      })
+
+    {:ok, view, _} = personal |> recycle() |> live(~p"/#{user.account.name}/settings/authentication")
+    line = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILdvj/HWTrXc4NCwAQ5nla/8g05vlXnV5/c9iCKjKIa8"
+    render_submit(view, "add_ssh_key", %{"ssh_key" => %{"public_key" => line, "name" => "Laptop"}})
+    {:ok, key} = SSH.authenticate(line)
+    assert Accounts.get_user_session(corporate)
+    accounts = SSH.accounts(%{key | connection_token: Ecto.UUID.generate()})
+    assert Enum.any?(accounts, &(&1.id == user.account.id))
+    refute Enum.any?(accounts, &(&1.id == org.account.id))
   end
 
   test "organization settings show no SSH keys", %{conn: conn, account: account} do

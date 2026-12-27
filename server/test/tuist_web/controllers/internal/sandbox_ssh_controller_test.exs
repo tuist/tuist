@@ -10,6 +10,7 @@ defmodule TuistWeb.Internal.SandboxSSHControllerTest do
   alias Tuist.Environment
   alias Tuist.FeatureFlags
   alias Tuist.Kubernetes.Client
+  alias Tuist.Repo
   alias Tuist.Sandboxes
   alias TuistTestSupport.Fixtures.AccountsFixtures
   alias TuistTestSupport.Fixtures.SandboxesFixtures
@@ -46,6 +47,14 @@ defmodule TuistWeb.Internal.SandboxSSHControllerTest do
     sandbox = SandboxesFixtures.sandbox_fixture(account: org.account, state: :running)
     base = %{public_key: @line, connection_token: Ecto.UUID.generate()}
     resolve = Map.merge(base, %{operation: "resolve", target: org.account.name})
+
+    # A key registered before the upgrade may carry valid MFA proof, but
+    # a gateway without a connection token must not be able to use it.
+    UserSSHKey
+    |> Repo.get_by!(user_id: user.id)
+    |> Ecto.Changeset.change(mfa_verified_at: DateTime.truncate(Tuist.Time.utc_now(), :second))
+    |> Repo.update!()
+
     legacy = json_response(call(conn, Map.delete(resolve, :connection_token)), 403)
     refute legacy["message"] =~ "login <handle>"
     refute Map.has_key?(json_response(call(conn, resolve), 403), "url")

@@ -201,7 +201,7 @@ defmodule Tuist.Sandboxes.SSHTest do
     assert {:error, {:sign_in_required, _}} = SSH.resolve(key, organization.account.name <> "+cccc1")
     assert {:error, {:sign_in_required, _}} = SSH.resolve(key, organization.account.name <> "+absent")
     assert Enum.map(SSH.accounts(key), & &1.id) == [user.account.id]
-    assert {:ok, %{id: ^id}} = SSH.resolve(%{key | connection_token: nil}, "cccc1")
+    assert {:error, :not_found} = SSH.resolve(%{key | connection_token: nil}, "cccc1")
     local = SandboxesFixtures.sandbox_fixture(account: user.account, name: "work-guest", state: :running)
     local_id = local.id
     assert {:error, :workspace_required} = SSH.resolve(key, local.name)

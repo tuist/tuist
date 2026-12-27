@@ -78,8 +78,6 @@ defmodule Tuist.Sandboxes.SSH do
 
   defp protected?(org), do: not UserToken.satisfies_policy?(nil, org)
 
-  defp verified?({:legacy, session}, org), do: UserToken.satisfies_policy?(session, org)
-
   defp verified?(proofs, org) do
     not protected?(org) or
       Enum.any?(proofs, fn {id, session} -> id == org.id and UserToken.satisfies_policy?(session, org) end)
