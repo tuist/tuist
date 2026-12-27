@@ -1820,15 +1820,15 @@ rackFleet:
     alder-runner-b19: enforce
     alder-runner-b20: enforce
     alder-runner-b21: enforce
-    larch-runner-a01: observe
+    larch-runner-a01: enforce
     larch-runner-a02: observe
-    larch-runner-a03: observe
-    larch-runner-a04: observe
+    larch-runner-a03: enforce
+    larch-runner-a04: enforce
     larch-runner-a05: enforce
     larch-runner-a06: observe
     larch-runner-a07: observe
     larch-runner-a08: enforce
-    larch-runner-a09: observe
+    larch-runner-a09: enforce
     larch-runner-a10: enforce
     larch-runner-b01: enforce
     larch-runner-b02: observe
