@@ -112,7 +112,7 @@ msgstr ""
 #: lib/tuist_web/live/organization_ai_settings_live.html.heex:563
 #: lib/tuist_web/live/organization_ai_settings_live.html.heex:677
 #: lib/tuist_web/live/organization_ai_settings_live.html.heex:782
-#: lib/tuist_web/live/user_settings_live.html.heex:387
+#: lib/tuist_web/live/user_settings_live.html.heex:395
 #: lib/tuist_web/live/webhook_live.html.heex:339
 #: lib/tuist_web/live/webhooks_live.html.heex:111
 #, elixir-autogen, elixir-format
@@ -223,13 +223,13 @@ msgstr ""
 #: lib/tuist_web/live/account_settings_live.ex:508
 #: lib/tuist_web/live/account_settings_live.ex:520
 #: lib/tuist_web/live/account_settings_live.html.heex:190
-#: lib/tuist_web/live/user_settings_live.html.heex:395
+#: lib/tuist_web/live/user_settings_live.html.heex:403
 #, elixir-autogen, elixir-format
 msgid "Delete"
 msgstr ""
 
-#: lib/tuist_web/live/user_settings_live.html.heex:335
-#: lib/tuist_web/live/user_settings_live.html.heex:356
+#: lib/tuist_web/live/user_settings_live.html.heex:343
+#: lib/tuist_web/live/user_settings_live.html.heex:364
 #, elixir-autogen, elixir-format
 msgid "Delete account"
 msgstr ""
@@ -429,7 +429,7 @@ msgstr ""
 msgid "If you didn't make this request, feel free to ignore this email."
 msgstr ""
 
-#: lib/tuist_web/live/accept_invitation_live.ex:228
+#: lib/tuist_web/live/accept_invitation_live.ex:246
 #, elixir-autogen, elixir-format
 msgid "Invitation not found"
 msgstr ""
@@ -899,7 +899,7 @@ msgid "User"
 msgstr ""
 
 #: lib/tuist_web/live/account_settings_live.ex:284
-#: lib/tuist_web/live/user_settings_live.html.heex:378
+#: lib/tuist_web/live/user_settings_live.html.heex:386
 #, elixir-autogen, elixir-format
 msgid "Username"
 msgstr ""
@@ -914,7 +914,7 @@ msgstr ""
 msgid "Via shared Slack channel"
 msgstr ""
 
-#: lib/tuist_web/components/workload_identities.ex:307
+#: lib/tuist_web/components/workload_identities.ex:319
 #: lib/tuist_web/live/account_settings_live.ex:28
 #: lib/tuist_web/live/account_settings_live.ex:59
 #: lib/tuist_web/live/account_settings_live.ex:213
@@ -1184,23 +1184,23 @@ msgstr ""
 msgid "What's the name of your company or team? You can change this later in the settings"
 msgstr ""
 
-#: lib/tuist_web/live/user_settings_live.ex:248
+#: lib/tuist_web/live/user_settings_live.ex:247
 #, elixir-autogen, elixir-format
 msgid "Browser default"
 msgstr ""
 
-#: lib/tuist_web/live/user_settings_live.ex:258
+#: lib/tuist_web/live/user_settings_live.ex:257
 #, elixir-autogen, elixir-format
 msgid "Choose your preferred dashboard language."
 msgstr ""
 
-#: lib/tuist_web/live/user_settings_live.ex:255
+#: lib/tuist_web/live/user_settings_live.ex:254
 #, elixir-autogen, elixir-format
 msgid "Dashboard language"
 msgstr ""
 
-#: lib/tuist_web/live/user_settings_live.ex:263
-#: lib/tuist_web/live/user_settings_live.ex:268
+#: lib/tuist_web/live/user_settings_live.ex:262
+#: lib/tuist_web/live/user_settings_live.ex:267
 #, elixir-autogen, elixir-format
 msgid "Language"
 msgstr ""
@@ -1215,7 +1215,7 @@ msgstr ""
 msgid "This invitation is addressed to %{email}. Log out and sign in with that account to accept it."
 msgstr ""
 
-#: lib/tuist_web/live/accept_invitation_live.ex:237
+#: lib/tuist_web/live/accept_invitation_live.ex:255
 #, elixir-autogen, elixir-format
 msgid "We could not find the invitation you are trying to accept. Please ask the inviter to send a new invitation."
 msgstr ""
@@ -1260,7 +1260,7 @@ msgstr ""
 msgid "Created"
 msgstr ""
 
-#: lib/tuist_web/live/accept_invitation_live.ex:256
+#: lib/tuist_web/live/accept_invitation_live.ex:275
 #, elixir-autogen, elixir-format
 msgid "Dashboard"
 msgstr ""
@@ -2939,19 +2939,19 @@ msgstr ""
 msgid "Runners write"
 msgstr ""
 
-#: lib/tuist_web/components/workload_identities.ex:144
+#: lib/tuist_web/components/workload_identities.ex:148
 #, elixir-autogen, elixir-format
 msgid "A JSON object with 1 to 10 claims. Values must be strings, integers, or booleans and match exactly."
 msgstr ""
 
 #: lib/tuist_web/components/workload_identities.html.heex:26
 #: lib/tuist_web/components/workload_identities.html.heex:33
-#: lib/tuist_web/components/workload_identities.html.heex:186
+#: lib/tuist_web/components/workload_identities.html.heex:185
 #, elixir-autogen, elixir-format
 msgid "Add trust policy"
 msgstr ""
 
-#: lib/tuist_web/components/workload_identities.html.heex:180
+#: lib/tuist_web/components/workload_identities.html.heex:179
 #, elixir-autogen, elixir-format
 msgid "Advanced configuration"
 msgstr ""
@@ -2961,30 +2961,30 @@ msgstr ""
 msgid "Application ID"
 msgstr ""
 
-#: lib/tuist_web/components/workload_identities.html.heex:151
-#: lib/tuist_web/components/workload_identities.html.heex:235
+#: lib/tuist_web/components/workload_identities.html.heex:150
+#: lib/tuist_web/components/workload_identities.html.heex:234
 #, elixir-autogen, elixir-format
 msgid "Audience"
 msgstr ""
 
-#: lib/tuist_web/components/workload_identities.ex:139
+#: lib/tuist_web/components/workload_identities.ex:143
 #: lib/tuist_web/components/workload_identities.html.heex:135
-#: lib/tuist_web/components/workload_identities.html.heex:239
+#: lib/tuist_web/components/workload_identities.html.heex:238
 #, elixir-autogen, elixir-format
 msgid "Claims"
 msgstr ""
 
-#: lib/tuist_web/components/workload_identities.ex:166
+#: lib/tuist_web/components/workload_identities.ex:178
 #, elixir-autogen, elixir-format
 msgid "Claims must be a JSON object."
 msgstr ""
 
-#: lib/tuist_web/components/workload_identities.ex:174
+#: lib/tuist_web/components/workload_identities.ex:186
 #, elixir-autogen, elixir-format
 msgid "Claims must be valid JSON of at most 8 KiB."
 msgstr ""
 
-#: lib/tuist_web/components/workload_identities.ex:169
+#: lib/tuist_web/components/workload_identities.ex:181
 #, elixir-autogen, elixir-format
 msgid "Claims must be valid JSON."
 msgstr ""
@@ -2994,20 +2994,20 @@ msgstr ""
 msgid "Custom provider"
 msgstr ""
 
-#: lib/tuist_web/components/workload_identities.ex:74
+#: lib/tuist_web/components/workload_identities.ex:78
 #, elixir-autogen, elixir-format
 msgid "Enter a valid Fly.io organization slug and numeric organization and application IDs."
 msgstr ""
 
-#: lib/tuist_web/components/workload_identities.ex:124
+#: lib/tuist_web/components/workload_identities.ex:128
 #: lib/tuist_web/components/workload_identities.html.heex:127
-#: lib/tuist_web/components/workload_identities.html.heex:223
+#: lib/tuist_web/components/workload_identities.html.heex:222
 #, elixir-autogen, elixir-format
 msgid "Issuer URL"
 msgstr ""
 
-#: lib/tuist_web/components/workload_identities.ex:131
-#: lib/tuist_web/components/workload_identities.html.heex:227
+#: lib/tuist_web/components/workload_identities.ex:135
+#: lib/tuist_web/components/workload_identities.html.heex:226
 #, elixir-autogen, elixir-format
 msgid "JWKS URL"
 msgstr ""
@@ -3033,22 +3033,22 @@ msgstr ""
 msgid "Template"
 msgstr ""
 
-#: lib/tuist_web/components/workload_identities.ex:98
+#: lib/tuist_web/components/workload_identities.ex:102
 #, elixir-autogen, elixir-format
 msgid "The trust policy could not be added."
 msgstr ""
 
-#: lib/tuist_web/components/workload_identities.ex:68
+#: lib/tuist_web/components/workload_identities.ex:72
 #, elixir-autogen, elixir-format
 msgid "Trust policy added."
 msgstr ""
 
-#: lib/tuist_web/components/workload_identities.ex:113
+#: lib/tuist_web/components/workload_identities.ex:117
 #, elixir-autogen, elixir-format
 msgid "Trust policy not found."
 msgstr ""
 
-#: lib/tuist_web/components/workload_identities.ex:110
+#: lib/tuist_web/components/workload_identities.ex:114
 #, elixir-autogen, elixir-format
 msgid "Trust policy removed."
 msgstr ""
@@ -3058,12 +3058,12 @@ msgstr ""
 msgid "Workload identities"
 msgstr ""
 
-#: lib/tuist_web/components/workload_identities.html.heex:164
+#: lib/tuist_web/components/workload_identities.html.heex:163
 #, elixir-autogen, elixir-format
 msgid "Your manual changes override this template. Review the advanced configuration."
 msgstr ""
 
-#: lib/tuist_web/components/workload_identities.html.heex:254
+#: lib/tuist_web/components/workload_identities.html.heex:256
 #, elixir-autogen, elixir-format
 msgid "Access: all current and future projects in this account."
 msgstr ""
@@ -3073,7 +3073,7 @@ msgstr ""
 msgid "Allow trusted workloads to access all current and future projects in this account without long-lived tokens."
 msgstr ""
 
-#: lib/tuist_web/components/workload_identities.html.heex:216
+#: lib/tuist_web/components/workload_identities.html.heex:215
 #, elixir-autogen, elixir-format
 msgid "Remove %{name}"
 msgstr ""
@@ -3083,7 +3083,7 @@ msgstr ""
 msgid "Set up workload authentication"
 msgstr ""
 
-#: lib/tuist_web/components/workload_identities.html.heex:260
+#: lib/tuist_web/components/workload_identities.html.heex:262
 #, elixir-autogen, elixir-format
 msgid "Created %{time}"
 msgstr ""
@@ -3182,7 +3182,7 @@ msgstr ""
 msgid "The page you are looking for doesn't exist or has been moved."
 msgstr ""
 
-#: lib/tuist_web/live/user_settings_live.html.heex:98
+#: lib/tuist_web/live/user_settings_live.html.heex:99
 #, elixir-autogen, elixir-format
 msgid "Two-factor authentication"
 msgstr ""
@@ -3192,7 +3192,7 @@ msgstr ""
 msgid "A recovery code was used to access or change security settings on your Tuist account."
 msgstr ""
 
-#: lib/tuist_web/live/user_settings_live.html.heex:99
+#: lib/tuist_web/live/user_settings_live.html.heex:100
 #, elixir-autogen, elixir-format
 msgid "Add an authenticator code to your password or SSO sign-in. Keep recovery codes as a backup."
 msgstr ""
@@ -3212,7 +3212,7 @@ msgstr ""
 msgid "Not enabled"
 msgstr ""
 
-#: lib/tuist_web/live/user_settings_live.html.heex:43
+#: lib/tuist_web/live/user_settings_live.html.heex:44
 #, elixir-autogen, elixir-format
 msgid "Passkeys"
 msgstr ""
@@ -3227,7 +3227,7 @@ msgstr ""
 msgid "Recovery codes regenerated"
 msgstr ""
 
-#: lib/tuist_web/live/user_settings_live.html.heex:44
+#: lib/tuist_web/live/user_settings_live.html.heex:45
 #, elixir-autogen, elixir-format
 msgid "Sign in without a password using a passkey saved in your password manager or on a security key."
 msgstr ""
@@ -3797,7 +3797,7 @@ msgid "SSH key removed"
 msgstr ""
 
 #: lib/tuist_web/live/user_settings_live.ex:23
-#: lib/tuist_web/live/user_settings_live.html.heex:234
+#: lib/tuist_web/live/user_settings_live.html.heex:235
 #, elixir-autogen, elixir-format
 msgid "SSH keys"
 msgstr ""
@@ -3807,7 +3807,7 @@ msgstr ""
 msgid "The SSH keys that can connect to your accounts' sandboxes were changed."
 msgstr ""
 
-#: lib/tuist_web/live/user_settings_live.html.heex:235
+#: lib/tuist_web/live/user_settings_live.html.heex:236
 #, elixir-autogen, elixir-format
 msgid "Connect to your sandboxes with ssh %{host}, without the Tuist CLI."
 msgstr ""
@@ -3842,29 +3842,14 @@ msgstr ""
 msgid "AI agent platform (Workload Authorization Grant)"
 msgstr ""
 
-#: lib/tuist_web/components/workload_identities.html.heex:248
+#: lib/tuist_web/components/workload_identities.html.heex:250
 #, elixir-autogen, elixir-format
 msgid "Access: read-only, through the MCP server, to all current and future projects in this account."
-msgstr ""
-
-#: lib/tuist_web/components/workload_identities.html.heex:241
-#, elixir-autogen, elixir-format
-msgid "Every agent of this issuer"
-msgstr ""
-
-#: lib/tuist_web/components/workload_identities.html.heex:141
-#, elixir-autogen, elixir-format
-msgid "Leave empty to trust every agent of this issuer, or narrow access with exact claims such as a workspace or agent ID."
 msgstr ""
 
 #: lib/tuist_web/components/workload_identities.html.heex:78
 #, elixir-autogen, elixir-format
 msgid "Agents from this platform get read-only access to this account's projects through the Tuist MCP server. On the platform's credential, set aud_tenant to %{handle}."
-msgstr ""
-
-#: lib/tuist_web/components/workload_identities.html.heex:136
-#, elixir-autogen, elixir-format
-msgid "(Optional)"
 msgstr ""
 
 #: lib/tuist_web/controllers/bazel_chatgpt_controller.ex:52
@@ -4681,27 +4666,27 @@ msgstr ""
 msgid "Only an admin can change another admin's role or remove them."
 msgstr ""
 
-#: lib/tuist_web/live/user_settings_live.html.heex:350
+#: lib/tuist_web/live/user_settings_live.html.heex:358
 #, elixir-autogen, elixir-format
 msgid "Delete your account?"
 msgstr ""
 
-#: lib/tuist_web/live/user_settings_live.ex:232
+#: lib/tuist_web/live/user_settings_live.ex:231
 #, elixir-autogen, elixir-format
 msgid "Deleting your account permanently deletes any previews you published in other workspaces."
 msgstr ""
 
-#: lib/tuist_web/live/user_settings_live.ex:225
+#: lib/tuist_web/live/user_settings_live.ex:224
 #, elixir-autogen, elixir-format
 msgid "Deleting your account permanently deletes your organization %{name}, all its projects and any previews you published in other workspaces."
 msgstr ""
 
-#: lib/tuist_web/live/user_settings_live.ex:238
+#: lib/tuist_web/live/user_settings_live.ex:237
 #, elixir-autogen, elixir-format
 msgid "Deleting your account permanently deletes your personal projects and any previews you published in other workspaces."
 msgstr ""
 
-#: lib/tuist_web/live/user_settings_live.html.heex:372
+#: lib/tuist_web/live/user_settings_live.html.heex:380
 #, elixir-autogen, elixir-format
 msgid "Enter %{name} to confirm"
 msgstr ""
@@ -4729,4 +4714,29 @@ msgstr ""
 #: lib/tuist_web/live/account_settings_live.html.heex:42
 #, elixir-autogen, elixir-format
 msgid "Renaming this organization also changes your username."
+msgstr ""
+
+#: lib/tuist_web/components/workload_identities.ex:165
+#, elixir-autogen, elixir-format
+msgid "Add at least one claim the agent platform signs, such as tenant, workspace or agent_id."
+msgstr ""
+
+#: lib/tuist_web/components/workload_identities.html.heex:140
+#, elixir-autogen, elixir-format
+msgid "At least one exact claim the agent platform signs, such as your tenant ID, a workspace or an agent ID. aud_tenant, scope and nickname are set by the platform's customer and can't be used."
+msgstr ""
+
+#: lib/tuist_web/live/accept_invitation_live.ex:228
+#, elixir-autogen, elixir-format
+msgid "Invitation no longer valid"
+msgstr ""
+
+#: lib/tuist_web/components/workload_identities.html.heex:240
+#, elixir-autogen, elixir-format
+msgid "None. This policy admits no agent until it's replaced by one with a claim."
+msgstr ""
+
+#: lib/tuist_web/live/accept_invitation_live.ex:237
+#, elixir-autogen, elixir-format
+msgid "The person who invited you can no longer invite people with this role. Please ask an admin of the organization to resend the invitation."
 msgstr ""
