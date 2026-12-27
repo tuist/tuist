@@ -1,17 +1,24 @@
-name: Windows clean release benchmark
+name: Windows release cache benchmark
 on:
   push:
     branches: [windows-cli]
 permissions:
   contents: read
 jobs:
-  benchmark:
-    strategy:
-      fail-fast: false
-      matrix:
-        variant: [baseline, no-symbols, size]
+  seed:
     uses: ./.github/workflows/cli-windows.yml
     with:
       ref: ${{ github.sha }}
-      version: 0.0.0-windows.1
+      version: 0.0.0-windows.2
+      benchmark: seed
+  benchmark:
+    needs: seed
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [cache-only, cache-mtimes]
+    uses: ./.github/workflows/cli-windows.yml
+    with:
+      ref: ${{ github.sha }}
+      version: 0.0.0-windows.3
       benchmark: ${{ matrix.variant }}
