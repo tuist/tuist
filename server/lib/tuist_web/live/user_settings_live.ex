@@ -166,30 +166,28 @@ defmodule TuistWeb.UserSettingsLive do
       {:error, %Changeset{} = changeset} ->
         {:noreply, assign(socket, :ssh_key_form, to_form(%{changeset | action: :insert}, as: :ssh_key))}
 
-      {:error, :sign_in_requirement} ->
-        {:noreply,
-         assign(socket,
-           flash_message:
-             {"error",
+      {:error, reason} when reason in [:sign_in_requirement, :too_many_keys] ->
+        message =
+          case reason do
+            :sign_in_requirement ->
               dgettext(
                 "dashboard_auth",
                 "Sign in with your organization's single sign-on and two-factor requirements before adding an SSH key."
-              )}
-         )}
+              )
 
-      {:error, :too_many_keys} ->
-        {:noreply,
-         assign(socket,
-           flash_message:
-             {"error", dgettext("dashboard_auth", "You can add up to %{count} SSH keys.", count: UserSSHKey.max_keys())}
-         )}
+            :too_many_keys ->
+              dgettext("dashboard_auth", "You can add up to %{count} SSH keys.", count: UserSSHKey.max_keys())
+          end
+
+        form = to_form(params, as: :ssh_key, errors: [base: {message, []}])
+        {:noreply, assign(socket, ssh_key_form: form, flash_message: nil)}
 
       {:error, _} ->
         {:noreply, assign(socket, fresh_session?: false)}
     end
   end
 
-  def handle_event("remove_ssh_key", %{"id" => id}, socket) do
+  def handle_event("remove_ssh_key", %{"id" => id}, %{assigns: %{ssh_key_form: form}} = socket) do
     %{current_user: user, current_user_session: session} = socket.assigns
 
     socket = push_event(socket, "close-modal", %{id: "remove-ssh-key-#{id}"})
@@ -199,7 +197,8 @@ defmodule TuistWeb.UserSettingsLive do
         {:noreply,
          assign(socket,
            ssh_keys: UserSSHKey.list(user),
-           flash_message: {"success", dgettext("dashboard_auth", "SSH key removed.")}
+           flash_message: {"success", dgettext("dashboard_auth", "SSH key removed.")},
+           ssh_key_form: to_form(form.params, as: :ssh_key)
          )}
 
       {:error, :reauthentication_required} ->

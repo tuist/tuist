@@ -263,7 +263,16 @@ defmodule TuistWeb.AuthenticationSettingsLiveTest do
     end
 
     assert [_] = portal_form.()
+    {:ok, organization} = Accounts.get_organization_by_id(user.account.organization_id)
+    {:ok, organization} = Accounts.update_organization_mfa_requirement(organization, now)
+    render_submit(view, "add_ssh_key", %{"ssh_key" => %{"public_key" => line, "name" => "Laptop"}})
+    assert Floki.text(portal_form.()) =~ "before adding an SSH key"
+    assert Floki.find(portal_form.(), "input[value='Laptop']") != []
+    assert UserSSHKey.list(user) == []
+
+    {:ok, _} = Accounts.update_organization_mfa_requirement(organization, nil)
     render_submit(view, "add_ssh_key", %{"ssh_key" => %{"public_key" => "nope", "name" => ""}})
+    refute Floki.text(portal_form.()) =~ "before adding an SSH key"
     assert portal_form.() |> Floki.text() |> String.contains?("is not a supported OpenSSH public key")
     refute has_element?(view, "#ssh-key-list")
 

@@ -746,6 +746,7 @@ defmodule TuistWeb.AppLayoutComponents do
   attr(:breadcrumbs, :list, required: true)
   attr(:current_user, :map, required: true)
   attr(:selected_account, :map, default: nil)
+  attr(:home, :string, default: nil)
   attr(:latest_app_release, :map, required: true)
   attr(:title, :string, default: nil)
 
@@ -760,11 +761,10 @@ defmodule TuistWeb.AppLayoutComponents do
   def headerbar(assigns) do
     ~H"""
     <% home =
-      cond do
-        @selected_account -> ~p"/#{@selected_account.name}/projects"
-        @current_user && @current_user.account -> ~p"/dashboard"
-        true -> ~p"/organizations/new"
-      end %>
+      @home ||
+        if @selected_account,
+          do: ~p"/#{@selected_account.name}/projects",
+          else: ~p"/organizations/new" %>
     <%!-- The WebMCP tools for this page of the account it belongs to; see
     assets/shared/js/webmcp.mjs. It changes with live navigation, unlike the
     root layout's endpoint for other pages. --%>

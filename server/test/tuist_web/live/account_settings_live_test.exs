@@ -121,8 +121,6 @@ defmodule TuistWeb.AccountSettingsLiveTest do
   } do
     {:ok, view, _} = live(conn, ~p"/users/settings")
     assert has_element?(view, "#dashboard-language-selection")
-    assert has_element?(view, ".headerbar a[href='/dashboard']")
-    assert has_element?(view, ".mobile-headerbar a[href='/dashboard']")
     refute has_element?(view, "#personal-sidebar a[href='/dashboard']")
     refute has_element?(view, "#rename-account")
     refute has_element?(view, "#two-factor-settings")
@@ -156,26 +154,41 @@ defmodule TuistWeb.AccountSettingsLiveTest do
     project = ProjectsFixtures.project_fixture(name: "visited", account_id: account.id)
     ProjectsFixtures.project_fixture(name: "sibling", account_id: account.id)
 
-    selectors = fn user ->
-      {:ok, view, _html} = build_conn() |> log_in_user(user) |> live(~p"/users/settings")
+    selectors = fn home ->
+      {:ok, view, _html} = build_conn() |> log_in_user(member) |> live(~p"/users/settings")
 
-      for path <- ["test-org/projects", "test-org/visited", "test-org/sibling", "#{member.account.name}/projects"],
+      for header <- [".headerbar", ".mobile-headerbar"] do
+        assert has_element?(view, "#{header} a[href='/#{home}'] .headerbar__logo")
+      end
+
+      for path <- [
+            "test-org/projects",
+            "test-org/visited",
+            "test-org/sibling",
+            "test-org/visited-public",
+            "#{member.account.name}/projects"
+          ],
           has_element?(view, "[id^='headerbar-breadcrumbs'] a[href='/#{path}']"),
           do: path
     end
 
-    accounts = ["test-org/projects", "#{member.account.name}/projects"]
-    assert selectors.(member) == accounts
+    home = "#{member.account.name}/projects"
+    accounts = ["test-org/projects", home]
+    assert selectors.(home) == accounts
 
     Accounts.update_last_visited_project(member, project.id)
-    assert selectors.(member) == ["test-org/projects", "test-org/visited", "test-org/sibling", List.last(accounts)]
+    assert selectors.("test-org/visited") == ["test-org/projects", "test-org/visited", "test-org/sibling", home]
 
     {:ok, organization} = Accounts.update_organization_mfa_requirement(organization, DateTime.utc_now(:second))
-    assert selectors.(member) == accounts
+    assert selectors.(home) == accounts
 
     {:ok, organization} = Accounts.update_organization_mfa_requirement(organization, nil)
     :ok = Accounts.remove_user_from_organization(member, organization)
-    assert selectors.(member) == [List.last(accounts)]
+    assert selectors.(home) == [home]
+
+    public = ProjectsFixtures.project_fixture(name: "visited-public", account_id: account.id, visibility: :public)
+    Accounts.update_last_visited_project(member, public.id)
+    assert selectors.("test-org/visited-public") == ["test-org/visited-public", home]
   end
 
   test "personal deletion rechecks the workspace MFA requirement", %{conn: conn, user: user} do

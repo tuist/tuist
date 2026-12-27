@@ -1,6 +1,7 @@
 <main class="layout">
   <.headerbar
     current_user={@current_user}
+    home={@personal_home}
     breadcrumbs={Map.get(assigns, :breadcrumbs, [])}
     latest_app_release={@latest_app_release}
     webmcp={false}
@@ -271,6 +272,13 @@
                 phx-submit="add_ssh_key"
                 data-part="security-action"
               >
+                <.alert
+                  :for={{:base, {message, _}} <- @ssh_key_form.errors}
+                  status="error"
+                  type="secondary"
+                  size="small"
+                  title={message}
+                />
                 <.text_area
                   field={@ssh_key_form[:public_key]}
                   label={dgettext("dashboard_auth", "Public key")}
