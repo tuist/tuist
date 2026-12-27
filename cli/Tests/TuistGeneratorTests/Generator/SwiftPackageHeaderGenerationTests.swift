@@ -135,6 +135,50 @@ struct SwiftPackageHeaderGenerationTests {
         #expect(versionGroup.children == [versionReference])
     }
 
+    /// The module lists its catalogs as sources (asset symbols) and its resource bundle lists them as resources. Many
+    /// catalogs make a run in which hash order happens to pick the regular element for all of them very unlikely.
+    /// https://github.com/tuist/tuist/issues/15906
+    @Test func assetCatalogsInsideHeaderTreesShareTheResourceBundleReference() throws {
+        let root: AbsolutePath = "/Package/Sources/CLib"
+        let catalogs = (0 ..< 20).map { root.appending(components: "Resources", "Assets\($0).xcassets") }
+        let target = Target.test(
+            name: "CLib",
+            sources: catalogs.map { SourceFile(path: $0) },
+            headers: .test(sourceLayout: .init(
+                root: root, publicHeaders: root.appending(component: "include"),
+                moduleMap: root.appending(components: "include", "module.modulemap"),
+                moduleName: "CLib", usesDirectoryModuleMap: false
+            ))
+        )
+        let bundle = Target.test(
+            name: "CLibResources",
+            product: .bundle,
+            resources: .init(catalogs.map { .file(path: $0) })
+        )
+        let project = Project.test(
+            path: "/Package",
+            sourceRootPath: "/Package",
+            xcodeProjPath: "/Derived/CLib/CLib.xcodeproj",
+            targets: [target, bundle]
+        )
+        let files = ProjectFileElements()
+        let pbx = PBXProj()
+        let groups = ProjectGroups.generate(project: project, pbxproj: pbx)
+        try files.generateProjectFiles(
+            project: project,
+            graphTraverser: GraphTraverser(graph: .test(projects: [project.path: project])),
+            groups: groups,
+            pbxproj: pbx
+        )
+
+        let resources = try #require(files.group(path: root.appending(component: "Resources")))
+        for catalog in catalogs {
+            let reference = try #require(files.file(path: catalog))
+            #expect(reference.sourceTree == .group)
+            #expect(resources.children.contains(reference))
+        }
+    }
+
     @Test(
         .withMockedSwiftVersionProvider,
         .withMockedXcodeController,
