@@ -1,8 +1,8 @@
-### Habilitarlo {#enabling-stress-testing}
+### Activarlo {#enabling-stress-testing}
 
-La protección está desactivada de forma predeterminada. Establece un modo:
+La puerta está desactivada por defecto. Establece un modo:
 
-- **`report`**: avisa sobre cada caso de test inestable. La ejecución finaliza según su propio resultado.
+- **`report`**: advierte sobre cada caso de test inestable. La ejecución finaliza según su propio resultado.
 - **`enforce`**: un caso de test inestable hace que la ejecución falle, con el mismo código de salida que un test fallido.
 
-Comienza con `report` durante un par de semanas para ver qué habría bloqueado `enforce`.
+Empieza con `report` durante un par de semanas para ver qué habría bloqueado `enforce`.

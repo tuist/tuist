@@ -49,6 +49,39 @@ the same account/user filters. Apply migrations
 `20261210000000_add_failure_reason_to_home_states` before new writers; export both tables
 before reversing it. No bucket or automatic legal-export endpoint is added.
 
+## Luft organization plugins
+
+Plugins and their records live in the organization's private Git repository in
+Enroute, not in PostgreSQL. `organization_ops_repositories` in the Luft database
+maps the Tuist organization ID to the repository key.
+
+- **Contents:** `plugins/<id>/plugin.json` on `main` (name and icon), and one
+  branch `plugins/<id>` per plugin with its contract, Lua, screens and tests,
+  each record as `data/<collection>/<id>.json`, and `requests.json` with the
+  user ID, action, a SHA-256 of the input and short result of its last 50 changes. Records hold whatever
+  the organization's members enter. Commit authors carry the numeric Tuist user
+  ID (`user-<id>@luft.invalid`), and `app.json` the IDs of a version's author and
+  approver. No names or email addresses are added.
+- **Access log:** the Luft server logs one line each time someone opens, queries,
+  acts on, saves, publishes or deletes a plugin, or is refused: their Tuist user ID,
+  Luft session ID, organization ID and account handle, the plugin, collection or
+  action name, the outcome, how many records a query returned, and the client address
+  and user agent, or the thread and the approver's user ID. Lines hold no record
+  contents and follow the retention of the server's other logs in Pulse, which
+  production doesn't expire. Export the log lines matching `plugin_event=` and `user_sub=<user_id>` or
+  `organization_id=<organization_id>`.
+- **Export:** clone the repository by its key from the private Git endpoint. The
+  JSON files on each `plugins/<id>` branch are the current records; the branch's
+  history holds earlier values. Exclude `accounts/` unless exporting behavior
+  releases too.
+- **Retention and deletion:** nothing expires. Deleting a record or removing a
+  field takes it out of the current files, but earlier commits keep it. Deleting
+  a plugin moves its branch to `deleted-plugins/<id>/<commit>`. To erase, delete
+  the branch and its `deleted-plugins/` copies and let Enroute collect the
+  objects; for an organization, delete the whole repository and its
+  `organization_ops_repositories` row. Tuist organization deletion does not do
+  this yet. Backups, once enabled, keep copies for 30 days.
+
 ## Luft local workspace prototype
 
 The opt-in local workspace runner in `luft-server/` stores fictional development
@@ -461,7 +494,7 @@ operations; retain them until an administrator removes them.
 - SCIM provenance (`users.provisioned_by_organization_id`): the organization whose SCIM provisioning created the account, if any. It lets that organization's single sign-on provider link the account on first sign-in, is exportable, and is cleared if the organization is deleted. `users.scim_address_unproven` is set to true when SCIM changes the account's address, and when the organization is deleted before anyone claimed the account (except on its trusted login domain), so that the first proof of the address still ends what was set up before it; that proof sets it back to false. Both are exported with the user record (`SELECT provisioned_by_organization_id, scim_address_unproven FROM users WHERE id = $1`).
 - SCIM deprovisioning markers (`organization_scim_deprovisions`): the organizations whose SCIM provisioning deprovisioned the user, with when it did. A one-time backfill also marked accounts an organization's SCIM had created that held no role there; their timestamp is the backfill's, not the removal's. While a marker exists, single sign-on automatic enrollment doesn't admit the user to that organization; any explicit grant (SCIM provisioning, an accepted invitation, an admin adding them) deletes it. Rows are deleted with the user or the organization. Export with `SELECT organization_id, inserted_at FROM organization_scim_deprovisions WHERE user_id = $1`.
 - Organization roles (`organization_roles`): one row per role an organization defines, today its three preset roles (admin, user, viewer), each with a name, description, the permission keys its members hold and the keys agents acting for them may use. Rows are seeded when the organization is created and deleted with it. Export with `SELECT preset, name, description, permissions, agent_permissions, inserted_at, updated_at FROM organization_roles WHERE organization_id = $1`.
-- Organization role audit entries (`organization_role_events`): a member added, their role changed, their membership removed, or what a role allows changed, with the member's and the acting user's IDs, the previous and new role names, the permission keys added and removed, the surface it came through (dashboard, API, MCP, SCIM, invitation, single sign-on, organization creation, or Tuist itself, such as when an update adds or removes a permission) and when. Entries are kept for the life of the organization and deleted with it; a deleted user's ID is cleared from them. Export an organization's with `SELECT event_type, source, actor_user_id, member_user_id, previous_role, role, permissions_added, permissions_removed, inserted_at FROM organization_role_events WHERE organization_id = $1`, and a user's with `... WHERE member_user_id = $1 OR actor_user_id = $1`.
+- Organization role audit entries (`organization_role_events`): a member added, their role changed, their membership removed, or what a role allows changed, with the member's and the acting user's IDs (for an accepted invitation, the inviter's; older entries name the member), the previous and new role names, the permission keys added and removed, the surface it came through (dashboard, API, MCP, SCIM, invitation, single sign-on, organization creation, or Tuist itself, such as when an update adds or removes a permission) and when. Entries are kept for the life of the organization and deleted with it; a deleted user's ID is cleared from them. Export an organization's with `SELECT event_type, source, actor_user_id, member_user_id, previous_role, role, permissions_added, permissions_removed, inserted_at FROM organization_role_events WHERE organization_id = $1`, and a user's with `... WHERE member_user_id = $1 OR actor_user_id = $1`.
 - User account lifecycle timestamps (`users` table): `last_sign_in_at`, the moment the user most recently authenticated by any means, recorded on session sign-in, application programming interface token use, and remember-me resumption, and written at most once every twelve hours per user; and `disabled_at`, the moment the account was suspended, which is set only for suspended accounts and is what the inactivity control measures its retirement window from. Both are exportable and are retained for the life of the account. `credentials_revoked_at` records the last password reset or first mailbox proof that revoked the user's credentials; tokens that act for the user and were signed in at or before it are rejected. It is exportable and retained for the life of the account.
 - Organization records (account handle/name, creator relationship, and timestamps)
 - Organization AI routing (PostgreSQL): organization-owned named connections, configured models, an explicitly selected default and optional per-task routes for server-side inference. `FeatureFlags.organization_luft_enabled?(account)` strictly checks the organization account's `:luft` flag for all settings reads, writes and inference in every environment, without personal AI's enabled environment defaults. All configuration writes serialize on the organization row. Foreign keys enforce organization ownership of connections, models, defaults and task routes. No prompts, completions, conversation sessions, OAuth sessions or refresh tokens are persisted by routing; there is no inference fallback or new object-storage location.
@@ -1364,7 +1397,7 @@ Release metadata diagnostics record bounded provider names and durations in appl
 - ClickHouse backups stored in object storage (in production the dedicated `tuist-prod-clickhouse-backups` bucket; elsewhere the environment's default bucket) under `clickhouse-backups/{namespace}/full/{ISO week}` and `clickhouse-backups/{namespace}/incremental/{ISO week}/{date}`: a weekly full and daily incrementals of the analytics database, written by the database itself. These are a disaster-recovery copy of data that is already exported through the Analytics Data section above, held in ClickHouse's own backup format rather than a readable one, so they are not a separate category of customer data and are not part of the export archive. Retention is enforced by object-storage lifecycle rules on that prefix: in production incrementals expire after 14 days and fulls after 21, so a full always outlives the incrementals based on it. Restoring is an operator action against the whole database, not a per-account retrieval.
 - Operator project-access audit trail: the reason-gated, time-boxed grants a Tuist operator obtains to access a customer account (`project_access_requests` / `project_access_grants`, storing the operator's email, the customer account handle, the access tier, the stated reason, return URL, approver, and lifecycle timestamps). This lives in the separate tuist-ops Postgres (not the customer-facing server database), is internal security/audit data rather than customer-owned content, and is retained for accountability. It is not part of the standard customer export archive, but the access history for a given account can be surfaced on a legal/transparency request.
 - Refresh-token replay entries (`refresh_token_replays` table): when a refresh token is exchanged at `POST /api/auth/refresh_token` or the OAuth token endpoint, the server keeps the issued token response for 60 seconds so a client whose response was lost can present the same refresh token again and receive the same tokens. Rows are keyed by a SHA-256 digest of the presented refresh token (`token_hash`) and, for OAuth, a SHA-256 digest of the presented client credentials and scope (`credential_hash`); the token response (`response`) is encrypted with the server's Cloak vault key. Rows expire after 60 seconds and are deleted every five minutes by `Tuist.IdempotentRequests.Workers.PruneWorker`. They are bearer credentials and are not included in customer exports.
-- Report creation claims (`idempotent_requests` table): when a test run (`POST /api/projects/:account/:project/tests`), command event (`POST /api/analytics`), Gradle build (`POST /api/projects/:account/:project/gradle/builds`) or Cargo build (`POST /api/projects/:account/:project/cargo/builds`) request carries a client-supplied UUID `id`, the server records `project_id`, the report `kind`, that `request_id`, a lease (`lease_id`, `claimed_at`, `completed_at`) and the serialized response it returned (`result`: the response body, which holds the report id, URL, actor and, for test runs, the test case run ids and names, plus the pending processing job arguments when scheduling it failed). Retries with the same id get that response back instead of creating the report again while the claim is retained. Rows are internal deduplication state, are deleted an hour after they were claimed by `Tuist.IdempotentRequests.Workers.PruneWorker`, and duplicate data that is exported with the reports themselves, so they are not included in customer exports.
+- Report creation claims (`idempotent_requests` table): when a test run (`POST /api/projects/:account/:project/tests`), command event (`POST /api/analytics`), Gradle build (`POST /api/projects/:account/:project/gradle/builds`) or Cargo build (`POST /api/projects/:account/:project/cargo/builds`) request carries a client-supplied UUID `id`, the server records `project_id`, the report `kind`, that `request_id`, a lease (`lease_id`, `claimed_at`, `completed_at`) and the serialized response it returned (`result`: the response body, which holds the report id, URL, actor and, for test runs, the test case run ids and names, plus the pending processing job arguments when scheduling it failed). Retries with the same id get that response back instead of creating the report again while the claim is retained. The id of a test run, a command event or an Xcode build (`POST /api/projects/:account/:project/xcode/builds`, `/builds` and `/runs`) also gets a row with `project_id` 0 whose `result` is the id of the project that reported it, so no other project can report the same id while the row is kept; that row is deleted after a day. All rows are internal deduplication state; the others are deleted an hour after they were claimed by `Tuist.IdempotentRequests.Workers.PruneWorker`, and duplicate data that is exported with the reports themselves, so they are not included in customer exports.
 - Background job claims (`job_claims` table): a text `key` naming a job and the account it is for (such as `kura_provision_on_demand:<account_id>` or `kura_seed_project_cache_demand:<account_id>`) and an `expires_at` timestamp, so a job enqueued from a request path is enqueued at most once per window (`Tuist.JobClaims`). Each key keeps one row, reused once it expires. Rows are internal deduplication state that holds no customer content, so they are not included in customer exports.
 
 ## Binary Files
@@ -2059,7 +2092,9 @@ data until coordinated export, erasure, retention and backups are implemented.
   definition or validation report outside the conversation journal.
 - **Organization ops Git:** The central Luft PostgreSQL table
   `organization_ops_repositories` maps one scalar Tuist organization ID
-  to an opaque repository UUID and timestamps. It is not a project repository
+  to an opaque repository UUID and timestamps, including when its repository was
+  created, or first used after this was recorded (`provisioned_at`). A row and an empty repository exist once a member
+  opens the organization in Luft, even if nothing was saved. It is not a project repository
   registry: multiple accounts in the organization share this ops repo,
   retaining separate account-scoped release refs and authorization. Export
   `SELECT * FROM organization_ops_repositories WHERE organization_id =
@@ -2073,6 +2108,9 @@ data until coordinated export, erasure, retention and backups are implemented.
   `plugins/<id>/plugin.json` each (format, name, icon and any keys a newer
   server wrote). They have no database rows: export those files from main, and
   main's commit history for earlier and deleted versions and who changed them.
+  The optional Git backup, off in production, copies every repository hourly to a
+  private bucket that keeps each copy for 30 days. Once it is on, deleted content
+  remains there until it expires.
   Native clients keep a copy of the last list per account in their local store
   until sign-out.
   Legacy proposals may retain root `release.json`; export them as well.

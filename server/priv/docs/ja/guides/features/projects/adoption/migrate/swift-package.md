@@ -1,31 +1,31 @@
 ---
 {
-  "title": "Swift Package の移行",
+  "title": "Swift Packageの移行",
   "titleTemplate": ":title · 移行 · 導入 · プロジェクト · 機能 · ガイド · Tuist",
-  "description": "Swift Package Manager によるプロジェクト管理から Tuist に移行します。"
+  "description": "Swift Package Managerによるプロジェクト管理からTuistへ移行します。"
 }
 ---
-# Swift Package を移行する {#migrate-a-swift-package}
+# Swift Packageの移行 {#migrate-a-swift-package}
 
-Swift Package Manager は Swift コードの依存関係マネージャーとして登場しましたが、意図せずしてプロジェクト管理や Objective-C といった他のプログラミング言語のサポートという課題を解決する役割も担うようになりました。このツールは本来異なる目的で設計されているため、Tuist が提供する柔軟性、パフォーマンス、およびパワーに欠けることから、大規模なプロジェクト管理には課題が生じます。この点は [Bumble での iOS スケーリング](https://medium.com/bumble-tech/scaling-ios-at-bumble-239e0fa009f2) の記事でよく説明されており、Swift Package Manager とネイティブな Xcode プロジェクトのパフォーマンスを比較した以下の表が掲載されています。
+Swift Package Managerは、Swiftコードの依存関係マネージャーとして登場しましたが、意図せずプロジェクト管理やObjective-Cなどの他のプログラミング言語のサポートという問題を解決することになりました。このツールは別の目的を念頭に設計されているため、大規模なプロジェクト管理には柔軟性、パフォーマンス、Tuistが提供する機能が不足しており、課題が生じることがあります。この状況は、 [BumbleでのiOSのスケーリング](https://medium.com/bumble-tech/scaling-ios-at-bumble-239e0fa009f2) という記事でよく述べられており、Swift Package ManagerとネイティブのXcodeプロジェクトのパフォーマンスを比較した次の表が含まれています。
 
-<img style="max-width: 400px;" alt="SPM を使用した場合とネイティブな Xcode プロジェクトの場合のパフォーマンス劣化を比較した表" src="/images/guides/start/migrate/performance-table.webp">
+<img style="max-width: 400px;" alt="A table that compares the regression in performance when using SPM over native Xcode projects" src="/images/guides/start/migrate/performance-table.webp">
 
-Swift Package Manager が同様のプロジェクト管理の役割を果たせることを理由に、Tuist の必要性に疑問を抱く開発者や組織によく出会います。移行に着手したものの、後に開発者体験が大幅に低下したことに気付くケースもあります。例えば、ファイルの名前変更だけで再インデックスに最大 15 秒かかることがあります。15 秒です！
+Swift Package Managerが同様のプロジェクト管理役割を果たせると考え、Tuistの必要性に疑問を抱く開発者や組織によく遭遇します。中には移行に踏み切るものの、後になって開発者体験が大幅に低下したことに気づくケースもあります。例えば、ファイルの名前変更後にリインデックスに最大15秒かかることがあります。15秒もです！
 
-**Apple が Swift Package Manager を大規模向けに設計されたプロジェクトマネージャーにするかどうかは不明です。** しかし、その兆候は見られません。むしろ、逆の傾向が見られます。暗黙的な設定によって利便性を実現するなど、Xcode に影響を受けた判断を下しており、<.localized_link href="/guides/features/projects/cost-of-convenience">ご存知のとおり、</.localized_link>これは大規模化における複雑さの原因となります。Apple が根本原則に戻り、依存関係マネージャーとしては妥当だがプロジェクトマネージャーとしては不適切だった一部の判断（例えば、プロジェクト定義のインターフェースとしてコンパイル済み言語を使用することなど）を見直す必要があると考えています。
+**AppleがSwift Package Managerを大規模開発向けに最適化されたプロジェクトマネージャーにするかどうかは不透明です。** しかし、そのような兆候は見られません。実際、全く逆の方向に進んでいます。暗黙的な設定による利便性の追求など、Xcodeに影響を受けた意思決定が行われており、 <.localized_link href="/guides/features/projects/cost-of-convenience">ご存知の通り、</.localized_link> これは大規模開発における複雑化の要因となります。Appleには、依存関係マネージャーとしては理にかなっていてもプロジェクトマネージャーとしては適切ではない、例えばプロジェクト定義のインターフェースとしてコンパイル言語を使用するといった、一部の意思決定について第一原理に立ち返って見直す必要があると考えています。
 
 > [!TIP]
-> **依存関係マネージャーとしての SwiftPM**
+> **依存関係マネージャーとしてのSwiftPM**
 >
-> Tuist は Swift Package Manager を依存関係マネージャーとして扱っており、それは優れたものです。依存関係の解決とビルドに利用していますが、プロジェクト定義には使用していません。その目的で設計されていないためです。並列比較については、[Swift Package Manager vs Tuist](https://tuist.dev/compare/swift-package-manager) を参照してください。
+> TuistはSwift Package Managerを依存関係マネージャーとして扱っており、それは非常に優れたものです。依存関係の解決とビルドに使用しますが、プロジェクト定義には使用しません。それはその目的で設計されていないからです。詳細な比較については、 [Swift Package ManagerとTuistの比較](https://tuist.dev/compare/swift-package-manager).
 
 
-## Swift Package Manager から Tuist への移行 {#migrating-from-swift-package-manager-to-tuist}
+## Swift Package ManagerからTuistへの移行 {#migrating-from-swift-package-manager-to-tuist}
 
-Swift Package Manager と Tuist の類似性により、移行プロセスは簡単です。主な違いは、`Package.swift` の代わりに Tuist の DSL を使用してプロジェクトを定義することです。
+Swift Package ManagerとTuistの類似性により、移行プロセスはスムーズに進みます。主な違いは、`Package.swift`の代わりにTuistのDSLを使用してプロジェクトを定義することです。.
 
-まず、`Package.swift` ファイルの隣に `Project.swift` ファイルを作成します。`Project.swift` ファイルにはプロジェクトの定義が含まれます。単一のターゲットを持つプロジェクトを定義する `Project.swift` ファイルの例を次に示します。
+まず、`Package.swift`と同じディレクトリに`Project.swift`ファイルを作成します。`Project.swift`ファイルにはプロジェクトの定義を記述します。以下は、単一のターゲットを持つプロジェクトを定義する`Project.swift`ファイルの例です。
 
 ```swift
 import ProjectDescription
@@ -44,13 +44,13 @@ let project = Project(
 )
 ```
 
-注意点：
+いくつか注意点があります。
 
-- **ProjectDescription**：`PackageDescription` の代わりに `ProjectDescription` を使用します。
-- **Project：**`package` インスタンスをエクスポートする代わりに、`project` インスタンスをエクスポートします。
-- **Xcode の言語：** プロジェクト定義に使用するプリミティブは Xcode の言語を模倣しているため、スキーム、ターゲット、ビルドフェーズなどが見つかります。
+- **ProjectDescription**: `PackageDescription`の代わりに`ProjectDescription`を使用します。.
+- **Project:** `package`インスタンスをエクスポートする代わりに、`project`インスタンスをエクスポートします。
+- **Xcodeの言語:** プロジェクト定義に使用するプリミティブはXcodeの言語を模倣しているため、スキーム、ターゲット、ビルドフェーズなどが用意されています。
 
-次に、以下の内容で `Tuist.swift` ファイルを作成します。
+次に、以下の内容で`Tuist.swift`ファイルを作成します。
 
 ```swift
 import ProjectDescription
@@ -58,14 +58,14 @@ import ProjectDescription
 let tuist = Tuist()
 ```
 
-`Tuist.swift` にはプロジェクトの設定が含まれており、そのパスはプロジェクトのルートを決定するための参照として機能します。Tuist プロジェクトの構造について詳しくは、<.localized_link href="/guides/features/projects/directory-structure">ディレクトリ構造</.localized_link> のドキュメントを確認してください。
+`Tuist.swift`にはプロジェクトの設定が含まれており、そのパスはプロジェクトのルートを特定するための基準となります。Tuistプロジェクトの構造について詳しくは、<.localized_link href="/guides/features/projects/directory-structure">ディレクトリ構造</.localized_link>のドキュメントを参照してください。
 
 ## プロジェクトの編集 {#editing-the-project}
 
-<.localized_link href="/guides/features/projects/editing">`tuist edit`</.localized_link> を使用して、Xcode でプロジェクトを編集できます。このコマンドは、開いて作業を開始できる Xcode プロジェクトを生成します。
+次のコマンドを使用して、 <.localized_link href="/guides/features/projects/editing">`tuist edit`</.localized_link> Xcodeでプロジェクトを編集できます。このコマンドにより、Xcodeプロジェクトが生成され、それを開いて作業を開始できます。
 
 ```bash
 tuist edit
 ```
 
-プロジェクトの規模に応じて、一括で実行するか段階的に実行するかを検討してください。DSL とワークフローに慣れるために、小さなプロジェクトから始めることをお勧めします。私たちのアドバイスは常に、最も依存されているターゲットから始め、トップレベルのターゲットまで順に進めていくことです。
+プロジェクトの規模に応じて、一度に移行するか、段階的に移行するかを検討してください。DSLとワークフローに慣れるために、小さなプロジェクトから始めることをお勧めします。常に最も依存されているターゲットから始め、トップレベルのターゲットまで順を追って移行することをお勧めします。

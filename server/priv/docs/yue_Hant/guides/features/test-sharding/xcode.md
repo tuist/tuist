@@ -2,32 +2,32 @@
 {
   "title": "Xcode 測試分片",
   "titleTemplate": ":title · 測試分片 · 功能 · 指南 · Tuist",
-  "description": "透過 Tuist 測試分片，將 Xcode 測試分散到多個 CI 執行器。"
+  "description": "使用 Tuist 測試分片將 Xcode 測試分發至多個 CI runner。"
 }
 ---
 # Xcode 測試分片 {#xcode-test-sharding}
 
 > [!IMPORTANT]
-> **要求**
+> **先決條件**
 >
-> - 已設定 <.localized_link href="/guides/features/test-insights/xcode">Xcode 測試洞察</.localized_link>。分片會使用過去 30 日的測試洞察計時數據來平衡各分片；如果沒有洞察數據，每個分片都會以未知測試套件的方式執行。
+> - 已設定 <.localized_link href="/guides/features/test-insights/xcode">Xcode 測試洞察</.localized_link>。分片會使用過去 30 日的測試洞察執行時間來平衡各分片；若無洞察數據，每個分片都會如同測試套件未知般執行。
 
-Xcode 專案的測試分片會使用 `tuist xcodebuild build-for-testing` 來建立分片計劃，並使用 `tuist xcodebuild test` 來執行每個分片。
+Xcode 專案的測試分片使用 `tuist xcodebuild build-for-testing` 來建立分片計劃，並使用 `tuist xcodebuild test` 來執行每個分片。
 
 ## 運作方式 {#how-it-works}
 
 測試分片遵循兩階段工作流程：
 
-1. **建構階段：** Tuist 會從已建構的 `.xctestrun` 檔案讀取測試模組，並在伺服器上建立 **分片計劃**。伺服器會使用過去 30 日的歷史測試計時數據，將測試分配到各個分片，使每個分片的耗時大致相同。建構階段會輸出 **分片矩陣**，供你的 CI 系統用來產生平行執行器。
-2. **測試階段：** 每個持續整合執行器會收到 **分片索引** 和確切的 **分片計劃識別碼**，然後執行該計劃所選取的測試。
+1. **建置階段：** Tuist 會從建置完成的 `.xctestrun` 檔案讀取測試模組，並建立 **分片計劃** 。伺服器會使用過去 30 日的歷史測試時間數據，將測試分發到各個分片，使每個分片花費的時間大致相同。建置階段會輸出一個 **分片矩陣** ，你的 CI 系統會使用它來產生並行的 runner。
+2. **測試階段：** 每個持續整合 runner 會收到一個 **分片索引** 以及確切的 **分片計劃識別碼**, ，然後執行該計劃的測試選擇。
 
-在套件粒度模式下，伺服器會使用近期 CI 執行在你的分支上為當前 `.xctestrun` 中每個模組回報的套件；對於沒有分支歷史記錄的模組，則回退到專案的預設分支。合併多次執行結果可以保留被分片或選擇性執行遺漏於最新報告中的套件。
+採用套件層級時，伺服器會根據你分支上近期 CI 執行所報告嘅套件，來處理目前 `.xctestrun` 中嘅每個模組；若模組缺乏分支歷史記錄，則會回退至專案嘅預設分支。合併多次執行嘅結果，可以保留因分片或選擇性測試而喺最新報告中被排除嘅套件。伺服器會優先根據你分支上過去 30 日嘅 CI 執行來估算每個套件嘅所需時間，其次係預設分支，若兩者皆無記錄則參考所有分支嘅執行數據；因此，若分支拆分或加快咗某個套件，首次執行後便會根據其專屬時間進行規劃。
 
-當使用 `--shard-granularity suite` 時，Tuist 會在要求的分片數量之間平衡已知套件，並將最後一個分片用作兜底分片。例如，`--shard-total 5` 會產生分片索引 `0` 至 `4`，其中分片索引 `4` 為兜底分片。常規分片會針對其分配的套件使用 `-only-testing` 執行。最後一個分片在不使用 `-only-testing` 的情況下執行，並對分配給較早分片的每個套件傳遞 `-skip-testing`，因此它會執行其計劃中的套件，以及新加入的套件或歷史清單中缺少的套件。模組粒度不需要兜底分片，因為 `.xctestrun` 檔案提供了模組清單。
+使用 `--shard-granularity suite` 時，Tuist 會將已知套件平均分配到要求的分片數量中，並將最後一個分片作為兜底分片。例如，`--shard-total 5` 會產生 `0` 至 `4` 的分片索引，其中分片索引 `4` 為兜底分片。常規分片會使用 `-only-testing` 執行其分配的套件。最後一個分片則不使用 `-only-testing`，並對所有分配給前面分片的套件使用 `-skip-testing`，因此它會執行其計劃的套件，加上新增的套件或歷史記錄中遺漏的套件。以模組為細粒度時不需要兜底分片，因為 `.xctestrun` 檔案已提供模組清單。
 
-## 建構階段 {#build-phase}
+## 建置階段 {#build-phase}
 
-建構你的測試並建立分片計劃：
+建置你的測試並建立分片計劃：
 
 ```sh
 tuist xcodebuild build-for-testing \
@@ -37,16 +37,16 @@ tuist xcodebuild build-for-testing \
 ```
 
 此指令會：
-1. 使用 `xcodebuild build-for-testing` 建構你的測試
-2. 使用歷史計時數據在 Tuist 伺服器上建立分片計劃
-3. 上傳 `.xctestproducts` 套件或寫入分片封存檔，供分片執行器使用
+1. 使用 `xcodebuild build-for-testing` 建置你的測試
+2. 使用歷史時間數據在 Tuist 伺服器上建立分片計劃
+3. 上傳 `.xctestproducts` 套件或寫入分片封存檔，供分片 runner 使用
 4. 為你的 CI 系統輸出分片矩陣
 
 <!-- @snippet: ./_xcode-build-options -->
 
 ## 測試階段 {#test-phase}
 
-每個分片執行器會執行其分配的測試：
+每個分片 runner 會執行其分配的測試：
 
 ```sh
 tuist xcodebuild test \
@@ -62,7 +62,7 @@ tuist xcodebuild test \
 
 ### GitHub Actions {#github-actions}
 
-使用矩陣策略平行執行分片：
+使用矩陣策略並行執行分片：
 
 ```yaml
 name: Tests
@@ -107,7 +107,7 @@ jobs:
 
 ### GitLab CI {#gitlab-ci}
 
-Tuist 會產生 `.tuist-shard-child-pipeline.yml`，你可以將其作為 [子流水線](https://docs.gitlab.com/ci/pipelines/downstream_pipelines/#parent-child-pipelines) 觸發。定義一個 `.tuist-shard` 範本作業，讓產生的分片作業繼承：
+Tuist 會產生一個 `.tuist-shard-child-pipeline.yml`，你可以將其作為 [子管線](https://docs.gitlab.com/ci/pipelines/downstream_pipelines/#parent-child-pipelines)。定義一個 `.tuist-shard` 範本作業，供產生的分片作業擴充：
 
 ```yaml
 # .gitlab-ci.yml
@@ -153,7 +153,7 @@ test-shards:
 
 ### CircleCI {#circleci}
 
-Tuist 會產生包含 [continuation orb](https://circleci.com/developer/orbs/orb/circleci/continuation) 參數的 `.tuist-shard-continuation.json`。`shard-plan-id` 參數必須在你的延續設定中宣告：
+Tuist 會產生一個 `.tuist-shard-continuation.json`，其中包含用於 [continuation orb](https://circleci.com/developer/orbs/orb/circleci/continuation). `shard-plan-id` 參數必須喺你嘅接續設定中宣告：
 
 ```yaml
 # .circleci/config.yml
@@ -232,7 +232,7 @@ workflows:
 
 ### Buildkite {#buildkite}
 
-Tuist 會產生 `.tuist-shard-pipeline.yml`，每個分片對應一個步驟。使用 `buildkite-agent pipeline upload` 上傳：
+Tuist 會產生一個 `.tuist-shard-pipeline.yml`，每個 shard 對應一個 step。請使用 `buildkite-agent pipeline upload` 上傳:
 
 ```yaml
 # pipeline.yml
@@ -249,7 +249,7 @@ steps:
       queue: macos
 ```
 
-每個產生的步驟都在其環境中設定了 `TUIST_SHARD_INDEX` 和 `TUIST_SHARD_PLAN_ID`。使用共用腳本將測試指令添加到每個分片步驟：
+每個產生嘅 step 都會喺環境變數中設定 `TUIST_SHARD_INDEX` 同 `TUIST_SHARD_PLAN_ID`。請使用共用 script 將測試指令加入每個 shard step：
 
 ```bash
 # .buildkite/shard-step.sh
@@ -262,7 +262,7 @@ tuist xcodebuild test \
 
 ### Codemagic {#codemagic}
 
-Codemagic 不支援動態矩陣作業，因此請為每個分片定義獨立的工作流程。Tuist 會將 `TUIST_SHARD_MATRIX` 和 `TUIST_SHARD_COUNT` 寫入 `CM_ENV` 檔案，以便在建構工作流程中使用。Codemagic 的 `CM_ENV` 僅限於工作流程範圍，因此確切的分片計劃識別碼不會跨越工作流程邊界；測試工作流程會回退到基於參考的分片查找：
+Codemagic 唔支援動態 matrix job，所以請為每個 shard 定義獨立嘅 workflow。Tuist 會將 `TUIST_SHARD_MATRIX` 同 `TUIST_SHARD_COUNT` 寫入 `CM_ENV` 檔案，俾 build workflow 使用。Codemagic 嘅 `CM_ENV` 係 workflow 範圍內有效，所以準確嘅 shard plan 識別碼唔會跨 workflow 邊界；測試 workflow 會改用基於參考嘅 shard 查詢：
 
 ```yaml
 # codemagic.yaml
@@ -331,7 +331,7 @@ workflows:
 
 ### Bitrise {#bitrise}
 
-在 Bitrise 上，Tuist 會將 `.tuist-shard-matrix.json`（包括 `shard_plan_id`）寫入 `BITRISE_DEPLOY_DIR`，使其可作為建構產物供下游流水線階段使用。每個測試工作流程會使用 `envman` 從下載的產物中提取計劃 ID，以便將其傳送到測試指令的環境中：
+喺 Bitrise 上，Tuist 會將 `.tuist-shard-matrix.json`（包括 `shard_plan_id`）寫入 `BITRISE_DEPLOY_DIR`，令佢可以作為 build artifact 俾下游 pipeline 階段使用。每個測試 workflow 會使用 `envman` 從下載嘅 artifact 提取 plan ID，等佢可以傳入測試指令嘅環境：
 
 ```yaml
 # bitrise.yml
@@ -405,17 +405,17 @@ workflows:
 ```
 
 > [!TIP]
-> Bitrise 不支援在執行期間動態建立平行作業。請在你的流水線階段中定義固定數量的分片工作流程——同一階段內的工作流程會自動平行執行。
+> Bitrise 唔支援喺運行時動態建立平行 job。請喺你嘅 pipeline 階段定義固定數量嘅 shard workflow — 同一階段內嘅 workflow 會自動平行運行。
 
 ## 共用磁碟區 {#shared-volumes}
 
-預設情況下，建構階段會將 `.xctestproducts` 套件上傳至遠端儲存空間，而每個分片執行器會下載它。如果你的 CI 供應商支援 **共用磁碟區**（跨作業掛載的持久化儲存空間），你可以透過共用檔案系統傳遞測試產物，完全略過此上傳／下載過程。
+預設情況下，build 階段會將 `.xctestproducts` bundle 上傳到遠端儲存空間，然後每個 shard runner 會下載佢。如果你嘅 CI 供應商支援 **共用磁碟區** （跨 job 掛載嘅持久化儲存空間），你可以完全略過呢個上傳/下載過程，改為透過共用檔案系統傳遞測試產品。
 
-這可以顯著減少分片啟動時間，特別是對於大型測試套件。
+呢個做法可以大幅減少 shard 啟動時間，特別係對於大型測試 bundle。
 
-要使用共用磁碟區：
+使用共用磁碟區：
 
-1. 在 **建構階段** 中，傳遞指向共用磁碟區的 `-testProductsPath`，並添加 `--shard-skip-upload` 以略過遠端上傳：
+1. 喺 **build 階段**, 傳入指向共用磁碟區嘅 `-testProductsPath`，並加入 `--shard-skip-upload` 以略過遠端上傳：
 
 ```sh
 tuist xcodebuild build-for-testing \
@@ -426,7 +426,7 @@ tuist xcodebuild build-for-testing \
   -testProductsPath /path/to/shared/volume/$UNIQUE_ID/MyScheme.xctestproducts
 ```
 
-2. 在 **測試階段** 中，傳遞相同的 `-testProductsPath`，以便 Tuist 從本機讀取測試產物，而不是下載它們：
+2. 喺 **測試階段**, 傳入相同嘅 `-testProductsPath`，等 Tuist 可以喺本機讀取測試產品而唔係下載佢哋：
 
 ```sh
 tuist xcodebuild test \
@@ -436,17 +436,17 @@ tuist xcodebuild test \
 ```
 
 > [!IMPORTANT]
-> 為每個工作流程執行使用唯一路徑（例如包含 CI 執行 ID），以避免並行執行之間發生衝突。你亦應在分片完成後清理測試產物，以免在磁碟區上累積過時資料。
+> 每個 workflow 執行都要使用獨立路徑（例如包含 CI run ID），以避免同時間執行時發生衝突。你亦應該喺分片完成後清理測試產品，避免喺磁碟區累積過時資料。
 
 | 旗標 | 環境變數 | 說明 |
 |------|---------------------|-------------|
-| `--shard-skip-upload` | `TUIST_TEST_SHARD_SKIP_UPLOAD` | 略過將測試產物套件上傳至遠端儲存空間 |
+| `--shard-skip-upload` | `TUIST_TEST_SHARD_SKIP_UPLOAD` | 略過將測試產品 bundle 上傳到遠端儲存空間 |
 
-## 自行管理產物 {#self-managed-artifacts}
+## 自行管理 artifact {#self-managed-artifacts}
 
-如果你的 CI 供應商已有產物上傳和下載步驟，你可以讓 Tuist 處理封存和解壓縮，而由你的 CI 負責傳輸。
+如果你嘅 CI 供應商已經有 artifact 上傳同下載步驟，你可以等 Tuist 處理封存同解壓，而由你嘅 CI 處理傳輸。
 
-1. 在 **建構階段** 中，傳遞 `--shard-archive-path`，以便 Tuist 將其最佳化的分片封存寫入本機，而不是上傳測試產物：
+1. 喺 **build 階段**, 傳入 `--shard-archive-path`，等 Tuist 將優化後嘅 shard 封存寫入本機，而唔係上傳測試產品：
 
 ```sh
 tuist xcodebuild build-for-testing \
@@ -456,9 +456,9 @@ tuist xcodebuild build-for-testing \
   --shard-archive-path /tmp/shards/${UNIQUE_ID}/bundle.aar
 ```
 
-2. 使用你 CI 的原生產物步驟上傳該封存。
+2. 使用你 CI 原生嘅 artifact 步驟上傳該封存。
 
-3. 在每個 **測試階段** 作業中，下載封存並將相同路徑傳回給 Tuist：
+3. 喺每個 **測試階段** job 中，下載封存並將相同路徑傳返俾 Tuist：
 
 ```sh
 tuist xcodebuild test \
@@ -467,11 +467,11 @@ tuist xcodebuild test \
   --shard-archive-path /tmp/shards/${UNIQUE_ID}/bundle.aar
 ```
 
-當設定 `--shard-archive-path` 時，Tuist 會略過遠端測試產物傳輸，改為使用本機封存。如果你同時傳遞 `--shard-skip-upload`，則封存路徑具有優先權。
+當設定 `--shard-archive-path` 時，Tuist 會略過遠端測試產品傳輸，改為使用本機封存。如果你同時傳入 `--shard-skip-upload`，封存路徑會優先處理。
 
-### Namespace {#namespace}
+### 命名空間 {#namespace}
 
-[Namespace](https://namespace.so) 執行器與 GitHub Actions 產物配合良好。設定一次 `TUIST_TEST_SHARD_ARCHIVE_PATH`，讓建構作業將分片封存寫入本機、上傳它，並在每個分片作業執行 `tuist xcodebuild test` 之前下載它：
+[命名空間](https://namespace.so) Runner 同 GitHub Actions artifacts 配合得好。只需設定一次 `TUIST_TEST_SHARD_ARCHIVE_PATH`，等 build job 將 shard archive 寫入本機並上載，然後喺每個 shard job 執行 `tuist xcodebuild test` 之前下載。:
 
 ```yaml
 name: Tests

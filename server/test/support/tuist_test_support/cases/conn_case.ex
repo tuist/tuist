@@ -22,7 +22,7 @@ defmodule TuistTestSupport.Cases.ConnCase do
       use TuistWeb, :verified_routes
       use Oban.Testing, repo: Tuist.Repo
 
-      import Phoenix.ConnTest
+      import Phoenix.ConnTest, except: [build_conn: 0]
       import Plug.Conn
       import TuistTestSupport.Cases.ConnCase
       import TuistTestSupport.Utilities
@@ -35,7 +35,19 @@ defmodule TuistTestSupport.Cases.ConnCase do
   setup tags do
     TuistTestSupport.Cases.DataCase.setup_sandbox(tags)
 
-    {:ok, conn: Phoenix.ConnTest.build_conn()}
+    {:ok, conn: build_conn()}
+  end
+
+  @doc """
+  Builds a connection from an address of the test's own.
+
+  Rate limits count requests per address, and their counters outlive a test. From
+  a shared address, the sign-ins of unrelated tests use up one allowance.
+  `recycle/1` keeps the address.
+  """
+  def build_conn do
+    <<a, b, c>> = <<:erlang.phash2(self(), 0x1000000)::24>>
+    %{Phoenix.ConnTest.build_conn() | remote_ip: {127, a, b, c}}
   end
 
   @doc """

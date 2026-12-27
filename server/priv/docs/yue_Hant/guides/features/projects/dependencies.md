@@ -1,68 +1,82 @@
 ---
 {
-  "title": "相依性",
+  "title": "依賴",
   "titleTemplate": ":title · 專案 · 功能 · 指南 · Tuist",
-  "description": "了解如何在 Tuist 專案中宣告相依性。"
+  "description": "了解如何喺你嘅 Tuist 專案中宣告依賴。"
 }
 ---
-# 相依關係 {#dependencies}
+# 依賴 {#dependencies}
 
-當專案規模增長，通常會將它拆分為多個 target 以共用程式碼、劃分界線並改善建置時間。多個 target 意味著需要定義它們之間的相依關係，形成一個 **相依圖**，其中也可能包含外部相依套件。
+當專案規模擴大，通常會將佢拆分成多個 target 嚟共享程式碼、劃分邊界同埋縮短建構時間。
+多個 target 意味著要定義佢哋之間嘅依賴，從而形成一個 **依賴圖**, 入面亦可能包含外部依賴。
 
-## XcodeProj 編碼的圖 {#xcodeprojcodified-graphs}
+## XcodeProj 編碼化嘅圖 {#xcodeprojcodified-graphs}
 
-由於 Xcode 與 XcodeProj 的設計，維護相依圖可能既繁瑣又容易出錯。以下是一些你可能會遇到的問題範例：
+由於 Xcode 同 XcodeProj 嘅設計，
+維護依賴圖可能係一項繁瑣且容易出錯嘅工作。
+以下係你可能會遇到嘅一啲問題例子：
 
-- 因為 Xcode 的建置系統會將專案的所有產出放到衍生資料中的同一個目錄，target 可能會匯入不應該匯入的產出。在 CI 上（乾淨建置更常見）或稍後使用不同設定時，編譯可能會失敗。
-- target 的傳遞性動態相依套件需要複製到屬於 `LD_RUNPATH_SEARCH_PATHS` 建置設定的任何目錄中。如果沒有複製，target 在執行階段就無法找到它們。當圖較小時，這很容易思考與設定，但隨著圖變大就會成為問題。
-- 當 target 連結靜態 [XCFramework](https://developer.apple.com/documentation/xcode/creating-a-multi-platform-binary-framework-bundle) 時，target 需要額外的建置階段，讓 Xcode 處理套件並擷取適合目前平台與架構的二進位檔。這個建置階段不會自動加入，很容易忘記新增。
+- 由於 Xcode 嘅建構系統會將專案所有產出物輸出至 derived data 嘅同一個目錄，target 可能會匯入唔應該匯入嘅產出物。建構可能會喺 CI 環境失敗，因為 CI 更常進行乾淨建構，或者喺之後使用唔同設定時失敗。
+- target 嘅傳遞動態依賴需要複製到 `LD_RUNPATH_SEARCH_PATHS` 建構設定包含嘅任何目錄中。如果冇咁做，target 就無法喺執行時搵到佢哋。當依賴圖細嘅時候，呢件事好容易理解同設定，但隨著依賴圖變大，就會變成一個問題。
+- 當 target 連結靜態 [XCFramework](https://developer.apple.com/documentation/xcode/creating-a-multi-platform-binary-framework-bundle)時，target 需要額外嘅建構階段，等 Xcode 處理 bundle 並提取適合目前平台同架構嘅二進制檔。呢個建構階段唔會自動加入，好容易漏咗加。
 
-以上只是幾個例子，我們在過去幾年還遇到過更多情況。想像一下，如果你需要一支工程師團隊來維護相依圖並確保其有效性。或者更糟的是，這些複雜細節由一個你無法控制或自訂的閉源建置系統在建置時解決。聽起來很熟悉嗎？這就是 Apple 在 Xcode 與 XcodeProj 中採取、並由 Swift Package Manager 繼承的做法。
+以上只係幾個例子，但多年來我哋遇到過更多類似問題。
+想像一下，如果你需要一個工程師團隊嚟維護依賴圖並確保其有效性。
+或者更糟糕嘅係，
+呢啲複雜嘅細節係喺建構時由一個你無法控制或自訂嘅閉源建構系統嚟解決。
+聽落好熟悉？呢個就係 Apple 喺 Xcode 同 XcodeProj 採用嘅做法，亦係 Swift Package Manager 繼承落嚟嘅方式。
 
-我們堅信相依圖應該是 **明確** 且 **靜態** 的，因為只有這樣才能 **驗證** 與 **最佳化**。使用 Tuist 時，你只需描述什麼相依於什麼，其餘交給我們處理。複雜性與實作細節都對你抽象化。
+我哋深信依賴圖應該係 **明確** 同 **靜態** 嘅，因為只有咁先可以 **驗證** 同 **最佳化**.
+使用 Tuist，你只需要專注描述邊個依賴邊個，其餘嘅交俾我哋處理。
+複雜嘅細節同實作細節都會被抽象化處理。
 
-在以下章節中，你將學習如何在專案中宣告相依關係。
+喺以下章節，你會學習到如何喺專案中宣告依賴。
 
 > [!TIP]
-> **圖驗證**
+> **依賴圖驗證**
 >
-> Tuist 會在產生專案時驗證圖，以確保沒有循環且所有相依關係皆有效。因此，任何團隊都能參與演化相依圖，而不必擔心破壞它。
+> Tuist 會喺產生專案時驗證依賴圖，確保冇循環依賴且所有依賴都有效。多得呢個機制，任何團隊都可以參與演進依賴圖，而唔使擔心破壞佢。
 
 
-## 本機相依關係 {#local-dependencies}
+## 本地依賴 {#local-dependencies}
 
-Target 可以相依於同一專案或不同專案中的其他 target，以及二進位檔。在實體化 `Target` 時，你可以透過 `dependencies` 參數傳入以下任一選項：
+Target 可以依賴同一個或唔同專案中嘅其他 target，亦可以依賴二進制檔。
+當實體化 `Target` 時，你可以傳入 `dependencies` 參數，並使用以下任何選項：
 
-- `Target`：宣告與同一專案內 target 的相依關係。
-- `Project`：宣告與不同專案中 target 的相依關係。
-- `Framework`：宣告與二進位 framework 的相依關係。
-- `Library`：宣告與二進位 library 的相依關係。
-- `XCFramework`：宣告與二進位 XCFramework 的相依關係。
-- `SDK`：宣告與系統 SDK 的相依關係。
-- `XCTest`：宣告與 XCTest 的相依關係。
-- `Macro`：宣告與在同一專案中定義的 Swift macro target 的相依關係（請參閱 [Swift Macros](#swift-macros)）。
+- `Target`：宣告與同一專案內 target 嘅依賴。
+- `Project`：宣告與唔同專案內 target 嘅依賴。
+- `Framework`：宣告與二進制 framework 嘅依賴。
+- `Library`：宣告同二進制函式庫嘅依賴關係。
+- `XCFramework`：宣告同二進制 XCFramework 嘅依賴關係。
+- `SDK`：宣告同系統 SDK 嘅依賴關係。
+- `XCTest`：宣告同 XCTest 嘅依賴關係。
+- `Macro`：宣告同喺同一個專案入面定義嘅 Swift macro target 嘅依賴關係（請參閱 [使用外部 Swift Package 入面定義嘅 macro。](#swift-macros)).
 
 > [!NOTE]
-> **相依條件**
+> **依賴條件**
 >
-> 每種相依類型都接受 `condition` 選項，以便根據平台條件式連結相依套件。預設情況下，它會為 target 支援的所有平台連結該相依套件。
+> 每個依賴類型都接受一個 `condition` 選項，可以根據平台條件式連結依賴。預設情況下，它會為目標支援嘅所有平台連結依賴。
 
 
-## 外部相依關係 {#external-dependencies}
+## 外部依賴 {#external-dependencies}
 
-Tuist 也允許你在專案中宣告外部相依套件。
+Tuist 亦允許你喺專案中宣告外部依賴。
 
 ### Swift Packages {#swift-packages}
 
-Swift Packages 是我們推薦在專案中宣告相依關係的方式。Tuist 使用 Swift Package Manager 來解析它們；若要了解使用本機套件進行模組化與 Tuist 專案的比較，請參閱 [Swift Package Manager vs Tuist](https://tuist.dev/compare/swift-package-manager)。你可以使用 Xcode 的預設整合機制，或使用 Tuist 基於 XcodeProj 的整合來整合它們。
+Swift Packages 係我哋推薦喺專案中宣告依賴嘅方式。Tuist 使用 Swift Package Manager 嚟解析佢哋；想了解使用本地套件模組化同 Tuist 專案嘅比較，請參閱 [Swift Package Manager 對比 Tuist](https://tuist.dev/compare/swift-package-manager).
+你可以使用 Xcode 嘅預設整合機制，或者使用 Tuist 基於 XcodeProj 嘅整合方式嚟整合佢哋。
 
-#### Tuist 基於 XcodeProj 的整合 {#tuists-xcodeprojbased-integration}
+#### Xcode 嘅預設整合 {#tuists-xcodeprojbased-integration}
 
-Xcode 的預設整合雖然最方便，但缺乏中大型專案所需的彈性與控制。為了解決這個問題，Tuist 提供基於 XcodeProj 的整合，讓你使用 XcodeProj 的 target 來整合 Swift Packages。藉此，我們不僅能讓你對整合有更多控制，還能使其與 <.localized_link href="/guides/features/cache">快取</.localized_link> 和 <.localized_link href="/guides/features/selective-testing">選擇性測試執行</.localized_link> 等工作流程相容。
+Xcode 嘅預設整合雖然最方便，
+但缺乏中大型專案所需嘅彈性同控制力。
+為咗克服呢個問題，Tuist 提供咗基於 XcodeProj 嘅整合方式，允許你使用 XcodeProj 嘅目標嚟將 Swift Packages 整合到專案中。
+正因如此，我哋唔單止可以畀你更多整合控制權，仲可以令佢兼容以下工作流程，例如 <.localized_link href="/guides/features/cache">快取</.localized_link> 同 <.localized_link href="/guides/features/selective-testing">選擇性測試執行</.localized_link>.
 
-XcodeProj 的整合較可能需要更多時間來支援新的 Swift Package 功能或處理更多套件設定。然而，Swift Packages 與 XcodeProj target 之間的對應邏輯是開源的，社群可以貢獻。這與 Xcode 的預設整合相反，後者是閉源且由 Apple 維護。
+XcodeProj 嘅整合可能需要更多時間嚟支援新嘅 Swift Package 功能或處理更多套件設定。不過，Swift Packages 同 XcodeProj 目標之間嘅映射邏輯係開源嘅，社群可以參與貢獻。呢點同 Xcode 嘅預設整合相反，後者係閉源嘅並且由 Apple 維護。
 
-若要新增外部相依套件，你必須在 `Tuist/` 底下或專案根目錄建立 `Package.swift`。
+要新增外部依賴，你必須喺 `Tuist/` 目錄下或專案根目錄建立一個 `Package.swift` 檔案。
 
 ::: code-group
 ```swift [Tuist/Package.swift]
@@ -101,12 +115,12 @@ let package = Package(
 > [!TIP]
 > **套件設定**
 >
-> 包裹在編譯器指示詞中的 `PackageSettings` 實體可讓你設定套件的整合方式。例如，在上述範例中，它用於覆寫套件預設使用的產品類型。預設情況下，你不需要使用它。你也可以透過 `expectedSignatures` 用它來設定 SwiftPM 二進位 target 的預期簽章。
+> 包喺編譯器指令入面嘅 `PackageSettings` 實例允許你設定套件嘅整合方式。例如，喺上面嘅例子中，佢用嚟覆蓋套件使用嘅預設產品類型。預設情況下，你應該唔需要用到佢。你亦可以用佢透過 `expectedSignatures` 嚟設定 SwiftPM 二進制目標嘅預期簽名.
 
 
-### 二進位 Target 簽章
+### 二進制目標簽名
 
-如果本機或遠端 Swift 套件公開二進位 XCFramework target，你可以使用 `PackageSettings.expectedSignatures` 設定其預期簽章：
+如果本地或遠端 Swift 套件公開咗一個二進制 XCFramework 目標，你可以使用 `PackageSettings.expectedSignatures` 嚟設定佢嘅預期簽名:
 
 ```swift
 #if TUIST
@@ -122,8 +136,8 @@ let package = Package(
 #endif
 ```
 
-> [!IMPORTANT] CUSTOM BUILD CONFIGURATIONS
-> 如果你的專案使用自訂建置設定（標準 `Debug` 與 `Release` 以外的設定），你必須在 `PackageSettings` 中使用 `baseSettings` 指定它們。外部相依套件需要知道你的專案設定才能正確建置。例如：
+> [!IMPORTANT] 自訂建置設定
+> 如果你嘅專案使用自訂建置設定（標準 `Debug` 同 `Release` 以外嘅設定），你必須使用 `baseSettings` 喺 `PackageSettings` 中指定佢哋。外部依賴需要知道你嘅專案設定先至可以正確建置。例如：
 >
 > ```swift
 > #if TUIST
@@ -139,9 +153,9 @@ let package = Package(
 > #endif
 > ```
 >
-> 詳情請參閱 [#8345](https://github.com/tuist/tuist/issues/8345)。
+> 請參閱 [#8345](https://github.com/tuist/tuist/issues/8345) 以了解詳情。
 
-`Package.swift` 檔案只是用來宣告外部相依套件的介面，別無其他。這就是為什麼你不會在套件中定義任何 target 或產品。定義好相依套件後，你可以執行以下指令來解析並將相依套件拉取到 `Tuist/Dependencies` 目錄：
+`Package.swift` 檔案只係用嚟宣告外部依賴嘅介面，冇其他作用。呢個就係點解你唔需要喺套件入面定義任何目標或產品。一旦定義好依賴，你就可以執行以下指令嚟解析並將依賴拉入 `Tuist/Dependencies` 目錄：
 
 ```bash
 tuist install
@@ -149,9 +163,9 @@ tuist install
 # Installing Swift Package Manager dependencies.
 ```
 
-你可能已經注意到，我們採取類似 [CocoaPods](https://cocoapods.org) 的做法，將相依套件解析作為獨立指令。這讓你可以控制何時解析和更新相依套件，並允許在 Xcode 中開啟專案並準備好進行編譯。我們認為，隨著專案規模擴大，Apple 與 Swift Package Manager 整合所提供的開發者體驗會逐漸下降。
+正如你可能會留意到，我哋採用咗類似 [!WARNING](https://cocoapods.org)，其中依賴項解析係一個獨立嘅指令。呢個設計俾用戶可以控制何時解析同更新依賴項，並允許打開 Xcode 專案時直接準備好編譯。我哋認為，隨住專案規模擴大，Apple 同 Swift Package Manager 整合所提供嘅開發者體驗會逐漸變差。
 
-接著，你可以從專案 target 中使用 `TargetDependency.external` 相依類型來引用這些相依套件：
+然後你可以喺專案 target 入面，使用 `TargetDependency.external` 依賴類型嚟引用呢啲依賴項：
 
 ::: code-group
 ```swift [Project.swift]
@@ -180,14 +194,14 @@ let project = Project(
 :::
 
 > [!NOTE]
-> **不會為外部套件產生 Scheme**
+> **唔會為外部套件生成 scheme**
 >
-> 為了保持 scheme 清單整潔，Swift Package 專案不會自動建立 **scheme**。你可以透過 Xcode 的介面來建立它們。
+> 呢個 **scheme** 唔會為 Swift Package 專案自動生成，以保持 scheme 列表整潔。你可以透過 Xcode 嘅 UI 嚟建立佢哋。
 
 
-#### Xcode 的預設整合 {#xcodes-default-integration}
+#### 定義你自己嘅 macro {#xcodes-default-integration}
 
-如果你想使用 Xcode 的預設整合機制，你可以在實例化專案時傳遞 `packages` 列表：
+如果你想使用 Xcode 嘅預設整合機制，可以喺實例化專案時傳入 `packages` 列表：
 
 ```swift
 let project = Project(name: "MyProject", packages: [
@@ -195,7 +209,7 @@ let project = Project(name: "MyProject", packages: [
 ])
 ```
 
-然後從你的 target 中引用它們：
+然後喺你嘅 target 入面引用佢哋：
 
 ```swift
 let target: Target = .target(name: "MyTarget", destinations: .iOS, product: .framework, bundleId: "dev.tuist.MyTarget", dependencies: [
@@ -203,29 +217,37 @@ let target: Target = .target(name: "MyTarget", destinations: .iOS, product: .fra
 ])
 ```
 
-當透過 Xcode 的預設整合從外部 Swift Package 整合 Swift Macro 或 Build Tool Plugin 時，請分別使用 `.macro` 和 `.plugin` 類型宣告。Macro 也可以透過 [Tuist 基於 XcodeProj 的整合](#tuists-xcodeprojbased-integration) 來使用，如果你想定義自己的 Swift Macro 而不是使用套件中的 Macro，請參閱 [Swift Macros](#swift-macros)。
+透過 Xcode 嘅預設整合嚟整合外部 Swift Package 入面嘅 Swift Macro 或 Build Tool Plugin 時，請分別使用 `.macro` 同 `.plugin` 類型嚟宣告。Macro 亦可以透過 [Xcode 嘅預設整合](#tuists-xcodeprojbased-integration)，如果你想自己定義 Swift macro 而唔係從套件中消費，請參閱 [使用外部 Swift Package 入面定義嘅 macro。](#swift-macros).
 
 > [!WARNING]
-> **SPM 建置工具外掛程式**
+> **SPM build tool plugin**
 >
-> SPM 建置工具外掛程式必須使用 [Xcode 的預設整合](#xcodes-default-integration) 機制來宣告，即使你的專案相依套件使用的是 Tuist 的 [基於 XcodeProj 的整合](#tuists-xcodeprojbased-integration)。
+> SPM build tool plugin 必須使用 [定義你自己嘅 macro](#xcodes-default-integration) 機制嚟宣告，即使使用 Tuist 嘅 [基於 XcodeProj 嘅整合](#tuists-xcodeprojbased-integration) 嚟處理專案依賴項都係一樣。
 
-SPM 建置工具外掛程式是 Xcode 和 SwiftPM 執行的 Swift 程式，用於發現 target 應執行的具體建置指令。這些指令可能依賴套件圖、target 檔案、外掛程式工作目錄、已解析的外掛程式工具，以及外掛程式宣告的輸出。某些外掛程式還會產生必須成為同一 target 建置一部分的檔案。
+SPM build tool plugin 係由 Xcode 同 SwiftPM 執行嘅 Swift 程式，用嚟發現 target 應該運行嘅具體建置指令。
+呢啲指令可能依賴套件圖、target 檔案、plugin 工作目錄、已解析嘅 plugin 工具，以及 plugin 宣告嘅輸出。
+有啲 plugin 亦會生成必須成為同一個 target 建置一部分嘅檔案。
 
-Tuist 基於 XcodeProj 的整合會在對應為靜態時（例如函式庫、二進位檔、可執行檔和 macro），將套件產品對應到原生 Xcode target。建置工具外掛程式在 Xcode 的 SwiftPM 整合之外，沒有等效的原生 Xcode 專案基元。雖然外掛程式最終可以執行可執行檔，但從常規腳本建置階段呼叫該可執行檔不等於執行外掛程式：Tuist 需要先評估外掛程式的 Swift 程式碼、重現 SwiftPM 的外掛程式上下文、發現指令、模擬宣告的輸入和輸出，並在 Xcode 規劃建置之前將任何產生的檔案加入 target 圖。
+當對應係靜態時（例如函式庫、二進制檔、可執行檔同 macro），Tuist 基於 XcodeProj 嘅整合會將套件產品對應為原生 Xcode target。
+喺 Xcode 嘅 SwiftPM 整合之外，Build tool plugin 冇對等嘅原生 Xcode 專案基本元素。
+雖然 plugin 最終可以運行可執行檔，但從一般 script build phase 呼叫該可執行檔並唔等同於運行 plugin：Tuist 需要首先評估 plugin 嘅 Swift 程式碼、重現 SwiftPM 嘅 plugin 上下文、發現指令、對宣告嘅輸入同輸出進行建模，並喺 Xcode 規劃建置之前將任何生成嘅檔案加入到 target 圖中。
 
-因此，不支援僅在 `Tuist/Package.swift` 中宣告外掛程式套件並透過 `.external(name:)` 使用它。支援的替代方案是在 `Project.packages` 中宣告套件，並使用 `.package(product:type: .plugin)` 將外掛程式產品加入到消費 target。這會讓外掛程式作為 Swift Package 產品相依附加到產生的 Xcode 專案，以便 Xcode 和 SwiftPM 可以使用原生外掛程式上下文執行它。
+因此，唔支援僅喺 `Tuist/Package.swift` 中宣告 plugin 套件並透過 `.external(name:)` 嚟使用佢。
+支援嘅替代方案係喺 `Project.packages` 中宣告套件，並使用 `.package(product:type: .plugin)` 將 plugin 產品加入到使用該產品嘅 target 中。.
+呢個做法會將 plugin 作為 Swift Package 產品依賴項附加到生成嘅 Xcode 專案，令 Xcode 同 SwiftPM 可以用原生 plugin 上下文嚟運行佢。
 
-代價是 Xcode 擁有該外掛程式整合：
+代價係 Xcode 會接管該 plugin 嘅整合：
 
-- Xcode 透過其 SwiftPM 整合解析並建置外掛程式套件。
-- 套件在產生的專案中顯示為 Swift Package 引用，而不是 Tuist 產生的外部 target。
-- Tuist 無法為外掛程式提供與靜態對應套件產品相同級別的控制、驗證、快取和選擇性測試行為。
-- CI 和本機建置必須允許 Xcode 對這些外掛程式套件進行套件解析。
+- Xcode 會透過其 SwiftPM 整合嚟解析同建置 plugin 套件。
+- 該套件喺生成嘅專案中會顯示為 Swift Package 參考，而唔係 Tuist 生成嘅外部 target。
+- Tuist 無法為 plugin 提供與靜態對應套件產品相同級別嘅控制、驗證、快取同選擇性測試行為。
+- CI 同本機建置必須允許 Xcode 為呢啲 plugin 套件進行套件解析。
 
-由於這些影響，我們通常不建議在 Tuist 專案中使用 SPM 建置工具外掛程式。如果可能，請優先使用在 target 中宣告的建置階段腳本，或在呼叫 Tuist 或 Xcode 之前，從產生的 Xcode 專案之外的腳本執行該工具。
+由於呢啲影響，我哋通常唔建議喺 Tuist 專案中使用 SPM build tool plugin。
+如果可能，請優先使用喺 target 中宣告嘅 build phase script，或者喺呼叫 Tuist 或 Xcode 之前從生成嘅 Xcode 專案外部嘅 script 運行該工具。
 
-SPM 建置工具外掛程式的一個實際應用是在 Xcode 的「Run Build Tool Plug-ins」建置階段執行程式碼檢查。若要產生保留建置工具外掛程式的 Xcode 專案，請在專案 manifest 的 `packages` 陣列中宣告套件，然後在 target 的相依中包含類型為 `.plugin` 的套件。
+SPM build tool plugin 嘅一個實際應用係喺 Xcode 嘅「Run Build Tool Plug-ins」build phase 期間執行程式碼 linting。
+要生成保留 build tool plugin 嘅 Xcode 專案，請喺專案 manifest 嘅 `packages` 陣列中宣告套件，然後喺 target 嘅依賴項中包含類型為 `.plugin` 嘅套件。
 
 ```swift
 import ProjectDescription
@@ -249,9 +271,9 @@ let project = Project(
 )
 ```
 
-### Carthage {#carthage}
+### !WARNING {#carthage}
 
-由於 [Carthage](https://github.com/carthage/carthage) 輸出 `frameworks` 或 `xcframeworks`，你可以執行 `carthage update` 將相依套件輸出到 `Carthage/Build` 目錄，然後使用 `.framework` 或 `.xcframework` target 相依類型在你的 target 中宣告相依。你可以將此包裝在腳本中，在產生專案之前執行。
+由於 [!WARNING](https://github.com/carthage/carthage) 輸出 `frameworks` 或 `xcframeworks`，你可以執行 `carthage update` 將依賴項輸出到 `Carthage/Build` 目錄，然後使用 `.framework` 或 `.xcframework` target 依賴類型喺你嘅 target 入面宣告依賴。你可以將呢個步驟包裝喺一個腳本入面，喺生成專案之前執行。
 
 ```bash
 #!/usr/bin/env bash
@@ -261,14 +283,14 @@ tuist generate
 ```
 
 > [!WARNING]
-> **建置與測試**
+> **CocoaPods**
 >
-> 如果你透過 `xcodebuild build` 和 `tuist test` 建置和測試你的專案，你同樣需要確保 Carthage 解析的相依套件存在，方法是在建置或測試之前執行 `carthage update` 指令。
+> 如果你透過 `xcodebuild build` 同 `tuist test` 嚟建置同測試你嘅專案，你同樣需要確保 Carthage 解析嘅依賴項已經就位，方法係喺建置或測試之前執行 `carthage update` 指令。
 
 
-### CocoaPods {#cocoapods}
+### !WARNING {#cocoapods}
 
-[CocoaPods](https://cocoapods.org) 預期 Xcode 專案會整合相依套件。你可以使用 Tuist 產生專案，然後執行 `pod install` 來整合相依套件，方法是建立一個包含你的專案和 Pods 相依套件的工作區。你可以將此包裝在腳本中，在產生專案之前執行。
+[!WARNING](https://cocoapods.org) 需要一個 Xcode 專案嚟整合依賴項。你可以使用 Tuist 生成專案，然後執行 `pod install` 建立一個包含你嘅專案同 Pods 依賴項嘅工作區，從而整合依賴項。你可以將呢個步驟包裝喺一個腳本入面，喺生成專案之前執行。
 
 ```bash
 #!/usr/bin/env bash
@@ -278,23 +300,23 @@ pod install
 ```
 
 > [!WARNING]
-> CocoaPods 相依套件與在產生專案後立即執行 `xcodebuild` 的工作流程（如 `build` 或 `test`）不相容。它們也與二進位快取和選擇性測試不相容，因為指紋邏輯未考慮 Pods 相依套件。
+> CocoaPods 依賴項同 `build` 或 `test` 等喺生成專案後立即執行 `xcodebuild` 嘅工作流唔兼容。佢哋亦同二進制快取同選擇性測試唔兼容，因為指紋邏輯無考慮到 Pods 依賴項。
 
 
-## Swift Macros {#swift-macros}
+## 使用外部 Swift Package 入面定義嘅 macro。 {#swift-macros}
 
-在 Tuist 專案中使用 [Swift Macros](https://docs.swift.org/swift-book/documentation/the-swift-programming-language/macros/) 時有兩種不同的情境，明確指出你處於哪一種情境很重要：
+開發 Tuist 項目時有兩個唔同嘅情境，值得明確指出你處於邊個情境： [使用外部 Swift Package 入面定義嘅 macro。](https://docs.swift.org/swift-book/documentation/the-swift-programming-language/macros/) 兩種整合機制都支援 macro。使用
 
-- **使用外部 Swift Package 中定義的 macro。** 兩種整合機制都支援 macro。使用 [Tuist 基於 XcodeProj 的整合](#tuists-xcodeprojbased-integration) 時，你在 `Tuist/Package.swift` 中宣告套件並使用 `.external(name:)` 依賴它 — Tuist 將 macro 產品對應到原生 target。使用 [Xcode 的預設整合](#xcodes-default-integration) 時，你使用 `.package(product:type: .macro)` 宣告相依。與建置工具外掛程式不同，macro 不限於 Xcode 的預設整合。
-- **定義你自己的 macro** 作為專案的一部分 — 例如在 monorepo 內的共用程式庫中。你不需要為此使用 `Package.swift`：Tuist 提供一流的 `.macro` 產品類型，因此你可以直接在 manifest 中宣告 macro target。
+- **Tuist 基於 XcodeProj 嘅整合** 兩種整合機制都支援 macros。使用 [Xcode 嘅預設整合](#tuists-xcodeprojbased-integration)，你喺 `Tuist/Package.swift` 入面宣告套件，並透過 `.external(name:)` 依賴佢 - Tuist 會將 macro 產品映射為原生 target。使用 [定義你自己嘅 macro](#xcodes-default-integration)，你使用 `.package(product:type: .macro)` 宣告依賴。同建置工具外掛唔同，macros 唔受限制於 Xcode 嘅預設整合。
+- **典型嘅 macro 會拆分做兩個目標：** 作為你專案嘅一部分 - 例如喺你 monorepo 入面嘅共用函式庫。你唔需要為此準備 `Package.swift`：Tuist 有一等公民嘅 `.macro` 產品類型，所以你可以直接喺你嘅 manifest 入面宣告 macro target。
 
-### 定義你自己的 macro {#defining-your-own-macro}
+### 典型嘅 macro 會拆分做兩個目標： {#defining-your-own-macro}
 
-Swift macro 是一種編譯器外掛程式：一個 Swift 編譯器在編譯期間載入並執行的可執行檔。Tuist 透過 `.macro` 產品類型原生地建模此概念。雖然 Apple 未在 Xcode 專案中公開 Swift Macro target 類型，但 Tuist 透過產生命令列工具 target、將其連接為使用 macro 之 target 的相依，並將 `-load-plugin-executable` 旗標注入其 Swift 編譯器設定來實現此功能。所有這些底層細節都由 Tuist 為你處理。
+Swift macro 係一種編譯器外掛：一個由 Swift 編譯器喺編譯時載入同執行嘅可執行檔。Tuist 使用 `.macro` 產品類型原生地對其進行建模。雖然 Apple 無喺 Xcode 專案入面公開 Swift Macro target 類型，但 Tuist 透過生成命令列工具 target、將其連接為使用 macro 嘅 targets 嘅依賴項，並將 `-load-plugin-executable` 標誌注入到佢哋嘅 Swift 編譯器設定嚟實現呢一點。所有呢啲底層細節都已經為你處理好。
 
-典型的 macro 分為兩個 target：實作 macro 的 **外掛程式** target（`product: .macro`），以及宣告 macro 公開介面（`@attached`/`@freestanding` 宣告）並透過 `.macro(name:)` 依賴外掛程式的 **程式庫** target。由於外掛程式在建置機器上執行，其 target 僅限主機（macOS）。
+典型嘅 macro 會拆分做兩個 targets： **library** target 實現 macro（`product: .macro`），以及 **函式庫** target 宣告 macro 嘅公開介面（`@attached`/`@freestanding` 宣告）並透過 `.macro(name:)` 依賴外掛。因為外掛喺建置機器上執行，所以佢嘅 target 係僅限主機（macOS）。
 
-Macro 實作依賴於 [swift-syntax](https://github.com/swiftlang/swift-syntax)，你在 `Tuist/Package.swift` 中將其宣告為一般的外部相依套件：
+Macro 實作依賴 [然後你可以直接喺項目入面定義 macro plugin 同 library 目標：](https://github.com/swiftlang/swift-syntax)，你喺 `Tuist/Package.swift` 入面將其宣告為一般外部依賴項:
 
 ```swift [Tuist/Package.swift]
 // swift-tools-version: 5.9
@@ -308,7 +330,7 @@ let package = Package(
 )
 ```
 
-然後你可以直接在專案中定義 macro 外掛程式和程式庫 target：
+靜態或動態
 
 ```swift [Project.swift]
 import ProjectDescription
@@ -346,18 +368,18 @@ let project = Project(
 )
 ```
 
-任何連結 `MyLibrary` 的 target 現在都可以使用該 macro — Tuist 會傳播外掛程式，以便編譯器可以載入它。
+任何連結 `MyLibrary` 嘅 target 而家都可以使用 macro - Tuist 會傳遞外掛，令編譯器可以載入佢。
 
 
 ## 靜態或動態 {#static-or-dynamic}
 
-Framework 和程式庫可以靜態或動態連結，**這個選擇對應用程式大小和啟動時間等方面有重大影響**。儘管其重要性，這個決定往往是在沒有太多考慮的情況下做出的。
+呢個選擇對應用程式大小同啟動時間等方面有重大影響 **呢個選擇對應用程式大小同啟動時間等方面有重大影響**. 儘管呢個決定好重要，但通常都係無經過深思熟慮就做出嚟。
 
-**一般經驗法則**是，你希望在 release 建置中盡可能多地靜態連結以實現快速啟動時間，並在 debug 建置中盡可能多地動態連結以實現快速迭代時間。
+呢個 **一般經驗法則** 係盡量將最多元件喺 release build 入面靜態連結，以達致快速啟動，同時盡量將最多元件喺 debug build 入面動態連結，以達致快速迭代。
 
-在專案圖中切換靜態和動態連結的挑戰在於，這在 Xcode 中並非易事，因為變更會對整個圖產生連鎖反應（例如，程式庫不能包含資源，靜態 framework 不需要嵌入）。Apple 嘗試透過編譯時解決方案來解決這個問題，例如 Swift Package Manager 在靜態和動態連結之間的自動決策，或 [Mergeable Libraries](https://developer.apple.com/documentation/xcode/configuring-your-project-to-use-mergeable-libraries)。然而，這為編譯圖添加了新的動態變數，增加了非確定性的新來源，並可能導致某些依賴編譯圖的功能（如 Swift Previews）變得不穩定。
+喺 project graph 入面切換靜態同動態連結嘅挑戰，在於 Xcode 處理起嚟並唔簡單，因為任何改動都會對成個 graph 產生連鎖反應（例如 library 唔可以包含資源，static framework 唔需要 embed）。Apple 嘗試用編譯時解決方案嚟解決呢個問題，例如 Swift Package Manager 自動決定靜態或動態連結，或者 [Mergeable Libraries](https://developer.apple.com/documentation/xcode/configuring-your-project-to-use-mergeable-libraries)。不過，呢個做法會為編譯 graph 引入新嘅動態變數，增加非確定性嘅來源，並可能導致依賴編譯 graph 嘅功能（例如 Swift Previews）變得唔可靠。
 
-幸運的是，Tuist 在概念上壓縮了與切換靜態和動態相關的複雜性，並綜合出跨連結類型標準化的 <.localized_link href="/guides/features/projects/synthesized-files#bundle-accessors">bundle accessors</.localized_link>。結合 <.localized_link href="/guides/features/projects/dynamic-configuration">透過環境變數的動態設定</.localized_link>，你可以在調用時傳遞連結類型，並在 manifest 中使用該值來設定 target 的產品類型。
+幸運嘅係，Tuist 喺概念上壓縮咗切換靜態同動態連結嘅複雜性，並合成 <.localized_link href="/guides/features/projects/synthesized-files#bundle-accessors">bundle accessors</.localized_link> ，呢啲係跨連結類型嘅標準做法。結合 <.localized_link href="/guides/features/projects/dynamic-configuration">透過環境變數進行動態設定</.localized_link>，你可以喺調用時傳遞連結類型，並喺 manifest 入面使用呢個值嚟設定 target 嘅 product type。
 
 ```swift
 // Use the value returned by this function to set the product type of your targets.
@@ -370,42 +392,42 @@ func productType() -> Product {
 }
 ```
 
-請注意，Tuist <.localized_link href="/guides/features/projects/cost-of-convenience">由於成本原因，不會預設透過隱式設定提供便利性</.localized_link>。這意味著我們依賴你設定連結類型以及有時需要的任何其他建置設定，例如 [`-ObjC` 連結器旗標](https://github.com/pointfreeco/swift-composable-architecture/discussions/1657#discussioncomment-4119184)，以確保產生的二進位檔正確無誤。因此，我們的立場是提供資源（通常以文件形式）幫助你做出正確的決定。
+請注意，Tuist <.localized_link href="/guides/features/projects/cost-of-convenience">唔會因為隱式設定帶嚟嘅便利而將其作為預設，因為代價太高</.localized_link>。呢個意思係，我哋依賴你嚟設定連結類型，以及有時需要嘅額外 build settings，例如 [`-ObjC` linker flag](https://github.com/pointfreeco/swift-composable-architecture/discussions/1657#discussioncomment-4119184)，以確保產生嘅 binary 係正確嘅。因此，我哋嘅立場係為你提供資源，通常係以文檔嘅形式，幫你做出正確嘅決定。
 
 > [!TIP]
-> **範例：The Composable Architecture**
+> **例子：The Composable Architecture**
 >
-> 許多專案整合的 Swift Package 是 [The Composable Architecture](https://github.com/pointfreeco/swift-composable-architecture)。有關更多詳情，請參閱 [本節](#the-composable-architecture)。
+> 好多 project 都會整合嘅一個 Swift Package 係 [The Composable Architecture](https://github.com/pointfreeco/swift-composable-architecture)。詳情請參閱 [呢一節](#the-composable-architecture).
 
 
 ### 情境 {#scenarios}
 
-在某些情境下，將連結完全設定為靜態或動態並不可行或不是好主意。以下是你可能需要混合靜態和動態連結的情境清單（非詳盡）：
+有啲情境下，將連結完全設定為靜態或動態並唔可行或唔係好主意。以下係你可能需要混合靜態同動態連結嘅非詳盡情境列表：
 
-- **帶有擴充功能的應用程式：** 由於應用程式及其擴充功能需要共用程式碼，你可能需要將這些 target 設為動態。否則，你最終會在應用程式和擴充功能中重複相同的程式碼，導致二進位檔大小增加。
-- **預編譯的外部相依套件：** 有時你會獲得預編譯的二進位檔，它們可能是靜態或動態的。靜態二進位檔可以包裝在動態 framework 或程式庫中以進行動態連結。
+- **帶有 extensions 嘅 Apps：** 由於 app 同佢嘅 extensions 需要共用 code，你可能需要將呢啲 targets 設定為動態。否則，你會發現同一份 code 喺 app 同 extension 入面重複，導致 binary size 增加。
+- **預先編譯嘅外部依賴：** 有時你會獲得預先編譯嘅 binaries，佢哋可能係靜態或動態嘅。靜態 binaries 可以包裝喺動態 frameworks 或 libraries 入面，以便進行動態連結。
 
-當對圖進行變更時，Tuist 會分析它，如果檢測到「靜態副作用」，則顯示警告。此警告旨在幫助你識別因透過動態 target 間接依賴靜態 target 而靜態連結 target 可能產生的問題。這些副作用通常表現為二進位檔大小增加，或在最壞情況下導致執行時崩潰。
+當對 graph 進行更改時，如果 Tuist 偵測到「靜態副作用」，佢會分析並顯示警告。呢個警告旨在幫你識別可能出現嘅問題，即係當一個 target 靜態連結，但透過動態 targets 傳遞依賴於另一個靜態 target 時。呢啲副作用通常表現為 binary size 增加，或者喺最壞嘅情況下，導致 runtime crashes。
 
 ## 疑難排解 {#troubleshooting}
 
-### Objective-C 相依套件 {#objectivec-dependencies}
+### Objective-C 相依性 {#objectivec-dependencies}
 
-整合 Objective-C 相依套件時，可能需要在消費 target 中包含某些旗標以避免執行時崩潰，詳情請參閱 [Apple Technical Q&A QA1490](https://developer.apple.com/library/archive/qa/qa1490/_index.html)。
+整合 Objective-C 依賴時，可能需要在消費 target 上包含特定 flags 以避免 runtime crashes，詳情請參閱 [Apple Technical Q&A QA1490](https://developer.apple.com/library/archive/qa/qa1490/_index.html).
 
-由於建置系統和 Tuist 無法推斷是否需要該旗標，且該旗標可能帶來不良副作用，Tuist 不會自動應用任何這些旗標。此外，由於 Swift Package Manager 認為 `-ObjC` 是透過 `.unsafeFlag` 包含的，大多數套件在需要時無法將其包含在預設連結設定中。
+由於 build system 同 Tuist 無法推斷係咪需要呢個 flag，而且呢個 flag 可能帶嚟唔理想嘅副作用，所以 Tuist 唔會自動套用任何呢啲 flags。同時，因為 Swift Package Manager 將 `-ObjC` 視為透過 `.unsafeFlag` 包含，所以大部分 packages 喺需要時都無法將其包含喺預設嘅連結設定入面。
 
-Objective-C 相依套件（或內部 Objective-C target）的消費者應在需要時透過在消費 target 上設定 `OTHER_LDFLAGS` 來應用 `-ObjC` 或 `-force_load` 旗標。
+Objective-C 依賴嘅消費者（或內部 Objective-C targets）應該喺需要時，透過喺消費 targets 上設定 `OTHER_LDFLAGS` 嚟套用 `-ObjC` 或 `-force_load` flags。
 
-### Firebase 和其他 Google 程式庫 {#firebase-other-google-libraries}
+### Firebase 同其他 Google libraries {#firebase-other-google-libraries}
 
-Google 的開源程式庫雖然功能強大，但在 Tuist 中整合可能很困難，因為它們在構建方式上經常使用非標準的架構和技術。
+Google 嘅開源 libraries 雖然功能強大，但喺 Tuist 入面整合起嚟可能會有困難，因為佢哋喺構建方式上經常使用非標準嘅架構同技術。
 
-以下是一些整合 Firebase 和 Google 其他 Apple 平台程式庫時可能需要遵循的提示：
+以下係整合 Firebase 同 Google 其他 Apple 平台 libraries 時可能需要遵循嘅幾個提示：
 
-#### 確保將 `-ObjC` 添加到 `OTHER_LDFLAGS` {#ensure-objc-is-added-to-other_ldflags}
+#### 確保將 `-ObjC` 加入 `OTHER_LDFLAGS` {#ensure-objc-is-added-to-other_ldflags}
 
-Google 的許多程式庫都是使用 Objective-C 編寫的。因此，任何消費 target 都需要在其 `OTHER_LDFLAGS` 建置設定中包含 `-ObjC` 旗標。這可以在 `.xcconfig` 檔案中設定，或在 Tuist manifest 中的 target 設定裡手動指定。例如：
+Google 嘅好多函式庫都係用 Objective-C 寫嘅。因此，任何使用佢嘅 target 都需要喺 `OTHER_LDFLAGS` 編譯設定中加入 `-ObjC` 標籤。你可以喺 `.xcconfig` 檔案入面設定，或者喺 Tuist manifest 嘅 target 設定入面手動指定。例子如下：
 
 ```swift
 Target.target(
@@ -417,17 +439,17 @@ Target.target(
 )
 ```
 
-詳情請參閱上方的 [Objective-C 相依套件](#objectivec-dependencies) 章節。
+請參考 [Objective-C 相依性](#objectivec-dependencies) 上面嘅章節以了解詳情。
 
-#### 將 `FBLPromises` 的產品類型設為動態 framework {#set-the-product-type-for-fblpromises-to-dynamic-framework}
+#### 將 `FBLPromises` 嘅產品類型設定為動態框架 {#set-the-product-type-for-fblpromises-to-dynamic-framework}
 
-某些 Google 程式庫依賴於 `FBLPromises`，這是 Google 的另一個程式庫。你可能會遇到提及 `FBLPromises` 的崩潰，看起來像這樣：
+某啲 Google 函式庫依賴 `FBLPromises`，呢個亦係 Google 嘅另一個函式庫。你可能會遇到提及 `FBLPromises` 嘅崩潰，情況類似咁：
 
 ```
 NSInvalidArgumentException. Reason: -[FBLPromise HTTPBody]: unrecognized selector sent to instance 0x600000cb2640.
 ```
 
-在 `Package.swift` 檔案中將 `FBLPromises` 的產品類型明確設為 `.framework` 應該可以解決此問題：
+喺 `Package.swift` 檔案入面明確將 `FBLPromises` 嘅產品類型設定為 `.framework` 應該可以解決呢個問題：
 
 ```swift [Tuist/Package.swift]
 // swift-tools-version: 5.10
@@ -451,14 +473,15 @@ let package = Package(
 
 ### The Composable Architecture {#the-composable-architecture}
 
-如 [這裡](https://github.com/pointfreeco/swift-composable-architecture/discussions/1657#discussioncomment-4119184) 和 [疑難排解章節](#troubleshooting) 所述，當靜態連結套件時（這是 Tuist 的預設連結類型），你需要將 `OTHER_LDFLAGS` 建置設定設為 `$(inherited) -ObjC`。或者，你可以覆蓋套件的產品類型為動態。當靜態連結時，測試和應用程式 target 通常運作正常，但 SwiftUI previews 會失效。這可以透過將所有内容動態連結來解決。在下面的範例中，[Sharing](https://github.com/pointfreeco/swift-sharing) 也被添加為相依套件，因為它經常與 The Composable Architecture 一起使用，並且有其自身的 [設定陷阱](https://github.com/pointfreeco/swift-sharing/issues/150#issuecomment-2797107032)。
+正如 [呢度](https://github.com/pointfreeco/swift-composable-architecture/discussions/1657#discussioncomment-4119184) 同埋 [疑難排解章節](#troubleshooting)所述，當靜態連結套件時（呢個係 Tuist 嘅預設連結類型），你需要將 `OTHER_LDFLAGS` 編譯設定設為 `$(inherited) -ObjC`。或者，你可以將套件嘅產品類型覆寫為動態。
+靜態連結時，測試同 app target 通常可以正常運作，但 SwiftUI 預覽會壞掉。呢個問題可以透過將所有嘢動態連結嚟解決。喺下面嘅例子入面 [Sharing](https://github.com/pointfreeco/swift-sharing) 亦會加入為相依性，因為佢經常同 The Composable Architecture 一齊用，而且佢有自己嘅 [設定陷阱](https://github.com/pointfreeco/swift-sharing/issues/150#issuecomment-2797107032).
 
-following 設定將所有內容動態連結，因此應用程式 + 測試 target 和 SwiftUI previews 都能正常運作。
+以下設定會將所有嘢動態連結，令 app + 測試 target 同 SwiftUI 預覽都可以正常運作。
 
 > [!TIP]
 > **靜態或動態**
 >
-> 動態連結並不總是推薦的。有關更多詳情，請參閱 [靜態或動態](#static-or-dynamic) 章節。在此範例中，為了簡單起見，所有相依套件都無條件地進行動態連結。
+> 唔係所有情況都建議使用動態連結。請參閱 [靜態或動態](#static-or-dynamic) 章節以了解詳情。喺呢個例子入面，為咗簡單起見，所有相依性都無條件地進行動態連結。
 
 
 ```swift [Tuist/Package.swift]
@@ -509,25 +532,25 @@ let packageSettings = PackageSettings(
 ```
 
 > [!WARNING]
-> 你必須改用 `import SwiftSharing` 而不是 `import Sharing`。
+> 你需要用 `import SwiftSharing` 代替 `import Sharing`。
 
 
-### 傳遞性靜態相依套件透過 `.swiftmodule` 洩漏 {#transitive-static-dependencies-leaking-through-swiftmodule}
+### 透過 `.swiftmodule` 洩漏嘅傳遞靜態相依性 {#transitive-static-dependencies-leaking-through-swiftmodule}
 
-當動態 framework 或程式庫透過 `import StaticSwiftModule` 依賴靜態模組時，符號會被包含在動態 framework 或程式庫的 `.swiftmodule` 中，可能 <.localized_link href="https://forums.swift.org/t/compiling-a-dynamic-framework-with-a-statically-linked-library-creates-dependencies-in-swiftmodule-file/22708/1">導致編譯失敗</.localized_link>。為了防止這種情況，你必須使用 <.localized_link href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0409-access-level-on-imports.md">`internal import`</.localized_link> 匯入靜態相依套件：
+當動態 framework 或 library 透過 `import StaticSwiftModule` 依賴靜態模組時，符號會被包含喺動態 framework 或 library 嘅 `.swiftmodule` 中，可能會 <.localized_link href="https://forums.swift.org/t/compiling-a-dynamic-framework-with-a-statically-linked-library-creates-dependencies-in-swiftmodule-file/22708/1">導致編譯失敗</.localized_link>。為咗避免呢個問題，你必須使用 <.localized_link href="https://github.com/swiftlang/swift-evolution/blob/main/proposals/0409-access-level-on-imports.md">`internal import`</.localized_link> 嚟匯入靜態依賴。:
 
 ```swift
 internal import StaticModule
 ```
 
 > [!NOTE]
-> Swift 6 已包含匯入時的存取層級。如果你使用的是較舊版本的 Swift，則需要改用 <.localized_link href="https://github.com/apple/swift/blob/main/docs/ReferenceGuides/UnderscoredAttributes.md#_implementationonly">`@_implementationOnly`</.localized_link>：
+> 匯入嘅存取級別係喺 Swift 6 加入嘅。如果你用緊舊版 Swift，你需要使用 <.localized_link href="https://github.com/apple/swift/blob/main/docs/ReferenceGuides/UnderscoredAttributes.md#_implementationonly">`@_implementationOnly`</.localized_link> 代替：
 
 
 ```swift
 @_implementationOnly import StaticModule
 ```
 
-## 相關資源 {#related}
+## 相關內容 {#related}
 
-閱讀 [monday.com 如何採用 Tuist 建立模組化專案圖](https://tuist.dev/customers/monday)，從依賴最少的 target 開始。
+閱讀 [monday.com 如何採用 Tuist 建立模組化專案圖](https://tuist.dev/customers/monday)，由相依性最少嘅 target 開始。

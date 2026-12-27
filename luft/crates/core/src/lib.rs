@@ -12,6 +12,7 @@ pub mod mcp_servers;
 pub mod model_routing;
 pub mod navigation;
 mod palette;
+pub mod plugin_pages;
 pub mod plugins;
 mod presence;
 pub mod prompts;

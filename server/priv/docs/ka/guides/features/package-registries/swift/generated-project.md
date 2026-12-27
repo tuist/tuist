@@ -1,13 +1,13 @@
 ---
 {
   "title": "გენერირებული პროექტი Xcode-ის პაკეტების ინტეგრაციით",
-  "titleTemplate": ":title · Swift · პაკეტების რეესტრები · ფუნქციები · სახელმძღვანელოები · Tuist",
-  "description": "შეიტყვეთ, როგორ გამოიყენოთ Tuist Registry გენერირებულ Xcode-ის პროექტში Xcode-ის პაკეტების ინტეგრაციის მეშვეობით."
+  "titleTemplate": ":title · Swift · Package Registries · ფუნქციები · სახელმძღვანელოები · Tuist",
+  "description": "გაიგეთ, როგორ გამოიყენოთ Tuist Registry გენერირებულ Xcode-ის პროექტში Xcode-ის პაკეტების ინტეგრაციით."
 }
 ---
 # გენერირებული პროექტი Xcode-ის პაკეტების ინტეგრაციით {#generated-project-with-xcode-based-integration}
 
-თუ იყენებთ <.localized_link href="/guides/features/projects/dependencies#xcodes-default-integration">Xcode-ის ნაგულისხმევ ინტეგრაციას</.localized_link> პაკეტებთან Tuist Projects-ში, პაკეტის დამატებისას URL-ის ნაცვლად უნდა გამოიყენოთ რეესტრის იდენტიფიკატორი:
+თუ იყენებთ <.localized_link href="/guides/features/projects/dependencies#xcodes-default-integration">Xcode-ის ნაგულისხმევ ინტეგრაციას</.localized_link> პაკეტებისთვის Tuist Projects-თან ერთად, პაკეტის დამატებისას URL-ის ნაცვლად Registry-ის იდენტიფიკატორი უნდა გამოიყენოთ:
 ```swift
 import ProjectDescription
 
@@ -34,4 +34,4 @@ let project = Project(
 ```
 
 > [!TIP]
-> არ არის საჭირო ყველა პაკეტის რეესტრის იდენტიფიკატორით დამატება. ბრძანების `tuist registry setup` გაშვება პროექტის გენერირების შემდეგ ასევე აკონფიგურირებს Xcode-ს, რომ რეესტრიდან ამოიცნოს ის პაკეტები, რომლებიც წყაროს კონტროლის URL-ითაა განსაზღვრული; ამას `registryEnabled` თავისთავად არ აკეთებს. იხილეთ <.localized_link href="/guides/features/package-registries/swift/xcode-project#resolving-source-control-packages">წყაროს კონტროლის პაკეტების ამოცნობა</.localized_link>.
+> არ დაგჭირდებათ ყველა პაკეტის რეესტრის იდენტიფიკატორით დამატება. `tuist registry setup`-ის გაშვება პროექტის გენერირების შემდეგ ასევე აკონფიგურირებს Xcode-ს, რეესტრიდან source control URL-ით მითითებული პაკეტების ამოსაცნობად, რასაც `registryEnabled` თავისთავად ვერ უზრუნველყოფს. იხილეთ <.localized_link href="/guides/features/package-registries/swift/xcode-project#resolving-source-control-packages">source control პაკეტების ამოცნობა</.localized_link>.

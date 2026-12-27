@@ -21,6 +21,31 @@ Platform-level Helm umbrella chart installed **once per Kubernetes cluster** tha
 | `ipv4OptionsTcpDrop` | Host-network DaemonSet that drops incoming IPv4 TCP packets carrying IP options (CVE-2026-98432) in a nftables table of its own; rack nodes get it from `infra/helm/rack-cache-gateways` |
 | `disableMultipathTCP` | Managed-only DaemonSet that sets `net.mptcp.enabled = 0` in every Linux node's host network namespace and persists it in `/etc/sysctl.d`. Listeners opened before it ran stay MPTCP until their process restarts; rack nodes get it from `infra/helm/rack-cache-gateways` |
 
+## Workload etcd maintenance
+
+The Tuist staging, canary and production overlays enable `kube-system/etcd-defrag`.
+At minute 17 each hour it checks cluster health and defragments a member only
+above 60% of quota with at least 256 MiB free inside its database. It processes
+followers first, waits 15 seconds between operations and stops on failure.
+Kubernetes already compacts revision history. The job neither compacts nor
+clears alarms. It mounts only the kubeadm CA certificate and healthcheck client
+pair on a control-plane node. Treat the client key as privileged etcd access.
+
+Roll out in order: staging, canary, production. For each environment:
+
+1. Install monitoring and enable the platform overlay before changing the quota.
+   Check the first scheduled Job logs for three healthy endpoints and a skip or
+   successful defrag per endpoint. Verify the [alerts](../k8s-monitoring/alerts.md#etcd-backend-quota-and-maintenance).
+2. Follow the [control-plane rollout checks](../../k8s/clusters/README.md#resizing-the-control-plane).
+   Check for an active Job and avoid overlapping maintenance with replacement.
+   Land `etcdLargeQuota: true` for **one cluster only**. Flux starts replacing
+   control-plane machines on merge. Reverting also replaces machines and can
+   trigger NOSPACE if any backend is already above 2 GiB.
+3. Wait for three healthy voters reporting 4294967296 bytes each, a stable
+   leader and successful sandbox scheduling before proceeding. Rerun
+   `k8s:install-platform` to switch the Job's trigger to the new quota. Until
+   the installer sees three upgraded members it uses the lower 2 GiB baseline.
+
 ## Bootstrap
 
 ```bash

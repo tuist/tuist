@@ -93,7 +93,7 @@ defmodule LuftServerWeb.CollectionsController do
         :forbidden -> 403
         :not_found -> 404
         reason when reason in [:revision_conflict, :incompatible_release] -> 409
-        :unavailable -> 503
+        reason when reason in [:unavailable, :repository_missing] -> 503
         _ -> 422
       end
 

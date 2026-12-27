@@ -1,4 +1,4 @@
-El identificador del registro siempre tiene el formato `{organization}.{repository}`. Por ejemplo, para usar el registro del paquete `swift-composable-architecture`, haz lo siguiente:
+El identificador del registro siempre tiene la forma de `{organization}.{repository}`. Por ejemplo, para usar el registro del paquete `swift-composable-architecture` , haz lo siguiente:
 
 ```diff
 dependencies: [

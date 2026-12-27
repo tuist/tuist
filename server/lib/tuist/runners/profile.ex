@@ -67,10 +67,10 @@ defmodule Tuist.Runners.Profile do
     # one, which run on Tahoe (`macos-26`).
     field :os_version, :string
     field :protected, :boolean, default: false
-    # Every branch of the repository saves, except a merge queue's, which only a
-    # pattern below that names the queue allows (`cache_writer_branch?/2`). Forks
-    # and pull_request_target never have a writer branch, so they never do. When
-    # false, only the default branch, if enabled, and the branches below save.
+    # Every branch of the repository saves, a merge queue's included. Forks, also
+    # in a merge queue, and pull_request_target never have a writer branch, so
+    # they never do. When false, only the default branch, if enabled, and the
+    # branches below save.
     field :cache_writer_all_branches, :boolean, default: true
     field :cache_writer_default_branch, :boolean, default: true
     # Branches that save besides the default branch. nil when there are none.
@@ -231,6 +231,15 @@ defmodule Tuist.Runners.Profile do
   end
 
   def valid_cache_writer_branch?(_branch), do: false
+
+  @doc """
+  Whether the profile's policy lets a job save under its writer `branch`, nil
+  for a job that only reads.
+  """
+  def cache_writer?(%__MODULE__{} = profile, branch) do
+    (profile.cache_writer_all_branches and is_binary(branch)) or
+      cache_writer_branch?(profile.cache_writer_branches, branch)
+  end
 
   @doc """
   Whether `branch` matches one of the cache writer patterns. `*` matches any

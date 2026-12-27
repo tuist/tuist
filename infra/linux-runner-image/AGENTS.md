@@ -571,7 +571,12 @@ PID/mount namespaces. Roll out controller and runner image together on idle pods
   and starts dockerd again. An image the kernel refuses to mount is formatted
   empty with the host's format arguments and mounted again, the switch answers
   `reset` and the teardown reports it, so that job replaces the saved data root;
-  any other failure remounts the ephemeral root. It switches at most once per pod. The hook records `/home/runner/.tuist-docker.json`.
+  any other failure remounts the ephemeral root. Before dockerd starts on a saved
+  data root, or on the head's clone for a merge, `keepDockerCache` deletes
+  everything but images, layers, build cache, volumes, the ledger and
+  `engine-id` (without it BuildKit drops its cache): a job is
+  root over its data root, so it can save a container teardown never lists, which
+  dockerd would start in a later job. It switches at most once per pod. The hook records `/home/runner/.tuist-docker.json`.
 - After any provider's executor exits, `run-job.sh` runs `--docker-teardown`. With a mounted
   volume the supervisor removes every container, ordinary volume and non-default network,
   keeps each image under an internal `tuist-docker-cache:<id>` reference and

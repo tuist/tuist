@@ -1,892 +1,593 @@
-## This file is a PO Template file.
-##
-## "msgid"s here are often extracted from source code.
-## Add new messages manually only if they're dynamic
-## messages that can't be statically extracted.
-##
-## Run "mix gettext.extract" to bring this file up to
-## date. Leave "msgstr"s empty as changing them here has no
-## effect: edit them in PO (.po) files instead.
+#  This file is a PO Template file.
 #
+#  "msgid"s here are often extracted from source code.
+#  Add new messages manually only if they're dynamic
+#  messages that can't be statically extracted.
+#
+#  Run "mix gettext.extract" to bring this file up to
+#  date. Leave "msgstr"s empty as changing them here has no
+#  effect: edit them in PO (.po) files instead.
 msgid ""
-msgstr "Language: ko\nMIME-Version: 1.0\nContent-Type: text/plain; charset=UTF-8\nContent-Transfer-Encoding: 8bit\nPlural-Forms: nplurals=1; plural=0;\n"
+msgstr ""
+"Language: ko\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
 
-#: lib/tuist_web/live/gradle_build_runs_live.html.heex:144
-#: lib/tuist_web/live/gradle_builds_live.html.heex:739
-#: lib/tuist_web/live/gradle_cache_live.html.heex:674
-#: lib/tuist_web/live/gradle_overview_live.html.heex:133
-#: lib/tuist_web/live/gradle_overview_live.html.heex:163
-#: lib/tuist_web/live/gradle_overview_live.html.heex:628
-#: lib/tuist_web/live/mix_builds_live.html.heex:711
-#: lib/tuist_web/live/mix_overview_live.html.heex:565
+#: lib/tuist_web/live/gradle_build_runs_live.html.heex:143 lib/tuist_web/live/gradle_builds_live.html.heex:716 lib/tuist_web/live/gradle_cache_live.html.heex:659 lib/tuist_web/live/gradle_overview_live.html.heex:120 lib/tuist_web/live/gradle_overview_live.html.heex:150 lib/tuist_web/live/gradle_overview_live.html.heex:602 lib/tuist_web/live/mix_builds_live.html.heex:684 lib/tuist_web/live/mix_overview_live.html.heex:539
 #, elixir-autogen, elixir-format
 msgid "%{duration}s"
 msgstr "%{duration}초"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:879
-#: lib/tuist_web/live/gradle_build_runs_live.html.heex:161
-#: lib/tuist_web/live/gradle_cache_live.html.heex:164
-#: lib/tuist_web/live/gradle_cache_live.html.heex:181
-#: lib/tuist_web/live/gradle_cache_live.html.heex:188
-#: lib/tuist_web/live/gradle_cache_live.html.heex:195
-#: lib/tuist_web/live/gradle_cache_live.html.heex:202
-#: lib/tuist_web/live/gradle_cache_live.html.heex:584
-#: lib/tuist_web/live/gradle_cache_live.html.heex:660
-#: lib/tuist_web/live/gradle_overview_live.html.heex:102
-#: lib/tuist_web/live/gradle_overview_live.html.heex:204
+#: lib/tuist_web/live/gradle_build_live.html.heex:882 lib/tuist_web/live/gradle_build_runs_live.html.heex:160 lib/tuist_web/live/gradle_cache_live.html.heex:149 lib/tuist_web/live/gradle_cache_live.html.heex:166 lib/tuist_web/live/gradle_cache_live.html.heex:173 lib/tuist_web/live/gradle_cache_live.html.heex:180 lib/tuist_web/live/gradle_cache_live.html.heex:187 lib/tuist_web/live/gradle_cache_live.html.heex:569 lib/tuist_web/live/gradle_cache_live.html.heex:645 lib/tuist_web/live/gradle_overview_live.html.heex:89 lib/tuist_web/live/gradle_overview_live.html.heex:191
 #, elixir-autogen, elixir-format
 msgid "%{hit_rate}%"
 msgstr "%{hit_rate}%"
 
-#: lib/tuist_web/live/gradle_builds_live.html.heex:129
-#: lib/tuist_web/live/mix_builds_live.html.heex:118
+#: lib/tuist_web/live/gradle_builds_live.html.heex:114 lib/tuist_web/live/mix_builds_live.html.heex:103
 #, elixir-autogen, elixir-format
 msgid "%{percentage}%"
 msgstr "%{percentage}%"
 
-#: lib/tuist_web/live/gradle_cache_live.html.heex:131
-#: lib/tuist_web/live/gradle_overview_live.html.heex:5
-#: lib/tuist_web/live/gradle_tasks_live.html.heex:100
-#: lib/tuist_web/live/mix_overview_live.html.heex:3
+#: lib/tuist_web/live/gradle_cache_live.html.heex:116 lib/tuist_web/live/gradle_overview_live.html.heex:5 lib/tuist_web/live/gradle_tasks_live.html.heex:93 lib/tuist_web/live/mix_overview_live.html.heex:3
 #, elixir-autogen, elixir-format
 msgid "Analytics"
 msgstr "분석"
 
-#: lib/tuist_web/helpers/mix_analytics.ex:32
-#: lib/tuist_web/live/gradle_builds_live.ex:184
-#: lib/tuist_web/live/gradle_builds_live.html.heex:10
-#: lib/tuist_web/live/gradle_cache_live.ex:215
-#: lib/tuist_web/live/gradle_cache_live.html.heex:46
-#: lib/tuist_web/live/gradle_overview_live.ex:167
-#: lib/tuist_web/live/gradle_overview_live.ex:171
-#: lib/tuist_web/live/gradle_overview_live.html.heex:17
-#: lib/tuist_web/live/gradle_overview_live.html.heex:436
-#: lib/tuist_web/live/gradle_tasks_live.ex:169
-#: lib/tuist_web/live/mix_builds_live.html.heex:10
-#: lib/tuist_web/live/mix_overview_live.html.heex:15
-#: lib/tuist_web/live/mix_overview_live.html.heex:378
+#: lib/tuist_web/helpers/mix_analytics.ex:32 lib/tuist_web/live/gradle_builds_live.ex:184 lib/tuist_web/live/gradle_builds_live.html.heex:10 lib/tuist_web/live/gradle_cache_live.ex:215 lib/tuist_web/live/gradle_cache_live.html.heex:46 lib/tuist_web/live/gradle_overview_live.ex:173 lib/tuist_web/live/gradle_overview_live.ex:177 lib/tuist_web/live/gradle_overview_live.html.heex:17 lib/tuist_web/live/gradle_overview_live.html.heex:423 lib/tuist_web/live/gradle_tasks_live.ex:174 lib/tuist_web/live/mix_builds_live.html.heex:10 lib/tuist_web/live/mix_overview_live.html.heex:15 lib/tuist_web/live/mix_overview_live.html.heex:365
 #, elixir-autogen, elixir-format
 msgid "Any"
-msgstr "모두"
+msgstr "전체"
 
-#: lib/tuist_web/live/gradle_builds_live.html.heex:80
-#: lib/tuist_web/live/gradle_cache_live.html.heex:111
-#: lib/tuist_web/live/gradle_overview_live.html.heex:80
-#: lib/tuist_web/live/gradle_overview_live.html.heex:499
-#: lib/tuist_web/live/gradle_tasks_live.html.heex:75
-#: lib/tuist_web/live/mix_builds_live.html.heex:80
-#: lib/tuist_web/live/mix_overview_live.html.heex:78
-#: lib/tuist_web/live/mix_overview_live.html.heex:441
+#: lib/tuist_web/live/gradle_builds_live.html.heex:65 lib/tuist_web/live/gradle_cache_live.html.heex:96 lib/tuist_web/live/gradle_overview_live.html.heex:67 lib/tuist_web/live/gradle_overview_live.html.heex:473 lib/tuist_web/live/gradle_tasks_live.html.heex:68 lib/tuist_web/live/mix_builds_live.html.heex:65 lib/tuist_web/live/mix_overview_live.html.heex:65 lib/tuist_web/live/mix_overview_live.html.heex:415
 #, elixir-autogen, elixir-format
 msgid "Apply"
 msgstr "적용"
 
-#: lib/tuist_web/live/gradle_build_live.ex:615
-#: lib/tuist_web/live/gradle_build_live.ex:690
-#: lib/tuist_web/live/gradle_build_live.html.heex:719
-#: lib/tuist_web/live/gradle_build_live.html.heex:773
+#: lib/tuist_web/live/gradle_build_live.ex:619 lib/tuist_web/live/gradle_build_live.ex:698 lib/tuist_web/live/gradle_build_live.html.heex:723 lib/tuist_web/live/gradle_build_live.html.heex:776
 #, elixir-autogen, elixir-format
 msgid "Artifact"
 msgstr "아티팩트"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:664
+#: lib/tuist_web/live/gradle_build_live.html.heex:670
 #, elixir-autogen, elixir-format
 msgid "Artifact Transforms"
 msgstr "아티팩트 변환"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:672
+#: lib/tuist_web/live/gradle_build_live.html.heex:678
 #, elixir-autogen, elixir-format
 msgid "Artifact transforms recorded for this build."
-msgstr "이 빌드에 대해 기록된 아티팩트 변환입니다."
+msgstr "이 빌드에 기록된 아티팩트 변환입니다."
 
-#: lib/tuist_web/live/gradle_builds_live.html.heex:329
-#: lib/tuist_web/live/gradle_cache_live.html.heex:399
-#: lib/tuist_web/live/mix_builds_live.html.heex:310
+#: lib/tuist_web/live/gradle_builds_live.html.heex:314 lib/tuist_web/live/gradle_cache_live.html.heex:384 lib/tuist_web/live/mix_builds_live.html.heex:295
 #, elixir-autogen, elixir-format
 msgid "Average"
 msgstr "평균"
 
-#: lib/tuist_web/live/gradle_overview_live.html.heex:123
-#: lib/tuist_web/live/gradle_overview_live.html.heex:626
-#: lib/tuist_web/live/gradle_overview_live.html.heex:698
-#: lib/tuist_web/live/mix_overview_live.html.heex:563
-#: lib/tuist_web/live/mix_overview_live.html.heex:629
+#: lib/tuist_web/live/gradle_overview_live.html.heex:110 lib/tuist_web/live/gradle_overview_live.html.heex:600 lib/tuist_web/live/gradle_overview_live.html.heex:672 lib/tuist_web/live/mix_overview_live.html.heex:537 lib/tuist_web/live/mix_overview_live.html.heex:603
 #, elixir-autogen, elixir-format
 msgid "Average build time"
 msgstr "평균 빌드 시간"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:1046
+#: lib/tuist_web/live/gradle_build_live.html.heex:1049
 #, elixir-autogen, elixir-format
 msgid "Average download throughput in megabits per second."
 msgstr "초당 메가비트 단위의 평균 다운로드 처리량입니다."
 
-#: lib/tuist_web/live/gradle_overview_live.html.heex:153
+#: lib/tuist_web/live/gradle_overview_live.html.heex:140
 #, elixir-autogen, elixir-format
 msgid "Average test time"
 msgstr "평균 테스트 시간"
 
-#: lib/tuist_web/live/gradle_overview_live.html.heex:125
+#: lib/tuist_web/live/gradle_overview_live.html.heex:112
 #, elixir-autogen, elixir-format
 msgid "Average time it takes to complete a Gradle build during the selected period."
 msgstr "선택한 기간 동안 Gradle 빌드를 완료하는 데 걸리는 평균 시간입니다."
 
-#: lib/tuist_web/live/gradle_overview_live.html.heex:155
+#: lib/tuist_web/live/gradle_overview_live.html.heex:142
 #, elixir-autogen, elixir-format
 msgid "Average time it takes to run tests during the selected period."
 msgstr "선택한 기간 동안 테스트를 실행하는 데 걸리는 평균 시간입니다."
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:1064
+#: lib/tuist_web/live/gradle_build_live.html.heex:1067
 #, elixir-autogen, elixir-format
 msgid "Average upload throughput in megabits per second."
 msgstr "초당 메가비트 단위의 평균 업로드 처리량입니다."
 
-#: lib/tuist_web/live/gradle_builds_live.html.heex:165
-#: lib/tuist_web/live/mix_builds_live.html.heex:156
+#: lib/tuist_web/live/gradle_builds_live.html.heex:150 lib/tuist_web/live/mix_builds_live.html.heex:141
 #, elixir-autogen, elixir-format
 msgid "Avg. build duration"
-msgstr "평균 빌드 시간"
+msgstr "평균 빌드 소요 시간"
 
-#: lib/tuist_web/live/gradle_cache_live.html.heex:141
+#: lib/tuist_web/live/gradle_cache_live.html.heex:126
 #, elixir-autogen, elixir-format
 msgid "Avg. cache hit rate"
 msgstr "평균 캐시 히트율"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:160
-#: lib/tuist_web/live/gradle_build_runs_live.ex:249
-#: lib/tuist_web/live/gradle_build_runs_live.html.heex:106
-#: lib/tuist_web/live/gradle_task_execution_live.html.heex:62
-#: lib/tuist_web/live/gradle_tasks_live.ex:151
-#: lib/tuist_web/live/gradle_tasks_live.html.heex:444
+#: lib/tuist_web/live/gradle_build_live.html.heex:165 lib/tuist_web/live/gradle_build_runs_live.ex:251 lib/tuist_web/live/gradle_build_runs_live.html.heex:105 lib/tuist_web/live/gradle_task_execution_live.html.heex:62 lib/tuist_web/live/gradle_tasks_live.ex:155 lib/tuist_web/live/gradle_tasks_live.html.heex:443
 #, elixir-autogen, elixir-format
 msgid "Branch"
 msgstr "브랜치"
 
-#: lib/tuist_web/live/gradle_build_live.ex:651
-#: lib/tuist_web/live/gradle_build_live.ex:818
-#: lib/tuist_web/live/gradle_builds_live.html.heex:692
-#: lib/tuist_web/live/mix_builds_live.html.heex:664
+#: lib/tuist_web/live/gradle_build_live.ex:656 lib/tuist_web/live/gradle_build_live.ex:831 lib/tuist_web/live/gradle_builds_live.html.heex:669 lib/tuist_web/live/mix_builds_live.html.heex:637
 #, elixir-autogen, elixir-format
 msgid "Build"
 msgstr "빌드"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:109
+#: lib/tuist_web/live/gradle_build_live.html.heex:114
 #, elixir-autogen, elixir-format
 msgid "Build Details"
 msgstr "빌드 세부 정보"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:3
-#: lib/tuist_web/live/gradle_build_runs_live.html.heex:3
+#: lib/tuist_web/live/gradle_build_live.html.heex:3 lib/tuist_web/live/gradle_build_runs_live.html.heex:3
 #, elixir-autogen, elixir-format
 msgid "Build Runs"
 msgstr "빌드 실행"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:88
+#: lib/tuist_web/live/gradle_build_live.html.heex:93
 #, elixir-autogen, elixir-format
 msgid "Build Setup"
 msgstr "빌드 설정"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:145
-#: lib/tuist_web/live/gradle_builds_live.html.heex:539
-#: lib/tuist_web/live/gradle_builds_live.html.heex:589
-#: lib/tuist_web/live/mix_builds_live.html.heex:512
-#: lib/tuist_web/live/mix_builds_live.html.heex:562
+#: lib/tuist_web/live/gradle_build_live.html.heex:150 lib/tuist_web/live/gradle_builds_live.html.heex:516 lib/tuist_web/live/gradle_builds_live.html.heex:566 lib/tuist_web/live/mix_builds_live.html.heex:485 lib/tuist_web/live/mix_builds_live.html.heex:535
 #, elixir-autogen, elixir-format
 msgid "Build duration"
-msgstr "빌드 시간"
+msgstr "빌드 소요 시간"
 
-#: lib/tuist_web/live/gradle_build_live.ex:33
-#: lib/tuist_web/live/gradle_build_live.ex:37
+#: lib/tuist_web/live/gradle_build_live.ex:35 lib/tuist_web/live/gradle_build_live.ex:39
 #, elixir-autogen, elixir-format
 msgid "Build not found."
 msgstr "빌드를 찾을 수 없습니다."
 
-#: lib/tuist_web/live/gradle_builds_live.ex:179
-#: lib/tuist_web/live/gradle_builds_live.html.heex:124
-#: lib/tuist_web/live/mix_builds_live.ex:157
-#: lib/tuist_web/live/mix_builds_live.html.heex:113
+#: lib/tuist_web/live/gradle_builds_live.ex:179 lib/tuist_web/live/gradle_builds_live.html.heex:109 lib/tuist_web/live/mix_builds_live.ex:157 lib/tuist_web/live/mix_builds_live.html.heex:98
 #, elixir-autogen, elixir-format
 msgid "Build success rate"
 msgstr "빌드 성공률"
 
-#: lib/tuist_web/live/gradle_builds_live.ex:151
-#: lib/tuist_web/live/gradle_builds_live.html.heex:102
-#: lib/tuist_web/live/gradle_overview_live.html.heex:424
-#: lib/tuist_web/live/mix_builds_live.ex:129
-#: lib/tuist_web/live/mix_builds_live.html.heex:91
-#: lib/tuist_web/live/mix_overview_live.html.heex:366
+#: lib/tuist_web/live/gradle_builds_live.ex:151 lib/tuist_web/live/gradle_builds_live.html.heex:87 lib/tuist_web/live/gradle_overview_live.html.heex:411 lib/tuist_web/live/mix_builds_live.ex:129 lib/tuist_web/live/mix_builds_live.html.heex:76 lib/tuist_web/live/mix_overview_live.html.heex:353
 #, elixir-autogen, elixir-format
 msgid "Builds"
 msgstr "빌드"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:152
+#: lib/tuist_web/live/gradle_build_live.html.heex:157
 #, elixir-autogen, elixir-format
 msgid "Built at"
-msgstr "빌드 시간"
+msgstr "빌드 시각"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:141
-#: lib/tuist_web/live/gradle_build_runs_live.html.heex:130
-#: lib/tuist_web/live/gradle_builds_live.html.heex:733
-#: lib/tuist_web/live/gradle_cache_live.html.heex:668
-#: lib/tuist_web/live/mix_builds_live.html.heex:705
+#: lib/tuist_web/live/gradle_build_live.html.heex:146 lib/tuist_web/live/gradle_build_runs_live.html.heex:129 lib/tuist_web/live/gradle_builds_live.html.heex:710 lib/tuist_web/live/gradle_cache_live.html.heex:653 lib/tuist_web/live/mix_builds_live.html.heex:678
 #, elixir-autogen, elixir-format
 msgid "Built by"
 msgstr "빌드 주체"
 
-#: lib/tuist_web/helpers/mix_analytics.ex:31
-#: lib/tuist_web/live/gradle_build_runs_live.ex:269
-#: lib/tuist_web/live/gradle_builds_live.ex:186
-#: lib/tuist_web/live/gradle_builds_live.html.heex:26
-#: lib/tuist_web/live/gradle_cache_live.ex:217
-#: lib/tuist_web/live/gradle_cache_live.ex:218
-#: lib/tuist_web/live/gradle_cache_live.html.heex:62
-#: lib/tuist_web/live/gradle_overview_live.ex:169
-#: lib/tuist_web/live/gradle_overview_live.ex:173
-#: lib/tuist_web/live/gradle_overview_live.html.heex:25
-#: lib/tuist_web/live/gradle_overview_live.html.heex:444
-#: lib/tuist_web/live/gradle_tasks_live.ex:167
-#: lib/tuist_web/live/mix_builds_live.html.heex:26
-#: lib/tuist_web/live/mix_overview_live.html.heex:23
-#: lib/tuist_web/live/mix_overview_live.html.heex:386
+#: lib/tuist_web/helpers/mix_analytics.ex:31 lib/tuist_web/live/gradle_build_runs_live.ex:274 lib/tuist_web/live/gradle_builds_live.ex:186 lib/tuist_web/live/gradle_builds_live.html.heex:22 lib/tuist_web/live/gradle_cache_live.ex:217 lib/tuist_web/live/gradle_cache_live.ex:218 lib/tuist_web/live/gradle_cache_live.html.heex:58 lib/tuist_web/live/gradle_overview_live.ex:175 lib/tuist_web/live/gradle_overview_live.ex:179 lib/tuist_web/live/gradle_overview_live.html.heex:23 lib/tuist_web/live/gradle_overview_live.html.heex:429 lib/tuist_web/live/gradle_tasks_live.ex:172 lib/tuist_web/live/mix_builds_live.html.heex:22 lib/tuist_web/live/mix_overview_live.html.heex:21 lib/tuist_web/live/mix_overview_live.html.heex:371
 #, elixir-autogen, elixir-format
 msgid "CI"
 msgstr "CI"
 
-#: lib/tuist_web/live/gradle_build_runs_live.html.heex:154
-#: lib/tuist_web/live/gradle_cache_live.html.heex:632
+#: lib/tuist_web/live/gradle_build_runs_live.html.heex:153 lib/tuist_web/live/gradle_cache_live.html.heex:617
 #, elixir-autogen, elixir-format
 msgid "Cache Hit Rate"
 msgstr "캐시 히트율"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:847
+#: lib/tuist_web/live/gradle_build_live.html.heex:850
 #, elixir-autogen, elixir-format
 msgid "Cache Summary"
 msgstr "캐시 요약"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:884
-#: lib/tuist_web/live/gradle_cache_live.ex:201
-#: lib/tuist_web/live/gradle_cache_live.html.heex:231
+#: lib/tuist_web/live/gradle_build_live.html.heex:887 lib/tuist_web/live/gradle_cache_live.ex:201 lib/tuist_web/live/gradle_cache_live.html.heex:216
 #, elixir-autogen, elixir-format
 msgid "Cache downloads"
 msgstr "캐시 다운로드"
 
-#: lib/tuist_web/live/gradle_cache_live.html.heex:234
+#: lib/tuist_web/live/gradle_cache_live.html.heex:219
 #, elixir-autogen, elixir-format
 msgid "Cache downloads represents the total size of cache artifacts downloaded from remote storage during the given period."
-msgstr "캐시 다운로드는 지정된 기간 동안 원격 스토리지에서 다운로드한 캐시 아티팩트의 총 크기를 나타냅니다."
+msgstr "캐시 다운로드는 지정된 기간 동안 원격 스토리지에서 다운로드된 캐시 아티팩트의 총 크기를 나타냅니다."
 
-#: lib/tuist_web/live/gradle_cache_live.ex:210
-#: lib/tuist_web/live/gradle_cache_live.html.heex:145
-#: lib/tuist_web/live/gradle_cache_live.html.heex:582
-#: lib/tuist_web/live/gradle_overview_live.html.heex:92
-#: lib/tuist_web/live/gradle_overview_live.html.heex:202
-#: lib/tuist_web/live/gradle_overview_live.html.heex:268
-#: lib/tuist_web/live/gradle_tasks_live.ex:362
+#: lib/tuist_web/live/gradle_cache_live.ex:210 lib/tuist_web/live/gradle_cache_live.html.heex:130 lib/tuist_web/live/gradle_cache_live.html.heex:567 lib/tuist_web/live/gradle_overview_live.html.heex:79 lib/tuist_web/live/gradle_overview_live.html.heex:189 lib/tuist_web/live/gradle_overview_live.html.heex:255 lib/tuist_web/live/gradle_tasks_live.ex:367
 #, elixir-autogen, elixir-format
 msgid "Cache hit rate"
 msgstr "캐시 히트율"
 
-#: lib/tuist_web/live/gradle_cache_live.html.heex:157
-#: lib/tuist_web/live/gradle_overview_live.html.heex:94
+#: lib/tuist_web/live/gradle_cache_live.html.heex:142 lib/tuist_web/live/gradle_overview_live.html.heex:81
 #, elixir-autogen, elixir-format
 msgid "Cache hit rate represents the percentage of cacheable tasks that were resolved from cache rather than being executed."
-msgstr "캐시 히트율은 실행되지 않고 캐시에서 해결된 캐시 가능 작업의 비율을 나타냅니다."
+msgstr "캐시 히트율은 실행 대신 캐시에서 해결된 캐시 가능한 작업의 백분율을 나타냅니다."
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:1212
-#: lib/tuist_web/live/gradle_task_execution_live.html.heex:107
+#: lib/tuist_web/live/gradle_build_live.html.heex:1216 lib/tuist_web/live/gradle_task_execution_live.html.heex:107
 #, elixir-autogen, elixir-format
 msgid "Cache key"
 msgstr "캐시 키"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:895
-#: lib/tuist_web/live/gradle_cache_live.ex:192
-#: lib/tuist_web/live/gradle_cache_live.html.heex:254
+#: lib/tuist_web/live/gradle_build_live.html.heex:898 lib/tuist_web/live/gradle_cache_live.ex:192 lib/tuist_web/live/gradle_cache_live.html.heex:239
 #, elixir-autogen, elixir-format
 msgid "Cache uploads"
 msgstr "캐시 업로드"
 
-#: lib/tuist_web/live/gradle_cache_live.html.heex:257
+#: lib/tuist_web/live/gradle_cache_live.html.heex:242
 #, elixir-autogen, elixir-format
 msgid "Cache uploads represents the total size of cache artifacts uploaded to remote storage during the given period."
-msgstr "캐시 업로드는 지정된 기간 동안 원격 스토리지에 업로드한 캐시 아티팩트의 총 크기를 나타냅니다."
+msgstr "캐시 업로드는 지정된 기간 동안 원격 스토리지에 업로드된 캐시 아티팩트의 총 크기를 나타냅니다."
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:908
+#: lib/tuist_web/live/gradle_build_live.html.heex:911
 #, elixir-autogen, elixir-format
 msgid "Cacheable Tasks"
-msgstr "캐시 가능 작업"
+msgstr "캐시 가능한 작업"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:967
+#: lib/tuist_web/live/gradle_build_live.html.heex:970
 #, elixir-autogen, elixir-format
 msgid "Cacheable tasks"
-msgstr "캐시 가능 작업"
+msgstr "캐시 가능한 작업"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:866
+#: lib/tuist_web/live/gradle_build_live.html.heex:869
 #, elixir-autogen, elixir-format
 msgid "Cacheable tasks that were not found in cache."
-msgstr "캐시에 없는 캐시 가능 작업입니다."
+msgstr "캐시에서 찾을 수 없는 캐시 가능한 작업입니다."
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:855
+#: lib/tuist_web/live/gradle_build_live.html.heex:858
 #, elixir-autogen, elixir-format
 msgid "Cacheable tasks that were retrieved from cache (local + remote)."
-msgstr "캐시(로컬 + 원격)에서 가져온 캐시 가능 작업입니다."
+msgstr "캐시(로컬 + 원격)에서 가져온 캐시 가능한 작업입니다."
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:919
+#: lib/tuist_web/live/gradle_build_live.html.heex:922
 #, elixir-autogen, elixir-format
 msgid "Cacheable tasks:"
-msgstr "캐시 가능 작업:"
+msgstr "캐시 가능한 작업:"
 
-#: lib/tuist_web/live/gradle_builds_live.html.heex:71
-#: lib/tuist_web/live/gradle_cache_live.html.heex:102
-#: lib/tuist_web/live/gradle_overview_live.html.heex:73
-#: lib/tuist_web/live/gradle_overview_live.html.heex:492
-#: lib/tuist_web/live/gradle_tasks_live.html.heex:70
-#: lib/tuist_web/live/mix_builds_live.html.heex:71
-#: lib/tuist_web/live/mix_overview_live.html.heex:71
-#: lib/tuist_web/live/mix_overview_live.html.heex:434
-#, elixir-autogen, elixir-format
-msgid "Cancel"
-msgstr "취소"
-
-#: lib/tuist_web/live/gradle_build_live.html.heex:134
-#: lib/tuist_web/live/gradle_build_runs_live.ex:233
-#: lib/tuist_web/live/gradle_build_runs_live.html.heex:102
-#: lib/tuist_web/live/gradle_builds_live.html.heex:729
-#: lib/tuist_web/live/mix_builds_live.html.heex:701
+#: lib/tuist_web/live/gradle_build_live.html.heex:139 lib/tuist_web/live/gradle_build_runs_live.ex:234 lib/tuist_web/live/gradle_build_runs_live.html.heex:101 lib/tuist_web/live/gradle_builds_live.html.heex:706 lib/tuist_web/live/mix_builds_live.html.heex:674
 #, elixir-autogen, elixir-format
 msgid "Cancelled"
 msgstr "취소됨"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:167
-#: lib/tuist_web/live/gradle_task_execution_live.html.heex:70
+#: lib/tuist_web/live/gradle_build_live.html.heex:172 lib/tuist_web/live/gradle_task_execution_live.html.heex:70
 #, elixir-autogen, elixir-format
 msgid "Commit"
 msgstr "커밋"
 
-#: lib/tuist_web/live/gradle_build_runs_live.html.heex:112
+#: lib/tuist_web/live/gradle_build_runs_live.html.heex:111
 #, elixir-autogen, elixir-format
 msgid "Commit SHA"
 msgstr "커밋 SHA"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:378
+#: lib/tuist_web/live/gradle_build_live.html.heex:387
 #, elixir-autogen, elixir-format
 msgid "Configuration"
 msgstr "구성"
 
-#: lib/tuist_web/live/gradle_builds_live.html.heex:488
-#: lib/tuist_web/live/mix_builds_live.html.heex:457
+#: lib/tuist_web/live/gradle_builds_live.html.heex:473 lib/tuist_web/live/mix_builds_live.html.heex:442
 #, elixir-autogen, elixir-format
 msgid "Configuration Insights"
 msgstr "구성 인사이트"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:394
+#: lib/tuist_web/live/gradle_build_live.html.heex:403
 #, elixir-autogen, elixir-format
 msgid "Configuration cache"
 msgstr "구성 캐시"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:407
+#: lib/tuist_web/live/gradle_build_live.html.heex:416
 #, elixir-autogen, elixir-format
 msgid "Configuration cache load"
 msgstr "구성 캐시 로드"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:384
+#: lib/tuist_web/live/gradle_build_live.html.heex:393
 #, elixir-autogen, elixir-format
 msgid "Configuration time"
 msgstr "구성 시간"
 
-#: lib/tuist_web/live/gradle_build_live.ex:579
-#: lib/tuist_web/live/gradle_build_live.ex:661
-#: lib/tuist_web/live/gradle_build_live.html.heex:535
-#: lib/tuist_web/live/gradle_build_live.html.heex:582
+#: lib/tuist_web/live/gradle_build_live.ex:583 lib/tuist_web/live/gradle_build_live.ex:666 lib/tuist_web/live/gradle_build_live.html.heex:538 lib/tuist_web/live/gradle_build_live.html.heex:588
 #, elixir-autogen, elixir-format
 msgid "Configured unit"
 msgstr "구성된 단위"
 
-#: lib/tuist_web/live/gradle_builds_live.html.heex:62
-#: lib/tuist_web/live/gradle_cache_live.html.heex:93
-#: lib/tuist_web/live/gradle_overview_live.html.heex:64
-#: lib/tuist_web/live/gradle_overview_live.html.heex:483
-#: lib/tuist_web/live/gradle_tasks_live.html.heex:61
-#: lib/tuist_web/live/mix_builds_live.html.heex:62
-#: lib/tuist_web/live/mix_overview_live.html.heex:62
-#: lib/tuist_web/live/mix_overview_live.html.heex:425
+#: lib/tuist_web/live/gradle_builds_live.html.heex:56 lib/tuist_web/live/gradle_cache_live.html.heex:87 lib/tuist_web/live/gradle_overview_live.html.heex:58 lib/tuist_web/live/gradle_overview_live.html.heex:464 lib/tuist_web/live/gradle_tasks_live.html.heex:59 lib/tuist_web/live/mix_builds_live.html.heex:56 lib/tuist_web/live/mix_overview_live.html.heex:56 lib/tuist_web/live/mix_overview_live.html.heex:406
 #, elixir-autogen, elixir-format
 msgid "Custom"
 msgstr "사용자 정의"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:1044
+#: lib/tuist_web/live/gradle_build_live.html.heex:1047
 #, elixir-autogen, elixir-format
 msgid "Download throughput"
 msgstr "다운로드 처리량"
 
-#: lib/tuist_web/live/gradle_build_live.ex:577
-#: lib/tuist_web/live/gradle_build_live.ex:617
-#: lib/tuist_web/live/gradle_build_live.ex:669
-#: lib/tuist_web/live/gradle_build_live.ex:706
-#: lib/tuist_web/live/gradle_build_live.html.heex:246
-#: lib/tuist_web/live/gradle_build_live.html.heex:280
-#: lib/tuist_web/live/gradle_build_live.html.heex:345
-#: lib/tuist_web/live/gradle_build_live.html.heex:519
-#: lib/tuist_web/live/gradle_build_live.html.heex:626
-#: lib/tuist_web/live/gradle_build_live.html.heex:735
-#: lib/tuist_web/live/gradle_build_live.html.heex:807
-#: lib/tuist_web/live/gradle_build_live.html.heex:1102
-#: lib/tuist_web/live/gradle_build_live.html.heex:1109
-#: lib/tuist_web/live/gradle_build_live.html.heex:1198
-#: lib/tuist_web/live/gradle_build_runs_live.html.heex:30
-#: lib/tuist_web/live/gradle_build_runs_live.html.heex:46
-#: lib/tuist_web/live/gradle_build_runs_live.html.heex:135
-#: lib/tuist_web/live/gradle_builds_live.html.heex:736
-#: lib/tuist_web/live/gradle_cache_live.html.heex:671
-#: lib/tuist_web/live/gradle_task_execution_live.html.heex:42
-#: lib/tuist_web/live/gradle_tasks_live.html.heex:395
-#: lib/tuist_web/live/gradle_tasks_live.html.heex:405
-#: lib/tuist_web/live/gradle_tasks_live.html.heex:460
-#: lib/tuist_web/live/mix_builds_live.html.heex:708
+#: lib/tuist_web/live/gradle_build_live.ex:581 lib/tuist_web/live/gradle_build_live.ex:621 lib/tuist_web/live/gradle_build_live.ex:675 lib/tuist_web/live/gradle_build_live.ex:716 lib/tuist_web/live/gradle_build_live.html.heex:256 lib/tuist_web/live/gradle_build_live.html.heex:286 lib/tuist_web/live/gradle_build_live.html.heex:354 lib/tuist_web/live/gradle_build_live.html.heex:526 lib/tuist_web/live/gradle_build_live.html.heex:632 lib/tuist_web/live/gradle_build_live.html.heex:735 lib/tuist_web/live/gradle_build_live.html.heex:810 lib/tuist_web/live/gradle_build_live.html.heex:1105 lib/tuist_web/live/gradle_build_live.html.heex:1112 lib/tuist_web/live/gradle_build_live.html.heex:1202 lib/tuist_web/live/gradle_build_runs_live.html.heex:30 lib/tuist_web/live/gradle_build_runs_live.html.heex:44 lib/tuist_web/live/gradle_build_runs_live.html.heex:134 lib/tuist_web/live/gradle_builds_live.html.heex:713 lib/tuist_web/live/gradle_cache_live.html.heex:656 lib/tuist_web/live/gradle_task_execution_live.html.heex:42 lib/tuist_web/live/gradle_tasks_live.html.heex:391 lib/tuist_web/live/gradle_tasks_live.html.heex:401 lib/tuist_web/live/gradle_tasks_live.html.heex:459 lib/tuist_web/live/mix_builds_live.html.heex:681
 #, elixir-autogen, elixir-format
 msgid "Duration"
-msgstr "지속 시간"
+msgstr "소요 시간"
 
-#: lib/tuist_web/live/gradle_build_runs_live.ex:265
-#: lib/tuist_web/live/gradle_cache_live.ex:243
-#: lib/tuist_web/live/gradle_cache_live.html.heex:314
+#: lib/tuist_web/live/gradle_build_runs_live.ex:269 lib/tuist_web/live/gradle_cache_live.ex:243 lib/tuist_web/live/gradle_cache_live.html.heex:299
 #, elixir-autogen, elixir-format
 msgid "Environment"
 msgstr "환경"
 
-#: lib/tuist_web/live/gradle_builds_live.html.heex:6
-#: lib/tuist_web/live/gradle_cache_live.html.heex:42
-#: lib/tuist_web/live/gradle_overview_live.html.heex:13
-#: lib/tuist_web/live/gradle_overview_live.html.heex:432
-#: lib/tuist_web/live/gradle_tasks_live.html.heex:24
-#: lib/tuist_web/live/mix_builds_live.html.heex:6
-#: lib/tuist_web/live/mix_overview_live.html.heex:11
-#: lib/tuist_web/live/mix_overview_live.html.heex:374
+#: lib/tuist_web/live/gradle_builds_live.html.heex:6 lib/tuist_web/live/gradle_cache_live.html.heex:42 lib/tuist_web/live/gradle_overview_live.html.heex:13 lib/tuist_web/live/gradle_overview_live.html.heex:419 lib/tuist_web/live/gradle_tasks_live.html.heex:24 lib/tuist_web/live/mix_builds_live.html.heex:6 lib/tuist_web/live/mix_overview_live.html.heex:11 lib/tuist_web/live/mix_overview_live.html.heex:361
 #, elixir-autogen, elixir-format
 msgid "Environment:"
 msgstr "환경:"
 
-#: lib/tuist_web/live/gradle_build_live.ex:727
+#: lib/tuist_web/live/gradle_build_live.ex:739
 #, elixir-autogen, elixir-format
 msgid "Executed"
 msgstr "실행됨"
 
-#: lib/tuist_web/helpers/gradle_task.ex:18
-#: lib/tuist_web/live/gradle_build_live.ex:728
-#: lib/tuist_web/live/gradle_build_live.html.heex:127
-#: lib/tuist_web/live/gradle_build_runs_live.ex:232
-#: lib/tuist_web/live/gradle_build_runs_live.html.heex:97
-#: lib/tuist_web/live/gradle_builds_live.html.heex:724
-#: lib/tuist_web/live/mix_builds_live.html.heex:696
+#: lib/tuist_web/helpers/gradle_task.ex:18 lib/tuist_web/live/gradle_build_live.ex:740 lib/tuist_web/live/gradle_build_live.html.heex:132 lib/tuist_web/live/gradle_build_runs_live.ex:233 lib/tuist_web/live/gradle_build_runs_live.html.heex:96 lib/tuist_web/live/gradle_builds_live.html.heex:701 lib/tuist_web/live/mix_builds_live.html.heex:669
 #, elixir-autogen, elixir-format
 msgid "Failed"
 msgstr "실패"
 
-#: lib/tuist_web/live/gradle_builds_live.ex:165
-#: lib/tuist_web/live/gradle_builds_live.html.heex:144
-#: lib/tuist_web/live/gradle_builds_live.html.heex:648
-#: lib/tuist_web/live/gradle_overview_live.html.heex:529
-#: lib/tuist_web/live/mix_builds_live.ex:143
-#: lib/tuist_web/live/mix_builds_live.html.heex:135
-#: lib/tuist_web/live/mix_builds_live.html.heex:620
-#: lib/tuist_web/live/mix_overview_live.html.heex:468
+#: lib/tuist_web/live/gradle_builds_live.ex:165 lib/tuist_web/live/gradle_builds_live.html.heex:129 lib/tuist_web/live/gradle_builds_live.html.heex:625 lib/tuist_web/live/gradle_overview_live.html.heex:503 lib/tuist_web/live/mix_builds_live.ex:143 lib/tuist_web/live/mix_builds_live.html.heex:120 lib/tuist_web/live/mix_builds_live.html.heex:593 lib/tuist_web/live/mix_overview_live.html.heex:442
 #, elixir-autogen, elixir-format
 msgid "Failed builds"
-msgstr "빌드 실패"
+msgstr "실패한 빌드"
 
-#: lib/tuist_web/live/gradle_overview_live.html.heex:338
-#: lib/tuist_web/live/mix_overview_live.html.heex:288
+#: lib/tuist_web/live/gradle_overview_live.html.heex:325 lib/tuist_web/live/mix_overview_live.html.heex:275
 #, elixir-autogen, elixir-format
 msgid "Failed runs"
-msgstr "실행 실패"
+msgstr "실패한 실행"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:294
-#: lib/tuist_web/live/gradle_build_live.html.heex:544
-#: lib/tuist_web/live/gradle_build_live.html.heex:744
-#: lib/tuist_web/live/gradle_build_live.html.heex:1136
-#: lib/tuist_web/live/gradle_build_runs_live.html.heex:63
-#: lib/tuist_web/live/gradle_tasks_live.html.heex:254
-#: lib/tuist_web/live/gradle_tasks_live.html.heex:418
+#: lib/tuist_web/live/gradle_build_live.html.heex:298 lib/tuist_web/live/gradle_build_live.html.heex:545 lib/tuist_web/live/gradle_build_live.html.heex:742 lib/tuist_web/live/gradle_build_live.html.heex:1135 lib/tuist_web/live/gradle_build_runs_live.html.heex:57 lib/tuist_web/live/gradle_tasks_live.html.heex:245 lib/tuist_web/live/gradle_tasks_live.html.heex:412
 #, elixir-autogen, elixir-format
 msgid "Filter"
 msgstr "필터"
 
-#: lib/tuist_web/live/gradle_build_live.ex:67
+#: lib/tuist_web/live/gradle_build_live.ex:69
 #, elixir-autogen, elixir-format
 msgid "Gradle Build"
 msgstr "Gradle 빌드"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:82
-#: lib/tuist_web/live/gradle_cache_live.ex:30
-#: lib/tuist_web/live/gradle_cache_live.ex:33
+#: lib/tuist_web/live/gradle_build_live.html.heex:87 lib/tuist_web/live/gradle_cache_live.ex:30 lib/tuist_web/live/gradle_cache_live.ex:33
 #, elixir-autogen, elixir-format
 msgid "Gradle Cache"
 msgstr "Gradle 캐시"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:214
-#: lib/tuist_web/live/gradle_build_runs_live.html.heex:170
+#: lib/tuist_web/live/gradle_build_live.html.heex:219 lib/tuist_web/live/gradle_build_runs_live.html.heex:169
 #, elixir-autogen, elixir-format
 msgid "Gradle Version"
 msgstr "Gradle 버전"
 
-#: lib/tuist_web/live/gradle_build_runs_live.ex:278
-#: lib/tuist_web/live/gradle_builds_live.ex:254
-#: lib/tuist_web/live/gradle_builds_live.html.heex:503
+#: lib/tuist_web/live/gradle_build_runs_live.ex:283 lib/tuist_web/live/gradle_builds_live.ex:258 lib/tuist_web/live/gradle_builds_live.html.heex:488
 #, elixir-autogen, elixir-format
 msgid "Gradle version"
 msgstr "Gradle 버전"
 
-#: lib/tuist_web/live/gradle_cache_live.html.heex:658
+#: lib/tuist_web/live/gradle_cache_live.html.heex:643
 #, elixir-autogen, elixir-format
 msgid "Hit Rate"
 msgstr "히트율"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:872
-#: lib/tuist_web/live/gradle_tasks_live.ex:516
-#: lib/tuist_web/live/gradle_tasks_live.html.heex:316
+#: lib/tuist_web/live/gradle_build_live.html.heex:875 lib/tuist_web/live/gradle_tasks_live.ex:521 lib/tuist_web/live/gradle_tasks_live.html.heex:312
 #, elixir-autogen, elixir-format
 msgid "Hit rate"
 msgstr "히트율"
 
-#: lib/tuist_web/live/gradle_build_live.ex:815
+#: lib/tuist_web/live/gradle_build_live.ex:828
 #, elixir-autogen, elixir-format
 msgid "Invalid"
 msgstr "유효하지 않음"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:429
+#: lib/tuist_web/live/gradle_build_live.html.heex:438
 #, elixir-autogen, elixir-format
 msgid "Invalidation reasons"
-msgstr "무효화 이유"
+msgstr "무효화 사유"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:215
+#: lib/tuist_web/live/gradle_build_live.html.heex:220
 #, elixir-autogen, elixir-format
 msgid "Java Version"
-msgstr "자바 버전"
+msgstr "Java 버전"
 
-#: lib/tuist_web/live/gradle_build_runs_live.ex:286
-#: lib/tuist_web/live/gradle_builds_live.ex:253
-#: lib/tuist_web/live/gradle_builds_live.html.heex:513
+#: lib/tuist_web/live/gradle_build_runs_live.ex:292 lib/tuist_web/live/gradle_builds_live.ex:257 lib/tuist_web/live/gradle_builds_live.html.heex:494
 #, elixir-autogen, elixir-format
 msgid "Java version"
-msgstr "자바 버전"
+msgstr "Java 버전"
 
-#: lib/tuist_web/live/gradle_builds_live.html.heex:59
-#: lib/tuist_web/live/gradle_cache_live.html.heex:90
-#: lib/tuist_web/live/gradle_overview_live.html.heex:61
-#: lib/tuist_web/live/gradle_overview_live.html.heex:480
-#: lib/tuist_web/live/mix_builds_live.html.heex:59
-#: lib/tuist_web/live/mix_overview_live.html.heex:59
-#: lib/tuist_web/live/mix_overview_live.html.heex:422
+#: lib/tuist_web/live/gradle_builds_live.html.heex:53 lib/tuist_web/live/gradle_cache_live.html.heex:84 lib/tuist_web/live/gradle_overview_live.html.heex:55 lib/tuist_web/live/gradle_overview_live.html.heex:461 lib/tuist_web/live/mix_builds_live.html.heex:53 lib/tuist_web/live/mix_overview_live.html.heex:53 lib/tuist_web/live/mix_overview_live.html.heex:403
 #, elixir-autogen, elixir-format
 msgid "Last 12 months"
 msgstr "지난 12개월"
 
-#: lib/tuist_web/live/gradle_builds_live.html.heex:44
-#: lib/tuist_web/live/gradle_cache_live.html.heex:75
-#: lib/tuist_web/live/gradle_overview_live.html.heex:46
-#: lib/tuist_web/live/gradle_overview_live.html.heex:465
-#: lib/tuist_web/live/gradle_tasks_live.html.heex:48
-#: lib/tuist_web/live/mix_builds_live.html.heex:44
-#: lib/tuist_web/live/mix_overview_live.html.heex:44
-#: lib/tuist_web/live/mix_overview_live.html.heex:407
+#: lib/tuist_web/live/gradle_builds_live.html.heex:38 lib/tuist_web/live/gradle_cache_live.html.heex:69 lib/tuist_web/live/gradle_overview_live.html.heex:40 lib/tuist_web/live/gradle_overview_live.html.heex:446 lib/tuist_web/live/gradle_tasks_live.html.heex:46 lib/tuist_web/live/mix_builds_live.html.heex:38 lib/tuist_web/live/mix_overview_live.html.heex:38 lib/tuist_web/live/mix_overview_live.html.heex:388
 #, elixir-autogen, elixir-format
 msgid "Last 24 hours"
 msgstr "지난 24시간"
 
-#: lib/tuist_web/live/gradle_builds_live.html.heex:54
-#: lib/tuist_web/live/gradle_cache_live.html.heex:85
-#: lib/tuist_web/live/gradle_overview_live.html.heex:56
-#: lib/tuist_web/live/gradle_overview_live.html.heex:475
-#: lib/tuist_web/live/gradle_tasks_live.html.heex:58
-#: lib/tuist_web/live/mix_builds_live.html.heex:54
-#: lib/tuist_web/live/mix_overview_live.html.heex:54
-#: lib/tuist_web/live/mix_overview_live.html.heex:417
+#: lib/tuist_web/live/gradle_builds_live.html.heex:48 lib/tuist_web/live/gradle_cache_live.html.heex:79 lib/tuist_web/live/gradle_overview_live.html.heex:50 lib/tuist_web/live/gradle_overview_live.html.heex:456 lib/tuist_web/live/gradle_tasks_live.html.heex:56 lib/tuist_web/live/mix_builds_live.html.heex:48 lib/tuist_web/live/mix_overview_live.html.heex:48 lib/tuist_web/live/mix_overview_live.html.heex:398
 #, elixir-autogen, elixir-format
 msgid "Last 30 days"
 msgstr "지난 30일"
 
-#: lib/tuist_web/live/gradle_overview_live.html.heex:581
-#: lib/tuist_web/live/mix_overview_live.html.heex:520
+#: lib/tuist_web/live/gradle_overview_live.html.heex:555 lib/tuist_web/live/mix_overview_live.html.heex:494
 #, elixir-autogen, elixir-format
 msgid "Last 30 runs"
 msgstr "최근 30회 실행"
 
-#: lib/tuist_web/live/gradle_overview_live.html.heex:391
-#: lib/tuist_web/live/mix_overview_live.html.heex:341
+#: lib/tuist_web/live/gradle_overview_live.html.heex:378 lib/tuist_web/live/mix_overview_live.html.heex:328
 #, elixir-autogen, elixir-format
 msgid "Last 40 runs"
 msgstr "최근 40회 실행"
 
-#: lib/tuist_web/live/gradle_builds_live.html.heex:49
-#: lib/tuist_web/live/gradle_cache_live.html.heex:80
-#: lib/tuist_web/live/gradle_overview_live.html.heex:51
-#: lib/tuist_web/live/gradle_overview_live.html.heex:470
-#: lib/tuist_web/live/gradle_tasks_live.html.heex:53
-#: lib/tuist_web/live/mix_builds_live.html.heex:49
-#: lib/tuist_web/live/mix_overview_live.html.heex:49
-#: lib/tuist_web/live/mix_overview_live.html.heex:412
+#: lib/tuist_web/live/gradle_builds_live.html.heex:43 lib/tuist_web/live/gradle_cache_live.html.heex:74 lib/tuist_web/live/gradle_overview_live.html.heex:45 lib/tuist_web/live/gradle_overview_live.html.heex:451 lib/tuist_web/live/gradle_tasks_live.html.heex:51 lib/tuist_web/live/mix_builds_live.html.heex:43 lib/tuist_web/live/mix_overview_live.html.heex:43 lib/tuist_web/live/mix_overview_live.html.heex:393
 #, elixir-autogen, elixir-format
 msgid "Last 7 days"
 msgstr "지난 7일"
 
-#: lib/tuist_web/helpers/mix_analytics.ex:30
-#: lib/tuist_web/live/gradle_build_live.ex:768
-#: lib/tuist_web/live/gradle_build_live.html.heex:982
-#: lib/tuist_web/live/gradle_build_live.html.heex:1162
-#: lib/tuist_web/live/gradle_build_runs_live.ex:270
-#: lib/tuist_web/live/gradle_builds_live.ex:185
-#: lib/tuist_web/live/gradle_builds_live.html.heex:18
-#: lib/tuist_web/live/gradle_cache_live.ex:216
-#: lib/tuist_web/live/gradle_cache_live.ex:219
-#: lib/tuist_web/live/gradle_cache_live.html.heex:54
-#: lib/tuist_web/live/gradle_overview_live.ex:168
-#: lib/tuist_web/live/gradle_overview_live.ex:172
-#: lib/tuist_web/live/gradle_overview_live.html.heex:33
-#: lib/tuist_web/live/gradle_overview_live.html.heex:452
-#: lib/tuist_web/live/gradle_tasks_live.ex:168
-#: lib/tuist_web/live/mix_builds_live.html.heex:18
-#: lib/tuist_web/live/mix_overview_live.html.heex:31
-#: lib/tuist_web/live/mix_overview_live.html.heex:394
+#: lib/tuist_web/helpers/mix_analytics.ex:30 lib/tuist_web/live/gradle_build_live.ex:781 lib/tuist_web/live/gradle_build_live.html.heex:985 lib/tuist_web/live/gradle_build_live.html.heex:1166 lib/tuist_web/live/gradle_build_runs_live.ex:275 lib/tuist_web/live/gradle_builds_live.ex:185 lib/tuist_web/live/gradle_builds_live.html.heex:16 lib/tuist_web/live/gradle_cache_live.ex:216 lib/tuist_web/live/gradle_cache_live.ex:219 lib/tuist_web/live/gradle_cache_live.html.heex:52 lib/tuist_web/live/gradle_overview_live.ex:174 lib/tuist_web/live/gradle_overview_live.ex:178 lib/tuist_web/live/gradle_overview_live.html.heex:29 lib/tuist_web/live/gradle_overview_live.html.heex:435 lib/tuist_web/live/gradle_tasks_live.ex:173 lib/tuist_web/live/mix_builds_live.html.heex:16 lib/tuist_web/live/mix_overview_live.html.heex:27 lib/tuist_web/live/mix_overview_live.html.heex:377
 #, elixir-autogen, elixir-format
 msgid "Local"
 msgstr "로컬"
 
-#: lib/tuist_web/helpers/gradle_task.ex:13
-#: lib/tuist_web/live/gradle_build_live.ex:723
-#: lib/tuist_web/live/gradle_task_execution_live.ex:47
+#: lib/tuist_web/helpers/gradle_task.ex:13 lib/tuist_web/live/gradle_build_live.ex:735 lib/tuist_web/live/gradle_task_execution_live.ex:47
 #, elixir-autogen, elixir-format
 msgid "Local hit"
 msgstr "로컬 히트"
 
-#: lib/tuist_web/live/gradle_build_live.ex:771
-#: lib/tuist_web/live/gradle_build_live.html.heex:1020
-#: lib/tuist_web/live/gradle_build_live.html.heex:1174
+#: lib/tuist_web/live/gradle_build_live.ex:784 lib/tuist_web/live/gradle_build_live.html.heex:1023 lib/tuist_web/live/gradle_build_live.html.heex:1178
 #, elixir-autogen, elixir-format
 msgid "Missed"
 msgstr "미스"
 
-#: lib/tuist_web/live/gradle_build_runs_live.html.heex:158
+#: lib/tuist_web/live/gradle_build_runs_live.html.heex:157
 #, elixir-autogen, elixir-format
 msgid "N/A"
-msgstr "해당 없음"
+msgstr "N/A"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:825
+#: lib/tuist_web/live/gradle_build_live.html.heex:828
 #, elixir-autogen, elixir-format
 msgid "No artifact transforms"
 msgstr "아티팩트 변환 없음"
 
-#: lib/tuist_web/live/gradle_overview_live.html.heex:713
-#: lib/tuist_web/live/mix_overview_live.html.heex:644
+#: lib/tuist_web/live/gradle_overview_live.html.heex:687 lib/tuist_web/live/mix_overview_live.html.heex:618
 #, elixir-autogen, elixir-format
 msgid "No builds yet"
-msgstr "빌드 기록 없음"
+msgstr "아직 빌드 없음"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:1218
+#: lib/tuist_web/live/gradle_build_live.html.heex:1222
 #, elixir-autogen, elixir-format
 msgid "No cacheable tasks"
-msgstr "캐시 가능 작업 없음"
+msgstr "캐시 가능한 작업 없음"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:645
+#: lib/tuist_web/live/gradle_build_live.html.heex:651
 #, elixir-autogen, elixir-format
 msgid "No configuration operations"
 msgstr "구성 작업 없음"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:391
-#: lib/tuist_web/live/gradle_build_live.html.heex:421
-#: lib/tuist_web/live/gradle_build_live.html.heex:1059
-#: lib/tuist_web/live/gradle_build_live.html.heex:1077
+#: lib/tuist_web/live/gradle_build_live.html.heex:400 lib/tuist_web/live/gradle_build_live.html.heex:430 lib/tuist_web/live/gradle_build_live.html.heex:1062 lib/tuist_web/live/gradle_build_live.html.heex:1080
 #, elixir-autogen, elixir-format
 msgid "No data"
 msgstr "데이터 없음"
 
-#: lib/tuist_web/live/gradle_build_runs_live.html.heex:203
-#: lib/tuist_web/live/gradle_builds_live.html.heex:466
-#: lib/tuist_web/live/gradle_builds_live.html.heex:605
-#: lib/tuist_web/live/gradle_builds_live.html.heex:756
-#: lib/tuist_web/live/gradle_cache_live.html.heex:545
-#: lib/tuist_web/live/gradle_cache_live.html.heex:692
-#: lib/tuist_web/live/gradle_overview_live.html.heex:281
-#: lib/tuist_web/live/mix_builds_live.html.heex:438
-#: lib/tuist_web/live/mix_builds_live.html.heex:578
-#: lib/tuist_web/live/mix_builds_live.html.heex:728
+#: lib/tuist_web/live/gradle_build_runs_live.html.heex:202 lib/tuist_web/live/gradle_builds_live.html.heex:451 lib/tuist_web/live/gradle_builds_live.html.heex:582 lib/tuist_web/live/gradle_builds_live.html.heex:733 lib/tuist_web/live/gradle_cache_live.html.heex:530 lib/tuist_web/live/gradle_cache_live.html.heex:677 lib/tuist_web/live/gradle_overview_live.html.heex:268 lib/tuist_web/live/mix_builds_live.html.heex:423 lib/tuist_web/live/mix_builds_live.html.heex:551 lib/tuist_web/live/mix_builds_live.html.heex:701
 #, elixir-autogen, elixir-format
 msgid "No data yet"
-msgstr "아직 데이터가 없습니다"
+msgstr "아직 데이터 없음"
 
-#: lib/tuist_web/live/gradle_build_live.ex:813
+#: lib/tuist_web/live/gradle_build_live.ex:826
 #, elixir-autogen, elixir-format
 msgid "No entry"
 msgstr "항목 없음"
 
-#: lib/tuist_web/live/gradle_overview_live.html.heex:586
-#: lib/tuist_web/live/mix_overview_live.html.heex:525
+#: lib/tuist_web/live/gradle_overview_live.html.heex:560 lib/tuist_web/live/mix_overview_live.html.heex:499
 #, elixir-autogen, elixir-format
 msgid "No recent builds yet"
-msgstr "최근 빌드가 아직 없습니다"
+msgstr "최근 빌드 없음"
 
-#: lib/tuist_web/live/gradle_build_live.ex:806
+#: lib/tuist_web/live/gradle_build_live.ex:819
 #, elixir-autogen, elixir-format
 msgid "No remote entry"
 msgstr "원격 항목 없음"
 
-#: lib/tuist_web/live/gradle_build_live.ex:802
+#: lib/tuist_web/live/gradle_build_live.ex:815
 #, elixir-autogen, elixir-format
 msgid "No remote entry, then stored"
-msgstr "원격 항목이 없어 저장됨"
+msgstr "원격 항목 없음, 이후 저장됨"
 
-#: lib/tuist_web/helpers/gradle_task.ex:20
-#: lib/tuist_web/live/gradle_build_live.ex:730
+#: lib/tuist_web/helpers/gradle_task.ex:20 lib/tuist_web/live/gradle_build_live.ex:742
 #, elixir-autogen, elixir-format
 msgid "No source"
 msgstr "소스 없음"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:357
+#: lib/tuist_web/live/gradle_build_live.html.heex:366
 #, elixir-autogen, elixir-format
 msgid "No tasks"
 msgstr "작업 없음"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:404
+#: lib/tuist_web/live/gradle_build_live.html.heex:413
 #, elixir-autogen, elixir-format
 msgid "Not requested"
 msgstr "요청되지 않음"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:477
+#: lib/tuist_web/live/gradle_build_live.html.heex:486
 #, elixir-autogen, elixir-format
 msgid "Operations can overlap. Build timing includes its settings and project configuration."
-msgstr "작업은 중복될 수 있습니다. 빌드 시간에는 설정과 프로젝트 구성이 포함됩니다."
+msgstr "작업이 중복될 수 있습니다. 빌드 소요 시간에는 설정 및 프로젝트 구성이 포함됩니다."
 
-#: lib/tuist_web/live/gradle_build_live.ex:719
-#: lib/tuist_web/live/gradle_build_live.html.heex:325
-#: lib/tuist_web/live/gradle_tasks_live.html.heex:437
+#: lib/tuist_web/live/gradle_build_live.ex:730 lib/tuist_web/live/gradle_build_live.html.heex:334 lib/tuist_web/live/gradle_tasks_live.html.heex:436
 #, elixir-autogen, elixir-format
 msgid "Outcome"
 msgstr "결과"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:70
+#: lib/tuist_web/live/gradle_build_live.html.heex:75
 #, elixir-autogen, elixir-format
 msgid "Overview"
 msgstr "개요"
 
-#: lib/tuist_web/live/gradle_build_live.ex:814
+#: lib/tuist_web/live/gradle_build_live.ex:827
 #, elixir-autogen, elixir-format
 msgid "Partially invalid"
-msgstr "일부 유효하지 않음"
+msgstr "부분적으로 유효하지 않음"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:120
-#: lib/tuist_web/live/gradle_build_runs_live.ex:231
-#: lib/tuist_web/live/gradle_build_runs_live.html.heex:92
-#: lib/tuist_web/live/gradle_builds_live.html.heex:719
-#: lib/tuist_web/live/mix_builds_live.html.heex:691
+#: lib/tuist_web/live/gradle_build_live.html.heex:125 lib/tuist_web/live/gradle_build_runs_live.ex:232 lib/tuist_web/live/gradle_build_runs_live.html.heex:91 lib/tuist_web/live/gradle_builds_live.html.heex:696 lib/tuist_web/live/mix_builds_live.html.heex:664
 #, elixir-autogen, elixir-format
 msgid "Passed"
 msgstr "통과"
 
-#: lib/tuist_web/live/gradle_overview_live.html.heex:524
-#: lib/tuist_web/live/mix_overview_live.html.heex:463
+#: lib/tuist_web/live/gradle_overview_live.html.heex:498 lib/tuist_web/live/mix_overview_live.html.heex:437
 #, elixir-autogen, elixir-format
 msgid "Passed builds"
 msgstr "통과한 빌드"
 
-#: lib/tuist_web/live/gradle_overview_live.html.heex:333
-#: lib/tuist_web/live/mix_overview_live.html.heex:283
+#: lib/tuist_web/live/gradle_overview_live.html.heex:320 lib/tuist_web/live/mix_overview_live.html.heex:270
 #, elixir-autogen, elixir-format
 msgid "Passed runs"
 msgstr "통과한 실행"
 
-#: lib/tuist_web/live/gradle_build_live.ex:578
-#: lib/tuist_web/live/gradle_build_live.ex:647
-#: lib/tuist_web/live/gradle_build_live.html.heex:527
-#: lib/tuist_web/live/gradle_build_live.html.heex:564
+#: lib/tuist_web/live/gradle_build_live.ex:582 lib/tuist_web/live/gradle_build_live.ex:651 lib/tuist_web/live/gradle_build_live.html.heex:532 lib/tuist_web/live/gradle_build_live.html.heex:570
 #, elixir-autogen, elixir-format
 msgid "Phase"
 msgstr "단계"
 
-#: lib/tuist_web/live/gradle_build_live.ex:653
-#: lib/tuist_web/live/gradle_build_live.ex:820
-#: lib/tuist_web/live/gradle_build_runs_live.html.heex:83
-#: lib/tuist_web/live/gradle_builds_live.html.heex:713
-#: lib/tuist_web/live/gradle_cache_live.ex:242
-#: lib/tuist_web/live/gradle_cache_live.html.heex:313
-#: lib/tuist_web/live/gradle_cache_live.html.heex:655
-#: lib/tuist_web/live/gradle_tasks_live.html.heex:431
+#: lib/tuist_web/live/gradle_build_live.ex:658 lib/tuist_web/live/gradle_build_live.ex:833 lib/tuist_web/live/gradle_build_runs_live.html.heex:82 lib/tuist_web/live/gradle_builds_live.html.heex:690 lib/tuist_web/live/gradle_cache_live.ex:242 lib/tuist_web/live/gradle_cache_live.html.heex:298 lib/tuist_web/live/gradle_cache_live.html.heex:640 lib/tuist_web/live/gradle_tasks_live.html.heex:430
 #, elixir-autogen, elixir-format
 msgid "Project"
 msgstr "프로젝트"
 
-#: lib/tuist_web/live/gradle_build_runs_live.html.heex:31
-#: lib/tuist_web/live/gradle_build_runs_live.html.heex:54
-#: lib/tuist_web/live/gradle_build_runs_live.html.heex:180
-#: lib/tuist_web/live/gradle_builds_live.html.heex:749
-#: lib/tuist_web/live/gradle_cache_live.html.heex:684
-#: lib/tuist_web/live/gradle_task_execution_live.html.heex:48
-#: lib/tuist_web/live/gradle_tasks_live.html.heex:396
-#: lib/tuist_web/live/gradle_tasks_live.html.heex:404
-#: lib/tuist_web/live/gradle_tasks_live.html.heex:468
-#: lib/tuist_web/live/mix_builds_live.html.heex:721
+#: lib/tuist_web/live/gradle_build_runs_live.html.heex:31 lib/tuist_web/live/gradle_build_runs_live.html.heex:50 lib/tuist_web/live/gradle_build_runs_live.html.heex:179 lib/tuist_web/live/gradle_builds_live.html.heex:726 lib/tuist_web/live/gradle_cache_live.html.heex:669 lib/tuist_web/live/gradle_task_execution_live.html.heex:48 lib/tuist_web/live/gradle_tasks_live.html.heex:392 lib/tuist_web/live/gradle_tasks_live.html.heex:400 lib/tuist_web/live/gradle_tasks_live.html.heex:467 lib/tuist_web/live/mix_builds_live.html.heex:694
 #, elixir-autogen, elixir-format
 msgid "Ran at"
-msgstr "실행 시간"
+msgstr "실행 시각"
 
-#: lib/tuist_web/live/gradle_build_runs_live.ex:303
-#: lib/tuist_web/live/gradle_task_execution_live.html.heex:45
-#: lib/tuist_web/live/gradle_tasks_live.html.heex:455
+#: lib/tuist_web/live/gradle_build_runs_live.ex:310 lib/tuist_web/live/gradle_task_execution_live.html.heex:45 lib/tuist_web/live/gradle_tasks_live.html.heex:454
 #, elixir-autogen, elixir-format
 msgid "Ran by"
-msgstr "실행 주체"
+msgstr "실행자"
 
-#: lib/tuist_web/live/gradle_builds_live.html.heex:626
-#: lib/tuist_web/live/gradle_cache_live.html.heex:565
-#: lib/tuist_web/live/mix_builds_live.html.heex:598
+#: lib/tuist_web/live/gradle_builds_live.html.heex:603 lib/tuist_web/live/gradle_cache_live.html.heex:550 lib/tuist_web/live/mix_builds_live.html.heex:571
 #, elixir-autogen, elixir-format
 msgid "Recent Builds"
 msgstr "최근 빌드"
 
-#: lib/tuist_web/live/gradle_build_live.ex:770
-#: lib/tuist_web/live/gradle_build_live.html.heex:999
-#: lib/tuist_web/live/gradle_build_live.html.heex:1168
+#: lib/tuist_web/live/gradle_build_live.ex:783 lib/tuist_web/live/gradle_build_live.html.heex:1002 lib/tuist_web/live/gradle_build_live.html.heex:1172
 #, elixir-autogen, elixir-format
 msgid "Remote"
 msgstr "원격"
 
-#: lib/tuist_web/helpers/gradle_task.ex:15
-#: lib/tuist_web/live/gradle_build_live.ex:725
+#: lib/tuist_web/helpers/gradle_task.ex:15 lib/tuist_web/live/gradle_build_live.ex:737
 #, elixir-autogen, elixir-format
 msgid "Remote hit"
 msgstr "원격 히트"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:178
-#: lib/tuist_web/live/gradle_build_runs_live.ex:257
-#: lib/tuist_web/live/gradle_build_runs_live.html.heex:115
+#: lib/tuist_web/live/gradle_build_live.html.heex:183 lib/tuist_web/live/gradle_build_runs_live.ex:260 lib/tuist_web/live/gradle_build_runs_live.html.heex:114
 #, elixir-autogen, elixir-format
 msgid "Requested tasks"
 msgstr "요청된 작업"
 
-#: lib/tuist_web/live/gradle_build_live.ex:811
+#: lib/tuist_web/live/gradle_build_live.ex:824
 #, elixir-autogen, elixir-format
 msgid "Reused"
 msgstr "재사용됨"
 
-#: lib/tuist_web/live/gradle_build_live.ex:563
-#: lib/tuist_web/live/gradle_build_live.html.heex:599
-#: lib/tuist_web/live/gradle_task_execution_live.html.heex:82
+#: lib/tuist_web/live/gradle_build_live.ex:567 lib/tuist_web/live/gradle_build_live.html.heex:605 lib/tuist_web/live/gradle_task_execution_live.html.heex:82
 #, elixir-autogen, elixir-format
 msgid "Root build"
 msgstr "루트 빌드"
 
-#: lib/tuist_web/live/gradle_overview_live.html.heex:396
-#: lib/tuist_web/live/mix_overview_live.html.heex:346
+#: lib/tuist_web/live/gradle_overview_live.html.heex:383 lib/tuist_web/live/mix_overview_live.html.heex:333
 #, elixir-autogen, elixir-format
 msgid "Runs: no data yet"
-msgstr "실행: 데이터 없음"
+msgstr "실행: 아직 데이터 없음"
 
 #: lib/tuist_web/live/gradle_build_runs_live.html.heex:19
 #, elixir-autogen, elixir-format
 msgid "Search project..."
 msgstr "프로젝트 검색..."
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:235
-#: lib/tuist_web/live/gradle_build_live.html.heex:498
-#: lib/tuist_web/live/gradle_build_live.html.heex:698
-#: lib/tuist_web/live/gradle_build_live.html.heex:1091
-#: lib/tuist_web/live/gradle_tasks_live.html.heex:386
+#: lib/tuist_web/live/gradle_build_live.html.heex:245 lib/tuist_web/live/gradle_build_live.html.heex:507 lib/tuist_web/live/gradle_build_live.html.heex:704 lib/tuist_web/live/gradle_build_live.html.heex:1094 lib/tuist_web/live/gradle_tasks_live.html.heex:382
 #, elixir-autogen, elixir-format
 msgid "Search..."
 msgstr "검색..."
@@ -894,214 +595,174 @@ msgstr "검색..."
 #: lib/tuist_web/live/gradle_cache_live.html.heex:5
 #, elixir-autogen, elixir-format
 msgid "Set up Gradle cache for your project"
-msgstr "프로젝트에 Gradle 캐시 설정"
+msgstr "프로젝트 Gradle 캐시 설정"
 
-#: lib/tuist_web/live/gradle_build_live.ex:652
-#: lib/tuist_web/live/gradle_build_live.ex:819
+#: lib/tuist_web/live/gradle_build_live.ex:657 lib/tuist_web/live/gradle_build_live.ex:832
 #, elixir-autogen, elixir-format
 msgid "Settings"
 msgstr "설정"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:1101
-#: lib/tuist_web/live/gradle_build_live.html.heex:1122
-#: lib/tuist_web/live/gradle_build_live.html.heex:1181
+#: lib/tuist_web/live/gradle_build_live.html.heex:1104 lib/tuist_web/live/gradle_build_live.html.heex:1123 lib/tuist_web/live/gradle_build_live.html.heex:1185
 #, elixir-autogen, elixir-format
 msgid "Size"
 msgstr "크기"
 
-#: lib/tuist_web/helpers/gradle_task.ex:19
-#: lib/tuist_web/live/gradle_build_live.ex:729
+#: lib/tuist_web/helpers/gradle_task.ex:19 lib/tuist_web/live/gradle_build_live.ex:741
 #, elixir-autogen, elixir-format
 msgid "Skipped"
-msgstr "스킵됨"
+msgstr "건너뜀"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:250
-#: lib/tuist_web/live/gradle_build_live.html.heex:507
-#: lib/tuist_web/live/gradle_build_live.html.heex:707
-#: lib/tuist_web/live/gradle_build_live.html.heex:1105
-#: lib/tuist_web/live/gradle_build_runs_live.html.heex:34
-#: lib/tuist_web/live/gradle_tasks_live.html.heex:240
-#: lib/tuist_web/live/gradle_tasks_live.html.heex:399
+#: lib/tuist_web/live/gradle_build_live.html.heex:260 lib/tuist_web/live/gradle_build_live.html.heex:516 lib/tuist_web/live/gradle_build_live.html.heex:713 lib/tuist_web/live/gradle_build_live.html.heex:1108 lib/tuist_web/live/gradle_build_runs_live.html.heex:34 lib/tuist_web/live/gradle_tasks_live.html.heex:233 lib/tuist_web/live/gradle_tasks_live.html.heex:395
 #, elixir-autogen, elixir-format
 msgid "Sort by:"
 msgstr "정렬 기준:"
 
-#: lib/tuist_web/live/gradle_build_live.ex:580
-#: lib/tuist_web/live/gradle_build_live.html.heex:247
-#: lib/tuist_web/live/gradle_build_live.html.heex:254
-#: lib/tuist_web/live/gradle_build_live.html.heex:334
-#: lib/tuist_web/live/gradle_build_live.html.heex:511
-#: lib/tuist_web/live/gradle_build_live.html.heex:608
+#: lib/tuist_web/live/gradle_build_live.ex:584 lib/tuist_web/live/gradle_build_live.html.heex:257 lib/tuist_web/live/gradle_build_live.html.heex:264 lib/tuist_web/live/gradle_build_live.html.heex:343 lib/tuist_web/live/gradle_build_live.html.heex:520 lib/tuist_web/live/gradle_build_live.html.heex:614
 #, elixir-autogen, elixir-format
 msgid "Started after"
-msgstr "시작 시간 이후"
+msgstr "시작 시각 이후"
 
-#: lib/tuist_web/live/gradle_build_live.ex:764
-#: lib/tuist_web/live/gradle_build_live.html.heex:117
-#: lib/tuist_web/live/gradle_build_live.html.heex:1159
-#: lib/tuist_web/live/gradle_build_runs_live.ex:227
-#: lib/tuist_web/live/gradle_build_runs_live.html.heex:89
+#: lib/tuist_web/live/gradle_build_live.ex:776 lib/tuist_web/live/gradle_build_live.html.heex:122 lib/tuist_web/live/gradle_build_live.html.heex:1163 lib/tuist_web/live/gradle_build_runs_live.ex:227 lib/tuist_web/live/gradle_build_runs_live.html.heex:88
 #, elixir-autogen, elixir-format
 msgid "Status"
 msgstr "상태"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:396
+#: lib/tuist_web/live/gradle_build_live.html.heex:405
 #, elixir-autogen, elixir-format
 msgid "Status of Gradle's configuration cache for this build."
 msgstr "이 빌드의 Gradle 구성 캐시 상태입니다."
 
-#: lib/tuist_web/live/gradle_build_live.ex:616
-#: lib/tuist_web/live/gradle_build_live.ex:698
-#: lib/tuist_web/live/gradle_build_live.html.heex:727
-#: lib/tuist_web/live/gradle_build_live.html.heex:790
+#: lib/tuist_web/live/gradle_build_live.ex:620 lib/tuist_web/live/gradle_build_live.ex:707 lib/tuist_web/live/gradle_build_live.html.heex:729 lib/tuist_web/live/gradle_build_live.html.heex:793
 #, elixir-autogen, elixir-format
 msgid "Subject"
 msgstr "제목"
 
-#: lib/tuist_web/live/gradle_builds_live.html.heex:643
-#: lib/tuist_web/live/mix_builds_live.html.heex:615
+#: lib/tuist_web/live/gradle_builds_live.html.heex:620 lib/tuist_web/live/mix_builds_live.html.heex:588
 #, elixir-autogen, elixir-format
 msgid "Successful builds"
 msgstr "성공한 빌드"
 
-#: lib/tuist_web/live/gradle_build_runs_live.ex:328
+#: lib/tuist_web/live/gradle_build_runs_live.ex:335
 #, elixir-autogen, elixir-format
 msgid "Tags"
 msgstr "태그"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:245
-#: lib/tuist_web/live/gradle_build_live.html.heex:267
-#: lib/tuist_web/live/gradle_build_live.html.heex:316
-#: lib/tuist_web/live/gradle_build_live.html.heex:1156
-#: lib/tuist_web/live/gradle_tasks_live.html.heex:290
+#: lib/tuist_web/live/gradle_build_live.html.heex:255 lib/tuist_web/live/gradle_build_live.html.heex:275 lib/tuist_web/live/gradle_build_live.html.heex:325 lib/tuist_web/live/gradle_build_live.html.heex:1160 lib/tuist_web/live/gradle_tasks_live.html.heex:286
 #, elixir-autogen, elixir-format
 msgid "Task"
 msgstr "작업"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:853
+#: lib/tuist_web/live/gradle_build_live.html.heex:856
 #, elixir-autogen, elixir-format
 msgid "Task hits"
-msgstr "작업 캐시 히트"
+msgstr "작업 히트"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:864
+#: lib/tuist_web/live/gradle_build_live.html.heex:867
 #, elixir-autogen, elixir-format
 msgid "Task misses"
-msgstr "작업 캐시 미스"
+msgstr "작업 미스"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:219
-#: lib/tuist_web/live/gradle_tasks_live.ex:45
-#: lib/tuist_web/live/gradle_tasks_live.ex:344
-#: lib/tuist_web/live/gradle_tasks_live.html.heex:8
-#: lib/tuist_web/live/gradle_tasks_live.html.heex:220
+#: lib/tuist_web/live/gradle_build_live.html.heex:229 lib/tuist_web/live/gradle_tasks_live.ex:45 lib/tuist_web/live/gradle_tasks_live.ex:349 lib/tuist_web/live/gradle_tasks_live.html.heex:8 lib/tuist_web/live/gradle_tasks_live.html.heex:213
 #, elixir-autogen, elixir-format
 msgid "Tasks"
 msgstr "작업"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:53
+#: lib/tuist_web/live/gradle_build_live.html.heex:58
 #, elixir-autogen, elixir-format
 msgid "Test: %{scheme}"
 msgstr "테스트: %{scheme}"
 
-#: lib/tuist_web/live/gradle_overview_live.html.heex:305
-#: lib/tuist_web/live/mix_overview_live.html.heex:260
+#: lib/tuist_web/live/gradle_overview_live.html.heex:292 lib/tuist_web/live/mix_overview_live.html.heex:247
 #, elixir-autogen, elixir-format
 msgid "Tests"
 msgstr "테스트"
 
-#: lib/tuist_web/live/gradle_cache_live.html.heex:454
+#: lib/tuist_web/live/gradle_cache_live.html.heex:439
 #, elixir-autogen, elixir-format
 msgid "The 10,000 entry limit has been reached, data is only included up to %{date}. Try filtering to narrow down the dataset."
-msgstr "10,000개 항목 제한에 도달했습니다. 데이터는 %{date}까지만 포함됩니다. 데이터셋을 좁히려면 필터를 사용해 보세요."
+msgstr "10,000개 항목 제한에 도달했습니다. 데이터는 %{date}까지만 포함됩니다. 필터링을 사용하여 데이터셋을 좁혀보세요."
 
-#: lib/tuist_web/live/gradle_builds_live.html.heex:177
-#: lib/tuist_web/live/mix_builds_live.html.heex:168
+#: lib/tuist_web/live/gradle_builds_live.html.heex:162 lib/tuist_web/live/mix_builds_live.html.heex:153
 #, elixir-autogen, elixir-format
 msgid "The average build duration with individual percentile intervals."
-msgstr "개별 백분위수 구간이 포함된 평균 빌드 시간입니다."
+msgstr "개별 백분위수 구간별 평균 빌드 소요 시간."
 
-#: lib/tuist_web/live/gradle_builds_live.html.heex:146
-#: lib/tuist_web/live/mix_builds_live.html.heex:137
+#: lib/tuist_web/live/gradle_builds_live.html.heex:131 lib/tuist_web/live/mix_builds_live.html.heex:122
 #, elixir-autogen, elixir-format
 msgid "The number of builds that failed."
-msgstr "빌드 실패 횟수입니다."
+msgstr "실패한 빌드 수."
 
-#: lib/tuist_web/live/gradle_builds_live.html.heex:126
-#: lib/tuist_web/live/mix_builds_live.html.heex:115
+#: lib/tuist_web/live/gradle_builds_live.html.heex:111 lib/tuist_web/live/mix_builds_live.html.heex:100
 #, elixir-autogen, elixir-format
 msgid "The percentage of builds that succeeded."
-msgstr "빌드 성공 비율입니다."
+msgstr "성공한 빌드 비율."
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:874
+#: lib/tuist_web/live/gradle_build_live.html.heex:877
 #, elixir-autogen, elixir-format
 msgid "The percentage of cacheable tasks that were cache hits (local + remote)."
-msgstr "캐시 가능 작업 중 캐시 히트(로컬 + 원격) 비율입니다."
+msgstr "캐시 가능한 작업 중 캐시 히트(로컬 + 원격) 비율."
 
-#: lib/tuist_web/live/gradle_builds_live.html.heex:111
+#: lib/tuist_web/live/gradle_builds_live.html.heex:96
 #, elixir-autogen, elixir-format
 msgid "The total number of Gradle builds."
-msgstr "Gradle 빌드 총 횟수입니다."
+msgstr "총 Gradle 빌드 수."
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:1219
+#: lib/tuist_web/live/gradle_build_live.html.heex:1223
 #, elixir-autogen, elixir-format
 msgid "This build has no cacheable task data."
-msgstr "이 빌드에는 캐시 가능 작업 데이터가 없습니다."
+msgstr "이 빌드에는 캐시 가능한 작업 데이터가 없습니다."
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:358
+#: lib/tuist_web/live/gradle_build_live.html.heex:367
 #, elixir-autogen, elixir-format
 msgid "This build has no task data."
 msgstr "이 빌드에는 작업 데이터가 없습니다."
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:386
+#: lib/tuist_web/live/gradle_build_live.html.heex:395
 #, elixir-autogen, elixir-format
 msgid "Time Gradle spent configuring this build."
-msgstr "Gradle이 이 빌드를 구성하는 데 소요된 시간입니다."
+msgstr "Gradle이 이 빌드를 구성하는 데 소요된 시간."
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:409
+#: lib/tuist_web/live/gradle_build_live.html.heex:418
 #, elixir-autogen, elixir-format
 msgid "Time spent loading a reused configuration cache entry."
-msgstr "재사용된 구성 캐시 항목을 로드하는 데 소요된 시간입니다."
+msgstr "재사용된 구성 캐시 항목을 로드하는 데 소요된 시간."
 
-#: lib/tuist_web/live/gradle_builds_live.html.heex:109
-#: lib/tuist_web/live/mix_builds_live.html.heex:98
+#: lib/tuist_web/live/gradle_builds_live.html.heex:94 lib/tuist_web/live/mix_builds_live.html.heex:83
 #, elixir-autogen, elixir-format
 msgid "Total builds"
 msgstr "총 빌드 수"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:886
+#: lib/tuist_web/live/gradle_build_live.html.heex:889
 #, elixir-autogen, elixir-format
 msgid "Total size of cache artifacts downloaded from remote cache."
-msgstr "원격 캐시에서 다운로드한 캐시 아티팩트의 총 크기입니다."
+msgstr "원격 캐시에서 다운로드한 캐시 아티팩트 총 크기."
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:897
+#: lib/tuist_web/live/gradle_build_live.html.heex:900
 #, elixir-autogen, elixir-format
 msgid "Total size of cache artifacts uploaded to remote cache."
-msgstr "원격 캐시에 업로드한 캐시 아티팩트의 총 크기입니다."
+msgstr "원격 캐시에 업로드한 캐시 아티팩트 총 크기."
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:680
+#: lib/tuist_web/live/gradle_build_live.html.heex:686
 #, elixir-autogen, elixir-format
 msgid "Total time spent in recorded artifact transforms."
-msgstr "기록된 아티팩트 변환에 소요된 총 시간입니다."
+msgstr "기록된 아티팩트 변환에 소요된 총 시간."
 
-#: lib/tuist_web/live/gradle_build_live.ex:614
-#: lib/tuist_web/live/gradle_build_live.ex:682
-#: lib/tuist_web/live/gradle_build_live.html.heex:711
-#: lib/tuist_web/live/gradle_build_live.html.heex:755
+#: lib/tuist_web/live/gradle_build_live.ex:618 lib/tuist_web/live/gradle_build_live.ex:689 lib/tuist_web/live/gradle_build_live.html.heex:717 lib/tuist_web/live/gradle_build_live.html.heex:758
 #, elixir-autogen, elixir-format
 msgid "Transform"
 msgstr "변환"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:678
+#: lib/tuist_web/live/gradle_build_live.html.heex:684
 #, elixir-autogen, elixir-format
 msgid "Transform time"
 msgstr "변환 시간"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:670
+#: lib/tuist_web/live/gradle_build_live.html.heex:676
 #, elixir-autogen, elixir-format
 msgid "Transforms"
-msgstr "변환 횟수"
+msgstr "변환"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:646
-#: lib/tuist_web/live/gradle_build_live.html.heex:826
+#: lib/tuist_web/live/gradle_build_live.html.heex:652 lib/tuist_web/live/gradle_build_live.html.heex:829
 #, elixir-autogen, elixir-format
 msgid "Try adjusting your search or filters."
 msgstr "검색어나 필터를 조정해 보세요."
@@ -1111,339 +772,285 @@ msgstr "검색어나 필터를 조정해 보세요."
 msgid "Tuist documentation"
 msgstr "Tuist 문서"
 
-#: lib/tuist_web/live/gradle_builds_live.html.heex:499
-#: lib/tuist_web/live/mix_builds_live.html.heex:465
+#: lib/tuist_web/live/gradle_builds_live.html.heex:484 lib/tuist_web/live/mix_builds_live.html.heex:450
 #, elixir-autogen, elixir-format
 msgid "Type:"
 msgstr "유형:"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:56
-#: lib/tuist_web/live/gradle_build_runs_live.html.heex:119
-#: lib/tuist_web/live/gradle_build_runs_live.html.heex:173
-#: lib/tuist_web/live/gradle_cache_live.ex:247
-#: lib/tuist_web/live/gradle_tasks_live.html.heex:449
+#: lib/tuist_web/live/gradle_build_live.html.heex:61 lib/tuist_web/live/gradle_build_runs_live.html.heex:118 lib/tuist_web/live/gradle_build_runs_live.html.heex:172 lib/tuist_web/live/gradle_cache_live.ex:247 lib/tuist_web/live/gradle_tasks_live.html.heex:448
 #, elixir-autogen, elixir-format
 msgid "Unknown"
 msgstr "알 수 없음"
 
-#: lib/tuist_web/helpers/gradle_task.ex:16
-#: lib/tuist_web/live/gradle_build_live.ex:726
+#: lib/tuist_web/helpers/gradle_task.ex:16 lib/tuist_web/live/gradle_build_live.ex:738
 #, elixir-autogen, elixir-format
 msgid "Up-to-date"
 msgstr "최신 상태"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:1062
+#: lib/tuist_web/live/gradle_build_live.html.heex:1065
 #, elixir-autogen, elixir-format
 msgid "Upload throughput"
 msgstr "업로드 처리량"
 
-#: lib/tuist_web/live/gradle_build_live.ex:812
+#: lib/tuist_web/live/gradle_build_live.ex:825
 #, elixir-autogen, elixir-format
 msgid "Valid"
-msgstr "유효함"
+msgstr "유효"
 
-#: lib/tuist_web/live/gradle_builds_live.html.heex:633
-#: lib/tuist_web/live/gradle_cache_live.html.heex:572
-#: lib/tuist_web/live/gradle_overview_live.html.heex:311
-#: lib/tuist_web/live/gradle_overview_live.html.heex:617
-#: lib/tuist_web/live/mix_builds_live.html.heex:605
-#: lib/tuist_web/live/mix_overview_live.html.heex:264
-#: lib/tuist_web/live/mix_overview_live.html.heex:554
+#: lib/tuist_web/live/gradle_builds_live.html.heex:610 lib/tuist_web/live/gradle_cache_live.html.heex:557 lib/tuist_web/live/gradle_overview_live.html.heex:298 lib/tuist_web/live/gradle_overview_live.html.heex:591 lib/tuist_web/live/mix_builds_live.html.heex:578 lib/tuist_web/live/mix_overview_live.html.heex:251 lib/tuist_web/live/mix_overview_live.html.heex:528
 #, elixir-autogen, elixir-format
 msgid "View more"
 msgstr "더 보기"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:1209
+#: lib/tuist_web/live/gradle_build_live.html.heex:1213
 #, elixir-autogen, elixir-format
 msgid "Why it missed"
-msgstr "누락된 이유"
+msgstr "캐시 미스 이유"
 
 #: lib/tuist_web/live/gradle_cache_live.html.heex:7
 #, elixir-autogen, elixir-format
 msgid "You can set up the Gradle cache for your project by running:"
-msgstr "다음 명령어를 실행하여 프로젝트의 Gradle 캐시를 설정하세요:"
+msgstr "다음 명령어를 실행하여 프로젝트의 Gradle 캐시를 설정할 수 있습니다:"
 
-#: lib/tuist_web/live/gradle_builds_live.html.heex:371
-#: lib/tuist_web/live/gradle_cache_live.html.heex:438
-#: lib/tuist_web/live/gradle_tasks_live.ex:434
-#: lib/tuist_web/live/mix_builds_live.html.heex:334
+#: lib/tuist_web/live/gradle_builds_live.html.heex:356 lib/tuist_web/live/gradle_cache_live.html.heex:423 lib/tuist_web/live/gradle_tasks_live.ex:439 lib/tuist_web/live/mix_builds_live.html.heex:319
 #, elixir-autogen, elixir-format
 msgid "p50"
 msgstr "p50"
 
-#: lib/tuist_web/live/gradle_builds_live.html.heex:164
-#: lib/tuist_web/live/mix_builds_live.html.heex:155
+#: lib/tuist_web/live/gradle_builds_live.html.heex:149 lib/tuist_web/live/mix_builds_live.html.heex:140
 #, elixir-autogen, elixir-format
 msgid "p50 build duration"
 msgstr "p50 빌드 소요 시간"
 
-#: lib/tuist_web/live/gradle_cache_live.html.heex:144
+#: lib/tuist_web/live/gradle_cache_live.html.heex:129
 #, elixir-autogen, elixir-format
 msgid "p50 cache hit rate"
 msgstr "p50 캐시 히트율"
 
-#: lib/tuist_web/live/gradle_builds_live.html.heex:357
-#: lib/tuist_web/live/gradle_cache_live.html.heex:425
-#: lib/tuist_web/live/gradle_tasks_live.ex:433
-#: lib/tuist_web/live/mix_builds_live.html.heex:326
+#: lib/tuist_web/live/gradle_builds_live.html.heex:342 lib/tuist_web/live/gradle_cache_live.html.heex:410 lib/tuist_web/live/gradle_tasks_live.ex:438 lib/tuist_web/live/mix_builds_live.html.heex:311
 #, elixir-autogen, elixir-format
 msgid "p90"
 msgstr "p90"
 
-#: lib/tuist_web/live/gradle_builds_live.html.heex:163
-#: lib/tuist_web/live/mix_builds_live.html.heex:154
+#: lib/tuist_web/live/gradle_builds_live.html.heex:148 lib/tuist_web/live/mix_builds_live.html.heex:139
 #, elixir-autogen, elixir-format
 msgid "p90 build duration"
 msgstr "p90 빌드 소요 시간"
 
-#: lib/tuist_web/live/gradle_cache_live.html.heex:143
+#: lib/tuist_web/live/gradle_cache_live.html.heex:128
 #, elixir-autogen, elixir-format
 msgid "p90 cache hit rate"
 msgstr "p90 캐시 히트율"
 
-#: lib/tuist_web/live/gradle_builds_live.html.heex:343
-#: lib/tuist_web/live/gradle_cache_live.html.heex:412
-#: lib/tuist_web/live/gradle_tasks_live.ex:432
-#: lib/tuist_web/live/mix_builds_live.html.heex:318
+#: lib/tuist_web/live/gradle_builds_live.html.heex:328 lib/tuist_web/live/gradle_cache_live.html.heex:397 lib/tuist_web/live/gradle_tasks_live.ex:437 lib/tuist_web/live/mix_builds_live.html.heex:303
 #, elixir-autogen, elixir-format
 msgid "p99"
 msgstr "p99"
 
-#: lib/tuist_web/live/gradle_builds_live.html.heex:162
-#: lib/tuist_web/live/mix_builds_live.html.heex:153
+#: lib/tuist_web/live/gradle_builds_live.html.heex:147 lib/tuist_web/live/mix_builds_live.html.heex:138
 #, elixir-autogen, elixir-format
 msgid "p99 build duration"
-msgstr "p99 빌드 지속 시간"
+msgstr "p99 빌드 소요 시간"
 
-#: lib/tuist_web/live/gradle_cache_live.html.heex:142
+#: lib/tuist_web/live/gradle_cache_live.html.heex:127
 #, elixir-autogen, elixir-format
 msgid "p99 cache hit rate"
 msgstr "p99 캐시 히트율"
 
-#: lib/tuist_web/helpers/mix_analytics.ex:38
-#: lib/tuist_web/live/gradle_builds_live.ex:192
-#: lib/tuist_web/live/gradle_cache_live.ex:254
-#: lib/tuist_web/live/gradle_overview_live.ex:165
-#: lib/tuist_web/live/gradle_tasks_live.ex:91
+#: lib/tuist_web/helpers/mix_analytics.ex:40 lib/tuist_web/live/gradle_builds_live.ex:194 lib/tuist_web/live/gradle_cache_live.ex:256 lib/tuist_web/live/gradle_overview_live.ex:169 lib/tuist_web/live/gradle_tasks_live.ex:93
 #, elixir-autogen, elixir-format
 msgid "since last month"
 msgstr "지난달 이후"
 
-#: lib/tuist_web/helpers/mix_analytics.ex:37
-#: lib/tuist_web/live/gradle_builds_live.ex:191
-#: lib/tuist_web/live/gradle_cache_live.ex:253
-#: lib/tuist_web/live/gradle_overview_live.ex:164
-#: lib/tuist_web/live/gradle_tasks_live.ex:90
+#: lib/tuist_web/helpers/mix_analytics.ex:37 lib/tuist_web/helpers/mix_analytics.ex:42 lib/tuist_web/live/gradle_builds_live.ex:191 lib/tuist_web/live/gradle_builds_live.ex:196 lib/tuist_web/live/gradle_cache_live.ex:253 lib/tuist_web/live/gradle_cache_live.ex:258 lib/tuist_web/live/gradle_overview_live.ex:166 lib/tuist_web/live/gradle_overview_live.ex:171 lib/tuist_web/live/gradle_tasks_live.ex:90 lib/tuist_web/live/gradle_tasks_live.ex:95
 #, elixir-autogen, elixir-format
 msgid "since last period"
 msgstr "지난 기간 이후"
 
-#: lib/tuist_web/helpers/mix_analytics.ex:35
-#: lib/tuist_web/live/gradle_builds_live.ex:189
-#: lib/tuist_web/live/gradle_cache_live.ex:251
-#: lib/tuist_web/live/gradle_overview_live.ex:162
-#: lib/tuist_web/live/gradle_tasks_live.ex:88
+#: lib/tuist_web/helpers/mix_analytics.ex:35 lib/tuist_web/live/gradle_builds_live.ex:189 lib/tuist_web/live/gradle_cache_live.ex:251 lib/tuist_web/live/gradle_overview_live.ex:164 lib/tuist_web/live/gradle_tasks_live.ex:88
 #, elixir-autogen, elixir-format
 msgid "since last week"
 msgstr "지난주 이후"
 
-#: lib/tuist_web/helpers/mix_analytics.ex:36
-#: lib/tuist_web/live/gradle_builds_live.ex:190
-#: lib/tuist_web/live/gradle_cache_live.ex:252
-#: lib/tuist_web/live/gradle_overview_live.ex:163
-#: lib/tuist_web/live/gradle_tasks_live.ex:89
+#: lib/tuist_web/helpers/mix_analytics.ex:36 lib/tuist_web/live/gradle_builds_live.ex:190 lib/tuist_web/live/gradle_cache_live.ex:252 lib/tuist_web/live/gradle_overview_live.ex:165 lib/tuist_web/live/gradle_tasks_live.ex:89
 #, elixir-autogen, elixir-format
 msgid "since last year"
-msgstr "작년 이후"
+msgstr "지난해 이후"
 
-#: lib/tuist_web/helpers/mix_analytics.ex:34
-#: lib/tuist_web/live/gradle_builds_live.ex:188
-#: lib/tuist_web/live/gradle_cache_live.ex:250
-#: lib/tuist_web/live/gradle_overview_live.ex:161
-#: lib/tuist_web/live/gradle_tasks_live.ex:87
+#: lib/tuist_web/helpers/mix_analytics.ex:34 lib/tuist_web/live/gradle_builds_live.ex:188 lib/tuist_web/live/gradle_cache_live.ex:250 lib/tuist_web/live/gradle_overview_live.ex:163 lib/tuist_web/live/gradle_tasks_live.ex:87
 #, elixir-autogen, elixir-format
 msgid "since yesterday"
 msgstr "어제 이후"
 
-#: lib/tuist_web/live/gradle_build_live.ex:809
-#: lib/tuist_web/live/gradle_build_live.ex:832
-#: lib/tuist_web/live/gradle_build_live.html.heex:417
-#: lib/tuist_web/live/gradle_build_live.html.heex:1193
-#: lib/tuist_web/live/gradle_build_live.html.heex:1213
+#: lib/tuist_web/live/gradle_build_live.ex:822 lib/tuist_web/live/gradle_build_live.ex:845 lib/tuist_web/live/gradle_build_live.html.heex:426 lib/tuist_web/live/gradle_build_live.html.heex:1197 lib/tuist_web/live/gradle_build_live.html.heex:1217
 #, elixir-autogen, elixir-format
 msgid "—"
-msgstr "—"
+msgstr "-"
 
-#: lib/tuist_web/live/gradle_tasks_live.html.heex:89
+#: lib/tuist_web/live/gradle_tasks_live.html.heex:82
 #, elixir-autogen, elixir-format
 msgid "Analytics could not be loaded"
-msgstr "분석을 로드할 수 없습니다"
+msgstr "분석을 불러올 수 없습니다"
 
-#: lib/tuist_web/live/gradle_tasks_live.ex:513
-#: lib/tuist_web/live/gradle_tasks_live.html.heex:345
+#: lib/tuist_web/live/gradle_tasks_live.ex:518 lib/tuist_web/live/gradle_tasks_live.html.heex:341
 #, elixir-autogen, elixir-format
 msgid "Cumulative time"
 msgstr "누적 시간"
 
-#: lib/tuist_web/live/gradle_tasks_live.ex:355
-#: lib/tuist_web/live/gradle_tasks_live.ex:514
-#: lib/tuist_web/live/gradle_tasks_live.html.heex:300
+#: lib/tuist_web/live/gradle_tasks_live.ex:360 lib/tuist_web/live/gradle_tasks_live.ex:519 lib/tuist_web/live/gradle_tasks_live.html.heex:296
 #, elixir-autogen, elixir-format
 msgid "Executions"
-msgstr "실행 횟수"
+msgstr "실행"
 
 #: lib/tuist_web/live/gradle_task_execution_live.html.heex:93
 #, elixir-autogen, elixir-format
 msgid "Incremental"
 msgstr "증분"
 
-#: lib/tuist_web/live/gradle_tasks_live.html.heex:276
+#: lib/tuist_web/live/gradle_tasks_live.html.heex:272
 #, elixir-autogen, elixir-format
 msgid "No builds in this period"
-msgstr "이 기간 동안 빌드가 없습니다"
+msgstr "이 기간에 빌드 없음"
 
-#: lib/tuist_web/live/gradle_tasks_live.html.heex:275
+#: lib/tuist_web/live/gradle_tasks_live.html.heex:271
 #, elixir-autogen, elixir-format
 msgid "No matching paths"
-msgstr "일치하는 경로가 없습니다"
+msgstr "일치하는 경로 없음"
 
-#: lib/tuist_web/live/gradle_tasks_live.html.heex:93
+#: lib/tuist_web/live/gradle_tasks_live.html.heex:86
 #, elixir-autogen, elixir-format
 msgid "Refresh the page to try again."
 msgstr "페이지를 새로고침하여 다시 시도하세요."
 
-#: lib/tuist_web/live/gradle_tasks_live.html.heex:232
+#: lib/tuist_web/live/gradle_tasks_live.html.heex:225
 #, elixir-autogen, elixir-format
 msgid "Search by path"
 msgstr "경로로 검색"
 
-#: lib/tuist_web/live/gradle_tasks_live.html.heex:265
+#: lib/tuist_web/live/gradle_tasks_live.html.heex:261
 #, elixir-autogen, elixir-format
 msgid "Showing the 10,000 entities with the most execution time. Narrow the filters to see more."
-msgstr "실행 시간이 가장 긴 상위 10,000개 엔티티를 표시합니다. 더 많은 결과를 보려면 필터를 좁혀보세요."
+msgstr "실행 시간이 가장 긴 10,000개의 엔티티를 표시합니다. 더 보려면 필터를 좁혀보세요."
 
-#: lib/tuist_web/live/gradle_tasks_live.ex:356
+#: lib/tuist_web/live/gradle_tasks_live.ex:361
 #, elixir-autogen, elixir-format
 msgid "Tasks that ran instead of reusing outputs."
 msgstr "출력을 재사용하지 않고 실행된 작업입니다."
 
-#: lib/tuist_web/live/gradle_tasks_live.html.heex:279
+#: lib/tuist_web/live/gradle_tasks_live.html.heex:275
 #, elixir-autogen, elixir-format
 msgid "Try a different date range or adjust the filters."
-msgstr "다른 날짜 범위를 선택하거나 필터를 조정해 보세요."
+msgstr "다른 날짜 범위를 시도하거나 필터를 조정해 보세요."
 
-#: lib/tuist_web/live/gradle_tasks_live.ex:346
+#: lib/tuist_web/live/gradle_tasks_live.ex:351
 #, elixir-autogen, elixir-format
 msgid "Distinct tasks observed in matching builds. Each chart point counts distinct tasks in that interval."
-msgstr "일치하는 빌드에서 관찰된 고유 작업 수입니다. 각 차트 지점은 해당 구간의 고유 작업 수를 나타냅니다."
+msgstr "일치하는 빌드에서 관찰된 고유 작업입니다. 각 차트 지점은 해당 구간에서 고유 작업 수를 계산합니다."
 
-#: lib/tuist_web/live/gradle_tasks_live.html.heex:198
+#: lib/tuist_web/live/gradle_tasks_live.html.heex:191
 #, elixir-autogen, elixir-format
 msgid "No data in this period"
-msgstr "이 기간에는 데이터가 없습니다"
+msgstr "이 기간에 데이터 없음"
 
-#: lib/tuist_web/live/gradle_task_execution_live.ex:45
-#: lib/tuist_web/live/gradle_tasks_live.ex:523
+#: lib/tuist_web/live/gradle_task_execution_live.ex:45 lib/tuist_web/live/gradle_tasks_live.ex:528
 #, elixir-autogen, elixir-format
 msgid "Not cacheable"
-msgstr "캐시 불가"
+msgstr "캐시할 수 없음"
 
-#: lib/tuist_web/live/gradle_task_execution_live.ex:57
-#: lib/tuist_web/live/gradle_tasks_live.ex:524
+#: lib/tuist_web/live/gradle_task_execution_live.ex:57 lib/tuist_web/live/gradle_tasks_live.ex:529
 #, elixir-autogen, elixir-format
 msgid "Unknown cacheability"
-msgstr "캐시 가능성 알 수 없음"
+msgstr "알 수 없는 캐시 가능성"
 
-#: lib/tuist_web/live/gradle_tasks_live.ex:517
+#: lib/tuist_web/live/gradle_tasks_live.ex:522
 #, elixir-autogen, elixir-format
 msgid "p50 duration"
 msgstr "p50 지속 시간"
 
-#: lib/tuist_web/live/gradle_tasks_live.ex:518
+#: lib/tuist_web/live/gradle_tasks_live.ex:523
 #, elixir-autogen, elixir-format
 msgid "p90 duration"
 msgstr "p90 지속 시간"
 
-#: lib/tuist_web/live/gradle_tasks_live.ex:519
+#: lib/tuist_web/live/gradle_tasks_live.ex:524
 #, elixir-autogen, elixir-format
 msgid "p99 duration"
 msgstr "p99 지속 시간"
 
-#: lib/tuist_web/live/gradle_tasks_live.ex:515
-#: lib/tuist_web/live/gradle_tasks_live.html.heex:308
+#: lib/tuist_web/live/gradle_tasks_live.ex:520 lib/tuist_web/live/gradle_tasks_live.html.heex:304
 #, elixir-autogen, elixir-format
 msgid "Misses"
 msgstr "미스"
 
-#: lib/tuist_web/live/gradle_tasks_live.ex:392
+#: lib/tuist_web/live/gradle_tasks_live.ex:397
 #, elixir-autogen, elixir-format
 msgid "Task duration percentile across executions in the selected period."
-msgstr "선택한 기간 동안 실행별 작업 지속 시간 백분위수입니다."
+msgstr "선택한 기간 동안 실행된 작업 지속 시간의 백분위수입니다."
 
-#: lib/tuist_web/live/gradle_tasks_live.ex:379
+#: lib/tuist_web/live/gradle_tasks_live.ex:384
 #, elixir-autogen, elixir-format
 msgid "p50 task duration"
 msgstr "p50 작업 지속 시간"
 
-#: lib/tuist_web/live/gradle_tasks_live.ex:378
+#: lib/tuist_web/live/gradle_tasks_live.ex:383
 #, elixir-autogen, elixir-format
 msgid "p90 task duration"
 msgstr "p90 작업 지속 시간"
 
-#: lib/tuist_web/live/gradle_tasks_live.ex:380
+#: lib/tuist_web/live/gradle_tasks_live.ex:385
 #, elixir-autogen, elixir-format
 msgid "p99 task duration"
 msgstr "p99 작업 지속 시간"
 
-#: lib/tuist_web/live/gradle_tasks_live.ex:391
+#: lib/tuist_web/live/gradle_tasks_live.ex:396
 #, elixir-autogen, elixir-format
 msgid "Average task duration across executions in the selected period."
-msgstr "선택한 기간 동안 실행별 평균 작업 지속 시간입니다."
+msgstr "선택한 기간 동안 실행된 작업의 평균 지속 시간입니다."
 
-#: lib/tuist_web/live/gradle_tasks_live.ex:377
+#: lib/tuist_web/live/gradle_tasks_live.ex:382
 #, elixir-autogen, elixir-format
 msgid "Avg. task duration"
 msgstr "평균 작업 지속 시간"
 
-#: lib/tuist_web/live/gradle_tasks_live.html.heex:477
+#: lib/tuist_web/live/gradle_tasks_live.html.heex:476
 #, elixir-autogen, elixir-format
 msgid "No task executions found"
 msgstr "작업 실행을 찾을 수 없습니다"
 
-#: lib/tuist_web/live/gradle_tasks_live.html.heex:370
+#: lib/tuist_web/live/gradle_tasks_live.html.heex:366
 #, elixir-autogen, elixir-format
 msgid "Task executions"
 msgstr "작업 실행"
 
-#: lib/tuist_web/live/gradle_tasks_live.html.heex:478
+#: lib/tuist_web/live/gradle_tasks_live.html.heex:477
 #, elixir-autogen, elixir-format
 msgid "Try updating your search"
-msgstr "검색어를 업데이트해 보세요"
+msgstr "검색어를 수정해 보세요"
 
 #: lib/tuist_web/helpers/gradle_task.ex:17
 #, elixir-autogen, elixir-format
 msgid "Succeeded"
 msgstr "성공"
 
-#: lib/tuist_web/live/gradle_tasks_live.ex:415
+#: lib/tuist_web/live/gradle_tasks_live.ex:420
 #, elixir-autogen, elixir-format
 msgid "%{change} pp"
 msgstr "%{change} pp"
 
-#: lib/tuist_web/live/gradle_tasks_live.html.heex:179
+#: lib/tuist_web/live/gradle_tasks_live.html.heex:172
 #, elixir-autogen, elixir-format
 msgid "Cache hit rate does not apply to this task."
 msgstr "이 작업에는 캐시 히트율이 적용되지 않습니다."
 
-#: lib/tuist_web/live/gradle_tasks_live.ex:364
+#: lib/tuist_web/live/gradle_tasks_live.ex:369
 #, elixir-autogen, elixir-format
 msgid "Remote cache hits divided by hits and confirmed misses. Local cache hits and up-to-date tasks are excluded."
-msgstr "원격 캐시 히트는 히트와 확인된 미스로 나뉩니다. 로컬 캐시 히트와 최신 상태의 작업은 제외됩니다."
+msgstr "원격 캐시 히트를 히트 및 확인된 미스로 나눈 값입니다. 로컬 캐시 히트와 최신 상태의 작업은 제외됩니다."
 
-#: lib/tuist_web/live/gradle_tasks_live.html.heex:181
+#: lib/tuist_web/live/gradle_tasks_live.html.heex:174
 #, elixir-autogen, elixir-format
 msgid "These builds did not report enough cache information to calculate a hit rate."
-msgstr "이 빌드는 히트율을 계산할 수 있을 만큼 충분한 캐시 정보를 보고하지 않았습니다."
+msgstr "이 빌드들은 히트율을 계산할 수 있을 만큼 충분한 캐시 정보를 보고하지 않았습니다."
 
 #: lib/tuist_web/live/gradle_task_execution_live.html.heex:101
 #, elixir-autogen, elixir-format
@@ -1460,8 +1067,7 @@ msgstr "빌드 경로"
 msgid "Cache"
 msgstr "캐시"
 
-#: lib/tuist_web/live/gradle_task_execution_live.ex:55
-#: lib/tuist_web/live/gradle_task_execution_live.ex:56
+#: lib/tuist_web/live/gradle_task_execution_live.ex:55 lib/tuist_web/live/gradle_task_execution_live.ex:56
 #, elixir-autogen, elixir-format
 msgid "Cacheable"
 msgstr "캐시 가능"
@@ -1489,12 +1095,12 @@ msgstr "아니요"
 #: lib/tuist_web/live/gradle_task_execution_live.ex:30
 #, elixir-autogen, elixir-format
 msgid "Task execution not found."
-msgstr "태스크 실행을 찾을 수 없습니다."
+msgstr "작업 실행을 찾을 수 없습니다."
 
 #: lib/tuist_web/live/gradle_task_execution_live.html.heex:87
 #, elixir-autogen, elixir-format
 msgid "Task type"
-msgstr "태스크 유형"
+msgstr "작업 유형"
 
 #: lib/tuist_web/live/gradle_task_execution_live.html.heex:96
 #, elixir-autogen, elixir-format
@@ -1509,22 +1115,19 @@ msgstr "오류"
 #: lib/tuist_web/live/gradle_task_execution_live.html.heex:30
 #, elixir-autogen, elixir-format
 msgid "Task: %{name}"
-msgstr "태스크: %{name}"
+msgstr "작업: %{name}"
 
-#: lib/tuist_web/helpers/gradle_task.ex:14
-#: lib/tuist_web/live/gradle_build_live.ex:724
-#: lib/tuist_web/live/gradle_build_live.ex:769
+#: lib/tuist_web/helpers/gradle_task.ex:14 lib/tuist_web/live/gradle_build_live.ex:736 lib/tuist_web/live/gradle_build_live.ex:782
 #, elixir-autogen, elixir-format
 msgid "Cache hit"
 msgstr "캐시 히트"
 
-#: lib/tuist_web/live/mix_builds_live.html.heex:100
+#: lib/tuist_web/live/mix_builds_live.html.heex:85
 #, elixir-autogen, elixir-format
 msgid "The total number of mix compile runs."
-msgstr "Mix 컴파일 실행의 총 횟수입니다."
+msgstr "mix compile 실행의 총 횟수입니다."
 
-#: lib/tuist_web/components/build_health.ex:49
-#: lib/tuist_web/live/gradle_build_live.html.heex:200
+#: lib/tuist_web/components/build_health.ex:49 lib/tuist_web/live/gradle_build_live.html.heex:205
 #, elixir-autogen, elixir-format
 msgid "Not reported"
 msgstr "보고되지 않음"
@@ -1532,36 +1135,89 @@ msgstr "보고되지 않음"
 #: lib/tuist_web/components/build_health.ex:34
 #, elixir-autogen, elixir-format
 msgid "Estimated task execution time saved by cache hits. Parallel tasks can overlap, so this is not elapsed build time saved. Only builds with a reported estimate are included."
-msgstr "캐시 히트로 절약된 예상 작업 실행 시간입니다. 병렬 작업은 중복될 수 있으므로 이는 절약된 경과 빌드 시간이 아닙니다. 보고된 추정치가 있는 빌드만 포함됩니다."
+msgstr "캐시 히트로 절약된 예상 작업 실행 시간입니다. 병렬 작업은 겹칠 수 있으므로, 이는 경과된 빌드 시간 절약분이 아닙니다. 예상 시간이 보고된 빌드만 포함됩니다."
 
 #: lib/tuist_web/components/build_health.ex:133
 #, elixir-autogen, elixir-format
 msgid "No task time estimates reported for this period."
-msgstr "이 기간 동안 보고된 작업 시간 추정치가 없습니다."
+msgstr "해당 기간에 보고된 작업 시간 예상치가 없습니다."
 
-#: lib/tuist_web/components/build_health.ex:31
-#: lib/tuist_web/components/build_health.ex:112
-#: lib/tuist_web/live/gradle_build_live.html.heex:186
+#: lib/tuist_web/components/build_health.ex:31 lib/tuist_web/components/build_health.ex:112 lib/tuist_web/live/gradle_build_live.html.heex:191
 #, elixir-autogen, elixir-format
 msgid "Cumulative task time saved"
 msgstr "누적 작업 시간 절약"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:192
+#: lib/tuist_web/live/gradle_build_live.html.heex:197
 #, elixir-autogen, elixir-format
 msgid "Estimated task execution time saved by cache hits. Parallel tasks can overlap, so this is not elapsed build time saved."
-msgstr "캐시 히트로 절약된 예상 작업 실행 시간입니다. 병렬 작업은 중복될 수 있으므로 이는 절약된 경과 빌드 시간이 아닙니다."
+msgstr "캐시 히트로 절약된 예상 작업 실행 시간입니다. 병렬 작업은 중복 실행될 수 있으므로, 이는 실제 절약된 빌드 경과 시간과는 다릅니다."
 
 #: lib/tuist_web/components/build_health.ex:66
 #, elixir-autogen, elixir-format
 msgid "No comparison available"
-msgstr "비교할 데이터 없음"
+msgstr "비교 불가"
 
-#: lib/tuist_web/live/gradle_build_runs_live.ex:241
+#: lib/tuist_web/live/gradle_build_runs_live.ex:242
 #, elixir-autogen, elixir-format
 msgid "Reported name"
 msgstr "보고된 이름"
 
-#: lib/tuist_web/live/gradle_build_live.html.heex:213
+#: lib/tuist_web/live/gradle_build_live.html.heex:218
 #, elixir-autogen, elixir-format
 msgid "Tuist Gradle plugin version"
 msgstr "Tuist Gradle 플러그인 버전"
+
+#: lib/tuist_web/live/gradle_build_live.html.heex:311 lib/tuist_web/live/gradle_build_live.html.heex:561 lib/tuist_web/live/gradle_build_live.html.heex:752 lib/tuist_web/live/gradle_build_live.html.heex:1148 lib/tuist_web/live/gradle_build_runs_live.html.heex:67 lib/tuist_web/live/gradle_tasks_live.html.heex:255 lib/tuist_web/live/gradle_tasks_live.html.heex:422
+#, elixir-autogen, elixir-format
+msgid "Clear filters"
+msgstr "필터 초기화"
+
+#: lib/tuist_web/live/gradle_build_live.html.heex:299 lib/tuist_web/live/gradle_build_live.html.heex:546 lib/tuist_web/live/gradle_build_live.html.heex:743 lib/tuist_web/live/gradle_build_live.html.heex:1136 lib/tuist_web/live/gradle_build_runs_live.html.heex:58 lib/tuist_web/live/gradle_tasks_live.html.heex:246 lib/tuist_web/live/gradle_tasks_live.html.heex:413
+#, elixir-autogen, elixir-format
+msgid "All filters in use"
+msgstr "모든 필터 사용 중"
+
+#: lib/tuist_web/live/gradle_build_runs_live.ex:284
+#, elixir-autogen, elixir-format
+msgid "Enter Gradle version"
+msgstr "Gradle 버전 입력"
+
+#: lib/tuist_web/live/gradle_build_runs_live.ex:293
+#, elixir-autogen, elixir-format
+msgid "Enter Java version"
+msgstr "Java 버전 입력"
+
+#: lib/tuist_web/live/gradle_build_live.ex:699
+#, elixir-autogen, elixir-format
+msgid "Enter artifact"
+msgstr "아티팩트 입력"
+
+#: lib/tuist_web/live/gradle_build_runs_live.ex:252 lib/tuist_web/live/gradle_tasks_live.ex:156
+#, elixir-autogen, elixir-format
+msgid "Enter branch"
+msgstr "브랜치 입력"
+
+#: lib/tuist_web/live/gradle_build_live.ex:667
+#, elixir-autogen, elixir-format
+msgid "Enter configured unit"
+msgstr "구성된 단위 입력"
+
+#: lib/tuist_web/live/gradle_build_runs_live.ex:243
+#, elixir-autogen, elixir-format
+msgid "Enter reported name"
+msgstr "보고된 이름 입력"
+
+#: lib/tuist_web/live/gradle_build_runs_live.ex:261
+#, elixir-autogen, elixir-format
+msgid "Enter requested tasks"
+msgstr "요청된 작업 입력"
+
+#: lib/tuist_web/live/gradle_build_live.ex:708
+#, elixir-autogen, elixir-format
+msgid "Enter subject"
+msgstr "제목 입력"
+
+#: lib/tuist_web/live/gradle_build_live.ex:690
+#, elixir-autogen, elixir-format
+msgid "Enter transform"
+msgstr "변환 입력"

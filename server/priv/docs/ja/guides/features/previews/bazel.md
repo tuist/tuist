@@ -1,17 +1,17 @@
 ---
 {
-  "title": "Bazel プレビュー",
+  "title": "Bazelプレビュー",
   "titleTemplate": ":title · Previews · Tuist",
-  "description": "Bazel から Android アプリ、Apple アプリ、およびコマンドラインツールをプレビューとして公開します。"
+  "description": "BazelからAndroidアプリ、Appleアプリ、およびコマンドラインツールをプレビューとして公開します。"
 }
 ---
-# Bazel プレビュー
+# Bazelプレビュー
 
-既存の Bazel ターゲットから、Android APK、Apple シミュレーターおよび macOS アプリ、コマンドラインツールを公開します。共有したい出力ごとにプレビューターゲットを追加してください。通常のビルドは変更されません。
+既存のBazelターゲットからAndroid APK、AppleシミュレータおよびmacOSアプリ、コマンドラインツールを公開します。共有したい各出力にプレビューターゲットを追加します。通常のビルドは変更されません。
 
 ## セットアップ
 
-[`rules_tuist` from the Tuist repository](https://github.com/tuist/tuist/tree/main/bazel) を `MODULE.bazel` に追加し、使用するコミットを固定します:
+追加 [Tuistリポジトリから`rules_tuist`を](https://github.com/tuist/tuist/tree/main/bazel) `MODULE.bazel`に追加し、使用するコミットをピン留めします:
 
 ```starlark
 bazel_dep(name = "rules_tuist")
@@ -24,17 +24,17 @@ git_override(
 )
 ```
 
-既存のアプリケーションターゲット、ネイティブ SDK、署名設定はそのままにしてください。公開ツールは Bazel が提供します。
+既存のアプリケーションターゲット、ネイティブSDK、および署名設定をそのまま維持します。公開ツールはBazelが提供します。
 
-Bazel から直接サインインします:
+Bazelから直接サインインします:
 
 ```bash
 bazel run @rules_tuist//:login
 ```
 
-これにより、Tuist CLI および Gradle プラグインと認証情報を共有します。既存のサインイン状態も利用できます。CI では `TUIST_TOKEN` を使用するか、Tuist の <.localized_link href="/guides/integrations/continuous-integration">OIDC 認証</.localized_link> でログインターゲットを実行してください。BUILD ファイルやルール属性に認証情報を含めないでください。`-- --url https://tuist.example.com` を渡して、セルフホスト型インスタンスにサインインします。
+Tuist CLIおよびGradleプラグインと認証情報が共有されます。既存のサインイン状態も利用可能です。CI環境では、`TUIST_TOKEN`を使用するか、Tuistの<.localized_link href="/guides/integrations/continuous-integration">OIDC認証</.localized_link>を用いてログインターゲットを実行してください。BUILDファイルやルール属性に認証情報を絶対に記述しないでください。セルフホスト型インスタンスにサインインするには、`-- --url https://tuist.example.com`を渡してください。
 
-`BUILD.bazel` で必要なアダプターのみを読み込みます:
+`BUILD.bazel`に必要なアダプタのみを読み込みます:
 
 ```starlark
 load("@rules_tuist//:android.bzl", "android_preview")
@@ -42,7 +42,7 @@ load("@rules_tuist//:android.bzl", "android_preview")
 android_preview(name = "preview_android", app = ":android_app")
 ```
 
-Apple アプリケーションの場合:
+Appleアプリケーションの場合:
 
 ```starlark
 load("@rules_tuist//:apple.bzl", "apple_preview")
@@ -51,7 +51,7 @@ apple_preview(name = "preview_ios", app = ":ios_app")
 apple_preview(name = "preview_macos", app = ":macos_app")
 ```
 
-`cc_binary` などの実行可能ターゲットの場合:
+`cc_binary`などの実行可能ターゲットの場合:
 
 ```starlark
 load("@rules_tuist//:executable.bzl", "executable_preview")
@@ -59,7 +59,7 @@ load("@rules_tuist//:executable.bzl", "executable_preview")
 executable_preview(name = "preview_cli", binary = ":my_tool")
 ```
 
-実行可能プレビューには、ターゲットで宣言されたランタイムファイルが含まれます。ツールが必要とするライブラリとリソースを Bazel ターゲットで宣言し、ビルドディレクトリの外でも動作するパスを使用してください。
+実行可能プレビューには、ターゲットで宣言された実行時ファイルが含まれます。ツールに必要なライブラリとリソースをBazelターゲット内で宣言し、ビルドディレクトリ外でも機能するパスを使用します。
 
 ## ビルドと公開
 
@@ -72,30 +72,30 @@ bazel run //:preview_macos -- --publish --project acme/app --track review
 bazel run //:preview_cli -- --publish --project acme/app --track review
 ```
 
-アプリケーションとシミュレーターのプラットフォームラベルを自身のものに置き換えてください。セルフホスト型の Tuist オリジンには `--url` を渡し、Git コミットを関連付けるには `--revision` を渡します。
+アプリケーションおよびシミュレータのプラットフォームラベルを独自のものに置き換えます。セルフホストのTuistオリジンには`--url`を、Gitコミットを関連付けるには`--revision`を渡します。
 
-正常に完了したビルドを共有するには `--publish --project account/project` を渡します。`--publish` なし、または `--no-publish` の場合、何もアップロードされず、サインインも不要です。通常の `bazel build` は、キャッシュヒット時を含め、決して公開しません。`tuist bazel setup` はキャッシングとインサイトを有効にしますが、公開は行いません。
+成功したビルドを共有するには、`--publish --project account/project`を渡します。`--publish`を付けない場合、または`--no-publish`を指定した場合は、何もアップロードされず、サインインも不要です。通常の`bazel build`は、キャッシュヒット時を含め、公開を行いません。`tuist bazel setup`はキャッシュとインサイトを有効にしますが、公開は有効にしません。
 
 ## サポートされる出力
 
-- **Android:** デバッグビルドを含む、署名済みアプリケーション APK。Android SDK の build-tools とコマンドラインツールをインストールし、`ANDROID_HOME` または `ANDROID_SDK_ROOT` を設定してください。テスト APK と Android App Bundle はサポートされていません。
-- **Apple:** macOS でビルドおよび検証された、アドホック署名済みのシミュレーターおよび macOS アプリケーション。物理デバイス向けビルド、フレームワーク、エクステンション、テストはサポートされていません。実験的な tree アーカイブではなく、アーカイブ出力を使用してください。
-- **コマンドラインツール:** arm64 または x86_64 向けの macOS または Linux 実行ファイル。ユニバーサル macOS バイナリも含みます。スクリプトには shebang と、受信側システム上のインタープリターが必要です。ターゲットでランタイム依存関係を宣言してください。Tuist は不足しているライブラリや言語ランタイムをインストールしません。
+- **Android:** デバッグビルドを含む、署名済みアプリケーションAPK。Android SDKのbuild-toolsおよびcommand-line toolsをインストールし、`ANDROID_HOME`または`ANDROID_SDK_ROOT`を設定します。テストAPKおよびAndroid App Bundleはサポートされていません。
+- **Apple:** macOS上でビルドおよび検証された、ad-hoc署名済みのシミュレータおよびmacOSアプリケーション。物理デバイスビルド、フレームワーク、拡張機能、およびテストはサポートされていません。実験的なツリーアーカイブではなく、アーカイブ出力を使用します。
+- **コマンドラインツール:** ユニバーサルmacOSバイナリを含む、arm64またはx86_64用のmacOSまたはLinux実行ファイル。スクリプトには、受信側のシステムにshebangとインタプリタが必要です。ターゲット内で実行時依存関係を宣言します。Tuistは不足しているライブラリや言語ランタイムをインストールしません。
 
-## キャッシュのリプレイ、失敗、および保持
+## キャッシュの再利用、失敗、および保持
 
-同じ公開を繰り返すと、Bazel がビルドをキャッシュから復元する場合でも、既存のプレビューを再アップロードせずに再利用します。出力、トラック、またはリビジョンを変更すると、新しい公開が作成されます。アップロードに失敗するとコマンドは失敗します。再試行する前に、公開が完了していたかどうかを確認するためにもう一度実行できます。
+同じ公開を繰り返すと、Bazelがビルドをキャッシュから復元した場合でも、既存のプレビューが再利用され、再アップロードは行われません。出力、トラック、またはリビジョンを変更すると、新しい公開が作成されます。アップロードに失敗するとコマンドも失敗します。再試行する前に、公開が完了したかどうかを確認するために再実行できます。
 
-コマンドはプロジェクトのプレビューへのリンクを表示します。処理には少し時間がかかる場合があります。プレビューはプロジェクトのデフォルトの可視性を使用します。
+コマンドはプロジェクトのプレビューにリンクしており、処理に少し時間がかかる場合があります。プレビューはプロジェクトのデフォルトの可視設定を使用します。
 
-ホスト型 Tuist では、アーティファクトの公開は 30 日後に期限切れになります。セルフホスト型インスタンスでは `TUIST_APP_PREVIEW_RETENTION_DAYS` を使用します。これを未設定のままにすると、このファミリーの有効期限が無効になります。期限切れになった公開レコードは、同じ意図を再実行しても復活させることはできません。
+ホストされたTuistでは、アーティファクトの公開は30日後に期限切れになります。セルフホストインスタンスでは`TUIST_APP_PREVIEW_RETENTION_DAYS`を使用します。未設定のままにすると、このファミリーの期限切れが無効になります。期限切れになった公開レコードは、同じインテントを再生成しても復活させることはできません。
 
-公開されたビルドの実行、アクセス、トラック、README バッジについては、<.localized_link href="/guides/features/previews#run-a-preview">プレビューを実行する</.localized_link> を参照してください。
+詳細は <.localized_link href="/guides/features/previews#run-a-preview">プレビューの実行</.localized_link> を参照してください。公開済みビルドの実行、アクセス、トラック、およびREADMEバッジについて説明しています。
 
-## Apple プレビュー
+## Appleプレビュー
 
-Apple シミュレーターおよび macOS プレビューについては、<.localized_link href="/guides/features/previews/run/macos">Tuist macOS コンパニオンアプリの手順</.localized_link> を参照してください。これらは Bazel のアプリケーション適格性や署名要件を変更しません。
+AppleシミュレータおよびmacOSプレビューについては、 <.localized_link href="/guides/features/previews/run/macos">Tuist macOSコンパニオンアプリの手順</.localized_link>を参照してください。これらはBazelのアプリケーション対象や署名要件を変更するものではありません。
 
 ## 関連するワークフロー {#publish-from-once}
 
-既存の Struo 統合には、別の <.localized_link href="/guides/features/previews/struo">アーティファクト公開ガイド</.localized_link> があります。どちらのワークフローも、公開をキャッシュされたグラフ実行から分離したままにします。
+既存のStruo統合には、別の <.localized_link href="/guides/features/previews/struo">アーティファクト公開ガイド</.localized_link>". どちらのワークフローも、公開処理をキャッシュされたグラフの実行から分離して維持します。"

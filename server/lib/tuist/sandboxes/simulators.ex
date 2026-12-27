@@ -34,7 +34,6 @@ defmodule Tuist.Sandboxes.Simulators do
   alias Tuist.AppBuilds.AppBuild
   alias Tuist.AppBuilds.Preview
   alias Tuist.AppBuilds.RackStorage
-  alias Tuist.Authorization
   alias Tuist.Environment
   alias Tuist.FeatureFlags
   alias Tuist.Repo
@@ -1123,7 +1122,7 @@ defmodule Tuist.Sandboxes.Simulators do
   def preview(%Account{id: account_id}, id, subject) do
     with {:ok, preview} <- AppBuilds.preview_by_id(id, preload: [:app_builds, project: :account]),
          true <- preview.project.account_id == account_id,
-         :ok <- Authorization.authorize(:preview_read, subject, preview.project) do
+         :ok <- AppBuilds.authorize_preview_read(subject, preview, preview.project) do
       {:ok, preview}
     else
       _ -> {:error, :preview_not_found}

@@ -233,22 +233,41 @@ defmodule Tuist.Runners.CacheVolumes do
   Linux runner Pod actually executes. GitHub hands a JIT runner any queued job
   its labels match, not the one dispatch claimed it for, so the grant follows
   the session's executed binding: a job of the repository itself gets one, a
-  fork's pull request gets `{:error, :untrusted}`.
+  fork's pull request, or a merge queue that may hold one, gets
+  `{:error, :untrusted}`.
   """
   def cache_grant(%{"pod_name" => pod, "node_name" => node}) do
     with {:ok, %WorkflowJob{provider: "github"} = job, :linux} <- executing_job(pod, node),
-         {:ok, %{same_repository: true}} <- Identity.resolve(job),
+         :ok <- grant_trust(job),
          grant when is_binary(grant) <-
            CacheGrant.mint(job.account_id, site: Sites.shard_storage_site(node), platform: :linux) do
       {:ok, grant}
     else
-      {:error, :pending} -> {:error, :pending}
-      {:ok, %{}} -> {:error, :untrusted}
+      {:error, reason} when reason in [:pending, :untrusted] -> {:error, reason}
       _ -> {:error, :unavailable}
     end
   end
 
   def cache_grant(_), do: {:error, :unavailable}
+
+  defp grant_trust(job) do
+    with {:ok, %{same_repository: true}} <- Identity.resolve(job),
+         :ok <- Identity.verify_merge_queue(job) do
+      :ok
+    else
+      {:error, :unavailable} ->
+        CacheGrant.log_refusal(job, :run_unavailable)
+        {:error, :unavailable}
+
+      {:error, reason} ->
+        CacheGrant.log_refusal(job, reason)
+        {:error, :untrusted}
+
+      {:ok, %{}} ->
+        CacheGrant.log_refusal(job, :not_same_repository)
+        {:error, :untrusted}
+    end
+  end
 
   @doc """
   Allocates, for one worker start of a sandbox session (a Claude Code session),
@@ -978,12 +997,10 @@ defmodule Tuist.Runners.CacheVolumes do
 
   # Only same-repository jobs of qualifying events have a writer branch, so
   # forks and pull_request_target never save. Uses recorded before writer
-  # branches were recorded only carry the default-branch flag. A merge queue's
-  # branch needs a pattern that names the queue even when every branch saves.
+  # branches were recorded only carry the default-branch flag.
   defp writer_allowed?(%Profile{} = profile, default_branch?, branch) do
     (default_branch? and (profile.cache_writer_all_branches or profile.cache_writer_default_branch)) or
-      (profile.cache_writer_all_branches and is_binary(branch) and not Profile.merge_queue_branch?(branch)) or
-      Profile.cache_writer_branch?(profile.cache_writer_branches || [], branch)
+      Profile.cache_writer?(profile, branch)
   end
 
   defp ensure_job_capacity!(job, identity, attrs) do

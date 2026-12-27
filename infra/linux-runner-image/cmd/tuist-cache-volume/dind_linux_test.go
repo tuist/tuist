@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // fakeDaemon runs `sleep` as dockerd and answers every other command from
@@ -87,6 +88,84 @@ func TestSwitchKeepsASavedDataRootThatMounts(t *testing.T) {
 		if strings.HasPrefix(call, "mkfs") {
 			t.Fatalf("formatted a data root that mounted: %v", *calls)
 		}
+	}
+}
+
+// saveDockerState writes a saved data root with the cache a job may reuse and
+// what dockerd would start on its own.
+func saveDockerState(t *testing.T, root string) {
+	t.Helper()
+	for _, dir := range []string{"buildkit", "containers/left", "image/overlay2", "network/files", "overlay2/layer", "plugins/left", "swarm", "tuist", "volumes/kept"} {
+		if err := os.MkdirAll(filepath.Join(root, dir), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, "engine-id"), []byte("id"), 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func dataRootEntries(t *testing.T, root string) string {
+	t.Helper()
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, entry := range entries {
+		names = append(names, entry.Name())
+	}
+	return strings.Join(names, " ")
+}
+
+const reusedDockerState = "buildkit engine-id image overlay2 tuist volumes"
+
+func TestSwitchStartsDockerdWithoutWhatAnEarlierJobLeftToRun(t *testing.T) {
+	d, source, _ := fakeDaemon(t, true)
+	saveDockerState(t, d.dataRoot)
+	seen := filepath.Join(t.TempDir(), "seen")
+	d.args = []string{"sh", "-c", `ls "$0" | xargs > "$1.tmp" && mv "$1.tmp" "$1" && exec sleep 60`, d.dataRoot, seen}
+	if _, err := d.handle(dockerMessage{Docker: "switch", Source: source}); err != nil {
+		t.Fatal(err)
+	}
+	var found []byte
+	for deadline := time.Now().Add(10 * time.Second); len(found) == 0 && time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		found, _ = os.ReadFile(seen)
+	}
+	if got := strings.TrimSpace(string(found)); got != reusedDockerState {
+		t.Fatalf("dockerd started on %q, want %q", got, reusedDockerState)
+	}
+}
+
+func TestSwitchNeverStartsDockerdOnASavedRootItCannotLeave(t *testing.T) {
+	d, source, _ := fakeDaemon(t, true)
+	run, unmounts := d.run, 0
+	d.run = func(ctx context.Context, name string, args ...string) ([]byte, error) {
+		if name == "umount" {
+			if unmounts++; unmounts > 1 {
+				return []byte("target is busy"), errors.New("exit status 1")
+			}
+		}
+		return run(ctx, name, args...)
+	}
+	// Clearing the saved data root fails.
+	d.dataRoot = filepath.Join(t.TempDir(), "missing")
+	if _, err := d.handle(dockerMessage{Docker: "switch", Source: source}); err == nil {
+		t.Fatal("switched onto a data root it could not clear")
+	}
+	if d.cmd != nil {
+		t.Fatal("dockerd runs on the saved data root")
+	}
+}
+
+func TestMergeStartsNothingTheSavedHeadHolds(t *testing.T) {
+	d, _ := mergingDaemon(t, []dockerImage{internalImage("sha256:new", 1)}, nil, nil)
+	saveDockerState(t, d.mergeRoot)
+	if _, err := d.handle(dockerMessage{Docker: "teardown", Merge: dockerTestScope + "/" + dockerMergeImageName, Generation: 2}); err != nil {
+		t.Fatal(err)
+	}
+	if got := dataRootEntries(t, d.mergeRoot); got != reusedDockerState {
+		t.Fatalf("the merge started dockerd on %q, want %q", got, reusedDockerState)
 	}
 }
 

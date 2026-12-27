@@ -21,6 +21,7 @@ defmodule TuistWeb.AuthControllerTest do
   alias TuistWeb.Errors.NotFoundError
   alias TuistWeb.Errors.UnauthorizedError
   alias TuistWeb.Plugs.OAuthReturnToPlug
+  alias TuistWeb.RemoteIp
   alias Ueberauth.Auth.Info
 
   describe "GET /auth/cli/:device_code" do
@@ -226,7 +227,7 @@ defmodule TuistWeb.AuthControllerTest do
     setup %{conn: conn} do
       user = AccountsFixtures.user_fixture(preload: [:account])
       # Started from the address test requests come from, as a terminal beside the browser would be.
-      {:ok, device_code} = Accounts.create_device_authorization(%{ip: "127.0.0.1", user_agent: "tuist/4.0"})
+      {:ok, device_code} = Accounts.create_device_authorization(%{ip: RemoteIp.get(conn), user_agent: "tuist/4.0"})
       %{conn: log_in_user(conn, user), user: user, device_code: device_code}
     end
 
@@ -263,7 +264,7 @@ defmodule TuistWeb.AuthControllerTest do
       {:ok, _view, html} = live(conn, "/auth/device?code=#{device_code.user_code}")
 
       requester = html |> Floki.parse_document!() |> Floki.find("#device-code-requester") |> Floki.text()
-      assert requester =~ "127.0.0.1"
+      assert requester =~ RemoteIp.get(conn)
       assert requester =~ "less than a minute ago"
     end
 
@@ -321,11 +322,11 @@ defmodule TuistWeb.AuthControllerTest do
 
       assert log =~
                "Device code approved: user_id=#{user.id} device_code_id=#{device_code.id} " <>
-                 ~s(requester_ip=127.0.0.1 requester_user_agent="tuist/4.0" approver_ip=198.51.100.9)
+                 ~s(requester_ip=#{RemoteIp.get(conn)} requester_user_agent="tuist/4.0" approver_ip=198.51.100.9)
 
       assert log =~
                "Device code tokens issued: user_id=#{user.id} device_code_id=#{device_code.id} " <>
-                 "requester_ip=127.0.0.1 poller_ip=203.0.113.7"
+                 "requester_ip=#{RemoteIp.get(conn)} poller_ip=203.0.113.7"
     end
 
     test "a link with a code that isn't waiting for approval asks for the code instead", %{

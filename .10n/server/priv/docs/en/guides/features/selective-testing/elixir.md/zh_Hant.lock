@@ -1,0 +1,62 @@
+{
+  "hash": "bae5197ca09846ab72b4a2f6c251d2232d989d05f95aa66639fb3a4952b826ec",
+  "source_path": "server/priv/docs/en/guides/features/selective-testing/elixir.md",
+  "output_path": "server/priv/docs/zh_Hant/guides/features/selective-testing/elixir.md",
+  "output_hash": "6db856ee29a74787c544b9ada76c8f2ddaf0e42e255367cfe974ad3845c616c3",
+  "hash_tree": {
+    "root": {
+      "kind": "translation_input",
+      "label": "server/priv/docs/en/guides/features/selective-testing/elixir.md",
+      "metadata": {},
+      "children": [
+        {
+          "kind": "source",
+          "label": "server/priv/docs/en/guides/features/selective-testing/elixir.md",
+          "metadata": {
+            "content_hash": "1a7fa3d1ff0bc81eafad02446c4bdb1c1141a11258d187d1abb78cdcb546b00e"
+          },
+          "children": [],
+          "hash": "346e1c4b8d83cadc4c74a66744cdf2137746fb2c7275752a3e9a4472ff922de2"
+        },
+        {
+          "kind": "translation_config",
+          "label": "generation",
+          "metadata": {
+            "engine": "l10n-rust",
+            "engine_version": 1,
+            "provider": "openai-compatible",
+            "endpoint": "https://atlas.tuist.dev/inference/v1",
+            "model": "Translator",
+            "source_language": "en",
+            "language": "Chinese (Traditional)",
+            "locale": "zh_Hant",
+            "frontmatter_mode": "translate",
+            "retries": 2,
+            "validation": [],
+            "validator_hashes": []
+          },
+          "children": [],
+          "hash": "54796b6818f1ef565c40f87091f032b9a97e6b144d525d55fc98aa9dbcc43329"
+        },
+        {
+          "kind": "context_bundle",
+          "label": "context",
+          "metadata": {
+            "content_hash": "4f3ed38e59449536a2506f7ed863af24038ae5f5a1c492da48601aa6021a326d"
+          },
+          "children": [],
+          "hash": "fa8e5987278c41c2cb741e4999357d5ccd618a1c792a274281915b4e3eed572d"
+        }
+      ],
+      "hash": "bae5197ca09846ab72b4a2f6c251d2232d989d05f95aa66639fb3a4952b826ec"
+    }
+  },
+  "baseline_schema_version": 1,
+  "model": "Translator",
+  "protection_state": "recorded",
+  "provider": "openai-compatible",
+  "server_context": null,
+  "source_commit_sha": "6ed6a4b19504c545c9a78c1004c8ba4940de9c21",
+  "translated_at": "2026-12-26T18:43:51Z",
+  "translation_session_id": null
+}

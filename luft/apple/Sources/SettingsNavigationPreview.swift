@@ -269,6 +269,8 @@
             case "cached", "read":
                 guard args["operation"] as? String == "plugins" else { return [:] }
                 return ["plugins": plugins(view)]
+            case "plugin", "plugin_page", "plugin_query", "plugin_act", "plugin_form":
+                return PluginPreview.call(operation, args)
             case "presence", "presence_disconnect", "flush_outbox": return [:]
             default: throw unavailable
             }

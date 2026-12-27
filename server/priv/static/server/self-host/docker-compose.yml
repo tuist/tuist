@@ -172,6 +172,9 @@ services:
       KURA_PEERS: ""
       KURA_OTEL_SERVICE_NAME: kura-local
       KURA_OTEL_DEPLOYMENT_ENVIRONMENT: local
+      # Open on purpose, for local testing: anyone who can reach the port can
+      # read, overwrite and clean the cache. Set KURA_AUTH_TUIST_URL everywhere else.
+      KURA_AUTH_ENABLED: "false"
     ports:
       - "${KURA_HTTP_PORT:-4000}:4000"
     volumes:

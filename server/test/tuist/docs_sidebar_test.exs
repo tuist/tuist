@@ -220,7 +220,7 @@ defmodule Tuist.Docs.SidebarTest do
   end
 
   @tag :locale
-  test "localized Struo navigation prefers current translations while keeping Once pages accessible" do
+  test "localized Struo navigation links to the translated pages" do
     paths = [
       "get-started/struo-project",
       "features/cache/struo",
@@ -239,14 +239,10 @@ defmodule Tuist.Docs.SidebarTest do
         slug = "/#{locale}/guides/#{path}"
         assert slug in slugs
         assert %{slug: ^slug} = Docs.get_page(slug)
-
-        legacy_slug = String.replace(slug, "struo", "once")
-        refute legacy_slug in slugs
-        assert %{slug: ^legacy_slug} = Docs.get_page(legacy_slug)
       end
     end
 
-    # Without either translation, keep the current name for the English fallback.
+    # Without a translation, keep the current name for the English fallback.
     assert "/untranslated/guides/get-started/struo-project" in collect_slugs(
              Sidebar.tree_for_tab(:guides, "untranslated")
            )

@@ -58,6 +58,17 @@ defmodule Tuist.Runners.GitLab.Client do
 
   def get_merge_request(_, _, _, _), do: {:error, :unauthorized}
 
+  # The first-parent commits `sha` adds to `branch`, newest first, at most `limit`.
+  def list_commits_ahead(url, api_token, project_id, branch, sha, limit) do
+    query = URI.encode_query(%{ref_name: "#{branch}..#{sha}", first_parent: true, per_page: limit})
+    request(url, :get, "/projects/#{project_id}/repository/commits?#{query}", %{private_token: api_token})
+  end
+
+  def list_merge_request_pipelines(url, api_token, project_id, sha) do
+    query = URI.encode_query(%{sha: sha, source: "merge_request_event", per_page: 100})
+    request(url, :get, "/projects/#{project_id}/pipelines?#{query}", %{private_token: api_token})
+  end
+
   # Sandbox prebuilds (`Tuist.Sandboxes.Repositories`) read a project, its
   # default branch's head and one file with the connection's API token.
   # `project` is the project's numeric ID or its full path.

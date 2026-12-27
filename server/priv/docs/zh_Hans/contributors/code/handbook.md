@@ -1,13 +1,13 @@
 ---
 {
   "title": "手册",
-  "titleTemplate": ":title · Code · Contributors · Tuist",
+  "titleTemplate": ":title · 代码 · 贡献者 · Tuist",
   "description": "为 Tuist 手册做出贡献。"
 }
 ---
 # 手册 {#handbook}
 
-来源：[github.com/tuist/tuist/tree/main/handbook](https://github.com/tuist/tuist/tree/main/handbook)
+来源： [github.com/tuist/tuist/tree/main/handbook](https://github.com/tuist/tuist/tree/main/handbook)
 
 ## 用途 {#what-it-is-for}
 

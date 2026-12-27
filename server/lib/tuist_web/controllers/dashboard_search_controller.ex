@@ -102,7 +102,11 @@ defmodule TuistWeb.DashboardSearchController do
       {:error, :not_found, "Not found"}
     else
       result =
-        DashboardSearch.search(projects, query, preferred_project_id: preferred && preferred.id, project: project_name)
+        DashboardSearch.search(projects, query,
+          preferred_project_id: preferred && preferred.id,
+          project: project_name,
+          remote_builds: member?
+        )
 
       result =
         if params["catalog"] == true do

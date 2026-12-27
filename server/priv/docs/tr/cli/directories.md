@@ -7,16 +7,16 @@
 ---
 # Dizinler {#directories}
 
-Tuist, dosyalarını sisteminizdeki birkaç dizinde [XDG Base Directory Specification](https://specifications.freedesktop.org/basedir-spec/basedir-spec-latest.html) standardına uygun olarak düzenler. Bu, yapılandırma, önbellek ve durum dosyalarını yönetmek için temiz ve standart bir yol sunar.
+Tuist, sistem üzerindeki dosyalarını aşağıdaki kurallara göre birkaç dizin arasında düzenler [XDG Base Directory Specification](https://specifications.freedesktop.org/basedir-spec/basedir-spec-latest.html) standardına uygun olarak birkaç dizin arasında düzenler. Bu, yapılandırma, önbellek ve durum dosyalarını yönetmek için temiz ve standart bir yol sağlar.
 
 ## Desteklenen ortam değişkenleri {#supported-environment-variables}
 
-Tuist hem standart XDG değişkenlerini hem de Tuist’e özel ön ekli varyantları destekler. Tuist’e özel varyantlar (`TUIST_` ile ön eklenir) önceliklidir; böylece Tuist’i diğer uygulamalardan bağımsız olarak yapılandırabilirsiniz.
+Tuist hem standart XDG değişkenlerini hem de Tuist'e özgü önekli varyantları destekler. Tuist'e özgü varyantlar (şu önekle başlayan `TUIST_` önekiyle) önceliklidir ve Tuist'i diğer uygulamalardan ayrı olarak yapılandırmanıza olanak tanır.
 
 ### Yapılandırma dizini {#configuration-directory}
 
 **Ortam değişkenleri:**
-- `TUIST_XDG_CONFIG_HOME` (önceliklidir)
+- `TUIST_XDG_CONFIG_HOME` (öncelik alır)
 - `XDG_CONFIG_HOME`
 
 **Varsayılan:** `~/.config/tuist`
@@ -38,19 +38,19 @@ tuist auth login
 ### Önbellek dizini {#cache-directory}
 
 **Ortam değişkenleri:**
-- `TUIST_XDG_CACHE_HOME` (önceliklidir)
+- `TUIST_XDG_CACHE_HOME` (öncelik alır)
 - `XDG_CACHE_HOME`
 
 **Varsayılan:** `~/.cache/tuist`
 
 **Kullanım amacı:**
-- **Eklentiler**: İndirilen ve derlenen eklenti önbelleği
-- **ProjectDescriptionHelpers**: Derlenmiş proje açıklama yardımcıları
-- **Bildirimler**: Önbelleğe alınmış bildirim dosyaları
-- **Projeler**: Oluşturulan otomasyon projesi önbelleği
-- **EditProjects**: edit komutu için önbellek
-- **Çalıştırmalar**: Test ve derleme çalıştırma analiz verileri
-- **İkili Dosyalar**: Derleme çıktı ikili dosyaları (ortamlar arasında paylaşılamaz)
+- **Plugins**: İndirilmiş ve derlenmiş eklenti önbelleği
+- **ProjectDescriptionHelpers**: Derlenmiş proje tanımı yardımcıları
+- **Manifests**: Önbelleğe alınmış manifest dosyaları
+- **Projects**: Oluşturulan otomasyon projesi önbelleği
+- **EditProjects**: Düzenleme komutu için önbellek
+- **Runs**: Test ve derleme çalıştırması analiz verileri
+- **Binaries**: Derleme yapıtı ikili dosyaları (ortamlar arası paylaşılamaz)
 - **SelectiveTests**: Seçici test önbelleği
 
 **Örnek:**
@@ -67,7 +67,7 @@ tuist cache
 ### Durum dizini {#state-directory}
 
 **Ortam değişkenleri:**
-- `TUIST_XDG_STATE_HOME` (önceliklidir)
+- `TUIST_XDG_STATE_HOME` (öncelik alır)
 - `XDG_STATE_HOME`
 
 **Varsayılan:** `~/.local/state/tuist`
@@ -89,22 +89,22 @@ tuist generate
 
 ## Öncelik sırası {#precedence-order}
 
-Hangi dizinin kullanılacağını belirlerken Tuist ortam değişkenlerini şu sırayla kontrol eder:
+Hangi dizinin kullanılacağını belirlerken Tuist, ortam değişkenlerini şu sırayla kontrol eder:
 
-1. **Tuist’e özel değişken** (ör. `TUIST_XDG_CONFIG_HOME`)
-2. **Standart XDG değişkeni** (ör. `XDG_CONFIG_HOME`)
-3. **Varsayılan konum** (ör. `~/.config/tuist`)
+1. **Tuist'e özgü değişken** (örneğin, `TUIST_XDG_CONFIG_HOME`)
+2. **Standart XDG değişkeni** (örneğin, `XDG_CONFIG_HOME`)
+3. **Varsayılan konum** (örneğin, `~/.config/tuist`)
 
 Bu sayede şunları yapabilirsiniz:
-- Tüm uygulamalarınızı tutarlı şekilde düzenlemek için standart XDG değişkenlerini kullanın
-- Tuist için farklı konumlara ihtiyaç duyduğunuzda Tuist’e özel değişkenlerle geçersiz kılın
-- Herhangi bir yapılandırma yapmadan makul varsayılanlara güvenin
+- Tüm uygulamalarınızı tutarlı bir şekilde düzenlemek için standart XDG değişkenlerini kullanın
+- Tuist için farklı konumlara ihtiyaç duyduğunuzda Tuist'e özgü değişkenlerle geçersiz kılın
+- Herhangi bir yapılandırma yapmadan mantıklı varsayılan değerlere güvenin
 
-## Yaygın kullanım senaryoları {#common-use-cases}
+## Yaygın kullanım durumları {#common-use-cases}
 
-### Tuist’i proje başına izole etme {#isolating-tuist-per-project}
+### Tuist'i projeye göre yalıtma {#isolating-tuist-per-project}
 
-Tuist’in önbelleğini ve durumunu proje başına izole etmek isteyebilirsiniz:
+Tuist'in önbelleğini ve durumunu projeye göre yalıtmak isteyebilirsiniz:
 
 ```bash
 # In your project's .envrc (using direnv)
@@ -137,7 +137,7 @@ jobs:
           path: /tmp/tuist-state/logs/*.log
 ```
 
-### İzole dizinlerle hata ayıklama {#debugging-with-isolated-directories}
+### Yalıtılmış dizinlerle hata ayıklama {#debugging-with-isolated-directories}
 
 Sorunları hata ayıklarken temiz bir başlangıç yapmak isteyebilirsiniz:
 

@@ -189,6 +189,11 @@ server:
       keyIds: [k2026-11]
       currentKeyId: k2026-11
       legacyKey: false
+    # Token signing key rotation, step (a) of infra/credential-rotation.md: the
+    # next key, in SECRET_KEYS/tokens_previous, only verifies until the swap.
+    # The field must exist first: a missing one fails the whole sync.
+    previousTokensKey:
+      enabled: true
     originAppKey:
       enabled: true
     # LEGACY_BITRISE_ACCOUNTS/account_ids must exist in this env's vault
@@ -1791,11 +1796,50 @@ rackFleet:
   env: production
   # Pins each VM's port on the shared network bridge to its own MAC and address,
   # so one VM cannot take a sibling's address towards the Actions cache (X5-06).
-  # One ber1 Mac only, reporting under customer jobs before anything enforces.
+  # Every Mac of the ber1 rack that serves production enforces. The larch Macs
+  # report only (`observe`) until their batches are switched to `enforce`.
   # See "VM network guard" in infra/tart-kubelet/AGENTS.md. Roll back with
   # `off`, not an older binary.
   vmNetworkGuard:
-    ber1-runner-b03: observe
+    ber1-runner-b03: enforce
+    ber1-runner-b04: enforce
+    ber1-runner-b05: enforce
+    ber1-runner-b06: enforce
+    ber1-runner-b07: enforce
+    ber1-runner-b08: enforce
+    ber1-runner-b09: enforce
+    ber1-runner-b10: enforce
+    ber1-runner-b11: enforce
+    ber1-runner-b12: enforce
+    ber1-runner-b13: enforce
+    ber1-runner-b14: enforce
+    ber1-runner-b15: enforce
+    ber1-runner-b16: enforce
+    alder-runner-b17: enforce
+    alder-runner-b18: enforce
+    alder-runner-b19: enforce
+    alder-runner-b20: enforce
+    alder-runner-b21: enforce
+    larch-runner-a01: observe
+    larch-runner-a02: observe
+    larch-runner-a03: observe
+    larch-runner-a04: observe
+    larch-runner-a05: observe
+    larch-runner-a06: observe
+    larch-runner-a07: observe
+    larch-runner-a08: observe
+    larch-runner-a09: observe
+    larch-runner-a10: observe
+    larch-runner-b01: observe
+    larch-runner-b02: observe
+    larch-runner-b03: observe
+    larch-runner-b04: observe
+    larch-runner-b05: observe
+    larch-runner-b06: observe
+    larch-runner-b07: observe
+    larch-runner-b08: observe
+    larch-runner-b09: observe
+    larch-runner-b10: observe
   # The envs whose rack pools production lends hosts to (`lendTo` below), each
   # with the borrowing env's rack-lender kubeconfig, stored once in this vault
   # (see "Lending a host to another env" in infra/rack-nodes/AGENTS.md). Until

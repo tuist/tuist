@@ -2,12 +2,15 @@
     import NativeShell
     import SwiftUI
 
-    /// Source-only native renderer for installed modules. Generated conversation
-    /// cards never use this surface or its data bridge. The host owns authorization.
+    /// Source-only native renderer for installed modules and plugins' screens. Generated
+    /// conversation cards never use this surface or its data bridge. The host owns authorization.
     struct WorkspaceModuleSurface: UIViewRepresentable {
         let source: String
+        /// JSON the source starts with; a later one arrives as `event`.
         let state: String
-        let command: (Any?) async throws -> Any?
+        let event: String
+        /// What the source may ask of the app, by name. Nothing else is reachable.
+        let commands: [String: (Any?) async throws -> Any?]
         let failure: () -> Void
 
         func makeCoordinator() -> Coordinator { Coordinator() }
@@ -17,12 +20,15 @@
             view.limits = NshLimits(memoryMB: 32, loadBudget: 1, callBudget: 0.25, maxNodes: 4000)
             view.storageDirectory = coordinator.directory.appendingPathComponent("storage")
             view.onError = { _ in DispatchQueue.main.async { failure() } }
-            view.handle("workspace") { data in try await command(data) }
+            for (name, command) in commands {
+                view.handle(name) { data in try await command(data) }
+            }
+            coordinator.commands = Array(commands.keys)
             do {
-                let capabilities = #"{"host":["workspace"]}"#
-                try view.grantCapabilities(capabilities)
+                let capabilities = try JSONSerialization.data(withJSONObject: ["host": commands.keys.sorted()])
+                try view.grantCapabilities(String(decoding: capabilities, as: UTF8.self))
                 try FileManager.default.createDirectory(at: coordinator.directory, withIntermediateDirectories: true)
-                try Data(capabilities.utf8).write(to: coordinator.directory.appendingPathComponent("capabilities.json"))
+                try capabilities.write(to: coordinator.directory.appendingPathComponent("capabilities.json"))
                 let bundle = coordinator.directory.appendingPathComponent("bundle.js")
                 view.params = try JSONSerialization.jsonObject(with: Data(state.utf8)) as? [String: Any] ?? [:]
                 coordinator.state = state
@@ -38,17 +44,20 @@
             guard context.coordinator.state != state,
                   let snapshot = try? JSONSerialization.jsonObject(with: Data(state.utf8)) else { return }
             context.coordinator.state = state
-            view.send("workspace", snapshot)
+            view.send(event, snapshot)
         }
 
         static func dismantleUIView(_ view: NshAppView, coordinator: Coordinator) {
             view.onError = nil
-            view.removeHandler("workspace")
+            for name in coordinator.commands {
+                view.removeHandler(name)
+            }
             try? FileManager.default.removeItem(at: coordinator.directory)
         }
 
         final class Coordinator {
             var state = ""
+            var commands: [String] = []
             let directory = FileManager.default.temporaryDirectory.appendingPathComponent("luft-workspace-" + UUID().uuidString)
         }
     }

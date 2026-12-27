@@ -113,8 +113,7 @@ defmodule Tuist.Runners.CacheVolumes.IdentityClaimsTest do
           name: "queue",
           platform: :linux,
           vcpus: 4,
-          memory_gb: 16,
-          cache_writer_branches: ["gh-readonly-queue/*"]
+          memory_gb: 16
         })
 
       %{profile: profile, job: Map.put(job, :requested_dispatch_label, Profile.dispatch_label(profile))}
@@ -142,19 +141,23 @@ defmodule Tuist.Runners.CacheVolumes.IdentityClaimsTest do
     test "save under their queue ref, never as the default branch, when the queue holds only the repository's own pull requests",
          %{job: job} do
       queue(%{7 => 123, 8 => 123}, [@main_sha], [{@first, @first_sha}, {@second, @second_sha}])
-      assert {:ok, %{trusted: false, same_repository: true, writer_branch: @second}} = Identity.resolve(job)
+
+      for job <- [job, Map.delete(job, :requested_dispatch_label)] do
+        assert {:ok, %{trusted: false, same_repository: true, writer_branch: @second}} = Identity.resolve(job)
+      end
     end
 
-    test "never read the queue when the profile doesn't name it", %{job: job, profile: profile} do
+    test "never read the queue when a profile limited to specific branches doesn't name it", %{job: job, profile: profile} do
       reject(&GitHubClient.get_pull_request/1)
       reject(&GitHubClient.compare_commits/1)
       reject(&GitHubClient.list_matching_refs/1)
-      profile |> Ecto.Changeset.change(cache_writer_branches: ["*"]) |> Repo.update!()
 
-      for job <- [job, Map.delete(job, :requested_dispatch_label)] do
-        assert {:ok, %{same_repository: true, writer_branch: nil, read_only_reason: "runner_profile"}} =
-                 Identity.resolve(job)
-      end
+      profile
+      |> Ecto.Changeset.change(cache_writer_all_branches: false, cache_writer_branches: ["*"])
+      |> Repo.update!()
+
+      assert {:ok, %{same_repository: true, writer_branch: nil, read_only_reason: "runner_profile"}} =
+               Identity.resolve(job)
     end
 
     test "escape the base branch's name", %{job: job} do

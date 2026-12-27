@@ -1,121 +1,101 @@
-## This file is a PO Template file.
-##
-## "msgid"s here are often extracted from source code.
-## Add new messages manually only if they're dynamic
-## messages that can't be statically extracted.
-##
-## Run "mix gettext.extract" to bring this file up to
-## date. Leave "msgstr"s empty as changing them here has no
-## effect: edit them in PO (.po) files instead.
+#  This file is a PO Template file.
 #
+#  "msgid"s here are often extracted from source code.
+#  Add new messages manually only if they're dynamic
+#  messages that can't be statically extracted.
+#
+#  Run "mix gettext.extract" to bring this file up to
+#  date. Leave "msgstr"s empty as changing them here has no
+#  effect: edit them in PO (.po) files instead.
 msgid ""
-msgstr "Language: es\nMIME-Version: 1.0\nContent-Type: text/plain; charset=UTF-8\nContent-Transfer-Encoding: 8bit\nPlural-Forms: nplurals=2; plural=(n != 1);\n"
+msgstr ""
+"Language: es\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
 
-#: lib/tuist_web/live/sandbox_instances_live.ex:132
-#: lib/tuist_web/live/sandboxes_live.ex:887
+#: lib/tuist_web/live/sandbox_instances_live.ex:369 lib/tuist_web/live/sandboxes_live.ex:903
 #, elixir-autogen, elixir-format
 msgid "Active"
 msgstr "Activo"
 
-#: lib/tuist_web/live/sandbox_live.html.heex:165
-#: lib/tuist_web/live/sandboxes_live.html.heex:54
+#: lib/tuist_web/live/sandbox_instances_live.html.heex:159 lib/tuist_web/live/sandbox_live.html.heex:466 lib/tuist_web/live/sandbox_network_live.html.heex:412 lib/tuist_web/live/sandbox_network_live.html.heex:453 lib/tuist_web/live/simulator_live.html.heex:891 lib/tuist_web/live/simulator_live.html.heex:925 lib/tuist_web/live/simulators_live.html.heex:120
 #, elixir-autogen, elixir-format
 msgid "Cancel"
 msgstr "Cancelar"
 
-#: lib/tuist_web/live/sandbox_instances_live.ex:170
-#: lib/tuist_web/live/sandbox_live.html.heex:121
-#: lib/tuist_web/live/sandboxes_live.ex:861
-#: lib/tuist_web/live/sandboxes_live.html.heex:295
+#: lib/tuist_web/live/sandbox_instances_live.ex:407 lib/tuist_web/live/sandbox_live.html.heex:153 lib/tuist_web/live/sandboxes_live.ex:876 lib/tuist_web/live/sandboxes_live.html.heex:286 lib/tuist_web/live/simulator_live.html.heex:145 lib/tuist_web/live/simulators_live.html.heex:179
 #, elixir-autogen, elixir-format
 msgid "Created"
 msgstr "Creado"
 
-#: lib/tuist_web/live/sandbox_live.html.heex:72
+#: lib/tuist_web/live/sandbox_live.html.heex:72 lib/tuist_web/live/sandbox_network_live.html.heex:149 lib/tuist_web/live/simulator_live.html.heex:69 lib/tuist_web/live/simulator_live.html.heex:97
 #, elixir-autogen, elixir-format
 msgid "Delete"
 msgstr "Eliminar"
 
-#: lib/tuist_web/live/sandbox_live.html.heex:150
-#: lib/tuist_web/live/sandbox_live.html.heex:173
+#: lib/tuist_web/live/sandbox_live.html.heex:451 lib/tuist_web/live/sandbox_live.html.heex:474
 #, elixir-autogen, elixir-format
 msgid "Delete sandbox"
 msgstr "Eliminar sandbox"
 
-#: lib/tuist_web/live/sandboxes_live.ex:895
+#: lib/tuist_web/live/sandboxes_live.ex:911
 #, elixir-autogen, elixir-format
 msgid "Deleting"
 msgstr "Eliminando"
 
-#: lib/tuist_web/live/sandbox_live.html.heex:71
+#: lib/tuist_web/live/sandbox_live.html.heex:71 lib/tuist_web/live/simulator_live.html.heex:80 lib/tuist_web/live/simulator_live.html.heex:96
 #, elixir-autogen, elixir-format
 msgid "Deleting…"
 msgstr "Eliminando…"
 
-#: lib/tuist_web/live/sandbox_live.html.heex:117
-#: lib/tuist_web/live/sandboxes_live.ex:845
+#: lib/tuist_web/live/sandbox_live.html.heex:149 lib/tuist_web/live/sandboxes_live.ex:860
 #, elixir-autogen, elixir-format
 msgid "Disk"
 msgstr "Disco"
 
-#: lib/tuist_web/live/sandbox_instances_live.ex:138
-#: lib/tuist_web/live/sandboxes_live.ex:894
+#: lib/tuist_web/live/prebuilds_live.ex:319 lib/tuist_web/live/prebuilds_live.ex:382 lib/tuist_web/live/sandbox_instances_live.ex:375 lib/tuist_web/live/sandboxes_live.ex:910 lib/tuist_web/live/simulator_live/network.ex:532 lib/tuist_web/live/simulator_live/network.ex:547 lib/tuist_web/live/simulators_live.ex:156
 #, elixir-autogen, elixir-format
 msgid "Failed"
 msgstr "Fallido"
 
-#: lib/tuist_web/live/sandbox_instances_live.ex:133
-#: lib/tuist_web/live/sandboxes_live.ex:889
+#: lib/tuist_web/live/sandbox_instances_live.ex:370 lib/tuist_web/live/sandboxes_live.ex:905
 #, elixir-autogen, elixir-format
 msgid "Idle"
 msgstr "Inactivo"
 
-#: lib/tuist_web/live/sandbox_instances_live.ex:171
-#: lib/tuist_web/live/sandbox_live.html.heex:127
-#: lib/tuist_web/live/sandboxes_live.ex:850
+#: lib/tuist_web/live/sandbox_instances_live.ex:408 lib/tuist_web/live/sandbox_live.html.heex:159 lib/tuist_web/live/sandboxes_live.ex:865 lib/tuist_web/live/simulator_live.html.heex:151 lib/tuist_web/live/simulators_live.html.heex:173
 #, elixir-autogen, elixir-format
 msgid "Last active"
 msgstr "Última actividad"
 
-#: lib/tuist_web/live/sandbox_live.html.heex:113
-#: lib/tuist_web/live/sandboxes_live.ex:171
-#: lib/tuist_web/live/sandboxes_live.ex:842
+#: lib/tuist_web/live/sandbox_live.html.heex:145 lib/tuist_web/live/sandboxes_live.ex:857
 #, elixir-autogen, elixir-format
 msgid "Memory"
 msgstr "Memoria"
 
-#: lib/tuist_web/live/sandbox_live.html.heex:27
+#: lib/tuist_web/live/sandbox_live.html.heex:27 lib/tuist_web/live/simulator_live.html.heex:56 lib/tuist_web/live/simulator_live.html.heex:82
 #, elixir-autogen, elixir-format
 msgid "Pause"
 msgstr "Pausar"
 
-#: lib/tuist_web/live/sandbox_instances_live.ex:136
-#: lib/tuist_web/live/sandbox_live.html.heex:133
-#: lib/tuist_web/live/sandboxes_live.ex:892
+#: lib/tuist_web/live/sandbox_instances_live.ex:373 lib/tuist_web/live/sandbox_live.html.heex:165 lib/tuist_web/live/sandboxes_live.ex:908 lib/tuist_web/live/simulator_live.html.heex:335 lib/tuist_web/live/simulator_live/network.ex:253 lib/tuist_web/live/simulators_live.ex:160
 #, elixir-autogen, elixir-format
 msgid "Paused"
-msgstr "Pausado"
+msgstr "En pausa"
 
-#: lib/tuist_web/live/sandbox_live.html.heex:26
+#: lib/tuist_web/live/sandbox_live.html.heex:26 lib/tuist_web/live/simulator_live.html.heex:81
 #, elixir-autogen, elixir-format
 msgid "Pausing…"
 msgstr "Pausando…"
 
-#: lib/tuist_web/live/sandbox_live.html.heex:42
+#: lib/tuist_web/live/sandbox_live.html.heex:42 lib/tuist_web/live/simulator_live.html.heex:57
 #, elixir-autogen, elixir-format
 msgid "Resume"
 msgstr "Reanudar"
 
-#: lib/tuist_web/live/sandbox_instances_live.ex:135
-#: lib/tuist_web/live/sandboxes_live.ex:891
+#: lib/tuist_web/live/sandbox_instances_live.ex:372 lib/tuist_web/live/sandboxes_live.ex:907
 #, elixir-autogen, elixir-format
 msgid "Resuming"
 msgstr "Reanudando"
-
-#: lib/tuist_web/live/sandbox_live.ex:140
-#, elixir-autogen, elixir-format
-msgid "Resuming would exceed this account's vCPU or memory limit."
-msgstr "Reanudar superaría el límite de vCPU o memoria de esta cuenta."
 
 #: lib/tuist_web/live/sandbox_live.html.heex:41
 #, elixir-autogen, elixir-format
@@ -125,39 +105,29 @@ msgstr "Reanudando…"
 #: lib/tuist_web/live/sandboxes_live.html.heex:5
 #, elixir-autogen, elixir-format
 msgid "Run agents in sandboxes"
-msgstr "Ejecutar agentes en entornos aislados"
+msgstr "Ejecutar agentes en sandboxes"
 
-#: lib/tuist_web/live/sandbox_live.html.heex:101
+#: lib/tuist_web/live/sandbox_live.html.heex:125
 #, elixir-autogen, elixir-format
 msgid "Sandbox ID"
-msgstr "ID del entorno aislado"
+msgstr "ID de sandbox"
 
-#: lib/tuist_web/live/sandbox_live.ex:77
-#, elixir-autogen, elixir-format
-msgid "Sandbox deleted."
-msgstr "Entorno aislado eliminado."
-
-#: lib/tuist_web/components/dashboard_navigation.ex:43
-#: lib/tuist_web/live/sandbox_live.ex:41
-#: lib/tuist_web/live/sandboxes_live.ex:32
+#: lib/tuist_web/components/dashboard_navigation.ex:53 lib/tuist_web/live/sandbox_live.ex:54 lib/tuist_web/live/sandbox_network_destination_live.html.heex:65 lib/tuist_web/live/sandbox_network_destination_live.html.heex:115 lib/tuist_web/live/sandbox_network_destination_live.html.heex:195 lib/tuist_web/live/sandbox_network_live.ex:389 lib/tuist_web/live/sandbox_network_live.html.heex:275 lib/tuist_web/live/sandboxes_live.ex:32
 #, elixir-autogen, elixir-format
 msgid "Sandboxes"
-msgstr "Entornos aislados"
+msgstr "Sandboxes"
 
-#: lib/tuist_web/live/sandbox_live.ex:112
-#: lib/tuist_web/live/sandbox_live.ex:145
+#: lib/tuist_web/live/sandbox_live.ex:236 lib/tuist_web/live/sandbox_live.ex:307 lib/tuist_web/live/simulator_live.ex:1244
 #, elixir-autogen, elixir-format
 msgid "Something went wrong. Please retry."
 msgstr "Algo salió mal. Inténtalo de nuevo."
 
-#: lib/tuist_web/live/sandbox_instances_live.ex:134
-#: lib/tuist_web/live/sandboxes_live.ex:890
+#: lib/tuist_web/live/sandbox_instances_live.ex:371 lib/tuist_web/live/sandboxes_live.ex:906
 #, elixir-autogen, elixir-format
 msgid "Starting"
 msgstr "Iniciando"
 
-#: lib/tuist_web/live/sandbox_instances_live.ex:128
-#: lib/tuist_web/live/sandboxes_live.ex:832
+#: lib/tuist_web/live/prebuilds_live.ex:221 lib/tuist_web/live/prebuilds_live.html.heex:247 lib/tuist_web/live/sandbox_instances_live.ex:364 lib/tuist_web/live/sandboxes_live.ex:847 lib/tuist_web/live/simulators_live.html.heex:166
 #, elixir-autogen, elixir-format
 msgid "Status"
 msgstr "Estado"
@@ -165,158 +135,152 @@ msgstr "Estado"
 #: lib/tuist_web/live/sandbox_live.html.heex:93
 #, elixir-autogen, elixir-format
 msgid "The machine running it reported an error."
-msgstr "La máquina que lo ejecutaba informó de un error."
+msgstr "La máquina que lo ejecuta ha reportado un error."
 
-#: lib/tuist_web/live/sandbox_live.ex:143
+#: lib/tuist_web/live/sandbox_live.ex:305
 #, elixir-autogen, elixir-format
 msgid "The machine running this sandbox is unreachable. Please retry."
-msgstr "No se puede acceder a la máquina que ejecuta este sandbox. Vuelve a intentarlo."
+msgstr "La máquina que ejecuta este sandbox no está accesible. Inténtalo de nuevo."
 
-#: lib/tuist_web/live/sandbox_live.ex:137
+#: lib/tuist_web/live/sandbox_live.ex:286
 #, elixir-autogen, elixir-format
 msgid "The sandbox changed state in the meantime. Please retry."
-msgstr "El sandbox cambió de estado mientras tanto. Vuelve a intentarlo."
+msgstr "El sandbox ha cambiado de estado mientras tanto. Inténtalo de nuevo."
 
-#: lib/tuist_web/live/sandbox_live.ex:85
+#: lib/tuist_web/live/sandbox_live.ex:209
 #, elixir-autogen, elixir-format
 msgid "The sandbox is busy with an agent task and was not paused."
-msgstr "El sandbox está ocupado con una tarea del agente y no se ha pausado."
+msgstr "El sandbox está ocupado con una tarea de un agente y no se ha pausado."
 
-#: lib/tuist_web/live/sandbox_live.html.heex:152
+#: lib/tuist_web/live/sandbox_live.html.heex:453
 #, elixir-autogen, elixir-format
 msgid "The sandbox stops and its disk is discarded. Work that was not pushed is lost."
-msgstr "El sandbox se detiene y su disco se descarta. El trabajo que no se haya enviado se perderá."
+msgstr "El sandbox se detiene y su disco se descarta. El trabajo que no se haya enviado se pierde."
 
 #: lib/tuist_web/live/sandbox_live.html.heex:90
 #, elixir-autogen, elixir-format
 msgid "This sandbox failed"
 msgstr "Este sandbox ha fallado"
 
-#: lib/tuist_web/live/sandbox_live.ex:154
+#: lib/tuist_web/live/sandbox_live.ex:316
 #, elixir-autogen, elixir-format
 msgid "This sandbox was deleted."
 msgstr "Este sandbox se ha eliminado."
 
-#: lib/tuist_web/live/sandbox_instances_live.ex:146
-#: lib/tuist_web/live/sandbox_live.html.heex:109
-#: lib/tuist_web/live/sandboxes_live.ex:159
-#: lib/tuist_web/live/sandboxes_live.ex:839
+#: lib/tuist_web/live/sandbox_instances_live.ex:383 lib/tuist_web/live/sandbox_live.html.heex:141 lib/tuist_web/live/sandboxes_live.ex:854
 #, elixir-autogen, elixir-format
 msgid "vCPUs"
 msgstr "vCPUs"
 
-#: lib/tuist_web/live/sandbox_instances_live.ex:137
-#: lib/tuist_web/live/sandbox_live.html.heex:139
-#: lib/tuist_web/live/sandboxes_live.ex:893
+#: lib/tuist_web/live/sandbox_instances_live.ex:374 lib/tuist_web/live/sandbox_live.html.heex:171 lib/tuist_web/live/sandboxes_live.ex:909
 #, elixir-autogen, elixir-format
 msgid "Archived"
 msgstr "Archivado"
 
-#: lib/tuist_web/live/sandboxes_live.ex:161
-#: lib/tuist_web/live/sandboxes_live.ex:173
+#: lib/tuist_web/live/sandboxes_live.ex:162 lib/tuist_web/live/sandboxes_live.ex:174 lib/tuist_web/live/sandboxes_live.ex:186
 #, elixir-autogen, elixir-format
 msgid "%{count} of %{limit} in use now"
 msgstr "%{count} de %{limit} en uso ahora"
 
-#: lib/tuist_web/live/sandboxes_live.html.heex:77
+#: lib/tuist_web/live/prebuilds_live.html.heex:45 lib/tuist_web/live/sandboxes_live.html.heex:68
 #, elixir-autogen, elixir-format
 msgid "Analytics"
 msgstr "Analíticas"
 
-#: lib/tuist_web/live/sandboxes_live.html.heex:63
+#: lib/tuist_web/live/prebuilds_live.html.heex:31 lib/tuist_web/live/sandbox_live.html.heex:245 lib/tuist_web/live/sandbox_network_destination_live.html.heex:27 lib/tuist_web/live/sandbox_network_live.html.heex:50 lib/tuist_web/live/sandbox_network_live.html.heex:194 lib/tuist_web/live/sandboxes_live.html.heex:54
 #, elixir-autogen, elixir-format
 msgid "Apply"
 msgstr "Aplicar"
 
-#: lib/tuist_web/live/sandboxes_live.html.heex:106
+#: lib/tuist_web/live/sandboxes_live.html.heex:97
 #, elixir-autogen, elixir-format
 msgid "Avg. session duration"
-msgstr "Duración media de sesión"
+msgstr "Duración media de la sesión"
 
-#: lib/tuist_web/live/sandboxes_live.html.heex:306
+#: lib/tuist_web/live/sandboxes_live.html.heex:297
 #, elixir-autogen, elixir-format
 msgid "Concurrency"
 msgstr "Concurrencia"
 
-#: lib/tuist_web/live/sandboxes_live.html.heex:45
+#: lib/tuist_web/live/prebuilds_live.html.heex:22 lib/tuist_web/live/sandbox_network_live.ex:357 lib/tuist_web/live/sandboxes_live.html.heex:45
 #, elixir-autogen, elixir-format
 msgid "Custom"
 msgstr "Personalizado"
 
-#: lib/tuist_web/live/sandboxes_live.html.heex:110
+#: lib/tuist_web/live/sandboxes_live.html.heex:101
 #, elixir-autogen, elixir-format
 msgid "How long a sandbox runs before it is paused, archived, deleted or fails."
-msgstr "Cuánto tiempo se ejecuta un sandbox antes de pausarse, archivarse, eliminarse o fallar."
+msgstr "Cuánto tiempo se ejecuta una sandbox antes de pausarse, archivarse, eliminarse o fallar."
 
 #: lib/tuist_web/live/sandboxes_live.html.heex:42
 #, elixir-autogen, elixir-format
 msgid "Last 12 months"
 msgstr "Últimos 12 meses"
 
-#: lib/tuist_web/live/sandboxes_live.html.heex:27
+#: lib/tuist_web/live/prebuilds_live.html.heex:9 lib/tuist_web/live/sandbox_network_live.ex:354 lib/tuist_web/live/sandboxes_live.html.heex:27
 #, elixir-autogen, elixir-format
 msgid "Last 24 hours"
 msgstr "Últimas 24 horas"
 
-#: lib/tuist_web/live/sandboxes_live.html.heex:37
+#: lib/tuist_web/live/prebuilds_live.html.heex:19 lib/tuist_web/live/sandbox_network_live.ex:356 lib/tuist_web/live/sandboxes_live.html.heex:37
 #, elixir-autogen, elixir-format
 msgid "Last 30 days"
 msgstr "Últimos 30 días"
 
-#: lib/tuist_web/live/sandboxes_live.html.heex:32
+#: lib/tuist_web/live/prebuilds_live.html.heex:14 lib/tuist_web/live/sandbox_network_live.ex:355 lib/tuist_web/live/sandboxes_live.html.heex:32
 #, elixir-autogen, elixir-format
 msgid "Last 7 days"
 msgstr "Últimos 7 días"
 
-#: lib/tuist_web/live/sandboxes_live.ex:199
+#: lib/tuist_web/live/sandboxes_live.ex:212
 #, elixir-autogen, elixir-format
 msgid "Limit"
 msgstr "Límite"
 
-#: lib/tuist_web/live/sandboxes_live.ex:179
+#: lib/tuist_web/live/sandboxes_live.ex:180
 #, elixir-autogen, elixir-format
 msgid "Peak memory (GB)"
-msgstr "Pico de memoria (GB)"
+msgstr "Memoria máxima (GB)"
 
-#: lib/tuist_web/live/sandboxes_live.ex:167
+#: lib/tuist_web/live/sandboxes_live.ex:168
 #, elixir-autogen, elixir-format
 msgid "Peak vCPUs"
-msgstr "Picos de vCPU"
+msgstr "vCPUs máximas"
 
-#: lib/tuist_web/live/sandboxes_live.html.heex:87
+#: lib/tuist_web/live/sandboxes_live.html.heex:78
 #, elixir-autogen, elixir-format
 msgid "Sandboxes agents started in the selected window."
-msgstr "Agentes de sandbox iniciados en el periodo seleccionado."
+msgstr "Agentes en sandboxes iniciados en la ventana seleccionada."
 
-#: lib/tuist_web/live/sandboxes_live.html.heex:84
+#: lib/tuist_web/live/sandboxes_live.html.heex:75
 #, elixir-autogen, elixir-format
 msgid "Sandboxes created"
 msgstr "Sandboxes creados"
 
-#: lib/tuist_web/live/sandboxes_live.html.heex:105
+#: lib/tuist_web/live/sandboxes_live.html.heex:96
 #, elixir-autogen, elixir-format
 msgid "p50 session duration"
-msgstr "Duración p50 de sesión"
+msgstr "duración de sesión p50"
 
-#: lib/tuist_web/live/sandboxes_live.html.heex:104
+#: lib/tuist_web/live/sandboxes_live.html.heex:95
 #, elixir-autogen, elixir-format
 msgid "p90 session duration"
-msgstr "Duración p90 de sesión"
+msgstr "duración de sesión p90"
 
-#: lib/tuist_web/live/sandboxes_live.html.heex:103
+#: lib/tuist_web/live/sandboxes_live.html.heex:94
 #, elixir-autogen, elixir-format
 msgid "p99 session duration"
-msgstr "Duración p99 de sesión"
+msgstr "duración de sesión p99"
 
 #: lib/tuist_web/live/sandboxes_live.ex:129
 #, elixir-autogen, elixir-format
 msgid "since last month"
 msgstr "desde el mes pasado"
 
-#: lib/tuist_web/live/sandboxes_live.ex:128
+#: lib/tuist_web/live/sandboxes_live.ex:128 lib/tuist_web/live/sandboxes_live.ex:130
 #, elixir-autogen, elixir-format
 msgid "since last period"
-msgstr "desde el último periodo"
+msgstr "desde el último período"
 
 #: lib/tuist_web/live/sandboxes_live.ex:126
 #, elixir-autogen, elixir-format
@@ -333,86 +297,77 @@ msgstr "desde el año pasado"
 msgid "since yesterday"
 msgstr "desde ayer"
 
-#: lib/tuist_web/live/sandboxes_live.html.heex:203
+#: lib/tuist_web/live/sandboxes_live.html.heex:194
 #, elixir-autogen, elixir-format
 msgid "How long Tuist takes to boot a sandbox, whether from the template, from a project snapshot or by restoring it from an archive. Setup isn't included."
-msgstr "El tiempo que tarda Tuist en iniciar un sandbox, ya sea desde una plantilla, desde una instantánea del proyecto o restaurándolo desde un archivo. La configuración no está incluida."
+msgstr "Tiempo que tarda Tuist en arrancar un sandbox, ya sea desde la plantilla, desde una instantánea del proyecto o restaurándolo desde un archivo. La configuración no está incluida."
 
-#: lib/tuist_web/live/sandboxes_live.html.heex:161
+#: lib/tuist_web/live/sandboxes_live.html.heex:152
 #, elixir-autogen, elixir-format
 msgid "How long your project's .agents/setup takes in an Amp Orb started from the template. Orbs started from a project snapshot skip it, so this is where your own setup work shows."
-msgstr "El tiempo que tarda .agents/setup de tu proyecto en un Amp Orb iniciado desde la plantilla. Los orbs iniciados desde una instantánea del proyecto se lo saltan, por lo que aquí es donde se refleja tu propio trabajo de configuración."
+msgstr "Tiempo que tarda .agents/setup de tu proyecto en un Amp Orb iniciado desde la plantilla. Los Orbs iniciados desde una instantánea del proyecto lo omiten, por lo que aquí es donde se refleja tu propio trabajo de configuración."
 
-#: lib/tuist_web/live/sandboxes_live.html.heex:156
+#: lib/tuist_web/live/sandboxes_live.html.heex:147
 #, elixir-autogen, elixir-format
 msgid "Avg. Setup"
 msgstr "Configuración media"
 
-#: lib/tuist_web/live/sandboxes_live.html.heex:198
+#: lib/tuist_web/live/sandboxes_live.html.heex:189
 #, elixir-autogen, elixir-format
 msgid "Avg. Time to start"
-msgstr "Tiempo medio de inicio"
+msgstr "Tiempo de inicio medio"
 
-#: lib/tuist_web/live/sandboxes_live.html.heex:157
+#: lib/tuist_web/live/sandboxes_live.html.heex:148
 #, elixir-autogen, elixir-format
 msgid "p50 Setup"
 msgstr "p50 Configuración"
 
-#: lib/tuist_web/live/sandboxes_live.html.heex:199
+#: lib/tuist_web/live/sandboxes_live.html.heex:190
 #, elixir-autogen, elixir-format
 msgid "p50 Time to start"
-msgstr "Tiempo de inicio p50"
+msgstr "p50 Tiempo de inicio"
 
-#: lib/tuist_web/live/sandboxes_live.html.heex:155
+#: lib/tuist_web/live/sandboxes_live.html.heex:146
 #, elixir-autogen, elixir-format
 msgid "p90 Setup"
-msgstr "Configuración p90"
+msgstr "p90 Configuración"
 
-#: lib/tuist_web/live/sandboxes_live.html.heex:197
+#: lib/tuist_web/live/sandboxes_live.html.heex:188
 #, elixir-autogen, elixir-format
 msgid "p90 Time to start"
-msgstr "Tiempo de inicio p90"
+msgstr "p90 Tiempo de inicio"
 
-#: lib/tuist_web/live/sandboxes_live.html.heex:154
+#: lib/tuist_web/live/sandboxes_live.html.heex:145
 #, elixir-autogen, elixir-format
 msgid "p99 Setup"
-msgstr "Configuración p99"
+msgstr "p99 Configuración"
 
-#: lib/tuist_web/live/sandboxes_live.html.heex:196
+#: lib/tuist_web/live/sandboxes_live.html.heex:187
 #, elixir-autogen, elixir-format
 msgid "p99 Time to start"
-msgstr "Tiempo de inicio p99"
+msgstr "p99 Tiempo de inicio"
 
-#: lib/tuist_web/live/sandbox_instances_live.html.heex:80
+#: lib/tuist_web/live/prebuilds_live.html.heex:300 lib/tuist_web/live/sandbox_instances_live.html.heex:254 lib/tuist_web/live/sandbox_live.html.heex:368 lib/tuist_web/live/sandbox_network_destination_live.html.heex:160 lib/tuist_web/live/sandbox_network_destination_live.html.heex:213 lib/tuist_web/live/sandbox_network_live.html.heex:310
 #, elixir-autogen, elixir-format
 msgid "Next"
 msgstr "Siguiente"
 
-#: lib/tuist_web/live/sandbox_instances_live.html.heex:73
-#, elixir-autogen, elixir-format
-msgid "Page %{page} of %{total}"
-msgstr "Página %{page} de %{total}"
-
-#: lib/tuist_web/live/sandbox_instances_live.html.heex:66
+#: lib/tuist_web/live/prebuilds_live.html.heex:292 lib/tuist_web/live/sandbox_instances_live.html.heex:246 lib/tuist_web/live/sandbox_live.html.heex:360 lib/tuist_web/live/sandbox_network_destination_live.html.heex:152 lib/tuist_web/live/sandbox_network_destination_live.html.heex:205 lib/tuist_web/live/sandbox_network_live.html.heex:302
 #, elixir-autogen, elixir-format
 msgid "Prev"
 msgstr "Anterior"
 
-#: lib/tuist_web/live/sandboxes_live.html.heex:347
+#: lib/tuist_web/live/sandboxes_live.html.heex:338
 #, elixir-autogen, elixir-format
 msgid "Recent sandboxes"
 msgstr "Sandboxes recientes"
 
-#: lib/tuist_web/live/sandboxes_live.html.heex:355
+#: lib/tuist_web/live/sandboxes_live.html.heex:346
 #, elixir-autogen, elixir-format
 msgid "View more"
 msgstr "Ver más"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:46
-#: lib/tuist_web/live/sandbox_instances_live.ex:27
-#: lib/tuist_web/live/sandbox_instances_live.html.heex:3
-#: lib/tuist_web/live/sandbox_instances_live.html.heex:12
-#: lib/tuist_web/live/sandbox_live.html.heex:6
+#: lib/tuist_web/components/dashboard_navigation.ex:57 lib/tuist_web/live/sandbox_instances_live.ex:39 lib/tuist_web/live/sandbox_instances_live.html.heex:3 lib/tuist_web/live/sandbox_instances_live.html.heex:189 lib/tuist_web/live/sandbox_live.html.heex:6
 #, elixir-autogen, elixir-format
 msgid "Instances"
 msgstr "Instancias"
@@ -422,27 +377,27 @@ msgstr "Instancias"
 msgid "Every sandbox in the account."
 msgstr "Todos los sandboxes de la cuenta."
 
-#: lib/tuist_web/live/sandbox_instances_live.html.heex:32
+#: lib/tuist_web/live/prebuilds_live.html.heex:210 lib/tuist_web/live/sandbox_instances_live.html.heex:209 lib/tuist_web/live/sandbox_live.html.heex:279 lib/tuist_web/live/sandbox_network_live.html.heex:220
 #, elixir-autogen, elixir-format
 msgid "Filter"
 msgstr "Filtrar"
 
-#: lib/tuist_web/live/sandboxes_live.ex:870
+#: lib/tuist_web/live/sandboxes_live.ex:885
 #, elixir-autogen, elixir-format
 msgid "No sandboxes found"
 msgstr "No se encontraron sandboxes"
 
-#: lib/tuist_web/live/sandbox_instances_live.html.heex:39
+#: lib/tuist_web/live/prebuilds_live.html.heex:218 lib/tuist_web/live/sandbox_instances_live.html.heex:217 lib/tuist_web/live/sandbox_live.html.heex:287 lib/tuist_web/live/sandbox_network_live.html.heex:228
 #, elixir-autogen, elixir-format
 msgid "Sort by:"
 msgstr "Ordenar por:"
 
-#: lib/tuist_web/live/sandboxes_live.ex:871
+#: lib/tuist_web/live/prebuilds_live.html.heex:279 lib/tuist_web/live/sandboxes_live.ex:886
 #, elixir-autogen, elixir-format
 msgid "Try a different search or filter."
-msgstr "Prueba con otra búsqueda o filtro."
+msgstr "Prueba con una búsqueda o filtro diferente."
 
-#: lib/tuist_web/live/sandbox_live.html.heex:97
+#: lib/tuist_web/live/sandbox_live.html.heex:119
 #, elixir-autogen, elixir-format
 msgid "Sandbox details"
 msgstr "Detalles del sandbox"
@@ -452,10 +407,10 @@ msgstr "Detalles del sandbox"
 msgid "Archive"
 msgstr "Archivar"
 
-#: lib/tuist_web/live/sandbox_live.ex:95
+#: lib/tuist_web/live/sandbox_live.ex:219
 #, elixir-autogen, elixir-format
 msgid "Archiving started. The sandbox shows as archived once its disks are uploaded."
-msgstr "Se ha iniciado el archivado. El sandbox aparecerá como archivado una vez que se hayan subido sus discos."
+msgstr "Archivado iniciado. El sandbox aparecerá como archivado una vez que se hayan subido sus discos."
 
 #: lib/tuist_web/live/sandbox_live.html.heex:56
 #, elixir-autogen, elixir-format
@@ -467,19 +422,1817 @@ msgstr "Archivando…"
 msgid "Start your first sandbox from your terminal by running:"
 msgstr "Inicia tu primer sandbox desde la terminal ejecutando:"
 
-#: lib/tuist_web/live/sandbox_live.html.heex:105
-#: lib/tuist_web/live/sandboxes_live.ex:836
+#: lib/tuist_web/live/sandbox_live.html.heex:137 lib/tuist_web/live/sandboxes_live.ex:851 lib/tuist_web/live/simulator_live.html.heex:115 lib/tuist_web/live/simulators_live.html.heex:170
 #, elixir-autogen, elixir-format
 msgid "Created by"
 msgstr "Creado por"
 
-#: lib/tuist_web/live/sandbox_instances_live.ex:172
-#: lib/tuist_web/live/sandboxes_live.ex:826
+#: lib/tuist_web/live/sandbox_instances_live.ex:409 lib/tuist_web/live/sandboxes_live.ex:841
 #, elixir-autogen, elixir-format
 msgid "Instance"
 msgstr "Instancia"
 
-#: lib/tuist_web/live/sandbox_instances_live.html.heex:23
+#: lib/tuist_web/live/sandbox_instances_live.html.heex:200
 #, elixir-autogen, elixir-format
 msgid "Search by instance..."
 msgstr "Buscar por instancia..."
+
+#: lib/tuist_web/live/sandboxes_live.ex:172
+#, elixir-autogen, elixir-format
+msgid "Linux memory"
+msgstr "Memoria de Linux"
+
+#: lib/tuist_web/live/sandboxes_live.ex:160
+#, elixir-autogen, elixir-format
+msgid "Linux vCPUs"
+msgstr "vCPUs de Linux"
+
+#: lib/tuist_web/live/sandboxes_live.ex:192
+#, elixir-autogen, elixir-format
+msgid "Peak macOS vCPUs"
+msgstr "vCPUs máximas de macOS"
+
+#: lib/tuist_web/live/sandbox_live.ex:289
+#, elixir-autogen, elixir-format
+msgid "Resuming would exceed this account's Linux vCPU or memory limit."
+msgstr "Reanudar excedería el límite de vCPU o memoria de Linux de esta cuenta."
+
+#: lib/tuist_web/live/sandbox_live.ex:292
+#, elixir-autogen, elixir-format
+msgid "Resuming would exceed this account's macOS vCPU limit."
+msgstr "Reanudar superaría el límite de vCPU de macOS de esta cuenta."
+
+#: lib/tuist_web/live/sandboxes_live.ex:184
+#, elixir-autogen, elixir-format
+msgid "macOS vCPUs"
+msgstr "vCPU de macOS"
+
+#: lib/tuist_web/live/prebuilds_live.ex:320
+#, elixir-autogen, elixir-format
+msgid "Building"
+msgstr "Compilando"
+
+#: lib/tuist_web/live/prebuilds_live.ex:321
+#, elixir-autogen, elixir-format
+msgid "Cancelled"
+msgstr "Cancelado"
+
+#: lib/tuist_web/live/prebuilds_live.ex:245 lib/tuist_web/live/prebuilds_live.html.heex:259 lib/tuist_web/live/prebuilds_live.html.heex:384
+#, elixir-autogen, elixir-format
+msgid "Duration"
+msgstr "Duración"
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:250 lib/tuist_web/live/prebuilds_live.html.heex:359 lib/tuist_web/live/sandbox_instances_live.html.heex:57 lib/tuist_web/live/simulators_live.html.heex:43 lib/tuist_web/live/simulators_live.html.heex:47
+#, elixir-autogen, elixir-format
+msgid "Platform"
+msgstr "Plataforma"
+
+#: lib/tuist_web/live/prebuilds_live.ex:318 lib/tuist_web/live/prebuilds_live.ex:381 lib/tuist_web/live/simulators_live.ex:152
+#, elixir-autogen, elixir-format
+msgid "Ready"
+msgstr "Listo"
+
+#: lib/tuist_web/live/prebuilds_live.ex:232 lib/tuist_web/live/prebuilds_live.html.heex:244
+#, elixir-autogen, elixir-format
+msgid "Repository"
+msgstr "Repositorio"
+
+#: lib/tuist_web/live/prebuilds_live.ex:244 lib/tuist_web/live/prebuilds_live.html.heex:267 lib/tuist_web/live/prebuilds_live.html.heex:368
+#, elixir-autogen, elixir-format
+msgid "Started"
+msgstr "Iniciado"
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:106
+#, elixir-autogen, elixir-format
+msgid "How long a prebuild ran, from booting the builder Mac to saving the snapshot."
+msgstr "Tiempo que tardó un prebuild, desde el arranque del Mac compilador hasta el guardado de la instantánea."
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:351
+#, elixir-autogen, elixir-format
+msgid "Prebuild ID"
+msgstr "ID del prebuild"
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:344
+#, elixir-autogen, elixir-format
+msgid "Prebuild details"
+msgstr "Detalles del prebuild"
+
+#: lib/tuist_web/components/dashboard_navigation.ex:60 lib/tuist_web/live/prebuilds_live.ex:34 lib/tuist_web/live/prebuilds_live.html.heex:52 lib/tuist_web/live/prebuilds_live.html.heex:190 lib/tuist_web/live/prebuilds_live.html.heex:316
+#, elixir-autogen, elixir-format
+msgid "Prebuilds"
+msgstr "Precompilaciones"
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:55
+#, elixir-autogen, elixir-format
+msgid "Prebuilds started in the selected window, for a first Mac, a schedule, a changed prebuild script or an explicit request. Each is billed as sandbox minutes."
+msgstr "Precompilaciones iniciadas en la ventana seleccionada, para un primer Mac, una programación, un script de precompilación modificado o una solicitud explícita. Cada una se factura como minutos de sandbox."
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:355
+#, elixir-autogen, elixir-format
+msgid "Script"
+msgstr "Script"
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:102
+#, elixir-autogen, elixir-format
+msgid "Avg. prebuild duration"
+msgstr "Duración media de precompilación"
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:101
+#, elixir-autogen, elixir-format
+msgid "p50 prebuild duration"
+msgstr "Duración de precompilación p50"
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:100
+#, elixir-autogen, elixir-format
+msgid "p90 prebuild duration"
+msgstr "Duración de precompilación p90"
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:99
+#, elixir-autogen, elixir-format
+msgid "p99 prebuild duration"
+msgstr "Duración de precompilación p99"
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:82
+#, elixir-autogen, elixir-format
+msgid "%{percentage}%"
+msgstr "%{percentage}%"
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:72
+#, elixir-autogen, elixir-format
+msgid "Prebuild success rate"
+msgstr "Tasa de éxito de precompilaciones"
+
+#: lib/tuist_web/live/prebuilds_live.ex:359
+#, elixir-autogen, elixir-format
+msgid "Success rate"
+msgstr "Tasa de éxito"
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:75
+#, elixir-autogen, elixir-format
+msgid "The percentage of finished prebuilds that produced a snapshot. When one fails, a repository's Macs keep booting from its last ready prebuild."
+msgstr "El porcentaje de precompilaciones finalizadas que generaron una instantánea. Si una falla, los Mac del repositorio seguirán arrancando desde la última precompilación lista."
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:276
+#, elixir-autogen, elixir-format
+msgid "No prebuilds found"
+msgstr "No se encontraron precompilaciones"
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:201
+#, elixir-autogen, elixir-format
+msgid "Search by repository..."
+msgstr "Buscar por repositorio..."
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:281
+#, elixir-autogen, elixir-format
+msgid "Start one from CI with tuist sandbox prebuilds create --wait."
+msgstr "Inicia uno desde CI con tuist sandbox prebuilds create --wait."
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:451
+#, elixir-autogen, elixir-format
+msgid "Load earlier lines"
+msgstr "Cargar líneas anteriores"
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:331 lib/tuist_web/live/sandbox_live.html.heex:99 lib/tuist_web/live/sandbox_network_destination_live.html.heex:58 lib/tuist_web/live/sandbox_network_live.html.heex:17
+#, elixir-autogen, elixir-format
+msgid "Overview"
+msgstr "Resumen"
+
+#: lib/tuist_web/live/prebuilds_live.ex:303
+#, elixir-autogen, elixir-format
+msgid "The prebuild script printed nothing."
+msgstr "El script de precompilación no imprimió nada."
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:336 lib/tuist_web/live/prebuilds_live.html.heex:393 lib/tuist_web/live/simulator_live.html.heex:193
+#, elixir-autogen, elixir-format
+msgid "Logs"
+msgstr "Logs"
+
+#: lib/tuist_web/live/prebuilds_live.ex:298
+#, elixir-autogen, elixir-format
+msgid "Logs appear here once the builder Mac starts running the prebuild script."
+msgstr "Los logs aparecerán aquí una vez que el Mac de compilación comience a ejecutar el script de precompilación."
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:399
+#, elixir-autogen, elixir-format
+msgid "Logs truncated: the last 1 MiB of each stream is retained."
+msgstr "Logs truncados: se conservan los últimos 1 MiB de cada flujo."
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:454
+#, elixir-autogen, elixir-format
+msgid "No log lines match your search."
+msgstr "Ninguna línea de log coincide con tu búsqueda."
+
+#: lib/tuist_web/live/prebuilds_live.ex:301
+#, elixir-autogen, elixir-format
+msgid "No logs were collected: the builder Mac could not be reached."
+msgstr "No se recopilaron logs: no se pudo acceder al Mac de compilación."
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:409
+#, elixir-autogen, elixir-format
+msgid "Only partial logs could be collected before the builder Mac became unavailable."
+msgstr "Solo se pudieron recopilar logs parciales antes de que el Mac de compilación dejara de estar disponible."
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:429 lib/tuist_web/live/simulator_live.html.heex:632
+#, elixir-autogen, elixir-format
+msgid "Search logs..."
+msgstr "Buscar registros..."
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:376
+#, elixir-autogen, elixir-format
+msgid "Finished"
+msgstr "Finalizado"
+
+#: lib/tuist_web/live/sandbox_live.ex:295
+#, elixir-autogen, elixir-format
+msgid "Its creator is already running as many sandboxes as each member may."
+msgstr "Su creador ya está ejecutando tantos sandboxes como los permitidos por miembro."
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:233 lib/tuist_web/live/sandbox_instances_live.html.heex:232 lib/tuist_web/live/sandbox_live.html.heex:302 lib/tuist_web/live/sandbox_network_live.html.heex:243
+#, elixir-autogen, elixir-format
+msgid "Clear filters"
+msgstr "Limpiar filtros"
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:211 lib/tuist_web/live/sandbox_instances_live.html.heex:210 lib/tuist_web/live/sandbox_live.html.heex:280 lib/tuist_web/live/sandbox_network_live.html.heex:221
+#, elixir-autogen, elixir-format
+msgid "All filters in use"
+msgstr "Todos los filtros en uso"
+
+#: lib/tuist_web/live/sandbox_live.html.heex:129
+#, elixir-autogen, elixir-format
+msgid "Labels"
+msgstr "Etiquetas"
+
+#: lib/tuist_web/live/simulator_live.ex:1030
+#, elixir-autogen, elixir-format
+msgid "Home"
+msgstr "Inicio"
+
+#: lib/tuist_web/live/sandbox_live.ex:274 lib/tuist_web/live/simulator_live.ex:1266
+#, elixir-autogen, elixir-format
+msgid "Live view is not available on this server."
+msgstr "La vista en vivo no está disponible en este servidor."
+
+#: lib/tuist_web/live/simulator_live.ex:1054
+#, elixir-autogen, elixir-format
+msgid "Lock"
+msgstr "Bloquear"
+
+#: lib/tuist_web/live/sandbox_live.html.heex:430 lib/tuist_web/live/simulator_live.html.heex:323
+#, elixir-autogen, elixir-format
+msgid "Reconnecting…"
+msgstr "Reconectando…"
+
+#: lib/tuist_web/components/dashboard_navigation.ex:68 lib/tuist_web/live/simulator_live.ex:104 lib/tuist_web/live/simulator_live.ex:126 lib/tuist_web/live/simulator_live.html.heex:6 lib/tuist_web/live/simulators_live.ex:38 lib/tuist_web/live/simulators_live.html.heex:3 lib/tuist_web/live/simulators_live.html.heex:15
+#, elixir-autogen, elixir-format
+msgid "Simulators"
+msgstr "Simuladores"
+
+#: lib/tuist_web/live/sandbox_live.html.heex:429 lib/tuist_web/live/sandbox_live.html.heex:442 lib/tuist_web/live/simulator_live.html.heex:321 lib/tuist_web/live/simulator_live.html.heex:350
+#, elixir-autogen, elixir-format
+msgid "Starting the stream…"
+msgstr "Iniciando la transmisión…"
+
+#: lib/tuist_web/live/simulator_live.ex:1269
+#, elixir-autogen, elixir-format
+msgid "The live view could not start. Reload the page to retry."
+msgstr "La vista en vivo no pudo iniciarse. Recarga la página para reintentar."
+
+#: lib/tuist_web/live/simulator_live.ex:1257
+#, elixir-autogen, elixir-format
+msgid "The simulator is still booting. Reload the page in a moment."
+msgstr "El simulador aún se está iniciando. Recarga la página en un momento."
+
+#: lib/tuist_web/live/sandbox_live.html.heex:432 lib/tuist_web/live/simulator_live.html.heex:325
+#, elixir-autogen, elixir-format
+msgid "This browser can't decode the stream. Use a current Chrome, Edge or Safari."
+msgstr "Este navegador no puede decodificar la transmisión. Usa una versión actual de Chrome, Edge o Safari."
+
+#: lib/tuist_web/live/simulator_live.ex:1260 lib/tuist_web/live/simulator_live/network.ex:316
+#, elixir-autogen, elixir-format
+msgid "You don't have access to this simulator's Mac."
+msgstr "No tienes acceso al Mac de este simulador."
+
+#: lib/tuist_web/live/simulator_live.html.heex:19 lib/tuist_web/live/simulators_live.ex:150 lib/tuist_web/live/simulators_live.html.heex:53
+#, elixir-autogen, elixir-format
+msgid "iOS simulator"
+msgstr "Simulador de iOS"
+
+#: lib/tuist_web/live/simulator_live.html.heex:584
+#, elixir-autogen, elixir-format
+msgid "App log"
+msgstr "Registro de la app"
+
+#: lib/tuist_web/live/simulator_live.html.heex:229 lib/tuist_web/live/simulator_live.html.heex:330
+#, elixir-autogen, elixir-format
+msgid "Connecting"
+msgstr "Conectando"
+
+#: lib/tuist_web/live/simulators_live.html.heex:65 lib/tuist_web/live/simulators_live.html.heex:81 lib/tuist_web/live/simulators_live.html.heex:155
+#, elixir-autogen, elixir-format
+msgid "Device"
+msgstr "Dispositivo"
+
+#: lib/tuist_web/live/simulator_live.html.heex:704
+#, elixir-autogen, elixir-format
+msgid "Enter the app's bundle ID."
+msgstr "Introduce el bundle ID de la app."
+
+#: lib/tuist_web/live/sandbox_live.html.heex:396 lib/tuist_web/live/simulator_live.html.heex:241
+#, elixir-autogen, elixir-format
+msgid "Exit full screen"
+msgstr "Salir de pantalla completa"
+
+#: lib/tuist_web/live/sandbox_live.html.heex:391 lib/tuist_web/live/sandbox_live.html.heex:392 lib/tuist_web/live/sandbox_live.html.heex:395 lib/tuist_web/live/simulator_live.html.heex:236 lib/tuist_web/live/simulator_live.html.heex:237 lib/tuist_web/live/simulator_live.html.heex:240
+#, elixir-autogen, elixir-format
+msgid "Full screen"
+msgstr "Pantalla completa"
+
+#: lib/tuist_web/live/simulator_live.html.heex:331
+#, elixir-autogen, elixir-format
+msgid "Live"
+msgstr "En vivo"
+
+#: lib/tuist_web/live/simulator_live.html.heex:186 lib/tuist_web/live/simulator_live.html.heex:216
+#, elixir-autogen, elixir-format
+msgid "Live view"
+msgstr "Vista en vivo"
+
+#: lib/tuist_web/live/simulator_live.html.heex:136
+#, elixir-autogen, elixir-format
+msgid "Mac"
+msgstr "Mac"
+
+#: lib/tuist_web/live/simulator_live.html.heex:370
+#, elixir-autogen, elixir-format
+msgid "Paste"
+msgstr "Pegar"
+
+#: lib/tuist_web/live/simulator_live.html.heex:332
+#, elixir-autogen, elixir-format
+msgid "Reconnecting"
+msgstr "Reconectando"
+
+#: lib/tuist_web/live/simulator_live.html.heex:128 lib/tuist_web/live/simulators_live.html.heex:94 lib/tuist_web/live/simulators_live.html.heex:106
+#, elixir-autogen, elixir-format
+msgid "Runtime"
+msgstr "Entorno de ejecución"
+
+#: lib/tuist_web/live/simulator_live.ex:1057
+#, elixir-autogen, elixir-format
+msgid "Save screenshot"
+msgstr "Guardar captura de pantalla"
+
+#: lib/tuist_web/live/simulator_live.html.heex:111
+#, elixir-autogen, elixir-format
+msgid "Simulator ID"
+msgstr "ID del simulador"
+
+#: lib/tuist_web/live/simulator_live.html.heex:364
+#, elixir-autogen, elixir-format
+msgid "Swipe"
+msgstr "Deslizar"
+
+#: lib/tuist_web/live/simulator_live.html.heex:362
+#, elixir-autogen, elixir-format
+msgid "Tap"
+msgstr "Tocar"
+
+#: lib/tuist_web/live/simulator_live.html.heex:367
+#, elixir-autogen, elixir-format
+msgid "Two fingers"
+msgstr "Dos dedos"
+
+#: lib/tuist_web/live/simulator_live.html.heex:333
+#, elixir-autogen, elixir-format
+msgid "Unavailable"
+msgstr "No disponible"
+
+#: lib/tuist_web/live/simulator_live.ex:1033
+#, elixir-autogen, elixir-format
+msgid "App switcher"
+msgstr "Selector de apps"
+
+#: lib/tuist_web/live/simulator_live.html.heex:615
+#, elixir-autogen, elixir-format
+msgid "Bundle ID"
+msgstr "ID del bundle"
+
+#: lib/tuist_web/live/simulator_live.html.heex:683
+#, elixir-autogen, elixir-format
+msgid "Follow"
+msgstr "Seguir"
+
+#: lib/tuist_web/live/simulator_live.html.heex:374
+#, elixir-autogen, elixir-format
+msgid "Rotate"
+msgstr "Rotar"
+
+#: lib/tuist_web/live/simulator_live.ex:1039
+#, elixir-autogen, elixir-format
+msgid "Rotate left"
+msgstr "Rotar a la izquierda"
+
+#: lib/tuist_web/live/simulator_live.ex:1044
+#, elixir-autogen, elixir-format
+msgid "Rotate right"
+msgstr "Rotar a la derecha"
+
+#: lib/tuist_web/live/simulator_live.ex:1049
+#, elixir-autogen, elixir-format
+msgid "Shake"
+msgstr "Agitar"
+
+#: lib/tuist_web/live/simulator_live.html.heex:655 lib/tuist_web/live/simulator_live.html.heex:684
+#, elixir-autogen, elixir-format
+msgid "Stop"
+msgstr "Detener"
+
+#: lib/tuist_web/live/simulator_live.html.heex:699
+#, elixir-autogen, elixir-format
+msgid "The log stopped. Follow it again to resume."
+msgstr "El registro se detuvo. Vuelve a seguirlo para reanudar."
+
+#: lib/tuist_web/live/simulator_live.html.heex:693
+#, elixir-autogen, elixir-format
+msgid "Waiting for the live view before following the log."
+msgstr "Esperando la vista en vivo antes de seguir el registro."
+
+#: lib/tuist_web/live/simulator_live.html.heex:18 lib/tuist_web/live/simulators_live.ex:149 lib/tuist_web/live/simulators_live.html.heex:58
+#, elixir-autogen, elixir-format
+msgid "Android emulator"
+msgstr "Emulador de Android"
+
+#: lib/tuist_web/live/simulator_live.ex:1027
+#, elixir-autogen, elixir-format
+msgid "Back"
+msgstr "Atrás"
+
+#: lib/tuist_web/live/simulator_live.html.heex:703
+#, elixir-autogen, elixir-format
+msgid "Enter the app's package name."
+msgstr "Introduce el nombre del paquete de la app."
+
+#: lib/tuist_web/live/simulator_live.html.heex:135
+#, elixir-autogen, elixir-format
+msgid "Host"
+msgstr "Host"
+
+#: lib/tuist_web/live/simulator_live.html.heex:614
+#, elixir-autogen, elixir-format
+msgid "Package name"
+msgstr "Nombre del paquete"
+
+#: lib/tuist_web/live/simulator_live.ex:1263
+#, elixir-autogen, elixir-format
+msgid "This simulator's host predates live view. Create a new simulator to watch it."
+msgstr "El host de este simulador es anterior a la vista en vivo. Crea un nuevo simulador para verlo."
+
+#: lib/tuist_web/live/sandbox_live.html.heex:407
+#, elixir-autogen, elixir-format
+msgid "Retry"
+msgstr "Reintentar"
+
+#: lib/tuist_web/live/sandbox_live.html.heex:111 lib/tuist_web/live/sandbox_live.html.heex:381
+#, elixir-autogen, elixir-format
+msgid "Screen"
+msgstr "Pantalla"
+
+#: lib/tuist_web/live/sandbox_live.html.heex:408
+#, elixir-autogen, elixir-format
+msgid "Start live view"
+msgstr "Iniciar vista en vivo"
+
+#: lib/tuist_web/live/sandbox_live.ex:277
+#, elixir-autogen, elixir-format
+msgid "The live view could not start. Retry in a moment."
+msgstr "No se ha podido iniciar la vista en vivo. Reinténtalo en un momento."
+
+#: lib/tuist_web/live/sandbox_live.ex:268
+#, elixir-autogen, elixir-format
+msgid "This sandbox's image predates live view. Sandboxes created after the next image update show it."
+msgstr "La imagen de este sandbox es anterior a la vista en vivo. Los sandboxes creados tras la próxima actualización de la imagen la mostrarán."
+
+#: lib/tuist_web/live/sandbox_live.ex:264
+#, elixir-autogen, elixir-format
+msgid "You don't have access to this sandbox's screen."
+msgstr "No tienes acceso a la pantalla de este sandbox."
+
+#: lib/tuist_web/live/simulator_live.html.heex:594
+#, elixir-autogen, elixir-format
+msgid "Choose an app"
+msgstr "Elige una app"
+
+#: lib/tuist_web/live/simulator_live.html.heex:667 lib/tuist_web/live/simulator_live/network.ex:276 lib/tuist_web/live/simulator_live/network.ex:277
+#, elixir-autogen, elixir-format
+msgid "Clear"
+msgstr "Limpiar"
+
+#: lib/tuist_web/live/simulator_live.ex:1222
+#, elixir-autogen, elixir-format
+msgid "Other bundle ID…"
+msgstr "Otro bundle ID…"
+
+#: lib/tuist_web/live/simulator_live.ex:1220
+#, elixir-autogen, elixir-format
+msgid "Other package name…"
+msgstr "Otro nombre de paquete…"
+
+#: lib/tuist_web/live/simulator_live.ex:1242
+#, elixir-autogen, elixir-format
+msgid "Pick an app to follow its log live."
+msgstr "Elige una app para seguir su log en vivo."
+
+#: lib/tuist_web/live/simulator_live.html.heex:687
+#, elixir-autogen, elixir-format
+msgid "Following %{app}"
+msgstr "Siguiendo a %{app}"
+
+#: lib/tuist_web/live/simulator_live.html.heex:690
+#, elixir-autogen, elixir-format
+msgid "Stopped following %{app}"
+msgstr "Seguimiento de %{app} detenido"
+
+#: lib/tuist_web/live/simulator_live.html.heex:709
+#, elixir-autogen, elixir-format
+msgid "The app's log lines appear here as it writes them."
+msgstr "Las líneas de log de la app aparecen aquí a medida que se generan."
+
+#: lib/tuist_web/live/simulator_live.html.heex:642
+#, elixir-autogen, elixir-format
+msgid "Timestamps"
+msgstr "Marcas de tiempo"
+
+#: lib/tuist_web/live/simulator_live.html.heex:252
+#, elixir-autogen, elixir-format
+msgid "Device controls"
+msgstr "Controles del dispositivo"
+
+#: lib/tuist_web/live/simulators_live.ex:154
+#, elixir-autogen, elixir-format
+msgid "Booting"
+msgstr "Iniciando"
+
+#: lib/tuist_web/live/simulators_live.html.heex:188
+#, elixir-autogen, elixir-format
+msgid "No simulators yet"
+msgstr "Aún no hay simuladores"
+
+#: lib/tuist_web/live/simulators_live.html.heex:5
+#, elixir-autogen, elixir-format
+msgid "The account's cloud iOS simulators and Android emulators. Open one to use it in the browser."
+msgstr "Simuladores de iOS y emuladores de Android en la nube de la cuenta. Abre uno para usarlo en el navegador."
+
+#: lib/tuist_web/live/sandbox_live.html.heex:417
+#, elixir-autogen, elixir-format
+msgid "Watch and use the sandbox's whole screen live in your browser. Starting it resumes a paused sandbox; it stops five minutes after you leave this tab."
+msgstr "Observa y utiliza la pantalla completa del sandbox en directo en tu navegador. Al iniciarlo, se reanuda un sandbox en pausa; se detiene cinco minutos después de que salgas de esta pestaña."
+
+#: lib/tuist_web/live/simulators_live.html.heex:132
+#, elixir-autogen, elixir-format
+msgid "Create"
+msgstr "Crear"
+
+#: lib/tuist_web/live/simulators_live.html.heex:190
+#, elixir-autogen, elixir-format
+msgid "Create one here or with tuist simulator create --device \"iPhone 18 Pro\"."
+msgstr "Crea uno aquí o con tuist simulator create --device \"iPhone 18 Pro\"."
+
+#: lib/tuist_web/live/simulators_live.html.heex:22 lib/tuist_web/live/simulators_live.html.heex:31
+#, elixir-autogen, elixir-format
+msgid "Create simulator"
+msgstr "Crear simulador"
+
+#: lib/tuist_web/live/sandbox_instances_live.html.heex:171 lib/tuist_web/live/simulators_live.html.heex:131
+#, elixir-autogen, elixir-format
+msgid "Creating…"
+msgstr "Creando…"
+
+#: lib/tuist_web/live/simulator_live.html.heex:910 lib/tuist_web/live/simulator_live.html.heex:933
+#, elixir-autogen, elixir-format
+msgid "Delete simulator"
+msgstr "Eliminar simulador"
+
+#: lib/tuist_web/live/simulator_live.html.heex:728
+#, elixir-autogen, elixir-format
+msgid "The account's newest previews with an Android build."
+msgstr "Las previsualizaciones más recientes de la cuenta con un build de Android."
+
+#: lib/tuist_web/live/simulator_live.html.heex:730
+#, elixir-autogen, elixir-format
+msgid "The account's newest previews with an iOS simulator build."
+msgstr "Las previsualizaciones más recientes de la cuenta con un build del simulador de iOS."
+
+#: lib/tuist_web/live/simulator_live.html.heex:912
+#, elixir-autogen, elixir-format
+msgid "The device and the apps on it are deleted. Anyone watching it loses the live view."
+msgstr "El dispositivo y las aplicaciones que contiene se eliminan. Cualquier persona que lo esté observando perderá la vista en directo."
+
+#: lib/tuist_web/live/simulators_live.ex:174
+#, elixir-autogen, elixir-format
+msgid "The simulator could not be created. Please retry."
+msgstr "No se ha podido crear el simulador. Inténtalo de nuevo."
+
+#: lib/tuist_web/live/simulator_live.ex:720
+#, elixir-autogen, elixir-format
+msgid "The simulator could not boot and was removed."
+msgstr "El simulador no se ha podido iniciar y se ha eliminado."
+
+#: lib/tuist_web/live/simulator_live.ex:752
+#, elixir-autogen, elixir-format
+msgid "The simulator could not boot."
+msgstr "El simulador no se ha podido iniciar."
+
+#: lib/tuist_web/live/simulators_live.html.heex:24
+#, elixir-autogen, elixir-format
+msgid "Boots a device on Tuist's Macs or Android hosts."
+msgstr "Inicia un dispositivo en los Mac de Tuist o en hosts de Android."
+
+#: lib/tuist_web/live/simulators_live.html.heex:68
+#, elixir-autogen, elixir-format
+msgid "The Android hardware profile to boot."
+msgstr "El perfil de hardware de Android que se iniciará."
+
+#: lib/tuist_web/live/simulators_live.html.heex:70
+#, elixir-autogen, elixir-format
+msgid "The iPhone or iPad to boot, on the newest iOS the Macs have."
+msgstr "El iPhone o iPad que se iniciará, con el iOS más reciente disponible en los Mac."
+
+#: lib/tuist_web/live/simulator_live.html.heex:408 lib/tuist_web/live/simulator_live.html.heex:450 lib/tuist_web/live/simulator_live.html.heex:549 lib/tuist_web/live/simulator_live.html.heex:550
+#, elixir-autogen, elixir-format
+msgid "Activity"
+msgstr "Actividad"
+
+#: lib/tuist_web/live/simulator_live.ex:1148
+#, elixir-autogen, elixir-format
+msgid "Changed a privacy permission"
+msgstr "Cambió un permiso de privacidad"
+
+#: lib/tuist_web/live/simulator_live.ex:1141
+#, elixir-autogen, elixir-format
+msgid "Changed settings"
+msgstr "Cambió la configuración"
+
+#: lib/tuist_web/live/simulator_live.ex:1142
+#, elixir-autogen, elixir-format
+msgid "Changed the status bar"
+msgstr "Cambió la barra de estado"
+
+#: lib/tuist_web/live/simulator_live.ex:1081
+#, elixir-autogen, elixir-format
+msgid "Created %{device}"
+msgstr "Creó %{device}"
+
+#: lib/tuist_web/live/simulator_live.ex:1083
+#, elixir-autogen, elixir-format
+msgid "Created the simulator"
+msgstr "Creó el simulador"
+
+#: lib/tuist_web/live/simulator_live.ex:1204
+#, elixir-autogen, elixir-format
+msgid "Dashboard"
+msgstr "Panel"
+
+#: lib/tuist_web/live/simulator_live.html.heex:482
+#, elixir-autogen, elixir-format
+msgid "Failed: %{code}"
+msgstr "Error: %{code}"
+
+#: lib/tuist_web/live/simulator_live.ex:1109
+#, elixir-autogen, elixir-format
+msgid "Filled a text field"
+msgstr "Rellenó un campo de texto"
+
+#: lib/tuist_web/live/simulator_live.ex:1110
+#, elixir-autogen, elixir-format
+msgid "Filled “%{element}”"
+msgstr "Se ha rellenado “%{element}”"
+
+#: lib/tuist_web/live/simulator_live.ex:1087
+#, elixir-autogen, elixir-format
+msgid "Installed %{app}"
+msgstr "Se ha instalado %{app}"
+
+#: lib/tuist_web/live/simulator_live.ex:1089
+#, elixir-autogen, elixir-format
+msgid "Installed an app"
+msgstr "Se ha instalado una app"
+
+#: lib/tuist_web/live/simulator_live.ex:1091
+#, elixir-autogen, elixir-format
+msgid "Launched %{app}"
+msgstr "Se ha lanzado %{app}"
+
+#: lib/tuist_web/live/simulator_live.ex:1093
+#, elixir-autogen, elixir-format
+msgid "Launched an app"
+msgstr "Se ha lanzado una app"
+
+#: lib/tuist_web/live/simulator_live.html.heex:455
+#, elixir-autogen, elixir-format
+msgid "Nothing yet. What agents and people do to this simulator through the CLI, MCP, the API or this page shows up here."
+msgstr "Todavía no hay nada. Las acciones que los agentes y las personas realizan en este simulador a través de la CLI, MCP, la API o esta página se muestran aquí."
+
+#: lib/tuist_web/live/simulator_live.ex:1096
+#, elixir-autogen, elixir-format
+msgid "Opened %{url}"
+msgstr "Se ha abierto %{url}"
+
+#: lib/tuist_web/live/simulator_live.ex:1098
+#, elixir-autogen, elixir-format
+msgid "Opened a URL"
+msgstr "Se ha abierto una URL"
+
+#: lib/tuist_web/live/simulator_live.ex:1131
+#, elixir-autogen, elixir-format
+msgid "Opened the app switcher"
+msgstr "Se ha abierto el selector de apps"
+
+#: lib/tuist_web/live/simulator_live.ex:1085
+#, elixir-autogen, elixir-format
+msgid "Opened the live view"
+msgstr "Se ha abierto la vista en vivo"
+
+#: lib/tuist_web/live/simulator_live.ex:1116
+#, elixir-autogen, elixir-format
+msgid "Pasted text"
+msgstr "Se ha pegado texto"
+
+#: lib/tuist_web/live/simulator_live.ex:1126
+#, elixir-autogen, elixir-format
+msgid "Pinched"
+msgstr "Se ha pellizcado"
+
+#: lib/tuist_web/live/simulator_live.ex:1123
+#, elixir-autogen, elixir-format
+msgid "Pressed %{button}"
+msgstr "Se ha pulsado %{button}"
+
+#: lib/tuist_web/live/simulator_live.ex:1125
+#, elixir-autogen, elixir-format
+msgid "Pressed a button"
+msgstr "Botón pulsado"
+
+#: lib/tuist_web/live/simulator_live.ex:1120
+#, elixir-autogen, elixir-format
+msgid "Pressed a key"
+msgstr "Tecla pulsada"
+
+#: lib/tuist_web/live/simulator_live.ex:1118
+#, elixir-autogen, elixir-format
+msgid "Pressed key %{key}"
+msgstr "Tecla %{key} pulsada"
+
+#: lib/tuist_web/live/simulator_live.ex:1146
+#, elixir-autogen, elixir-format
+msgid "Privacy: %{action} %{service}"
+msgstr "Privacidad: %{action} %{service}"
+
+#: lib/tuist_web/live/simulator_live.ex:1127
+#, elixir-autogen, elixir-format
+msgid "Rotated left"
+msgstr "Girado a la izquierda"
+
+#: lib/tuist_web/live/simulator_live.ex:1128
+#, elixir-autogen, elixir-format
+msgid "Rotated right"
+msgstr "Girado a la derecha"
+
+#: lib/tuist_web/live/simulator_live.ex:1129
+#, elixir-autogen, elixir-format
+msgid "Rotated the device"
+msgstr "Dispositivo girado"
+
+#: lib/tuist_web/live/simulator_live.ex:1140
+#, elixir-autogen, elixir-format
+msgid "Sent a notification"
+msgstr "Notificación enviada"
+
+#: lib/tuist_web/live/simulator_live.ex:1138
+#, elixir-autogen, elixir-format
+msgid "Sent a notification to %{app}"
+msgstr "Notificación enviada a %{app}"
+
+#: lib/tuist_web/live/simulator_live.ex:1143
+#, elixir-autogen, elixir-format
+msgid "Set the clipboard"
+msgstr "Portapapeles establecido"
+
+#: lib/tuist_web/live/simulator_live.ex:1130
+#, elixir-autogen, elixir-format
+msgid "Shook the device"
+msgstr "Dispositivo agitado"
+
+#: lib/tuist_web/live/simulator_live.html.heex:524 lib/tuist_web/live/simulator_live/network.ex:506
+#, elixir-autogen, elixir-format
+msgid "Show more"
+msgstr "Mostrar más"
+
+#: lib/tuist_web/live/simulator_live.ex:1135
+#, elixir-autogen, elixir-format
+msgid "Simulated a location"
+msgstr "Ubicación simulada"
+
+#: lib/tuist_web/live/simulator_live.ex:1133
+#, elixir-autogen, elixir-format
+msgid "Started recording"
+msgstr "Grabación iniciada"
+
+#: lib/tuist_web/live/simulator_live.ex:1134
+#, elixir-autogen, elixir-format
+msgid "Stopped recording"
+msgstr "Grabación detenida"
+
+#: lib/tuist_web/live/simulator_live.ex:1114
+#, elixir-autogen, elixir-format
+msgid "Swiped"
+msgstr "Se deslizó"
+
+#: lib/tuist_web/live/simulator_live.ex:1102
+#, elixir-autogen, elixir-format
+msgid "Tapped"
+msgstr "Se tocó"
+
+#: lib/tuist_web/live/simulator_live.ex:1103
+#, elixir-autogen, elixir-format
+msgid "Tapped “%{element}”"
+msgstr "Se tocó “%{element}”"
+
+#: lib/tuist_web/live/simulator_live.ex:1132
+#, elixir-autogen, elixir-format
+msgid "Took a screenshot"
+msgstr "Se tomó una captura de pantalla"
+
+#: lib/tuist_web/live/simulator_live.ex:1115
+#, elixir-autogen, elixir-format
+msgid "Typed text"
+msgstr "Se escribió texto"
+
+#: lib/tuist_web/live/simulator_live.html.heex:724
+#, elixir-autogen, elixir-format
+msgid "Launch a preview"
+msgstr "Lanzar una vista previa"
+
+#: lib/tuist_web/live/simulator_live.html.heex:39
+#, elixir-autogen, elixir-format
+msgid "Launch preview"
+msgstr "Lanzar vista previa"
+
+#: lib/tuist_web/live/simulator_live.html.heex:779
+#, elixir-autogen, elixir-format
+msgid "No previews to launch yet. Share one with tuist share, then launch it here."
+msgstr "Aún no hay vistas previas para lanzar. Comparte una con tuist share y luego lánzala aquí."
+
+#: lib/tuist_web/live/simulator_live.ex:1249
+#, elixir-autogen, elixir-format
+msgid "The simulator's Mac is busy right now. Macs are shared with CI jobs and usually free up within minutes; try again shortly."
+msgstr "El Mac del simulador está ocupado en este momento. Los Mac se comparten con trabajos de CI y suelen liberarse en cuestión de minutos; inténtalo de nuevo en un momento."
+
+#: lib/tuist_web/live/sandbox_instances_live.ex:233
+#, elixir-autogen, elixir-format
+msgid "%{memory} GB · %{count} guaranteed vCPU"
+msgid_plural "%{memory} GB · %{count} guaranteed vCPUs"
+msgstr[0] "%{memory} GB · %{count} vCPU garantizada"
+msgstr[1] "%{memory} GB · %{count} vCPUs garantizadas"
+
+#: lib/tuist_web/live/sandbox_instances_live.ex:229
+#, elixir-autogen, elixir-format
+msgid "%{vcpus} vCPUs · %{memory} GB"
+msgstr "%{vcpus} vCPU · %{memory} GB"
+
+#: lib/tuist_web/live/sandbox_instances_live.ex:275
+#, elixir-autogen, elixir-format
+msgid "Another sandbox is already named %{name}."
+msgstr "Ya existe otro sandbox llamado %{name}."
+
+#: lib/tuist_web/live/sandbox_instances_live.html.heex:172
+#, elixir-autogen, elixir-format
+msgid "Create sandbox"
+msgstr "Crear sandbox"
+
+#: lib/tuist_web/live/sandbox_instances_live.html.heex:113
+#, elixir-autogen, elixir-format
+msgid "Every Linux sandbox can use up to %{vcpus} vCPUs when its host has them free."
+msgstr "Cada sandbox de Linux puede utilizar hasta %{vcpus} vCPU cuando el host las tiene disponibles."
+
+#: lib/tuist_web/live/sandbox_instances_live.ex:281
+#, elixir-autogen, elixir-format
+msgid "Every sandbox host is busy right now. Macs are shared with CI jobs, which usually free up within minutes."
+msgstr "Todos los hosts de sandbox están ocupados en este momento. Los Mac se comparten con trabajos de CI, que suelen liberarse en cuestión de minutos."
+
+#: lib/tuist_web/live/sandbox_instances_live.ex:299
+#, elixir-autogen, elixir-format
+msgid "Linux sandboxes are not enabled for this account yet."
+msgstr "Los sandboxes de Linux aún no están habilitados para esta cuenta."
+
+#: lib/tuist_web/live/sandbox_instances_live.html.heex:44 lib/tuist_web/live/sandbox_network_live.html.heex:102 lib/tuist_web/live/sandbox_network_live.html.heex:351
+#, elixir-autogen, elixir-format
+msgid "Name"
+msgstr "Nombre"
+
+#: lib/tuist_web/live/sandbox_instances_live.html.heex:10 lib/tuist_web/live/sandbox_instances_live.html.heex:16
+#, elixir-autogen, elixir-format
+msgid "New sandbox"
+msgstr "Nuevo sandbox"
+
+#: lib/tuist_web/live/sandbox_instances_live.html.heex:46
+#, elixir-autogen, elixir-format
+msgid "Optional. Letters, digits, dots, dashes and underscores. Leave it empty for a generated name."
+msgstr "Opcional. Letras, dígitos, puntos, guiones y guiones bajos. Déjalo vacío para usar un nombre generado."
+
+#: lib/tuist_web/live/sandbox_instances_live.html.heex:142
+#, elixir-autogen, elixir-format
+msgid "Persistent"
+msgstr "Persistente"
+
+#: lib/tuist_web/live/sandbox_instances_live.html.heex:109
+#, elixir-autogen, elixir-format
+msgid "Resources"
+msgstr "Recursos"
+
+#: lib/tuist_web/live/sandbox_instances_live.html.heex:144
+#, elixir-autogen, elixir-format
+msgid "Runs without a lifetime: it sleeps when idle, wakes on the next command and is never deleted for inactivity. Otherwise it is paused after 2 hours."
+msgstr "Se ejecuta sin límite de tiempo: se suspende cuando está inactivo, se reactiva con el siguiente comando y nunca se elimina por inactividad. Si no, se pausa después de 2 horas."
+
+#: lib/tuist_web/live/sandbox_instances_live.ex:303
+#, elixir-autogen, elixir-format
+msgid "The account has used this month's free runner minutes, which sandboxes share. Upgrade the plan to keep creating sandboxes."
+msgstr "La cuenta ha agotado los minutos gratuitos de runner de este mes, que comparten los sandboxes. Mejora el plan para seguir creando sandboxes."
+
+#: lib/tuist_web/live/sandbox_instances_live.ex:290
+#, elixir-autogen, elixir-format
+msgid "The account is running all the Macs its macOS sandbox limit allows."
+msgstr "La cuenta está ejecutando todos los Mac que permite el límite de sandboxes de macOS."
+
+#: lib/tuist_web/live/sandbox_instances_live.ex:287
+#, elixir-autogen, elixir-format
+msgid "The account is using all of its Linux sandbox CPU or memory."
+msgstr "La cuenta está utilizando toda la CPU o memoria de su sandbox de Linux."
+
+#: lib/tuist_web/live/sandbox_instances_live.ex:318
+#, elixir-autogen, elixir-format
+msgid "The sandbox could not be created. Please retry."
+msgstr "No se ha podido crear el sandbox. Inténtalo de nuevo."
+
+#: lib/tuist_web/live/sandbox_instances_live.ex:310
+#, elixir-autogen, elixir-format
+msgid "Too many sandboxes were created in the last minute. Retry in %{seconds} seconds."
+msgstr "Se han creado demasiados sandboxes en el último minuto. Reinténtalo en %{seconds} segundos."
+
+#: lib/tuist_web/live/sandbox_instances_live.html.heex:89
+#, elixir-autogen, elixir-format
+msgid "Xcode version"
+msgstr "Versión de Xcode"
+
+#: lib/tuist_web/live/sandbox_instances_live.ex:293
+#, elixir-autogen, elixir-format
+msgid "You are running as many sandboxes as each member may."
+msgstr "Estás ejecutando tantos sandboxes como los permitidos por miembro."
+
+#: lib/tuist_web/live/sandbox_instances_live.ex:315
+#, elixir-autogen, elixir-format
+msgid "You don't have permission to create sandboxes in this account."
+msgstr "No tienes permiso para crear sandboxes en esta cuenta."
+
+#: lib/tuist_web/live/sandbox_instances_live.ex:296
+#, elixir-autogen, elixir-format
+msgid "macOS sandboxes are not enabled for this account yet."
+msgstr "Los sandboxes de macOS aún no están habilitados para esta cuenta."
+
+#: lib/tuist_web/live/sandbox_instances_live.html.heex:73
+#, elixir-autogen, elixir-format
+msgid "macOS version"
+msgstr "Versión de macOS"
+
+#: lib/tuist_web/live/simulator_live.ex:945
+#, elixir-autogen, elixir-format
+msgid "Installing it on the simulator…"
+msgstr "Instalándolo en el simulador…"
+
+#: lib/tuist_web/live/simulator_live.html.heex:293
+#, elixir-autogen, elixir-format
+msgid "Launching %{name}"
+msgstr "Iniciando %{name}"
+
+#: lib/tuist_web/live/simulator_live.html.heex:296
+#, elixir-autogen, elixir-format
+msgid "Launching the preview"
+msgstr "Iniciando la vista previa"
+
+#: lib/tuist_web/live/simulator_live.ex:713
+#, elixir-autogen, elixir-format
+msgid "Booting the simulator… %{seconds} s"
+msgstr "Iniciando el simulador… %{seconds} s"
+
+#: lib/tuist_web/live/simulator_live.html.heex:846
+#, elixir-autogen, elixir-format
+msgid "Run"
+msgstr "Ejecutar"
+
+#: lib/tuist_web/live/simulator_live.html.heex:848
+#, elixir-autogen, elixir-format
+msgid "Run %{name}"
+msgstr "Ejecutar %{name}"
+
+#: lib/tuist_web/live/simulator_live.html.heex:748
+#, elixir-autogen, elixir-format
+msgid "All projects"
+msgstr "Todos los proyectos"
+
+#: lib/tuist_web/live/simulator_live.html.heex:744
+#, elixir-autogen, elixir-format
+msgid "Apps in"
+msgstr "Apps en"
+
+#: lib/tuist_web/live/simulator_live.html.heex:788
+#, elixir-autogen, elixir-format
+msgid "No previews match. Try another project or search."
+msgstr "No hay vistas previas que coincidan. Prueba con otro proyecto o busca."
+
+#: lib/tuist_web/live/simulator_live.html.heex:768
+#, elixir-autogen, elixir-format
+msgid "Search previews…"
+msgstr "Buscar vistas previas…"
+
+#: lib/tuist_web/live/simulator_live.html.heex:864
+#, elixir-autogen, elixir-format
+msgid "Loading more previews…"
+msgstr "Cargando más vistas previas…"
+
+#: lib/tuist_web/live/simulators_live.html.heex:96
+#, elixir-autogen, elixir-format
+msgid "The iOS version to run. It starts on the newest the Macs have."
+msgstr "La versión de iOS a ejecutar. Comienza con la más reciente que tienen los Mac."
+
+#: lib/tuist_web/live/simulator_live.ex:939
+#, elixir-autogen, elixir-format
+msgid "Downloading %{downloaded} of %{total}"
+msgstr "Descargando %{downloaded} de %{total}"
+
+#: lib/tuist_web/live/simulator_live.ex:936
+#, elixir-autogen, elixir-format
+msgid "Preparing the download…"
+msgstr "Preparando la descarga…"
+
+#: lib/tuist_web/live/sandbox_live.ex:488
+#, elixir-autogen, elixir-format
+msgid "%{count} allowed destination"
+msgid_plural "%{count} allowed destinations"
+msgstr[0] "%{count} destino permitido"
+msgstr[1] "%{count} destinos permitidos"
+
+#: lib/tuist_web/live/sandbox_network_live.ex:311
+#, elixir-autogen, elixir-format
+msgid "%{count} destination"
+msgid_plural "%{count} destinations"
+msgstr[0] "%{count} destino"
+msgstr[1] "%{count} destinos"
+
+#: lib/tuist_web/live/sandbox_network_live.html.heex:164
+#, elixir-autogen, elixir-format
+msgid "A policy names the destinations sandboxes may reach. Pick one when you create a sandbox, or make one the default."
+msgstr "Una política define los destinos a los que pueden acceder los sandboxes. Elige una al crear un sandbox o establece una como predeterminada."
+
+#: lib/tuist_web/live/sandbox_network_destination_live.html.heex:182
+#, elixir-autogen, elixir-format
+msgid "Address"
+msgstr "Dirección"
+
+#: lib/tuist_web/live/sandbox_live.html.heex:202 lib/tuist_web/live/sandbox_network_live.html.heex:121 lib/tuist_web/live/sandbox_network_live.html.heex:384
+#, elixir-autogen, elixir-format
+msgid "Allow and log"
+msgstr "Permitir y registrar"
+
+#: lib/tuist_web/live/sandbox_live.ex:491
+#, elixir-autogen, elixir-format
+msgid "Allowed"
+msgstr "Permitido"
+
+#: lib/tuist_web/live/sandbox_network_live.html.heex:359
+#, elixir-autogen, elixir-format
+msgid "Allowed destinations"
+msgstr "Destinos permitidos"
+
+#: lib/tuist_web/live/sandbox_network_live.html.heex:114
+#, elixir-autogen, elixir-format
+msgid "Allows"
+msgstr "Permite"
+
+#: lib/tuist_web/live/sandbox_network_live.ex:292
+#, elixir-autogen, elixir-format
+msgid "An account can have at most %{count} policies. Delete one first."
+msgstr "Una cuenta puede tener como máximo %{count} políticas. Elimina una primero."
+
+#: lib/tuist_web/live/sandbox_network_destination_live.html.heex:83 lib/tuist_web/live/sandbox_network_destination_live.html.heex:134 lib/tuist_web/live/sandbox_network_live.ex:388 lib/tuist_web/live/sandbox_network_live.html.heex:278
+#, elixir-autogen, elixir-format
+msgid "Attempts"
+msgstr "Intentos"
+
+#: lib/tuist_web/live/sandbox_network_destination_live.html.heex:48
+#, elixir-autogen, elixir-format
+msgid "Attempts count each lookup of the name, or each new connection to an address no lookup named."
+msgstr "Los intentos cuentan cada resolución del nombre, o cada nueva conexión a una dirección sin nombre resuelto."
+
+#: lib/tuist_web/live/sandbox_network_destination_live.ex:122
+#, elixir-autogen, elixir-format
+msgid "Attempts the egress policy allowed."
+msgstr "Intentos permitidos por la política de salida."
+
+#: lib/tuist_web/live/sandbox_network_destination_live.ex:113
+#, elixir-autogen, elixir-format
+msgid "Attempts the egress policy refused."
+msgstr "Intentos rechazados por la política de salida."
+
+#: lib/tuist_web/live/sandbox_network_destination_live.ex:117
+#, elixir-autogen, elixir-format
+msgid "Attempts the policy would refuse, let through because the sandbox is in observe mode."
+msgstr "Intentos que la política rechazaría, pero que se permiten porque el sandbox está en modo observación."
+
+#: lib/tuist_web/live/sandbox_network_live.html.heex:122 lib/tuist_web/live/sandbox_network_live.html.heex:381 lib/tuist_web/live/sandbox_network_live.html.heex:383
+#, elixir-autogen, elixir-format
+msgid "Block"
+msgstr "Bloquear"
+
+#: lib/tuist_web/live/sandbox_live.ex:492
+#, elixir-autogen, elixir-format
+msgid "Blocked"
+msgstr "Bloqueado"
+
+#: lib/tuist_web/live/sandbox_network_live.html.heex:401
+#, elixir-autogen, elixir-format
+msgid "Changes apply to sandboxes created afterwards. Tuist, the cache, port URLs and SSH always work."
+msgstr "Los cambios se aplican a los sandboxes creados posteriormente. Tuist, la caché, las URLs de puertos y SSH siempre funcionan."
+
+#: lib/tuist_web/live/sandbox_network_destination_live.html.heex:73 lib/tuist_web/live/sandbox_network_destination_live.html.heex:173 lib/tuist_web/live/sandbox_network_destination_live.html.heex:192
+#, elixir-autogen, elixir-format
+msgid "Connections"
+msgstr "Conexiones"
+
+#: lib/tuist_web/live/sandbox_network_live.html.heex:425
+#, elixir-autogen, elixir-format
+msgid "Create policy"
+msgstr "Crear política"
+
+#: lib/tuist_web/live/sandbox_network_live.html.heex:107
+#, elixir-autogen, elixir-format
+msgid "Default"
+msgstr "Predeterminado"
+
+#: lib/tuist_web/live/sandbox_network_live.html.heex:392
+#, elixir-autogen, elixir-format
+msgid "Default for new sandboxes"
+msgstr "Predeterminado para nuevos sandboxes"
+
+#: lib/tuist_web/live/sandbox_network_live.html.heex:439
+#, elixir-autogen, elixir-format
+msgid "Delete %{name}? Sandboxes and snapshots that use it keep their current rules."
+msgstr "¿Eliminar %{name}? Los sandboxes y snapshots que la usan mantienen sus reglas actuales."
+
+#: lib/tuist_web/live/sandbox_network_live.html.heex:437 lib/tuist_web/live/sandbox_network_live.html.heex:461
+#, elixir-autogen, elixir-format
+msgid "Delete policy"
+msgstr "Eliminar política"
+
+#: lib/tuist_web/live/sandbox_live.ex:388 lib/tuist_web/live/sandbox_live.html.heex:310 lib/tuist_web/live/sandbox_network_live.ex:392 lib/tuist_web/live/sandbox_network_live.html.heex:252
+#, elixir-autogen, elixir-format
+msgid "Destination"
+msgstr "Destino"
+
+#: lib/tuist_web/live/sandbox_network_live.html.heex:24 lib/tuist_web/live/sandbox_network_live.html.heex:178
+#, elixir-autogen, elixir-format
+msgid "Destinations"
+msgstr "Destinos"
+
+#: lib/tuist_web/live/sandbox_network_live.html.heex:141
+#, elixir-autogen, elixir-format
+msgid "Edit"
+msgstr "Editar"
+
+#: lib/tuist_web/live/sandbox_network_live.html.heex:325
+#, elixir-autogen, elixir-format
+msgid "Edit policy"
+msgstr "Editar política"
+
+#: lib/tuist_web/live/sandbox_network_destination_live.html.heex:137 lib/tuist_web/live/sandbox_network_destination_live.html.heex:198 lib/tuist_web/live/sandbox_network_live.ex:390 lib/tuist_web/live/sandbox_network_live.html.heex:281
+#, elixir-autogen, elixir-format
+msgid "Last seen"
+msgstr "Visto por última vez"
+
+#: lib/tuist_web/live/sandbox_live.ex:473
+#, elixir-autogen, elixir-format
+msgid "Logging all traffic (no internet once enforced)"
+msgstr "Registrando todo el tráfico (sin internet una vez aplicada)"
+
+#: lib/tuist_web/live/sandbox_live.ex:418 lib/tuist_web/live/sandbox_live.ex:507
+#, elixir-autogen, elixir-format
+msgid "Lookup"
+msgstr "Consulta"
+
+#: lib/tuist_web/live/sandbox_live.ex:458
+#, elixir-autogen, elixir-format
+msgid "Lookups and connections show up here about 15 seconds after they happen."
+msgstr "Las consultas y conexiones aparecen aquí unos 15 segundos después de producirse."
+
+#: lib/tuist_web/components/dashboard_navigation.ex:58 lib/tuist_web/live/sandbox_live.html.heex:105 lib/tuist_web/live/sandbox_network_destination_live.ex:33 lib/tuist_web/live/sandbox_network_destination_live.html.heex:6 lib/tuist_web/live/sandbox_network_live.ex:43 lib/tuist_web/live/sandbox_network_live.html.heex:3 lib/tuist_web/live/simulator_live.html.heex:416 lib/tuist_web/live/simulator_live.html.heex:562 lib/tuist_web/live/simulator_live.html.heex:563
+#, elixir-autogen, elixir-format
+msgid "Network"
+msgstr "Red"
+
+#: lib/tuist_web/live/sandbox_network_live.html.heex:94 lib/tuist_web/live/sandbox_network_live.html.heex:326
+#, elixir-autogen, elixir-format
+msgid "New policy"
+msgstr "Nueva política"
+
+#: lib/tuist_web/live/sandbox_live.ex:474 lib/tuist_web/live/sandbox_network_live.ex:307
+#, elixir-autogen, elixir-format
+msgid "No internet"
+msgstr "Sin internet"
+
+#: lib/tuist_web/live/sandbox_network_live.html.heex:162
+#, elixir-autogen, elixir-format
+msgid "No policies yet"
+msgstr "Aún no hay políticas"
+
+#: lib/tuist_web/live/sandbox_live.ex:452 lib/tuist_web/live/sandbox_live.ex:457 lib/tuist_web/live/sandbox_network_destination_live.html.heex:142 lib/tuist_web/live/sandbox_network_live.html.heex:73 lib/tuist_web/live/sandbox_network_live.html.heex:289
+#, elixir-autogen, elixir-format
+msgid "No traffic in this period"
+msgstr "No hay tráfico en este periodo"
+
+#: lib/tuist_web/live/sandbox_live.ex:482
+#, elixir-autogen, elixir-format
+msgid "Observing %{count} allowed destination"
+msgid_plural "Observing %{count} allowed destinations"
+msgstr[0] "Observando %{count} destino permitido"
+msgstr[1] "Observando %{count} destinos permitidos"
+
+#: lib/tuist_web/live/sandbox_network_live.html.heex:361
+#, elixir-autogen, elixir-format
+msgid "One per line: api.github.com, *.githubusercontent.com or 203.0.113.0/24. Leave it empty to turn the internet off."
+msgstr "Uno por línea: api.github.com, *.githubusercontent.com o 203.0.113.0/24. Déjalo vacío para desactivar el acceso a internet."
+
+#: lib/tuist_web/live/sandbox_live.ex:468
+#, elixir-autogen, elixir-format
+msgid "Open to the internet"
+msgstr "Abierto a internet"
+
+#: lib/tuist_web/live/sandbox_live.ex:401 lib/tuist_web/live/sandbox_live.html.heex:332 lib/tuist_web/live/sandbox_network_destination_live.html.heex:130 lib/tuist_web/live/sandbox_network_destination_live.html.heex:188 lib/tuist_web/live/sandbox_network_live.ex:440
+#, elixir-autogen, elixir-format
+msgid "Outcome"
+msgstr "Resultado"
+
+#: lib/tuist_web/live/sandbox_network_live.html.heex:264
+#, elixir-autogen, elixir-format
+msgid "Outcomes"
+msgstr "Resultados"
+
+#: lib/tuist_web/live/sandbox_network_live.html.heex:117 lib/tuist_web/live/sandbox_network_live.html.heex:374
+#, elixir-autogen, elixir-format
+msgid "Outside the list"
+msgstr "Fuera de la lista"
+
+#: lib/tuist_web/live/sandbox_network_destination_live.html.heex:144
+#, elixir-autogen, elixir-format
+msgid "Pick a longer period to see older traffic."
+msgstr "Selecciona un periodo más largo para ver tráfico más antiguo."
+
+#: lib/tuist_web/live/sandbox_network_live.html.heex:87
+#, elixir-autogen, elixir-format
+msgid "Policies"
+msgstr "Políticas"
+
+#: lib/tuist_web/live/sandbox_network_live.ex:174
+#, elixir-autogen, elixir-format
+msgid "Policy saved. Sandboxes created from now on follow it."
+msgstr "Política guardada. Los sandboxes creados a partir de ahora la seguirán."
+
+#: lib/tuist_web/live/sandbox_live.html.heex:192
+#, elixir-autogen, elixir-format
+msgid "Policy: %{name}"
+msgstr "Política: %{name}"
+
+#: lib/tuist_web/live/sandbox_network_destination_live.html.heex:185
+#, elixir-autogen, elixir-format
+msgid "Protocol"
+msgstr "Protocolo"
+
+#: lib/tuist_web/live/sandbox_network_destination_live.html.heex:127
+#, elixir-autogen, elixir-format
+msgid "Sandbox"
+msgstr "Sandbox"
+
+#: lib/tuist_web/live/sandbox_network_live.html.heex:75 lib/tuist_web/live/sandbox_network_live.html.heex:291
+#, elixir-autogen, elixir-format
+msgid "Sandboxes show up here once they have an egress policy. Pick Allow and log to log traffic without blocking anything."
+msgstr "Los sandboxes aparecen aquí una vez que tienen una política de salida. Elige Permitir y registrar para registrar el tráfico sin bloquear nada."
+
+#: lib/tuist_web/live/sandbox_network_live.html.heex:424
+#, elixir-autogen, elixir-format
+msgid "Save changes"
+msgstr "Guardar cambios"
+
+#: lib/tuist_web/live/sandbox_live.html.heex:270 lib/tuist_web/live/sandbox_network_live.html.heex:211
+#, elixir-autogen, elixir-format
+msgid "Search destinations..."
+msgstr "Buscar destinos..."
+
+#: lib/tuist_web/live/sandbox_network_live.html.heex:5
+#, elixir-autogen, elixir-format
+msgid "The policies that set what your Linux sandboxes may reach, and what they looked up and connected to."
+msgstr "Las políticas que definen a qué pueden acceder tus sandboxes de Linux, y qué buscaron y a qué se conectaron."
+
+#: lib/tuist_web/live/sandbox_live.html.heex:228 lib/tuist_web/live/sandbox_network_live.html.heex:34
+#, elixir-autogen, elixir-format
+msgid "Traffic"
+msgstr "Tráfico"
+
+#: lib/tuist_web/live/sandbox_live.ex:413 lib/tuist_web/live/sandbox_live.html.heex:329
+#, elixir-autogen, elixir-format
+msgid "Type"
+msgstr "Tipo"
+
+#: lib/tuist_web/live/sandbox_network_live.html.heex:132
+#, elixir-autogen, elixir-format
+msgid "Updated"
+msgstr "Actualizado"
+
+#: lib/tuist_web/live/sandbox_live.ex:493
+#, elixir-autogen, elixir-format
+msgid "Would block"
+msgstr "Bloquearía"
+
+#: lib/tuist_web/live/sandbox_network_live.ex:241
+#, elixir-autogen, elixir-format
+msgid "You are not authorized to perform this action."
+msgstr "No tienes autorización para realizar esta acción."
+
+#: lib/tuist_web/live/sandbox_live.ex:299
+#, elixir-autogen, elixir-format
+msgid "The account has used this month's free runner minutes, which sandboxes share. Upgrade the plan to resume this sandbox, or wait until next month."
+msgstr "La cuenta ha consumido los minutos gratuitos de runner de este mes, que comparten las sandboxes. Mejora tu plan para reanudar esta sandbox o espera hasta el próximo mes."
+
+#: lib/tuist_web/live/simulator_live.html.heex:199 lib/tuist_web/live/simulator_live/artifacts.ex:35 lib/tuist_web/live/simulator_live/artifacts.ex:36
+#, elixir-autogen, elixir-format
+msgid "Artifacts"
+msgstr "Artefactos"
+
+#: lib/tuist_web/live/simulator_live.html.heex:28
+#, elixir-autogen, elixir-format
+msgid "Deleted"
+msgstr "Eliminado"
+
+#: lib/tuist_web/live/simulator_live/artifacts.ex:101 lib/tuist_web/live/simulator_live/artifacts.ex:102 lib/tuist_web/live/simulator_live/artifacts.ex:103 lib/tuist_web/live/simulator_live/network.ex:761
+#, elixir-autogen, elixir-format
+msgid "Download"
+msgstr "Descargar"
+
+#: lib/tuist_web/live/simulator_live/artifacts.ex:118
+#, elixir-autogen, elixir-format
+msgid "Load more"
+msgstr "Cargar más"
+
+#: lib/tuist_web/live/simulator_live/artifacts.ex:45
+#, elixir-autogen, elixir-format
+msgid "No artifacts yet"
+msgstr "Aún no hay artefactos"
+
+#: lib/tuist_web/live/simulator_live/artifacts.ex:127
+#, elixir-autogen, elixir-format
+msgid "Recording"
+msgstr "Grabación"
+
+#: lib/tuist_web/live/simulator_live/artifacts.ex:70 lib/tuist_web/live/simulator_live/artifacts.ex:126
+#, elixir-autogen, elixir-format
+msgid "Screenshot"
+msgstr "Captura de pantalla"
+
+#: lib/tuist_web/live/simulator_live/artifacts.ex:47
+#, elixir-autogen, elixir-format
+msgid "Screenshots and recordings taken with tuist simulator screenshot and record, the API or MCP, or Save screenshot here appear here."
+msgstr "Las capturas de pantalla y grabaciones realizadas con tuist simulator screenshot y record, la API o MCP, o Guardar captura de pantalla aquí aparecen aquí."
+
+#: lib/tuist_web/live/simulator_live.ex:545
+#, elixir-autogen, elixir-format
+msgid "The screenshot could not be kept. Try again in a moment."
+msgstr "No se ha podido guardar la captura de pantalla. Inténtalo de nuevo en un momento."
+
+#: lib/tuist_web/live/sandbox_network_live.ex:298
+#, elixir-autogen, elixir-format
+msgid "This account changed its sandboxes' network access too often. Retry in %{count} minute."
+msgid_plural "This account changed its sandboxes' network access too often. Retry in %{count} minutes."
+msgstr[0] "Esta cuenta ha cambiado el acceso a la red de sus sandboxes con demasiada frecuencia. Reinténtalo en %{count} minuto."
+msgstr[1] "Esta cuenta ha cambiado el acceso a la red de sus sandboxes con demasiada frecuencia. Reinténtalo en %{count} minutos."
+
+#: lib/tuist_web/live/simulator_live.ex:1084
+#, elixir-autogen, elixir-format
+msgid "Paused the simulator"
+msgstr "Simulador en pausa"
+
+#: lib/tuist_web/live/simulator_live.ex:843
+#, elixir-autogen, elixir-format
+msgid "Paused. Its apps and data are saved."
+msgstr "En pausa. Sus apps y datos están guardados."
+
+#: lib/tuist_web/live/simulator_live.html.heex:334
+#, elixir-autogen, elixir-format
+msgid "Pausing"
+msgstr "Pausando"
+
+#: lib/tuist_web/live/simulators_live.ex:162
+#, elixir-autogen, elixir-format
+msgid "Restoring"
+msgstr "Restaurando"
+
+#: lib/tuist_web/live/simulator_live.ex:875
+#, elixir-autogen, elixir-format
+msgid "Restoring the simulator… %{seconds} s"
+msgstr "Restaurando el simulador… %{seconds} s"
+
+#: lib/tuist_web/live/simulator_live.ex:872
+#, elixir-autogen, elixir-format
+msgid "Saving the simulator before restoring it…"
+msgstr "Guardando el simulador antes de restaurarlo…"
+
+#: lib/tuist_web/live/simulator_live.ex:784
+#, elixir-autogen, elixir-format
+msgid "Saving the simulator's apps and data…"
+msgstr "Guardando las apps y los datos del simulador…"
+
+#: lib/tuist_web/live/simulator_live.ex:798
+#, elixir-autogen, elixir-format
+msgid "The simulator could not be paused and is still running. Please retry."
+msgstr "No se ha podido pausar el simulador y sigue en ejecución. Inténtalo de nuevo."
+
+#: lib/tuist_web/live/simulator_live.ex:849
+#, elixir-autogen, elixir-format
+msgid "The simulator could not be restored on a Mac right now. It stays paused with its apps and data; reload the page to try again."
+msgstr "No se ha podido restaurar el simulador en un Mac en este momento. Permanece en pausa con sus apps y datos; recarga la página para intentarlo de nuevo."
+
+#: lib/tuist_web/live/simulator_live.ex:245 lib/tuist_web/live/simulator_live.ex:745 lib/tuist_web/live/simulator_live.ex:806
+#, elixir-autogen, elixir-format
+msgid "The simulator was deleted."
+msgstr "El simulador se ha eliminado."
+
+#: lib/tuist_web/live/simulator_live.ex:865
+#, elixir-autogen, elixir-format
+msgid "This simulator's Mac reached the end of its day, so the simulator was saved and is moving to another Mac. Its apps restart from their launch screen with their data. %{seconds} s"
+msgstr "El Mac de este simulador ha llegado al final de su jornada, por lo que se ha guardado y se está trasladando a otro Mac. Sus apps se reiniciarán desde su pantalla de inicio conservando sus datos. %{seconds} s"
+
+#: lib/tuist_web/live/simulator_live.ex:856
+#, elixir-autogen, elixir-format
+msgid "Your account already runs %{limit} simulators, as many as its limit allows. It stays paused with its apps and data; delete a simulator or wait until one is paused, then reload the page."
+msgstr "Tu cuenta ya ejecuta %{limit} simuladores, el máximo que permite su límite. Permanece en pausa con sus apps y datos; elimina un simulador o espera hasta que se pause uno y, a continuación, recarga la página."
+
+#: lib/tuist_web/live/simulator_live/network.ex:529
+#, elixir-autogen, elixir-format
+msgid "API"
+msgstr "API"
+
+#: lib/tuist_web/live/simulator_live/network.ex:347
+#, elixir-autogen, elixir-format
+msgid "About recording headers and bodies"
+msgstr "Acerca de la grabación de cabeceras y cuerpos"
+
+#: lib/tuist_web/live/simulator_live/network.ex:528
+#, elixir-autogen, elixir-format
+msgid "All"
+msgstr "Todos"
+
+#: lib/tuist_web/live/simulator_live/network.ex:592
+#, elixir-autogen, elixir-format
+msgid "All requests"
+msgstr "Todas las solicitudes"
+
+#: lib/tuist_web/live/simulator_live/network.ex:743
+#, elixir-autogen, elixir-format
+msgid "Binary body, %{size}. Download the HAR file to see it."
+msgstr "Cuerpo binario, %{size}. Descarga el archivo HAR para verlo."
+
+#: lib/tuist_web/live/simulator_live/network.ex:254
+#, elixir-autogen, elixir-format
+msgid "Capturing"
+msgstr "Capturando"
+
+#: lib/tuist_web/live/simulator_live/network.ex:757
+#, elixir-autogen, elixir-format
+msgid "Connect"
+msgstr "Conectar"
+
+#: lib/tuist_web/live/simulator_live/network.ex:602
+#, elixir-autogen, elixir-format
+msgid "Copy as cURL"
+msgstr "Copiar como cURL"
+
+#: lib/tuist_web/live/simulator_live.ex:627
+#, elixir-autogen, elixir-format
+msgid "Couldn't export the requests. Try again."
+msgstr "No se han podido exportar las solicitudes. Inténtalo de nuevo."
+
+#: lib/tuist_web/live/simulator_live/network.ex:319
+#, elixir-autogen, elixir-format
+msgid "Couldn't read the requests. Trying again…"
+msgstr "No se han podido leer las solicitudes. Reintentando…"
+
+#: lib/tuist_web/live/simulator_live/network.ex:531
+#, elixir-autogen, elixir-format
+msgid "Doc"
+msgstr "Doc"
+
+#: lib/tuist_web/live/simulator_live/network.ex:394
+#, elixir-autogen, elixir-format
+msgid "Double-click the timeline or press Home to show everything"
+msgstr "Haz doble clic en la línea de tiempo o pulsa Home para mostrarlo todo"
+
+#: lib/tuist_web/live/simulator_live/network.ex:263 lib/tuist_web/live/simulator_live/network.ex:264
+#, elixir-autogen, elixir-format
+msgid "Download HAR"
+msgstr "Descargar HAR"
+
+#: lib/tuist_web/live/simulator_live/network.ex:408
+#, elixir-autogen, elixir-format
+msgid "Drag to zoom into a time range"
+msgstr "Arrastra para hacer zoom en un intervalo de tiempo"
+
+#: lib/tuist_web/live/simulator_live/network.ex:367
+#, elixir-autogen, elixir-format
+msgid "Filter by URL"
+msgstr "Filtrar por URL"
+
+#: lib/tuist_web/live/simulator_live/network.ex:337
+#, elixir-autogen, elixir-format
+msgid "For new requests, besides method, URL, status, timing and size. Authorization and cookies stay hidden."
+msgstr "Para las nuevas peticiones, además del método, URL, estado, tiempo y tamaño, la autorización y las cookies permanecen ocultas."
+
+#: lib/tuist_web/live/simulator_live/network.ex:687
+#, elixir-autogen, elixir-format
+msgid "Headers"
+msgstr "Cabeceras"
+
+#: lib/tuist_web/live/simulator_live/network.ex:667
+#, elixir-autogen, elixir-format
+msgid "Headers and bodies weren't recorded."
+msgstr "No se han registrado las cabeceras ni los cuerpos."
+
+#: lib/tuist_web/live/simulator_live/network.ex:704
+#, elixir-autogen, elixir-format
+msgid "Hidden"
+msgstr "Oculto"
+
+#: lib/tuist_web/live/simulator_live.html.heex:398 lib/tuist_web/live/simulator_live.html.heex:399
+#, elixir-autogen, elixir-format
+msgid "Hide panel"
+msgstr "Ocultar panel"
+
+#: lib/tuist_web/live/simulator_live/network.ex:530
+#, elixir-autogen, elixir-format
+msgid "Img"
+msgstr "Img"
+
+#: lib/tuist_web/live/simulator_live/network.ex:307
+#, elixir-autogen, elixir-format
+msgid "Loading requests…"
+msgstr "Cargando peticiones…"
+
+#: lib/tuist_web/live/simulator_live/network.ex:580
+#, elixir-autogen, elixir-format
+msgid "Loading the request…"
+msgstr "Cargando la petición…"
+
+#: lib/tuist_web/live/simulator_live/network.ex:723
+#, elixir-autogen, elixir-format
+msgid "No body."
+msgstr "Sin cuerpo."
+
+#: lib/tuist_web/live/simulator_live/network.ex:465
+#, elixir-autogen, elixir-format
+msgid "No requests yet. Requests the simulator's apps make through URLSession show up here as they happen."
+msgstr "Aún no hay solicitudes. Las solicitudes que las apps del simulador realizan a través de URLSession aparecen aquí a medida que ocurren."
+
+#: lib/tuist_web/live/simulator_live/network.ex:787
+#, elixir-autogen, elixir-format
+msgid "No timing: the request reused a connection or got no response."
+msgstr "Sin tiempos: la solicitud reutilizó una conexión o no obtuvo respuesta."
+
+#: lib/tuist_web/live/simulator_live/network.ex:714
+#, elixir-autogen, elixir-format
+msgid "None."
+msgstr "Ninguno."
+
+#: lib/tuist_web/live/simulator_live.html.heex:536
+#, elixir-autogen, elixir-format
+msgid "Panel"
+msgstr "Panel"
+
+#: lib/tuist_web/live/simulator_live/network.ex:292 lib/tuist_web/live/simulator_live/network.ex:297
+#, elixir-autogen, elixir-format
+msgid "Pause capture"
+msgstr "Pausar captura"
+
+#: lib/tuist_web/live/simulator_live/network.ex:539
+#, elixir-autogen, elixir-format
+msgid "Pending"
+msgstr "Pendiente"
+
+#: lib/tuist_web/live/simulator_live/network.ex:328 lib/tuist_web/live/simulator_live/network.ex:335
+#, elixir-autogen, elixir-format
+msgid "Record headers and bodies"
+msgstr "Registrar cabeceras y cuerpos"
+
+#: lib/tuist_web/live/simulator_live/network.ex:463
+#, elixir-autogen, elixir-format
+msgid "Recording is paused."
+msgstr "La grabación está en pausa."
+
+#: lib/tuist_web/live/simulator_live/network.ex:688
+#, elixir-autogen, elixir-format
+msgid "Request"
+msgstr "Solicitud"
+
+#: lib/tuist_web/live/simulator_live/network.ex:656
+#, elixir-autogen, elixir-format
+msgid "Request headers"
+msgstr "Cabeceras de la solicitud"
+
+#: lib/tuist_web/live/simulator_live/network.ex:412
+#, elixir-autogen, elixir-format
+msgid "Request timeline. Drag across a time range to focus. Press Escape to cancel a drag, and Home or double-click to reset."
+msgstr "Línea de tiempo de la solicitud. Arrastra a lo largo de un rango de tiempo para enfocar. Pulsa Escape para cancelar el arrastre, y Home o doble clic para restablecer."
+
+#: lib/tuist_web/live/simulator_live/network.ex:244
+#, elixir-autogen, elixir-format
+msgid "Requests"
+msgstr "Peticiones"
+
+#: lib/tuist_web/live/simulator_live.html.heex:388
+#, elixir-autogen, elixir-format
+msgid "Resize panel"
+msgstr "Redimensionar panel"
+
+#: lib/tuist_web/live/simulator_live/network.ex:689
+#, elixir-autogen, elixir-format
+msgid "Response"
+msgstr "Respuesta"
+
+#: lib/tuist_web/live/simulator_live/network.ex:658
+#, elixir-autogen, elixir-format
+msgid "Response headers"
+msgstr "Cabeceras de la respuesta"
+
+#: lib/tuist_web/live/simulator_live/network.ex:291 lib/tuist_web/live/simulator_live/network.ex:296
+#, elixir-autogen, elixir-format
+msgid "Resume capture"
+msgstr "Reanudar captura"
+
+#: lib/tuist_web/live/simulator_live/network.ex:759
+#, elixir-autogen, elixir-format
+msgid "Send"
+msgstr "Enviar"
+
+#: lib/tuist_web/live/simulator_live.html.heex:540 lib/tuist_web/live/simulator_live.html.heex:541
+#, elixir-autogen, elixir-format
+msgid "Show panel"
+msgstr "Mostrar panel"
+
+#: lib/tuist_web/live/simulator_live/network.ex:516
+#, elixir-autogen, elixir-format
+msgid "Showing the latest 1,000 requests"
+msgstr "Mostrando las últimas 1.000 peticiones"
+
+#: lib/tuist_web/live/simulator_live/network.ex:735
+#, elixir-autogen, elixir-format
+msgid "Showing the start of a %{size} body. The HAR file has up to 1 MB of it."
+msgstr "Mostrando el inicio de un cuerpo de %{size}. El archivo HAR contiene hasta 1 MB del mismo."
+
+#: lib/tuist_web/live/simulator_live/network.ex:310
+#, elixir-autogen, elixir-format
+msgid "This simulator doesn't record network requests. iOS simulators created on an up-to-date host do; Android emulators don't yet."
+msgstr "Este simulador no registra peticiones de red. Los simuladores de iOS creados en un host actualizado sí lo hacen; los emuladores de Android aún no."
+
+#: lib/tuist_web/live/simulator_live/network.ex:662 lib/tuist_web/live/simulator_live/network.ex:690
+#, elixir-autogen, elixir-format
+msgid "Timing"
+msgstr "Tiempos"
+
+#: lib/tuist_web/live/simulator_live/network.ex:675
+#, elixir-autogen, elixir-format
+msgid "Turn on"
+msgstr "Activar"
+
+#: lib/tuist_web/live/simulator_live/network.ex:668
+#, elixir-autogen, elixir-format
+msgid "Turn on recording to keep them for new requests."
+msgstr "Activa el registro para conservar las nuevas peticiones."
+
+#: lib/tuist_web/live/simulator_live/network.ex:760
+#, elixir-autogen, elixir-format
+msgid "Waiting"
+msgstr "Espera"
+
+#: lib/tuist_web/live/simulator_live.ex:1158
+#, elixir-autogen, elixir-format
+msgid "Changed network capture"
+msgstr "Captura de red modificada"
+
+#: lib/tuist_web/live/simulator_live.ex:1159
+#, elixir-autogen, elixir-format
+msgid "Cleared the network requests"
+msgstr "Peticiones de red eliminadas"
+
+#: lib/tuist_web/live/simulator_live.ex:1149
+#, elixir-autogen, elixir-format
+msgid "Paused network capture"
+msgstr "Captura de red en pausa"
+
+#: lib/tuist_web/live/simulator_live.ex:1150
+#, elixir-autogen, elixir-format
+msgid "Resumed network capture"
+msgstr "Captura de red reanudada"
+
+#: lib/tuist_web/live/simulator_live.ex:1156
+#, elixir-autogen, elixir-format
+msgid "Turned off headers and bodies"
+msgstr "Encabezados y cuerpos desactivados"
+
+#: lib/tuist_web/live/simulator_live.ex:1153
+#, elixir-autogen, elixir-format
+msgid "Turned on headers and bodies"
+msgstr "Encabezados y cuerpos activados"
+
+#: lib/tuist_web/live/simulator_live.html.heex:899
+#, elixir-autogen, elixir-format
+msgid "Launch"
+msgstr "Iniciar"
+
+#: lib/tuist_web/live/simulator_live.html.heex:874
+#, elixir-autogen, elixir-format
+msgid "Launch this preview?"
+msgstr "¿Iniciar esta vista previa?"
+
+#: lib/tuist_web/live/simulator_live.html.heex:876
+#, elixir-autogen, elixir-format
+msgid "The link you opened installs and launches %{name} from %{project} on this simulator. You did not create the simulator, so this may interrupt what someone else is doing on it."
+msgstr "El enlace que abriste instala e inicia %{name} de %{project} en este simulador. No creaste el simulador, por lo que esto podría interrumpir lo que otra persona esté haciendo en él."
+
+#: lib/tuist_web/live/sandbox_network_live.html.heex:394
+#, elixir-autogen, elixir-format
+msgid "New Linux sandboxes get this policy unless they set their own. Agent sessions and Amp orbs also reach the hosts their agent needs."
+msgstr "Los nuevos sandboxes de Linux aplican esta política a menos que configuren la suya propia. Las sesiones de agentes y los Amp orbs también se conectan a los hosts que necesita su agente."
+
+#: lib/tuist_web/live/sandbox_live.ex:448
+#, elixir-autogen, elixir-format
+msgid "Change the search, the filters or the period to see more."
+msgstr "Cambia la búsqueda, los filtros o el periodo para ver más."
+
+#: lib/tuist_web/live/sandbox_network_live.ex:391 lib/tuist_web/live/sandbox_network_live.ex:453 lib/tuist_web/live/sandbox_network_live.html.heex:284
+#, elixir-autogen, elixir-format
+msgid "First reached"
+msgstr "Alcanzado por primera vez"
+
+#: lib/tuist_web/live/sandbox_network_destination_live.html.heex:38
+#, elixir-autogen, elixir-format
+msgid "First reached %{when} by"
+msgstr "Alcanzado por primera vez %{when} por"
+
+#: lib/tuist_web/live/sandbox_network_live.ex:457
+#, elixir-autogen, elixir-format
+msgid "In the last 7 days"
+msgstr "En los últimos 7 días"
+
+#: lib/tuist_web/live/sandbox_live.html.heex:183
+#, elixir-autogen, elixir-format
+msgid "Network policy"
+msgstr "Política de red"
+
+#: lib/tuist_web/live/sandbox_live.html.heex:322 lib/tuist_web/live/sandbox_network_live.html.heex:257
+#, elixir-autogen, elixir-format
+msgid "New"
+msgstr "Nuevo"
+
+#: lib/tuist_web/live/sandbox_live.ex:447
+#, elixir-autogen, elixir-format
+msgid "No matching traffic"
+msgstr "No hay tráfico coincidente"
+
+#: lib/tuist_web/live/sandbox_live.html.heex:257
+#, elixir-autogen, elixir-format
+msgid "Only people who can run commands in this sandbox can see its traffic."
+msgstr "Solo las personas que pueden ejecutar comandos en este sandbox pueden ver su tráfico."
+
+#: lib/tuist_web/live/sandbox_live.ex:387 lib/tuist_web/live/sandbox_live.html.heex:336
+#, elixir-autogen, elixir-format
+msgid "Requested at"
+msgstr "Solicitado a las"
+
+#: lib/tuist_web/live/sandbox_live.ex:453
+#, elixir-autogen, elixir-format
+msgid "Traffic is logged only while the sandbox has a network policy."
+msgstr "El tráfico se registra solo mientras el sandbox tiene una política de red."
+
+#: lib/tuist_web/live/simulator_live.html.heex:174
+#, elixir-autogen, elixir-format
+msgid "This account has used %{percent}% of this month's free minutes. When they run out, its running iOS simulators are paused. Upgrade the plan in billing settings to keep using them."
+msgstr "Esta cuenta ha usado el %{percent}% de los minutos gratuitos de este mes. Cuando se acaben, los simuladores de iOS en ejecución se pausarán. Mejora el plan en los ajustes de facturación para seguir usándolos."
+
+#: lib/tuist_web/live/simulator_live.html.heex:169
+#, elixir-autogen, elixir-format
+msgid "This account has used this month's free minutes, so its running iOS simulators are paused. Upgrade the plan in billing settings to keep using them."
+msgstr "Esta cuenta ha consumido los minutos gratuitos de este mes, por lo que sus simuladores de iOS en ejecución están en pausa. Mejora el plan en los ajustes de facturación para seguir usándolos."

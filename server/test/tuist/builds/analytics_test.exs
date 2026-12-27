@@ -1303,6 +1303,45 @@ defmodule Tuist.Builds.AnalyticsTest do
       assert got.total_build_time == 11_500
     end
 
+    test "leaves out graphs another project reported with the run's id" do
+      inserted_at = NaiveDateTime.utc_now() |> NaiveDateTime.add(-1, :day) |> NaiveDateTime.truncate(:second)
+      event = CommandEventsFixtures.command_event_fixture(duration: 1500, created_at: inserted_at)
+      other_event = CommandEventsFixtures.command_event_fixture(id: event.id, duration: 200, created_at: inserted_at)
+
+      # Graphs written before `project_id` was added hold 0.
+      legacy_event =
+        CommandEventsFixtures.command_event_fixture(
+          project_id: event.project_id,
+          duration: 10,
+          created_at: inserted_at
+        )
+
+      for {command_event, project_id, saved} <- [
+            {event, event.project_id, 3000},
+            {other_event, other_event.project_id, 70},
+            {legacy_event, 0, 5}
+          ] do
+        {:ok, _} =
+          Buffer.insert(%{
+            id: UUIDv7.generate(),
+            name: "Graph",
+            command_event_id: command_event.id,
+            project_id: project_id,
+            modules_count: nil,
+            binary_build_duration: saved,
+            inserted_at: inserted_at
+          })
+      end
+
+      Buffer.flush()
+
+      assert %{actual_build_time: 200, total_time_saved: 70} =
+               Analytics.build_time_analytics(project_id: other_event.project_id)
+
+      assert %{actual_build_time: 1510, total_time_saved: 3005} =
+               Analytics.build_time_analytics(project_id: event.project_id)
+    end
+
     test "handles empty results correctly" do
       # Given
       now_dt = DateTime.utc_now()

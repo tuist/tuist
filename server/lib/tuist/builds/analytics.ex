@@ -1081,7 +1081,10 @@ defmodule Tuist.Builds.Analytics do
     query =
       case project_id do
         nil -> query
-        _ -> where(query, [xg, e], e.project_id == ^project_id)
+        # Command event ids come from the client, so another project's graph can
+        # carry this project's event id. Graphs written before `project_id` was
+        # added hold 0.
+        _ -> where(query, [xg, e], e.project_id == ^project_id and xg.project_id in ^[0, project_id])
       end
 
     query =

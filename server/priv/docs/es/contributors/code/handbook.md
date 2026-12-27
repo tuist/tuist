@@ -9,13 +9,13 @@
 
 Fuente: [github.com/tuist/tuist/tree/main/handbook](https://github.com/tuist/tuist/tree/main/handbook)
 
-## Propósito {#what-it-is-for}
+## Para qué sirve {#what-it-is-for}
 
 El manual documenta cómo funciona Tuist como empresa: valores, políticas y prácticas de ingeniería. Es un sitio de VitePress.
 
 ## Cómo contribuir {#how-to-contribute}
 
-### Configuración local {#set-up-locally}
+### Configurar en local {#set-up-locally}
 
 ```bash
 cd handbook

@@ -1,28 +1,28 @@
-## This file is a PO Template file.
-##
-## "msgid"s here are often extracted from source code.
-## Add new messages manually only if they're dynamic
-## messages that can't be statically extracted.
-##
-## Run "mix gettext.extract" to bring this file up to
-## date. Leave "msgstr"s empty as changing them here has no
-## effect: edit them in PO (.po) files instead.
+#  This file is a PO Template file.
 #
+#  "msgid"s here are often extracted from source code.
+#  Add new messages manually only if they're dynamic
+#  messages that can't be statically extracted.
+#
+#  Run "mix gettext.extract" to bring this file up to
+#  date. Leave "msgstr"s empty as changing them here has no
+#  effect: edit them in PO (.po) files instead.
 msgid ""
-msgstr "Language: ar\nMIME-Version: 1.0\nContent-Type: text/plain; charset=UTF-8\nContent-Transfer-Encoding: 8bit\nPlural-Forms: nplurals=6; plural=(n==0 ? 0 : n==1 ? 1 : n==2 ? 2 : n%100>=3 && n%100<=10 ? 3 : n%100>=11 ? 4 : 5);\n"
+msgstr ""
+"Language: ar\n"
+"Plural-Forms: nplurals=6; plural=(n==0 ? 0 : n==1 ? 1 : n==2 ? 2 : n%100>=3 && n%100<=10 ? 3 : n%100>=11 ? 4 : 5);\n"
 
 #: lib/tuist_web/components/previews/app_preview.ex:24
 #, elixir-autogen, elixir-format
 msgid "%{app_name} icon"
-msgstr "رمز %{app_name}"
+msgstr "أيقونة %{app_name}"
 
 #: lib/tuist_web/controllers/error_html.ex:25
 #, elixir-autogen, elixir-format
 msgid "400"
 msgstr "400"
 
-#: lib/tuist_web/controllers/error_html.ex:37
-#: lib/tuist_web/controllers/error_html.ex:52
+#: lib/tuist_web/controllers/error_html.ex:37 lib/tuist_web/controllers/error_html.ex:52
 #, elixir-autogen, elixir-format
 msgid "401"
 msgstr "401"
@@ -47,10 +47,7 @@ msgstr "500"
 msgid "Account settings"
 msgstr "إعدادات الحساب"
 
-#: lib/tuist_web/components/cargo_cache_inspection.ex:334
-#: lib/tuist_web/components/percentile_dropdown_widget.ex:125
-#: lib/tuist_web/components/percentile_dropdown_widget.ex:129
-#: lib/tuist_web/live/gradle_tasks_live.ex:431
+#: lib/tuist_web/components/cargo_cache_inspection.ex:330 lib/tuist_web/components/percentile_dropdown_widget.ex:125 lib/tuist_web/components/percentile_dropdown_widget.ex:129 lib/tuist_web/live/gradle_tasks_live.ex:436
 #, elixir-autogen, elixir-format
 msgid "Avg."
 msgstr "المتوسط"
@@ -60,82 +57,67 @@ msgstr "المتوسط"
 msgid "Bad request"
 msgstr "طلب غير صالح"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:62
+#: lib/tuist_web/components/dashboard_navigation.ex:112
 #, elixir-autogen, elixir-format
 msgid "Billing"
 msgstr "الفوترة"
 
-#: lib/tuist_web/components/app_layout_components.ex:72
-#: lib/tuist_web/components/app_layout_components.ex:330
-#: lib/tuist_web/components/dashboard_navigation.ex:133
-#: lib/tuist_web/components/dashboard_search.ex:74
+#: lib/tuist_web/components/app_layout_components.ex:73 lib/tuist_web/components/app_layout_components.ex:341 lib/tuist_web/components/dashboard_navigation.ex:196 lib/tuist_web/components/dashboard_search.ex:74
 #, elixir-autogen, elixir-format
 msgid "Build Runs"
-msgstr "عمليات تشغيل البناء"
+msgstr "تشغيلات البناء"
 
-#: lib/tuist_web/components/app_layout_components.ex:61
-#: lib/tuist_web/components/app_layout_components.ex:317
-#: lib/tuist_web/components/dashboard_navigation.ex:131
-#: lib/tuist_web/components/dashboard_navigation.ex:298
+#: lib/tuist_web/components/app_layout_components.ex:62 lib/tuist_web/components/app_layout_components.ex:328 lib/tuist_web/components/dashboard_navigation.ex:194 lib/tuist_web/components/dashboard_navigation.ex:362
 #, elixir-autogen, elixir-format
 msgid "Builds"
-msgstr "عمليات البناء"
+msgstr "البناء"
 
-#: lib/tuist_web/components/app_layout_components.ex:482
-#: lib/tuist_web/components/dashboard_navigation.ex:207
-#: lib/tuist_web/components/dashboard_navigation.ex:247
+#: lib/tuist_web/components/app_layout_components.ex:500 lib/tuist_web/components/dashboard_navigation.ex:270 lib/tuist_web/components/dashboard_navigation.ex:309
 #, elixir-autogen, elixir-format
 msgid "Bundles"
 msgstr "الحزم"
 
-#: lib/tuist_web/components/runs/ran_by_badge.ex:54
-#: lib/tuist_web/live/once_runs_live.ex:921
+#: lib/tuist_web/components/runs/ran_by_badge.ex:54 lib/tuist_web/live/once_runs_live.ex:911
 #, elixir-autogen, elixir-format
 msgid "CI"
 msgstr "CI"
 
-#: lib/tuist_web/components/app_layout_components.ex:268
-#: lib/tuist_web/components/dashboard_navigation.ex:189
+#: lib/tuist_web/components/app_layout_components.ex:279 lib/tuist_web/components/dashboard_navigation.ex:252
 #, elixir-autogen, elixir-format
 msgid "Cache Runs"
-msgstr "عمليات تشغيل ذاكرة التخزين المؤقت"
+msgstr "تشغيلات ذاكرة التخزين المؤقت"
 
-#: lib/tuist_web/live/layout_live.ex:131
-#: lib/tuist_web/live/layout_live.ex:228
+#: lib/tuist_web/live/layout_live.ex:132 lib/tuist_web/live/layout_live.ex:229
 #, elixir-autogen, elixir-format
 msgid "Create organization"
-msgstr "إنشاء مؤسسة"
+msgstr "إنشاء منظمة"
 
 #: lib/tuist_web/components/account_dropdown.ex:91
 #, elixir-autogen, elixir-format
 msgid "Download macOS app"
 msgstr "تنزيل تطبيق macOS"
 
-#: lib/tuist_web/components/app_layout_components.ex:682
+#: lib/tuist_web/components/app_layout_components.ex:716
 #, elixir-autogen, elixir-format
 msgid "Emails"
-msgstr "البريد الإلكتروني"
+msgstr "الرسائل الإلكترونية"
 
-#: lib/tuist_web/controllers/error_html.ex:188
-#: lib/tuist_web/live/ops_account_kura_deployment_live.html.heex:42
-#: lib/tuist_web/live/ops_database_live.html.heex:323
+#: lib/tuist_web/controllers/error_html.ex:188 lib/tuist_web/live/ops_account_kura_deployment_live.html.heex:42 lib/tuist_web/live/ops_database_live.html.heex:323
 #, elixir-autogen, elixir-format
 msgid "Error"
 msgstr "خطأ"
 
-#: lib/tuist_web/components/app_layout_components.ex:697
-#: lib/tuist_web/components/dashboard_navigation.ex:58
+#: lib/tuist_web/components/app_layout_components.ex:731 lib/tuist_web/components/dashboard_navigation.ex:91
 #, elixir-autogen, elixir-format
 msgid "Errors"
-msgstr "أخطاء"
+msgstr "الأخطاء"
 
-#: lib/tuist_web/components/app_layout_components.ex:675
+#: lib/tuist_web/components/app_layout_components.ex:709
 #, elixir-autogen, elixir-format
 msgid "Flags"
-msgstr "رايات"
+msgstr "الأعلام"
 
-#: lib/tuist_web/components/empty_card_section.ex:29
-#: lib/tuist_web/components/public_project_cta_banner.ex:40
+#: lib/tuist_web/components/empty_card_section.ex:33 lib/tuist_web/components/public_project_cta_banner.ex:40
 #, elixir-autogen, elixir-format
 msgid "Get started"
 msgstr "ابدأ الآن"
@@ -145,14 +127,12 @@ msgstr "ابدأ الآن"
 msgid "Go to dashboard"
 msgstr "الانتقال إلى لوحة التحكم"
 
-#: lib/tuist_web/components/app_layout_components.ex:705
-#: lib/tuist_web/live/ops_account_kura_deployment_live.html.heex:52
+#: lib/tuist_web/components/app_layout_components.ex:739 lib/tuist_web/live/ops_account_kura_deployment_live.html.heex:52
 #, elixir-autogen, elixir-format
 msgid "Grafana"
-msgstr "جرافانا"
+msgstr "Grafana"
 
-#: lib/tuist_web/components/app_layout_components.ex:596
-#: lib/tuist_web/components/dashboard_navigation.ex:244
+#: lib/tuist_web/components/app_layout_components.ex:623 lib/tuist_web/components/dashboard_navigation.ex:307
 #, elixir-autogen, elixir-format
 msgid "Integrations"
 msgstr "التكاملات"
@@ -162,14 +142,12 @@ msgstr "التكاملات"
 msgid "Invalid GitHub app installation. Please try again."
 msgstr "تثبيت تطبيق GitHub غير صالح. يرجى المحاولة مرة أخرى."
 
-#: lib/tuist_web/controllers/github_app_setup_controller.ex:132
-#: lib/tuist_web/controllers/integration_installation_controller.ex:142
+#: lib/tuist_web/controllers/github_app_setup_controller.ex:132 lib/tuist_web/controllers/integration_installation_controller.ex:163
 #, elixir-autogen, elixir-format
 msgid "Invalid installation request. Please try again."
 msgstr "طلب تثبيت غير صالح. يرجى المحاولة مرة أخرى."
 
-#: lib/tuist_web/components/app_layout_components.ex:669
-#: lib/tuist_web/components/dashboard_navigation.ex:30
+#: lib/tuist_web/components/app_layout_components.ex:703 lib/tuist_web/components/dashboard_navigation.ex:40
 #, elixir-autogen, elixir-format
 msgid "Jobs"
 msgstr "المهام"
@@ -179,48 +157,32 @@ msgstr "المهام"
 msgid "Learn more"
 msgstr "اعرف المزيد"
 
-#: lib/tuist_web/components/app_layout_components.ex:663
+#: lib/tuist_web/components/app_layout_components.ex:697
 #, elixir-autogen, elixir-format
 msgid "LiveDashboard"
-msgstr "لوحة التحكم المباشرة"
+msgstr "LiveDashboard"
 
 #: lib/tuist_web/components/account_dropdown.ex:109
 #, elixir-autogen, elixir-format
 msgid "Log out"
 msgstr "تسجيل الخروج"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:49
+#: lib/tuist_web/components/dashboard_navigation.ex:82
 #, elixir-autogen, elixir-format
 msgid "Members"
 msgstr "الأعضاء"
 
-#: lib/tuist_web/components/app_layout_components.ex:251
-#: lib/tuist_web/components/dashboard_navigation.ex:187
-#: lib/tuist_web/components/dashboard_navigation.ex:299
+#: lib/tuist_web/components/app_layout_components.ex:262 lib/tuist_web/components/dashboard_navigation.ex:250 lib/tuist_web/components/dashboard_navigation.ex:363
 #, elixir-autogen, elixir-format
 msgid "Module Cache"
-msgstr "ذاكرة التخزين المؤقت للوحدة"
+msgstr "ذاكرة التخزين المؤقت للوحدات"
 
-#: lib/tuist_web/components/percentile_dropdown_widget.ex:119
-#: lib/tuist_web/live/bazel_cache_live.ex:821
-#: lib/tuist_web/live/once_cache_live.ex:893
-#: lib/tuist_web/live/xcode_cache_live.html.heex:248
-#: lib/tuist_web/live/xcode_cache_live.html.heex:265
-#: lib/tuist_web/live/xcode_cache_live.html.heex:282
-#: lib/tuist_web/live/xcode_cache_live.html.heex:337
-#: lib/tuist_web/live/xcode_cache_live.html.heex:357
-#: lib/tuist_web/live/xcode_cache_live.html.heex:377
-#: lib/tuist_web/live/xcode_cache_live.html.heex:432
-#: lib/tuist_web/live/xcode_cache_live.html.heex:452
-#: lib/tuist_web/live/xcode_cache_live.html.heex:472
+#: lib/tuist_web/components/percentile_dropdown_widget.ex:119 lib/tuist_web/live/bazel_cache_live.ex:812 lib/tuist_web/live/once_cache_live.ex:884 lib/tuist_web/live/xcode_cache_live.html.heex:239 lib/tuist_web/live/xcode_cache_live.html.heex:256 lib/tuist_web/live/xcode_cache_live.html.heex:273 lib/tuist_web/live/xcode_cache_live.html.heex:328 lib/tuist_web/live/xcode_cache_live.html.heex:348 lib/tuist_web/live/xcode_cache_live.html.heex:368 lib/tuist_web/live/xcode_cache_live.html.heex:423 lib/tuist_web/live/xcode_cache_live.html.heex:443 lib/tuist_web/live/xcode_cache_live.html.heex:463
 #, elixir-autogen, elixir-format
 msgid "N/A"
 msgstr "غير متاح"
 
-#: lib/tuist_web/components/app_components.ex:62
-#: lib/tuist_web/live/mix_build_live.html.heex:348
-#: lib/tuist_web/live/pulse_error_live.ex:299
-#: lib/tuist_web/live/pulse_live.ex:602
+#: lib/tuist_web/components/app_components.ex:62 lib/tuist_web/components/app_components.ex:91 lib/tuist_web/live/mix_build_live.html.heex:348 lib/tuist_web/live/pulse_error_live.ex:299 lib/tuist_web/live/pulse_live.ex:605 lib/tuist_web/live/pulse_symptoms_live.ex:410
 #, elixir-autogen, elixir-format
 msgid "Next"
 msgstr "التالي"
@@ -235,11 +197,10 @@ msgstr "لا توجد بيانات بعد"
 msgid "Not found"
 msgstr "غير موجود"
 
-#: lib/tuist_web/authorization.ex:27
-#: lib/tuist_web/authorization.ex:46
+#: lib/tuist_web/authorization.ex:50
 #, elixir-autogen, elixir-format
 msgid "Only operations roles can access this page."
-msgstr "يمكن لأدوار العمليات فقط الوصول إلى هذه الصفحة."
+msgstr "يمكن للأدوار التشغيلية فقط الوصول إلى هذه الصفحة."
 
 #: lib/tuist_web/controllers/error_html.ex:112
 #, elixir-autogen, elixir-format
@@ -256,11 +217,7 @@ msgstr "عذرًا، لم نتمكن من العثور على هذه الصفح�
 msgid "Operations"
 msgstr "العمليات"
 
-#: lib/tuist_web/components/app_layout_components.ex:32
-#: lib/tuist_web/components/dashboard_navigation.ex:130
-#: lib/tuist_web/live/ops_database_live.html.heex:8
-#: lib/tuist_web/live/pulse_error_live.ex:151
-#: lib/tuist_web/live/pulse_error_live.ex:167
+#: lib/tuist_web/components/app_layout_components.ex:32 lib/tuist_web/components/dashboard_navigation.ex:193 lib/tuist_web/live/ops_database_live.html.heex:8 lib/tuist_web/live/pulse_error_live.ex:151 lib/tuist_web/live/pulse_error_live.ex:167
 #, elixir-autogen, elixir-format
 msgid "Overview"
 msgstr "نظرة عامة"
@@ -268,30 +225,24 @@ msgstr "نظرة عامة"
 #: lib/tuist_web/controllers/error_html.ex:47
 #, elixir-autogen, elixir-format
 msgid "Please, make sure you are accessing the right resource and that you have the permissions to access it."
-msgstr "يرجى التأكد من أنك تصل إلى المورد الصحيح وأن لديك الصلاحيات اللازمة للوصول إليه."
+msgstr "يرجى التأكد من أنك تصل إلى المورد الصحيح وأن لديك الأذونات اللازمة للوصول إليه."
 
-#: lib/tuist_web/components/app_components.ex:53
-#: lib/tuist_web/live/pulse_error_live.ex:290
-#: lib/tuist_web/live/pulse_live.ex:593
+#: lib/tuist_web/components/app_components.ex:53 lib/tuist_web/components/app_components.ex:83 lib/tuist_web/live/pulse_error_live.ex:290 lib/tuist_web/live/pulse_live.ex:596 lib/tuist_web/live/pulse_symptoms_live.ex:397
 #, elixir-autogen, elixir-format
 msgid "Prev"
 msgstr "السابق"
 
-#: lib/tuist_web/components/app_layout_components.ex:470
-#: lib/tuist_web/components/dashboard_navigation.ex:206
-#: lib/tuist_web/components/dashboard_search.ex:76
-#: lib/tuist_web/controllers/dashboard_search_controller.ex:136
+#: lib/tuist_web/components/app_layout_components.ex:488 lib/tuist_web/components/dashboard_navigation.ex:269 lib/tuist_web/components/dashboard_search.ex:76 lib/tuist_web/controllers/dashboard_search_controller.ex:137
 #, elixir-autogen, elixir-format
 msgid "Previews"
 msgstr "المعاينات"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:33
+#: lib/tuist_web/components/dashboard_navigation.ex:43
 #, elixir-autogen, elixir-format
 msgid "Profiles"
-msgstr "الملفات الشخصية"
+msgstr "ملفات التعريف"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:21
-#: lib/tuist_web/components/dashboard_search.ex:72
+#: lib/tuist_web/components/dashboard_navigation.ex:31 lib/tuist_web/components/dashboard_search.ex:72
 #, elixir-autogen, elixir-format
 msgid "Projects"
 msgstr "المشاريع"
@@ -301,15 +252,12 @@ msgstr "المشاريع"
 msgid "Server error"
 msgstr "خطأ في الخادم"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:64
-#: lib/tuist_web/components/dashboard_navigation.ex:236
-#: lib/tuist_web/components/dashboard_navigation.ex:243
+#: lib/tuist_web/components/dashboard_navigation.ex:19 lib/tuist_web/components/dashboard_navigation.ex:119 lib/tuist_web/components/dashboard_navigation.ex:299 lib/tuist_web/components/dashboard_navigation.ex:306
 #, elixir-autogen, elixir-format
 msgid "Settings"
 msgstr "الإعدادات"
 
-#: lib/tuist_web/components/app_layout_components.ex:494
-#: lib/tuist_web/components/dashboard_navigation.ex:311
+#: lib/tuist_web/components/app_layout_components.ex:512 lib/tuist_web/components/dashboard_navigation.ex:375
 #, elixir-autogen, elixir-format
 msgid "Project Settings"
 msgstr "إعدادات المشروع"
@@ -317,7 +265,7 @@ msgstr "إعدادات المشروع"
 #: lib/tuist_web/controllers/error_html.ex:115
 #, elixir-autogen, elixir-format
 msgid "Sorry, something went wrong on our side. Contact us at contact@tuist.dev and we'll look into it."
-msgstr "عذرًا، حدث خطأ من جانبنا. تواصل معنا على contact@tuist.dev وسنقوم بالتحقيق في الأمر."
+msgstr "عذرًا، حدث خطأ ما من جانبنا. تواصل معنا على contact@tuist.dev وسنقوم بالتحقق من الأمر."
 
 #: lib/tuist_web/controllers/error_html.ex:136
 #, elixir-autogen, elixir-format
@@ -327,9 +275,9 @@ msgstr "عذرًا، الصفحة التي تبحث عنها غير موجودة
 #: lib/tuist_web/controllers/error_html.ex:72
 #, elixir-autogen, elixir-format
 msgid "Sorry, you made too many requests. Please try again later."
-msgstr "عذرًا، لقد أرسلت طلبات كثيرة جدًا. يرجى المحاولة مرة أخرى لاحقًا."
+msgstr "عذرًا، لقد أرسلت عددًا كبيرًا جدًا من الطلبات. يرجى المحاولة مرة أخرى لاحقًا."
 
-#: lib/tuist_web/components/app_layout_components.ex:689
+#: lib/tuist_web/components/app_layout_components.ex:723
 #, elixir-autogen, elixir-format
 msgid "Storage"
 msgstr "التخزين"
@@ -339,26 +287,17 @@ msgstr "التخزين"
 msgid "Switch to your preferred theme"
 msgstr "التبديل إلى السمة المفضلة لديك"
 
-#: lib/tuist_web/components/app_layout_components.ex:123
-#: lib/tuist_web/components/app_layout_components.ex:387
-#: lib/tuist_web/components/dashboard_navigation.ex:143
-#: lib/tuist_web/components/dashboard_search.ex:73
+#: lib/tuist_web/components/app_layout_components.ex:127 lib/tuist_web/components/app_layout_components.ex:398 lib/tuist_web/components/dashboard_navigation.ex:206 lib/tuist_web/components/dashboard_search.ex:73
 #, elixir-autogen, elixir-format
 msgid "Test Cases"
 msgstr "حالات الاختبار"
 
-#: lib/tuist_web/components/app_layout_components.ex:111
-#: lib/tuist_web/components/app_layout_components.ex:372
-#: lib/tuist_web/components/dashboard_navigation.ex:139
-#: lib/tuist_web/components/dashboard_search.ex:75
+#: lib/tuist_web/components/app_layout_components.ex:115 lib/tuist_web/components/app_layout_components.ex:383 lib/tuist_web/components/dashboard_navigation.ex:202 lib/tuist_web/components/dashboard_search.ex:75
 #, elixir-autogen, elixir-format
 msgid "Test Runs"
-msgstr "تشغيلات الاختبارات"
+msgstr "تشغيلات الاختبار"
 
-#: lib/tuist_web/components/app_layout_components.ex:103
-#: lib/tuist_web/components/app_layout_components.ex:359
-#: lib/tuist_web/components/dashboard_navigation.ex:137
-#: lib/tuist_web/components/dashboard_navigation.ex:297
+#: lib/tuist_web/components/app_layout_components.ex:104 lib/tuist_web/components/app_layout_components.ex:370 lib/tuist_web/components/dashboard_navigation.ex:200 lib/tuist_web/components/dashboard_navigation.ex:361
 #, elixir-autogen, elixir-format
 msgid "Tests"
 msgstr "الاختبارات"
@@ -368,63 +307,57 @@ msgstr "الاختبارات"
 msgid "The account %{account_handle} was not found."
 msgstr "لم يتم العثور على الحساب %{account_handle}."
 
-#: lib/tuist_web/authentication.ex:922
-#: lib/tuist_web/live/layout_live.ex:203
+#: lib/tuist_web/authentication.ex:1046 lib/tuist_web/live/layout_live.ex:204
 #, elixir-autogen, elixir-format
 msgid "The account you are looking for doesn't exist or has been moved."
 msgstr "الحساب الذي تبحث عنه غير موجود أو تم نقله."
 
-#: lib/tuist_web/controllers/auth_controller.ex:47
-#: lib/tuist_web/controllers/auth_controller.ex:277
+#: lib/tuist_web/controllers/auth_controller.ex:49 lib/tuist_web/controllers/auth_controller.ex:292
 #, elixir-autogen, elixir-format
 msgid "The authentication URL is not supported"
 msgstr "عنوان URL للمصادقة غير مدعوم"
 
-#: lib/tuist_web/authorization.ex:63
+#: lib/tuist_web/authorization.ex:77
 #, elixir-autogen, elixir-format
 msgid "The page you are looking for doesn't exist or has been moved."
 msgstr "الصفحة التي تبحث عنها غير موجودة أو تم نقلها."
 
-#: lib/tuist_web/controllers/preview_controller.ex:149
+#: lib/tuist_web/controllers/preview_controller.ex:150
 #, elixir-autogen, elixir-format
 msgid "The preview ipa doesn't exist or has expired."
-msgstr "ملف IPA للمعاينة غير موجود أو انتهت صلاحيته."
+msgstr "ملف المعاينة ipa غير موجود أو انتهت صلاحيته."
 
-#: lib/tuist_web/controllers/api/analytics_controller.ex:628
-#: lib/tuist_web/controllers/api/cache/plugs/loader_query_plug.ex:36
-#: lib/tuist_web/plugs/loader_plug.ex:138
+#: lib/tuist_web/controllers/api/analytics_controller.ex:688 lib/tuist_web/controllers/api/cache/plugs/loader_query_plug.ex:36 lib/tuist_web/plugs/loader_plug.ex:138
 #, elixir-autogen, elixir-format
 msgid "The project %{project_slug} was not found."
 msgstr "لم يتم العثور على المشروع %{project_slug}."
 
-#: lib/tuist_web/controllers/api/cache/plugs/loader_query_plug.ex:45
-#: lib/tuist_web/plugs/loader_plug.ex:142
+#: lib/tuist_web/controllers/api/cache/plugs/loader_query_plug.ex:45 lib/tuist_web/plugs/loader_plug.ex:142
 #, elixir-autogen, elixir-format
 msgid "The project full handle %{project_slug} is invalid. It should follow the convention 'account_handle/project_handle'."
-msgstr "مُعرِّف المشروع الكامل %{project_slug} غير صالح. يجب أن يتبع الاصطلاح 'account_handle/project_handle'."
+msgstr "المعرّف الكامل للمشروع %{project_slug} غير صالح. يجب أن يتبع الاصطلاح 'account_handle/project_handle'."
 
 #: lib/tuist_web/plugs/loader_plug.ex:100
 #, elixir-autogen, elixir-format
 msgid "The run with ID %{run_id} was not found."
-msgstr "لم يتم العثور على التنفيذ بالمعرّف %{run_id}."
+msgstr "لم يتم العثور على التشغيل بالمعرّف %{run_id}."
 
-#: lib/tuist_web/live/layout_live.ex:315
+#: lib/tuist_web/live/layout_live.ex:326
 #, elixir-autogen, elixir-format
 msgid "The run you are looking for doesn't exist or has been moved."
-msgstr "التنفيذ الذي تبحث عنه غير موجود أو تم نقله."
+msgstr "التشغيل الذي تبحث عنه غير موجود أو تم نقله."
 
 #: lib/tuist_web/controllers/error_html.ex:78
 #, elixir-autogen, elixir-format
 msgid "Too many requests"
-msgstr "طلبات كثيرة جدًا"
+msgstr "طلبات كثيرة جداً"
 
 #: lib/tuist_web/controllers/error_html.ex:79
 #, elixir-autogen, elixir-format
 msgid "Too many requests."
-msgstr "طلبات كثيرة جدًا."
+msgstr "طلبات كثيرة جداً."
 
-#: lib/tuist_web/components/app_layout_components.ex:744
-#: lib/tuist_web/components/app_layout_components.ex:782
+#: lib/tuist_web/components/app_layout_components.ex:778 lib/tuist_web/components/app_layout_components.ex:816
 #, elixir-autogen, elixir-format
 msgid "Tuist Icon"
 msgstr "أيقونة Tuist"
@@ -432,26 +365,14 @@ msgstr "أيقونة Tuist"
 #: lib/tuist_web/controllers/error_html.ex:43
 #, elixir-autogen, elixir-format
 msgid "Unauthorized"
-msgstr "غير مصرّح"
+msgstr "غير مصرح به"
 
-#: lib/tuist/report_actor.ex:72
-#: lib/tuist/report_actor.ex:75
-#: lib/tuist/utilities/date_formatter.ex:128
-#: lib/tuist/utilities/date_formatter.ex:137
-#: lib/tuist/utilities/date_formatter.ex:185
-#: lib/tuist/utilities/date_formatter.ex:219
-#: lib/tuist_web/components/runs/ran_by_badge.ex:75
-#: lib/tuist_web/live/ops_account_helpers.ex:15
-#: lib/tuist_web/live/ops_account_helpers.ex:24
-#: lib/tuist_web/live/ops_account_live.ex:1102
-#: lib/tuist_web/live/ops_account_live.ex:1138
-#: lib/tuist_web/live/sandboxes_live.ex:794
+#: lib/tuist/report_actor.ex:72 lib/tuist/report_actor.ex:75 lib/tuist/utilities/date_formatter.ex:128 lib/tuist/utilities/date_formatter.ex:137 lib/tuist/utilities/date_formatter.ex:185 lib/tuist/utilities/date_formatter.ex:219 lib/tuist_web/components/runs/ran_by_badge.ex:75 lib/tuist_web/live/ops_account_helpers.ex:15 lib/tuist_web/live/ops_account_helpers.ex:24 lib/tuist_web/live/ops_account_live.ex:1125 lib/tuist_web/live/ops_account_live.ex:1161 lib/tuist_web/live/sandboxes_live.ex:809 lib/tuist_web/live/simulator_live.html.heex:118 lib/tuist_web/live/simulator_live.html.heex:493
 #, elixir-autogen, elixir-format
 msgid "Unknown"
 msgstr "غير معروف"
 
-#: lib/tuist_web/components/app_layout_components.ex:307
-#: lib/tuist_web/components/dashboard_navigation.ex:180
+#: lib/tuist_web/components/app_layout_components.ex:318 lib/tuist_web/components/dashboard_navigation.ex:243
 #, elixir-autogen, elixir-format
 msgid "Xcode Cache"
 msgstr "ذاكرة التخزين المؤقت لـ Xcode"
@@ -461,17 +382,15 @@ msgstr "ذاكرة التخزين المؤقت لـ Xcode"
 msgid "You are not authorized to view this page"
 msgstr "غير مصرح لك بعرض هذه الصفحة"
 
-#: lib/tuist_web/authorization.ex:21
-#: lib/tuist_web/authorization.ex:40
-#: lib/tuist_web/authorization.ex:56
+#: lib/tuist_web/authorization.ex:47 lib/tuist_web/authorization.ex:70
 #, elixir-autogen, elixir-format
 msgid "You need to be authenticated to access this page."
-msgstr "يجب أن تكون مسجلاً للدخول للوصول إلى هذه الصفحة."
+msgstr "يجب تسجيل الدخول للوصول إلى هذه الصفحة."
 
-#: lib/tuist_web/controllers/user_session_controller.ex:47
+#: lib/tuist_web/controllers/user_reauthentication_controller.ex:122 lib/tuist_web/controllers/user_session_controller.ex:47
 #, elixir-autogen, elixir-format
 msgid "You've exceeded the rate limit. Try again later."
-msgstr "لقد تجاوزت حد المعدل. حاول مرة أخرى لاحقاً."
+msgstr "لقد تجاوزت حد المعدل. حاول مرة أخرى لاحقًا."
 
 #: lib/tuist_web/components/terminal.ex:10
 #, elixir-autogen, elixir-format
@@ -493,17 +412,15 @@ msgstr "p90"
 msgid "p99"
 msgstr "p99"
 
-#: lib/tuist_web/components/app_layout_components.ex:162
-#: lib/tuist_web/components/app_layout_components.ex:414
-#: lib/tuist_web/components/dashboard_navigation.ex:144
+#: lib/tuist_web/components/app_layout_components.ex:166 lib/tuist_web/components/app_layout_components.ex:437 lib/tuist_web/components/dashboard_navigation.ex:207
 #, elixir-autogen, elixir-format
 msgid "Flaky Tests"
-msgstr "اختبارات غير مستقرة"
+msgstr "الاختبارات غير المستقرة"
 
 #: lib/tuist_web/components/public_project_cta_banner.ex:33
 #, elixir-autogen, elixir-format
 msgid "Ready to speed up your builds and unlock insights for your app?"
-msgstr "هل أنت مستعد لتسريع عمليات البناء وفتح رؤى جديدة لتطبيقك؟"
+msgstr "هل أنت مستعد لتسريع عمليات البناء والحصول على رؤى قيّمة لتطبيقك؟"
 
 #: lib/tuist_web/components/public_project_cta_banner.ex:47
 #, elixir-autogen, elixir-format
@@ -513,47 +430,39 @@ msgstr "تواصل معنا"
 #: lib/tuist_web/components/public_project_cta_banner.ex:26
 #, elixir-autogen, elixir-format
 msgid "This is a public dashboard for the %{account_name}/%{project_name} project."
-msgstr "هذه لوحة تحكم عامة لمشروع %{account_name}/%{project_name}."
+msgstr "لوحة المعلومات العامة هذه خاصة بمشروع %{account_name}/%{project_name}."
 
-#: lib/tuist_web/components/app_layout_components.ex:173
-#: lib/tuist_web/components/app_layout_components.ex:425
-#: lib/tuist_web/components/dashboard_navigation.ex:145
+#: lib/tuist_web/components/app_layout_components.ex:177 lib/tuist_web/components/app_layout_components.ex:448 lib/tuist_web/components/dashboard_navigation.ex:208
 #, elixir-autogen, elixir-format
 msgid "Quarantined Tests"
 msgstr "الاختبارات المعزولة"
 
-#: lib/tuist_web/components/app_layout_components.ex:280
-#: lib/tuist_web/components/dashboard_navigation.ex:195
+#: lib/tuist_web/components/app_layout_components.ex:291 lib/tuist_web/components/dashboard_navigation.ex:258
 #, elixir-autogen, elixir-format
 msgid "Generations"
 msgstr "الأجيال"
 
-#: lib/tuist_web/components/app_layout_components.ex:449
-#: lib/tuist_web/components/dashboard_navigation.ex:182
+#: lib/tuist_web/components/app_layout_components.ex:479 lib/tuist_web/components/dashboard_navigation.ex:245
 #, elixir-autogen, elixir-format
 msgid "Gradle Cache"
 msgstr "ذاكرة التخزين المؤقت لـ Gradle"
 
-#: lib/tuist_web/live/layout_live.ex:154
+#: lib/tuist_web/live/layout_live.ex:155
 #, elixir-autogen, elixir-format
 msgid "Create project"
 msgstr "إنشاء مشروع"
 
-#: lib/tuist_web/components/app_layout_components.ex:632
-#: lib/tuist_web/components/dashboard_navigation.ex:61
-#: lib/tuist_web/live/bazel_cache_live.ex:24
-#: lib/tuist_web/live/ops_cache_live.html.heex:3
+#: lib/tuist_web/components/app_layout_components.ex:666 lib/tuist_web/components/dashboard_navigation.ex:106 lib/tuist_web/live/bazel_cache_live.ex:24 lib/tuist_web/live/ops_cache_live.html.heex:3
 #, elixir-autogen, elixir-format
 msgid "Cache"
 msgstr "ذاكرة التخزين المؤقت"
 
-#: lib/tuist_web/controllers/preview_controller.ex:170
+#: lib/tuist_web/controllers/preview_controller.ex:171
 #, elixir-autogen, elixir-format
 msgid "The preview APK doesn't exist or has expired."
-msgstr "ملف APK للمعاينة غير موجود أو انتهت صلاحيته."
+msgstr "ملف معاينة APK غير موجود أو انتهت صلاحيته."
 
-#: lib/tuist_web/components/dashboard_navigation.ex:55
-#: lib/tuist_web/live/components/machine_metrics_charts.ex:85
+#: lib/tuist_web/components/dashboard_navigation.ex:88 lib/tuist_web/live/components/machine_metrics_charts.ex:85
 #, elixir-autogen, elixir-format
 msgid "Metrics"
 msgstr "المقاييس"
@@ -563,128 +472,122 @@ msgstr "المقاييس"
 msgid "Authentication failed"
 msgstr "فشل المصادقة"
 
-#: lib/tuist_web/controllers/auth_controller.ex:793
-#: lib/tuist_web/controllers/auth_controller.ex:965
+#: lib/tuist_web/controllers/auth_controller.ex:872 lib/tuist_web/controllers/auth_controller.ex:1067
 #, elixir-autogen, elixir-format
 msgid "Your identity provider denied access. Please ask your organization admin to assign you to the Tuist application."
-msgstr "رفض موفر الهوية الخاص بك الوصول. يرجى من مسؤول مؤسستك تعيينك لتطبيق Tuist."
+msgstr "رفض موفر الهوية الخاص بك الوصول. يُرجى طلب تعيينك في تطبيق Tuist من مسؤول مؤسستك."
 
-#: lib/tuist_web/components/app_layout_components.ex:188
-#: lib/tuist_web/components/app_layout_components.ex:436
-#: lib/tuist_web/components/dashboard_navigation.ex:147
+#: lib/tuist_web/components/app_layout_components.ex:192 lib/tuist_web/components/app_layout_components.ex:459 lib/tuist_web/components/dashboard_navigation.ex:210
 #, elixir-autogen, elixir-format
 msgid "Shards"
-msgstr "أجزاء"
+msgstr "التقسيمات"
 
-#: lib/tuist_web/controllers/auth_controller.ex:802
+#: lib/tuist_web/controllers/auth_controller.ex:881
 #, elixir-autogen, elixir-format
 msgid "Authentication with the identity provider failed. Please try again."
-msgstr "فشلت المصادقة مع موفر الهوية. يرجى المحاولة مرة أخرى."
+msgstr "فشلت المصادقة مع موفر الهوية. يُرجى المحاولة مرة أخرى."
 
-#: lib/tuist_web/controllers/auth_controller.ex:1063
+#: lib/tuist_web/controllers/auth_controller.ex:1165
 #, elixir-autogen, elixir-format
 msgid "Failed to authenticate with the SSO provider. Please try again."
-msgstr "فشل في المصادقة مع موفر SSO. يرجى المحاولة مرة أخرى."
+msgstr "فشلت المصادقة مع موفر SSO. يُرجى المحاولة مرة أخرى."
 
-#: lib/tuist_web/controllers/auth_controller.ex:944
+#: lib/tuist_web/controllers/auth_controller.ex:1046
 #, elixir-autogen, elixir-format
 msgid "SSO is not fully configured for this organization. Ask an organization admin to review the SSO settings."
-msgstr "لم يتم تكوين SSO بالكامل لهذه المنظمة. اطلب من مسؤول المنظمة مراجعة إعدادات SSO."
+msgstr "لم يُجرَ إعداد SSO بالكامل لهذه المؤسسة. يُرجى طلب مراجعة مسؤول المؤسسة لإعدادات SSO."
 
-#: lib/tuist_web/controllers/auth_controller.ex:1007
+#: lib/tuist_web/controllers/auth_controller.ex:1109
 #, elixir-autogen, elixir-format
 msgid "The SSO authorization code is invalid or expired. Please restart the sign-in flow."
-msgstr "رمز تفويض SSO غير صالح أو منتهي الصلاحية. يرجى إعادة بدء عملية تسجيل الدخول."
+msgstr "رمز تفويض SSO غير صالح أو منتهي الصلاحية. يُرجى إعادة بدء تدفق تسجيل الدخول."
 
-#: lib/tuist_web/controllers/auth_controller.ex:979
+#: lib/tuist_web/controllers/auth_controller.ex:1081
 #, elixir-autogen, elixir-format
 msgid "The SSO provider callback is missing an authorization code. Please restart the sign-in flow."
-msgstr "يفتقد رد اتصال موفر SSO رمز التفويض. يرجى إعادة بدء عملية تسجيل الدخول."
+msgstr "يفتقد استدعاء موفر SSO إلى رمز تفويض. يُرجى إعادة بدء تدفق تسجيل الدخول."
 
-#: lib/tuist_web/controllers/auth_controller.ex:930
+#: lib/tuist_web/controllers/auth_controller.ex:1032
 #, elixir-autogen, elixir-format
 msgid "The SSO request is missing an organization identifier. Please start the sign-in flow again from the login page."
-msgstr "يفتقد طلب SSO معرّف المنظمة. يرجى بدء عملية تسجيل الدخول مرة أخرى من صفحة تسجيل الدخول."
+msgstr "يفتقد طلب SSO إلى معرّف المؤسسة. يُرجى بدء تدفق تسجيل الدخول مرة أخرى من صفحة تسجيل الدخول."
 
-#: lib/tuist_web/controllers/auth_controller.ex:958
+#: lib/tuist_web/controllers/auth_controller.ex:1060
 #, elixir-autogen, elixir-format
 msgid "The SSO response could not be validated because the request state did not match. Please try again."
-msgstr "تعذر التحقق من استجابة SSO لأن حالة الطلب لم تتطابق. يرجى المحاولة مرة أخرى."
+msgstr "تعذر التحقق من صحة استجابة SSO لأن حالة الطلب غير متطابقة. يُرجى المحاولة مرة أخرى."
 
-#: lib/tuist_web/controllers/auth_controller.ex:986
+#: lib/tuist_web/controllers/auth_controller.ex:1088
 #, elixir-autogen, elixir-format
 msgid "The configured SSO endpoints are invalid. Ask your organization admin to review the SSO settings."
-msgstr "نقاط نهاية SSO المُهيأة غير صالحة. اطلب من مسؤول المنظمة مراجعة إعدادات SSO."
+msgstr "نقاط نهاية SSO المهيأة غير صالحة. اطلب من مسؤول مؤسستك مراجعة إعدادات SSO."
 
 #: lib/tuist_web/components/layouts/ops.html.heex:7
 #, elixir-autogen, elixir-format
 msgid "Tuist Ops"
 msgstr "Tuist Ops"
 
-#: lib/tuist_web/controllers/auth_controller.ex:993
+#: lib/tuist_web/controllers/auth_controller.ex:1095
 #, elixir-autogen, elixir-format
 msgid "Tuist couldn't exchange the authorization code with your identity provider. Ask your organization admin to verify the SSO credentials and callback URL."
-msgstr "لم يتمكن Tuist من تبادل رمز التفويض مع موفر الهوية الخاص بك. اطلب من مسؤول المنظمة التحقق من بيانات اعتماد SSO وعنوان URL لرد الاتصال."
+msgstr "لم يتمكن Tuist من تبادل رمز التفويض مع موفر الهوية الخاص بك. اطلب من مسؤول مؤسستك التحقق من بيانات اعتماد SSO وعنوان URL للاستدعاء."
 
-#: lib/tuist_web/controllers/auth_controller.ex:1000
+#: lib/tuist_web/controllers/auth_controller.ex:1102
 #, elixir-autogen, elixir-format
 msgid "Tuist couldn't fetch your profile from your identity provider. Ask your organization admin to verify the user info endpoint and configured scopes."
-msgstr "لم يتمكن Tuist من جلب ملفك الشخصي من مزود الهوية الخاص بك. اطلب من مسؤول المنظمة التحقق من نقطة نهاية معلومات المستخدم ونطاقات الوصول المُهيأة."
+msgstr "لم يتمكن Tuist من جلب ملفك الشخصي من موفر الهوية الخاص بك. اطلب من مسؤول مؤسستك التحقق من نقطة نهاية معلومات المستخدم والنطاقات المهيأة."
 
-#: lib/tuist_web/controllers/auth_controller.ex:1056
+#: lib/tuist_web/controllers/auth_controller.ex:1158
 #, elixir-autogen, elixir-format
 msgid "We couldn't complete the SSO callback for this request. Please try again."
 msgstr "لم نتمكن من إكمال استدعاء SSO لهذا الطلب. يرجى المحاولة مرة أخرى."
 
-#: lib/tuist_web/controllers/auth_controller.ex:937
+#: lib/tuist_web/controllers/auth_controller.ex:1039
 #, elixir-autogen, elixir-format
 msgid "We couldn't find the organization for this SSO request. Please verify that you are using the correct SSO link."
-msgstr "لم نتمكن من العثور على المنظمة الخاصة بطلب SSO هذا. يرجى التحقق من أنك تستخدم رابط SSO الصحيح."
+msgstr "لم نتمكن من العثور على المؤسسة لهذا الطلب عبر SSO. يرجى التحقق من أنك تستخدم رابط SSO الصحيح."
 
-#: lib/tuist_web/controllers/auth_controller.ex:1049
+#: lib/tuist_web/controllers/auth_controller.ex:1151
 #, elixir-autogen, elixir-format
 msgid "We couldn't start the SSO flow for this organization. Please verify the SSO configuration and try again."
-msgstr "لم نتمكن من بدء تدفق SSO لهذه المنظمة. يرجى التحقق من إعدادات SSO والمحاولة مرة أخرى."
+msgstr "لم نتمكن من بدء تدفق SSO لهذه المؤسسة. يرجى التحقق من تهيئة SSO والمحاولة مرة أخرى."
 
-#: lib/tuist_web/controllers/auth_controller.ex:951
+#: lib/tuist_web/controllers/auth_controller.ex:1053 lib/tuist_web/live/choose_username_live.ex:281
 #, elixir-autogen, elixir-format
 msgid "Your SSO session has expired. Please restart the sign-in flow from the login page."
-msgstr "انتهت صلاحية جلسة SSO الخاصة بك. يرجى إعادة بدء عملية تسجيل الدخول من صفحة الدخول."
+msgstr "انتهت صلاحية جلسة SSO الخاصة بك. يرجى إعادة بدء تدفق تسجيل الدخول من صفحة تسجيل الدخول."
 
-#: lib/tuist_web/controllers/auth_controller.ex:1028
+#: lib/tuist_web/controllers/auth_controller.ex:1130
 #, elixir-autogen, elixir-format
 msgid "Your Tuist account already exists, but it isn't a member of this organization. Ask an organization admin to add you, then sign in with SSO again."
-msgstr "حساب Tuist الخاص بك موجود بالفعل، لكنه ليس عضواً في هذه المنظمة. اطلب من مسؤول المنظمة إضافتك، ثم سجّل الدخول عبر SSO مرة أخرى."
+msgstr "حساب Tuist الخاص بك موجود بالفعل، ولكنه ليس عضوًا في هذه المؤسسة. اطلب من مسؤول المؤسسة إضافتك، ثم سجل الدخول عبر SSO مرة أخرى."
 
-#: lib/tuist_web/controllers/auth_controller.ex:1014
+#: lib/tuist_web/controllers/auth_controller.ex:1116
 #, elixir-autogen, elixir-format
 msgid "Your identity provider response is missing a stable user identifier. Ask your organization admin to review the user info claims."
-msgstr "استجابة مزود الهوية الخاص بك تفتقر إلى معرف مستخدم ثابت. اطلب من مسؤول المنظمة مراجعة مطالبات معلومات المستخدم."
+msgstr "استجابة موفر الهوية الخاص بك تفتقر إلى معرّف مستخدم مستقر. اطلب من مسؤول مؤسستك مراجعة مطالبات معلومات المستخدم."
 
-#: lib/tuist_web/controllers/auth_controller.ex:1021
+#: lib/tuist_web/controllers/auth_controller.ex:1123
 #, elixir-autogen, elixir-format
 msgid "Your identity provider response is missing an email address. Ask your organization admin to include the email claim."
-msgstr "استجابة مزود الهوية الخاص بك تفتقر إلى عنوان بريد إلكتروني. اطلب من مسؤول المنظمة تضمين مطالبة البريد الإلكتروني."
+msgstr "استجابة موفر الهوية الخاص بك تفتقر إلى عنوان بريد إلكتروني. اطلب من مسؤول مؤسستك تضمين مطالبة البريد الإلكتروني."
 
-#: lib/tuist_web/controllers/auth_controller.ex:972
+#: lib/tuist_web/controllers/auth_controller.ex:1074
 #, elixir-autogen, elixir-format
 msgid "Your identity provider returned an authentication error. Please try again or contact your organization admin."
-msgstr "أعاد موفر الهوية خطأ في المصادقة. يرجى المحاولة مرة أخرى أو الاتصال بمسؤول مؤسستك."
+msgstr "أرجع موفر الهوية خطأ في المصادقة. يرجى المحاولة مرة أخرى أو التواصل مع مسؤول مؤسستك."
 
 #: lib/tuist_web/components/account_dropdown.ex:73
 #, elixir-autogen, elixir-format
 msgid "Dashboard"
 msgstr "لوحة التحكم"
 
-#: lib/tuist_web/components/app_layout_components.ex:645
-#: lib/tuist_web/live/ops_accounts_live.ex:19
-#: lib/tuist_web/live/ops_accounts_live.html.heex:3
-#: lib/tuist_web/live/ops_accounts_live.html.heex:5
+#: lib/tuist_web/components/app_layout_components.ex:679 lib/tuist_web/live/ops_accounts_live.ex:19 lib/tuist_web/live/ops_accounts_live.html.heex:3 lib/tuist_web/live/ops_accounts_live.html.heex:5
 #, elixir-autogen, elixir-format
 msgid "Accounts"
 msgstr "الحسابات"
 
-#: lib/tuist_web/components/app_layout_components.ex:602
+#: lib/tuist_web/components/app_layout_components.ex:636
 #, elixir-autogen, elixir-format
 msgid "Authentication"
 msgstr "المصادقة"
@@ -692,29 +595,24 @@ msgstr "المصادقة"
 #: lib/tuist_web/controllers/github_app_setup_controller.ex:94
 #, elixir-autogen, elixir-format
 msgid "This GitHub app installation is already connected."
-msgstr "تثبيت تطبيق GitHub هذا متصل بالفعل."
+msgstr "تطبيق GitHub هذا مثبت ومتصل بالفعل."
 
-#: lib/tuist_web/live/ops_account_live.ex:460
+#: lib/tuist_web/live/ops_account_live.ex:477
 #, elixir-autogen, elixir-format
 msgid "%{account} plan set to cancel at the end of the current period."
 msgstr "تم تعيين خطة %{account} للإلغاء في نهاية الفترة الحالية."
 
-#: lib/tuist_web/live/ops_account_live.ex:383
-#: lib/tuist_web/live/ops_account_live.ex:437
+#: lib/tuist_web/live/ops_account_live.ex:400 lib/tuist_web/live/ops_account_live.ex:454
 #, elixir-autogen, elixir-format
 msgid "%{account} upgraded to Enterprise. Stripe will send an invoice for the first period."
-msgstr "تم ترقية %{account} إلى Enterprise. سترسل Stripe فاتورة للفترة الأولى."
+msgstr "تمت ترقية %{account} إلى Enterprise. سيرسل Stripe فاتورة للفترة الأولى."
 
 #: lib/tuist_web/live/ops_account_live.html.heex:21
 #, elixir-autogen, elixir-format
 msgid "Account ID"
-msgstr "معرف الحساب"
+msgstr "معرّف الحساب"
 
-#: lib/tuist_web/controllers/github_app_manifest_controller.ex:90
-#: lib/tuist_web/live/ops_account_kura_deployment_live.ex:26
-#: lib/tuist_web/live/ops_account_kura_placement_live.ex:19
-#: lib/tuist_web/live/ops_account_kura_sizing_live.ex:19
-#: lib/tuist_web/live/ops_account_live.ex:57
+#: lib/tuist_web/controllers/github_app_manifest_controller.ex:90 lib/tuist_web/live/ops_account_kura_deployment_live.ex:26 lib/tuist_web/live/ops_account_kura_placement_live.ex:19 lib/tuist_web/live/ops_account_kura_sizing_live.ex:19 lib/tuist_web/live/ops_account_live.ex:59
 #, elixir-autogen, elixir-format
 msgid "Account not found."
 msgstr "لم يتم العثور على الحساب."
@@ -724,12 +622,12 @@ msgstr "لم يتم العثور على الحساب."
 msgid "Active"
 msgstr "نشط"
 
-#: lib/tuist_web/live/ops_account_live.html.heex:945
+#: lib/tuist_web/live/ops_account_live.html.heex:991
 #, elixir-autogen, elixir-format
 msgid "Address line 1"
 msgstr "سطر العنوان 1"
 
-#: lib/tuist_web/live/ops_account_live.html.heex:953
+#: lib/tuist_web/live/ops_account_live.html.heex:999
 #, elixir-autogen, elixir-format
 msgid "Address line 2 (optional)"
 msgstr "سطر العنوان 2 (اختياري)"
@@ -739,106 +637,102 @@ msgstr "سطر العنوان 2 (اختياري)"
 msgid "Air"
 msgstr "Air"
 
-#: lib/tuist_web/live/ops_account_live.ex:1276
+#: lib/tuist_web/live/ops_account_live.ex:1299
 #, elixir-autogen, elixir-format
 msgid "Argentina"
 msgstr "الأرجنتين"
 
-#: lib/tuist_web/live/ops_account_live.ex:1277
+#: lib/tuist_web/live/ops_account_live.ex:1300
 #, elixir-autogen, elixir-format
 msgid "Australia"
 msgstr "أستراليا"
 
-#: lib/tuist_web/live/ops_account_live.ex:1278
+#: lib/tuist_web/live/ops_account_live.ex:1301
 #, elixir-autogen, elixir-format
 msgid "Austria"
 msgstr "النمسا"
 
-#: lib/tuist_web/live/ops_account_live.ex:1279
+#: lib/tuist_web/live/ops_account_live.ex:1302
 #, elixir-autogen, elixir-format
 msgid "Belgium"
 msgstr "بلجيكا"
 
-#: lib/tuist_web/live/ops_account_live.html.heex:841
-#: lib/tuist_web/live/ops_account_live.html.heex:937
-#: lib/tuist_web/live/ops_accounts_live.html.heex:30
+#: lib/tuist_web/live/ops_account_live.html.heex:887 lib/tuist_web/live/ops_account_live.html.heex:983 lib/tuist_web/live/ops_accounts_live.html.heex:30
 #, elixir-autogen, elixir-format
 msgid "Billing email"
 msgstr "البريد الإلكتروني للفوترة"
 
-#: lib/tuist_web/live/ops_account_live.ex:1280
+#: lib/tuist_web/live/ops_account_live.ex:1303
 #, elixir-autogen, elixir-format
 msgid "Brazil"
 msgstr "البرازيل"
 
-#: lib/tuist_web/live/ops_account_live.ex:1281
+#: lib/tuist_web/live/ops_account_live.ex:1304
 #, elixir-autogen, elixir-format
 msgid "Bulgaria"
 msgstr "بلغاريا"
 
-#: lib/tuist_web/live/ops_account_live.ex:1282
+#: lib/tuist_web/live/ops_account_live.ex:1305
 #, elixir-autogen, elixir-format
 msgid "Canada"
 msgstr "كندا"
 
-#: lib/tuist_web/live/ops_account_live.html.heex:995
-#: lib/tuist_web/live/toolchain_cache_live.html.heex:48
+#: lib/tuist_web/live/ops_account_live.html.heex:1041
 #, elixir-autogen, elixir-format
 msgid "Cancel"
 msgstr "إلغاء"
 
-#: lib/tuist_web/live/ops_account_live.html.heex:887
+#: lib/tuist_web/live/ops_account_live.html.heex:933
 #, elixir-autogen, elixir-format
 msgid "Cancel %{account}'s subscription at the end of the current billing period? Access is kept until then."
 msgstr "هل تريد إلغاء اشتراك %{account} في نهاية فترة الفوترة الحالية؟ سيظل الوصول متاحًا حتى ذلك الحين."
 
-#: lib/tuist_web/live/ops_account_live.ex:467
+#: lib/tuist_web/live/ops_account_live.ex:484
 #, elixir-autogen, elixir-format
 msgid "Cancel failed: %{reason}"
 msgstr "فشل الإلغاء: %{reason}"
 
-#: lib/tuist_web/live/ops_account_live.html.heex:884
+#: lib/tuist_web/live/ops_account_live.html.heex:930
 #, elixir-autogen, elixir-format
 msgid "Cancel plan"
 msgstr "إلغاء الخطة"
 
-#: lib/tuist_web/live/ops_account_helpers.ex:44
-#: lib/tuist_web/live/ops_account_kura_deployment_live.ex:80
+#: lib/tuist_web/live/ops_account_helpers.ex:44 lib/tuist_web/live/ops_account_kura_deployment_live.ex:80
 #, elixir-autogen, elixir-format
 msgid "Cancelled"
 msgstr "ملغى"
 
-#: lib/tuist_web/live/ops_account_live.ex:1283
+#: lib/tuist_web/live/ops_account_live.ex:1306
 #, elixir-autogen, elixir-format
 msgid "Chile"
 msgstr "تشيلي"
 
-#: lib/tuist_web/live/ops_account_live.ex:1284
+#: lib/tuist_web/live/ops_account_live.ex:1307
 #, elixir-autogen, elixir-format
 msgid "China"
 msgstr "الصين"
 
-#: lib/tuist_web/live/ops_account_live.html.heex:959
+#: lib/tuist_web/live/ops_account_live.html.heex:1005
 #, elixir-autogen, elixir-format
 msgid "City"
 msgstr "المدينة"
 
-#: lib/tuist_web/live/ops_account_live.ex:1285
+#: lib/tuist_web/live/ops_account_live.ex:1308
 #, elixir-autogen, elixir-format
 msgid "Colombia"
 msgstr "كولومبيا"
 
-#: lib/tuist_web/live/ops_account_live.html.heex:979
+#: lib/tuist_web/live/ops_account_live.html.heex:1025
 #, elixir-autogen, elixir-format
 msgid "Country"
 msgstr "البلد"
 
-#: lib/tuist_web/live/ops_account_live.html.heex:907
+#: lib/tuist_web/live/ops_account_live.html.heex:953
 #, elixir-autogen, elixir-format
 msgid "Creates a Stripe customer (if missing), sets the billing address, and starts an invoice-billed Enterprise subscription. The customer receives an invoice by email; no card is collected here."
-msgstr "ينشئ عميلاً في Stripe (إذا لم يكن موجوداً)، ويحدد عنوان الفوترة، ويبدأ اشتراك Enterprise المفوتر عبر الفاتورة. يتلقى العميل فاتورة عبر البريد الإلكتروني؛ ولا يتم جمع بيانات البطاقة هنا."
+msgstr "ينشئ عميل Stripe (في حال عدم وجوده)، ويضبط عنوان الفوترة، ويبدأ اشتراك Enterprise يُفوتَر عبر الفواتير. يتلقى العميل الفاتورة عبر البريد الإلكتروني؛ ولا تُجمع أي بيانات بطاقة هنا."
 
-#: lib/tuist_web/live/ops_account_live.ex:1286
+#: lib/tuist_web/live/ops_account_live.ex:1309
 #, elixir-autogen, elixir-format
 msgid "Croatia"
 msgstr "كرواتيا"
@@ -848,17 +742,17 @@ msgstr "كرواتيا"
 msgid "Current version"
 msgstr "الإصدار الحالي"
 
-#: lib/tuist_web/live/ops_account_live.ex:1287
+#: lib/tuist_web/live/ops_account_live.ex:1310
 #, elixir-autogen, elixir-format
 msgid "Cyprus"
 msgstr "قبرص"
 
-#: lib/tuist_web/live/ops_account_live.ex:1288
+#: lib/tuist_web/live/ops_account_live.ex:1311
 #, elixir-autogen, elixir-format
 msgid "Czechia"
-msgstr "تشيكيا"
+msgstr "التشيك"
 
-#: lib/tuist_web/live/ops_account_live.ex:1289
+#: lib/tuist_web/live/ops_account_live.ex:1312
 #, elixir-autogen, elixir-format
 msgid "Denmark"
 msgstr "الدنمارك"
@@ -878,14 +772,12 @@ msgstr "لم يتم العثور على النشر."
 msgid "Enterprise"
 msgstr "Enterprise"
 
-#: lib/tuist_web/live/ops_account_live.ex:1290
+#: lib/tuist_web/live/ops_account_live.ex:1313
 #, elixir-autogen, elixir-format
 msgid "Estonia"
 msgstr "إستونيا"
 
-#: lib/tuist_web/live/ops_account_kura_deployment_live.ex:79
-#: lib/tuist_web/live/ops_database_live.html.heex:123
-#: lib/tuist_web/live/ops_database_live.html.heex:355
+#: lib/tuist_web/live/ops_account_kura_deployment_live.ex:79 lib/tuist_web/live/ops_database_live.html.heex:123 lib/tuist_web/live/ops_database_live.html.heex:355
 #, elixir-autogen, elixir-format
 msgid "Failed"
 msgstr "فشل"
@@ -893,142 +785,139 @@ msgstr "فشل"
 #: lib/tuist_web/live/ops_account_kura_deployment_live.html.heex:33
 #, elixir-autogen, elixir-format
 msgid "Finished"
-msgstr "انتهى"
+msgstr "مكتمل"
 
-#: lib/tuist_web/live/ops_account_live.ex:1291
+#: lib/tuist_web/live/ops_account_live.ex:1314
 #, elixir-autogen, elixir-format
 msgid "Finland"
 msgstr "فنلندا"
 
-#: lib/tuist_web/live/ops_account_live.ex:1292
+#: lib/tuist_web/live/ops_account_live.ex:1315
 #, elixir-autogen, elixir-format
 msgid "France"
 msgstr "فرنسا"
 
-#: lib/tuist_web/live/ops_account_live.ex:1293
+#: lib/tuist_web/live/ops_account_live.ex:1316
 #, elixir-autogen, elixir-format
 msgid "Germany"
 msgstr "ألمانيا"
 
-#: lib/tuist_web/live/ops_account_live.ex:1294
+#: lib/tuist_web/live/ops_account_live.ex:1317
 #, elixir-autogen, elixir-format
 msgid "Greece"
 msgstr "اليونان"
 
-#: lib/tuist_web/live/ops_account_live.ex:1295
+#: lib/tuist_web/live/ops_account_live.ex:1318
 #, elixir-autogen, elixir-format
 msgid "Hong Kong"
 msgstr "هونغ كونغ"
 
-#: lib/tuist_web/live/ops_account_live.ex:1296
+#: lib/tuist_web/live/ops_account_live.ex:1319
 #, elixir-autogen, elixir-format
 msgid "Hungary"
 msgstr "المجر"
 
-#: lib/tuist_web/live/ops_account_live.ex:1297
+#: lib/tuist_web/live/ops_account_live.ex:1320
 #, elixir-autogen, elixir-format
 msgid "Iceland"
 msgstr "آيسلندا"
 
-#: lib/tuist_web/live/ops_account_live.ex:1298
+#: lib/tuist_web/live/ops_account_live.ex:1321
 #, elixir-autogen, elixir-format
 msgid "India"
 msgstr "الهند"
 
-#: lib/tuist_web/live/ops_account_live.ex:1299
+#: lib/tuist_web/live/ops_account_live.ex:1322
 #, elixir-autogen, elixir-format
 msgid "Indonesia"
 msgstr "إندونيسيا"
 
-#: lib/tuist_web/live/ops_account_live.ex:1300
+#: lib/tuist_web/live/ops_account_live.ex:1323
 #, elixir-autogen, elixir-format
 msgid "Ireland"
 msgstr "أيرلندا"
 
-#: lib/tuist_web/live/ops_account_live.ex:1301
+#: lib/tuist_web/live/ops_account_live.ex:1324
 #, elixir-autogen, elixir-format
 msgid "Israel"
 msgstr "إسرائيل"
 
-#: lib/tuist_web/live/ops_account_live.ex:1302
+#: lib/tuist_web/live/ops_account_live.ex:1325
 #, elixir-autogen, elixir-format
 msgid "Italy"
 msgstr "إيطاليا"
 
-#: lib/tuist_web/live/ops_account_live.ex:1303
+#: lib/tuist_web/live/ops_account_live.ex:1326
 #, elixir-autogen, elixir-format
 msgid "Japan"
 msgstr "اليابان"
 
-#: lib/tuist_web/components/app_layout_components.ex:638
-#: lib/tuist_web/live/ops_account_live.html.heex:25
+#: lib/tuist_web/components/app_layout_components.ex:672 lib/tuist_web/live/ops_account_live.html.heex:25
 #, elixir-autogen, elixir-format
 msgid "Kura"
-msgstr "كورا"
+msgstr "Kura"
 
 #: lib/tuist_web/live/ops_account_kura_deployment_live.html.heex:4
 #, elixir-autogen, elixir-format
 msgid "Kura deployment"
-msgstr "نشر كورا"
+msgstr "نشر Kura"
 
 #: lib/tuist_web/live/ops_account_live.html.heex:60
 #, elixir-autogen, elixir-format
 msgid "Latest deployment"
 msgstr "أحدث عملية نشر"
 
-#: lib/tuist_web/live/ops_account_live.ex:1304
+#: lib/tuist_web/live/ops_account_live.ex:1327
 #, elixir-autogen, elixir-format
 msgid "Latvia"
 msgstr "لاتفيا"
 
-#: lib/tuist_web/live/ops_account_live.ex:1305
+#: lib/tuist_web/live/ops_account_live.ex:1328
 #, elixir-autogen, elixir-format
 msgid "Lithuania"
 msgstr "ليتوانيا"
 
-#: lib/tuist_web/live/ops_account_live.ex:1306
+#: lib/tuist_web/live/ops_account_live.ex:1329
 #, elixir-autogen, elixir-format
 msgid "Luxembourg"
 msgstr "لوكسمبورغ"
 
-#: lib/tuist_web/live/ops_account_live.ex:1307
+#: lib/tuist_web/live/ops_account_live.ex:1330
 #, elixir-autogen, elixir-format
 msgid "Malaysia"
 msgstr "ماليزيا"
 
-#: lib/tuist_web/live/ops_account_live.ex:1308
+#: lib/tuist_web/live/ops_account_live.ex:1331
 #, elixir-autogen, elixir-format
 msgid "Malta"
 msgstr "مالطا"
 
-#: lib/tuist_web/live/ops_account_live.html.heex:854
+#: lib/tuist_web/live/ops_account_live.html.heex:900
 #, elixir-autogen, elixir-format
 msgid "Manage on Stripe"
-msgstr "إدارة عبر Stripe"
+msgstr "الإدارة على Stripe"
 
-#: lib/tuist_web/live/ops_account_live.ex:1309
+#: lib/tuist_web/live/ops_account_live.ex:1332
 #, elixir-autogen, elixir-format
 msgid "Mexico"
 msgstr "المكسيك"
 
-#: lib/tuist_web/live/ops_accounts_live.html.heex:24
-#: lib/tuist_web/live/ops_database_live.html.heex:139
-#: lib/tuist_web/live/ops_database_table_live.html.heex:100
+#: lib/tuist_web/live/ops_accounts_live.html.heex:24 lib/tuist_web/live/ops_database_live.html.heex:139 lib/tuist_web/live/ops_database_table_live.html.heex:103
 #, elixir-autogen, elixir-format
 msgid "Name"
 msgstr "الاسم"
 
-#: lib/tuist_web/live/ops_account_live.html.heex:929
+#: lib/tuist_web/live/ops_account_live.html.heex:975
 #, elixir-autogen, elixir-format
 msgid "Name on invoice"
 msgstr "الاسم في الفاتورة"
 
-#: lib/tuist_web/live/ops_account_live.ex:1310
+#: lib/tuist_web/live/ops_account_live.ex:1333
 #, elixir-autogen, elixir-format
 msgid "Netherlands"
 msgstr "هولندا"
 
-#: lib/tuist_web/live/ops_account_live.ex:1311
+#: lib/tuist_web/live/ops_account_live.ex:1334
 #, elixir-autogen, elixir-format
 msgid "New Zealand"
 msgstr "نيوزيلندا"
@@ -1041,45 +930,34 @@ msgstr "لا توجد حسابات"
 #: lib/tuist_web/live/ops_accounts_live.html.heex:54
 #, elixir-autogen, elixir-format
 msgid "No accounts match the current filter."
-msgstr "لا تتطابق أي حسابات مع عامل التصفية الحالي."
+msgstr "لا توجد حسابات تطابق الفلتر الحالي."
 
-#: lib/tuist_web/live/ops_account_live.ex:450
+#: lib/tuist_web/live/ops_account_live.ex:467
 #, elixir-autogen, elixir-format
 msgid "No active subscription to cancel."
-msgstr "لا يوجد اشتراك نشط للإلغاء."
+msgstr "لا يوجد اشتراك نشط لإلغائه."
 
-#: lib/tuist/utilities/date_formatter.ex:5
-#: lib/tuist/utilities/date_formatter.ex:76
-#: lib/tuist_web/live/ops_account_kura_deployment_live.ex:90
-#: lib/tuist_web/live/ops_account_live.ex:922
-#: lib/tuist_web/live/ops_account_live.html.heex:41
-#: lib/tuist_web/live/ops_account_live.html.heex:53
-#: lib/tuist_web/live/ops_account_live.html.heex:57
-#: lib/tuist_web/live/ops_account_live.html.heex:63
-#: lib/tuist_web/live/ops_account_live.html.heex:842
-#: lib/tuist_web/live/ops_accounts_live.html.heex:31
+#: lib/tuist/utilities/date_formatter.ex:5 lib/tuist/utilities/date_formatter.ex:76 lib/tuist_web/live/ops_account_kura_deployment_live.ex:90 lib/tuist_web/live/ops_account_live.ex:945 lib/tuist_web/live/ops_account_live.html.heex:41 lib/tuist_web/live/ops_account_live.html.heex:53 lib/tuist_web/live/ops_account_live.html.heex:57 lib/tuist_web/live/ops_account_live.html.heex:63 lib/tuist_web/live/ops_account_live.html.heex:888 lib/tuist_web/live/ops_accounts_live.html.heex:31
 #, elixir-autogen, elixir-format
 msgid "None"
 msgstr "لا شيء"
 
-#: lib/tuist_web/live/ops_account_live.ex:1312
+#: lib/tuist_web/live/ops_account_live.ex:1335
 #, elixir-autogen, elixir-format
 msgid "Norway"
 msgstr "النرويج"
 
-#: lib/tuist_web/live/ops_account_live.html.heex:845
-#: lib/tuist_web/live/ops_accounts_live.html.heex:48
+#: lib/tuist_web/live/ops_account_live.html.heex:891 lib/tuist_web/live/ops_accounts_live.html.heex:48
 #, elixir-autogen, elixir-format
 msgid "Not created"
-msgstr "غير مُنشأ"
+msgstr "لم يتم الإنشاء"
 
 #: lib/tuist_web/live/ops_account_helpers.ex:23
 #, elixir-autogen, elixir-format
 msgid "Open Source"
 msgstr "مفتوح المصدر"
 
-#: lib/tuist_web/live/integrations_live.html.heex:79
-#: lib/tuist_web/live/ops_account_helpers.ex:12
+#: lib/tuist_web/live/integrations_live.html.heex:79 lib/tuist_web/live/ops_account_helpers.ex:12
 #, elixir-autogen, elixir-format
 msgid "Organization"
 msgstr "المؤسسة"
@@ -1089,33 +967,32 @@ msgstr "المؤسسة"
 msgid "Pending"
 msgstr "قيد الانتظار"
 
-#: lib/tuist_web/live/ops_account_live.ex:1313
+#: lib/tuist_web/live/ops_account_live.ex:1336
 #, elixir-autogen, elixir-format
 msgid "Philippines"
 msgstr "الفلبين"
 
-#: lib/tuist_web/live/ops_account_live.html.heex:827
-#: lib/tuist_web/live/ops_accounts_live.html.heex:33
+#: lib/tuist_web/live/ops_account_live.html.heex:873 lib/tuist_web/live/ops_accounts_live.html.heex:33
 #, elixir-autogen, elixir-format
 msgid "Plan"
 msgstr "الخطة"
 
-#: lib/tuist_web/live/ops_account_live.html.heex:824
+#: lib/tuist_web/live/ops_account_live.html.heex:870
 #, elixir-autogen, elixir-format
 msgid "Plan & billing"
 msgstr "الخطة والفوترة"
 
-#: lib/tuist_web/live/ops_account_live.ex:1314
+#: lib/tuist_web/live/ops_account_live.ex:1337
 #, elixir-autogen, elixir-format
 msgid "Poland"
 msgstr "بولندا"
 
-#: lib/tuist_web/live/ops_account_live.ex:1315
+#: lib/tuist_web/live/ops_account_live.ex:1338
 #, elixir-autogen, elixir-format
 msgid "Portugal"
 msgstr "البرتغال"
 
-#: lib/tuist_web/live/ops_account_live.html.heex:973
+#: lib/tuist_web/live/ops_account_live.html.heex:1019
 #, elixir-autogen, elixir-format
 msgid "Postal code"
 msgstr "الرمز البريدي"
@@ -1125,17 +1002,12 @@ msgstr "الرمز البريدي"
 msgid "Pro"
 msgstr "Pro"
 
-#: lib/tuist_web/live/ops_account_kura_sizing_live.html.heex:26
-#: lib/tuist_web/live/ops_account_live.html.heex:28
-#: lib/tuist_web/live/ops_account_live.html.heex:84
-#: lib/tuist_web/live/ops_account_live.html.heex:277
-#: lib/tuist_web/live/ops_account_live.html.heex:318
-#: lib/tuist_web/live/ops_account_live.html.heex:339
+#: lib/tuist_web/live/ops_account_kura_sizing_live.html.heex:26 lib/tuist_web/live/ops_account_live.html.heex:28 lib/tuist_web/live/ops_account_live.html.heex:84 lib/tuist_web/live/ops_account_live.html.heex:277 lib/tuist_web/live/ops_account_live.html.heex:318 lib/tuist_web/live/ops_account_live.html.heex:339
 #, elixir-autogen, elixir-format
 msgid "Region"
 msgstr "المنطقة"
 
-#: lib/tuist_web/live/ops_account_live.ex:1316
+#: lib/tuist_web/live/ops_account_live.ex:1339
 #, elixir-autogen, elixir-format
 msgid "Romania"
 msgstr "رومانيا"
@@ -1150,37 +1022,37 @@ msgstr "قيد التشغيل"
 msgid "Search by name"
 msgstr "البحث بالاسم"
 
-#: lib/tuist_web/live/ops_account_live.html.heex:982
+#: lib/tuist_web/live/ops_account_live.html.heex:1028
 #, elixir-autogen, elixir-format
 msgid "Select a country"
 msgstr "اختر دولة"
 
-#: lib/tuist_web/live/ops_account_live.ex:1317
+#: lib/tuist_web/live/ops_account_live.ex:1340
 #, elixir-autogen, elixir-format
 msgid "Singapore"
 msgstr "سنغافورة"
 
-#: lib/tuist_web/live/ops_account_live.ex:1318
+#: lib/tuist_web/live/ops_account_live.ex:1341
 #, elixir-autogen, elixir-format
 msgid "Slovakia"
 msgstr "سلوفاكيا"
 
-#: lib/tuist_web/live/ops_account_live.ex:1319
+#: lib/tuist_web/live/ops_account_live.ex:1342
 #, elixir-autogen, elixir-format
 msgid "Slovenia"
 msgstr "سلوفينيا"
 
-#: lib/tuist_web/live/ops_account_live.ex:1320
+#: lib/tuist_web/live/ops_account_live.ex:1343
 #, elixir-autogen, elixir-format
 msgid "South Africa"
 msgstr "جنوب أفريقيا"
 
-#: lib/tuist_web/live/ops_account_live.ex:1321
+#: lib/tuist_web/live/ops_account_live.ex:1344
 #, elixir-autogen, elixir-format
 msgid "South Korea"
 msgstr "كوريا الجنوبية"
 
-#: lib/tuist_web/live/ops_account_live.ex:1322
+#: lib/tuist_web/live/ops_account_live.ex:1345
 #, elixir-autogen, elixir-format
 msgid "Spain"
 msgstr "إسبانيا"
@@ -1188,25 +1060,19 @@ msgstr "إسبانيا"
 #: lib/tuist_web/live/ops_account_kura_deployment_live.html.heex:29
 #, elixir-autogen, elixir-format
 msgid "Started"
-msgstr "بدأت"
+msgstr "بدأ"
 
-#: lib/tuist_web/live/ops_account_live.html.heex:967
+#: lib/tuist_web/live/ops_account_live.html.heex:1013
 #, elixir-autogen, elixir-format
 msgid "State / region (optional)"
 msgstr "الولاية / المنطقة (اختياري)"
 
-#: lib/tuist_web/live/ops_account_kura_deployment_live.html.heex:13
-#: lib/tuist_web/live/ops_account_kura_deployment_live.html.heex:18
-#: lib/tuist_web/live/ops_account_live.html.heex:31
-#: lib/tuist_web/live/ops_account_live.html.heex:99
-#: lib/tuist_web/live/ops_account_live.html.heex:834
-#: lib/tuist_web/live/ops_accounts_live.html.heex:40
+#: lib/tuist_web/live/ops_account_kura_deployment_live.html.heex:13 lib/tuist_web/live/ops_account_kura_deployment_live.html.heex:18 lib/tuist_web/live/ops_account_live.html.heex:31 lib/tuist_web/live/ops_account_live.html.heex:99 lib/tuist_web/live/ops_account_live.html.heex:880 lib/tuist_web/live/ops_accounts_live.html.heex:40
 #, elixir-autogen, elixir-format
 msgid "Status"
 msgstr "الحالة"
 
-#: lib/tuist_web/live/ops_account_live.html.heex:844
-#: lib/tuist_web/live/ops_accounts_live.html.heex:47
+#: lib/tuist_web/live/ops_account_live.html.heex:890 lib/tuist_web/live/ops_accounts_live.html.heex:47
 #, elixir-autogen, elixir-format
 msgid "Stripe customer"
 msgstr "عميل Stripe"
@@ -1214,24 +1080,24 @@ msgstr "عميل Stripe"
 #: lib/tuist_web/live/ops_account_kura_deployment_live.ex:78
 #, elixir-autogen, elixir-format
 msgid "Succeeded"
-msgstr "نجح"
+msgstr "تم بنجاح"
 
-#: lib/tuist_web/live/ops_account_live.ex:1323
+#: lib/tuist_web/live/ops_account_live.ex:1346
 #, elixir-autogen, elixir-format
 msgid "Sweden"
 msgstr "السويد"
 
-#: lib/tuist_web/live/ops_account_live.ex:1324
+#: lib/tuist_web/live/ops_account_live.ex:1347
 #, elixir-autogen, elixir-format
 msgid "Switzerland"
 msgstr "سويسرا"
 
-#: lib/tuist_web/live/ops_account_live.ex:1325
+#: lib/tuist_web/live/ops_account_live.ex:1348
 #, elixir-autogen, elixir-format
 msgid "Taiwan"
 msgstr "تايوان"
 
-#: lib/tuist_web/live/ops_account_live.ex:1326
+#: lib/tuist_web/live/ops_account_live.ex:1349
 #, elixir-autogen, elixir-format
 msgid "Thailand"
 msgstr "تايلاند"
@@ -1239,15 +1105,14 @@ msgstr "تايلاند"
 #: lib/tuist_web/live/ops_account_helpers.ex:42
 #, elixir-autogen, elixir-format
 msgid "Trialing"
-msgstr "فترة تجريبية"
+msgstr "تجريبي"
 
-#: lib/tuist_web/live/ops_account_live.ex:1327
+#: lib/tuist_web/live/ops_account_live.ex:1350
 #, elixir-autogen, elixir-format
 msgid "Turkey"
 msgstr "تركيا"
 
-#: lib/tuist_web/live/ops_accounts_live.html.heex:27
-#: lib/tuist_web/live/ops_database_table_live.html.heex:103
+#: lib/tuist_web/live/ops_accounts_live.html.heex:27 lib/tuist_web/live/ops_database_table_live.html.heex:106
 #, elixir-autogen, elixir-format
 msgid "Type"
 msgstr "النوع"
@@ -1255,129 +1120,124 @@ msgstr "النوع"
 #: lib/tuist_web/live/ops_account_live.html.heex:52
 #, elixir-autogen, elixir-format
 msgid "URL"
-msgstr "الرابط الموحد للموارد (URL)"
+msgstr "الرابط"
 
-#: lib/tuist_web/live/ops_account_live.ex:1328
+#: lib/tuist_web/live/ops_account_live.ex:1351
 #, elixir-autogen, elixir-format
 msgid "Ukraine"
 msgstr "أوكرانيا"
 
-#: lib/tuist_web/live/ops_account_live.ex:1329
+#: lib/tuist_web/live/ops_account_live.ex:1352
 #, elixir-autogen, elixir-format
 msgid "United Arab Emirates"
 msgstr "الإمارات العربية المتحدة"
 
-#: lib/tuist_web/live/ops_account_live.ex:1330
+#: lib/tuist_web/live/ops_account_live.ex:1353
 #, elixir-autogen, elixir-format
 msgid "United Kingdom"
 msgstr "المملكة المتحدة"
 
-#: lib/tuist_web/live/ops_account_live.ex:1331
+#: lib/tuist_web/live/ops_account_live.ex:1354
 #, elixir-autogen, elixir-format
 msgid "United States"
 msgstr "الولايات المتحدة"
 
-#: lib/tuist_web/live/ops_account_live.html.heex:902
+#: lib/tuist_web/live/ops_account_live.html.heex:948
 #, elixir-autogen, elixir-format
 msgid "Upgrade %{account} to Enterprise"
 msgstr "ترقية %{account} إلى Enterprise"
 
-#: lib/tuist_web/live/ops_account_live.html.heex:862
-#: lib/tuist_web/live/ops_account_live.html.heex:1003
+#: lib/tuist_web/live/ops_account_live.html.heex:908 lib/tuist_web/live/ops_account_live.html.heex:1049
 #, elixir-autogen, elixir-format
 msgid "Upgrade to Enterprise"
 msgstr "الترقية إلى Enterprise"
 
-#: lib/tuist_web/live/ops_account_live.ex:1332
+#: lib/tuist_web/live/ops_account_live.ex:1355
 #, elixir-autogen, elixir-format
 msgid "Uruguay"
-msgstr "أوروغواي"
+msgstr "الأوروغواي"
 
 #: lib/tuist_web/live/ops_account_helpers.ex:14
 #, elixir-autogen, elixir-format
 msgid "User"
-msgstr "مستخدم"
+msgstr "المستخدم"
 
-#: lib/tuist_web/live/ops_account_live.ex:1333
+#: lib/tuist_web/live/ops_account_live.ex:1356
 #, elixir-autogen, elixir-format
 msgid "Vietnam"
 msgstr "فيتنام"
 
-#: lib/tuist_web/controllers/github_app_manifest_controller.ex:325
+#: lib/tuist_web/controllers/github_app_manifest_controller.ex:330
 #, elixir-autogen, elixir-format
 msgid "Could not complete the GitHub App registration."
-msgstr "لم يكتمل تسجيل تطبيق GitHub."
+msgstr "تعذّر إكمال تسجيل تطبيق GitHub."
 
 #: lib/tuist_web/controllers/github_app_setup_controller.ex:102
 #, elixir-autogen, elixir-format
 msgid "GitHub Enterprise Server installations must go through the App registration flow first."
-msgstr "يجب أن تمر عمليات تثبيت GitHub Enterprise Server أولاً عبر تدفق تسجيل التطبيق."
+msgstr "يجب أن تمر عمليات تثبيت GitHub Enterprise Server عبر تدفق تسجيل التطبيق أولاً."
 
-#: lib/tuist_web/controllers/github_app_manifest_controller.ex:101
-#: lib/tuist_web/controllers/github_app_manifest_controller.ex:122
+#: lib/tuist_web/controllers/github_app_manifest_controller.ex:101 lib/tuist_web/controllers/github_app_manifest_controller.ex:122
 #, elixir-autogen, elixir-format
 msgid "GitHub Enterprise Server is only available on the Enterprise plan."
-msgstr "يتوفر GitHub Enterprise Server فقط على خطة Enterprise."
+msgstr "GitHub Enterprise Server متاح فقط في خطة Enterprise."
 
-#: lib/tuist_web/controllers/github_app_manifest_controller.ex:67
-#: lib/tuist_web/controllers/github_app_manifest_controller.ex:87
-#: lib/tuist_web/controllers/github_app_manifest_controller.ex:112
-#: lib/tuist_web/controllers/github_app_manifest_controller.ex:128
+#: lib/tuist_web/controllers/github_app_manifest_controller.ex:67 lib/tuist_web/controllers/github_app_manifest_controller.ex:87 lib/tuist_web/controllers/github_app_manifest_controller.ex:112 lib/tuist_web/controllers/github_app_manifest_controller.ex:128
 #, elixir-autogen, elixir-format
 msgid "Invalid manifest registration request."
-msgstr "طلب تسجيل البيان غير صالح."
+msgstr "طلب تسجيل ملف البيان غير صالح."
 
 #: lib/tuist_web/controllers/github_app_manifest_controller.ex:51
 #, elixir-autogen, elixir-format
 msgid "Manifest flow is only available for GitHub Enterprise Server."
-msgstr "تدفق البيان متاح فقط لـ GitHub Enterprise Server."
+msgstr "تدفق ملف البيان متاح فقط لـ GitHub Enterprise Server."
 
 #: lib/tuist_web/controllers/github_app_manifest_controller.ex:72
 #, elixir-autogen, elixir-format
 msgid "Missing manifest registration state."
-msgstr "حالة تسجيل البيان مفقودة."
+msgstr "حالة تسجيل ملف البيان مفقودة."
 
 #: lib/tuist_web/controllers/github_app_manifest_controller.ex:94
 #, elixir-autogen, elixir-format
 msgid "This account already has a GitHub app installation. Uninstall it before registering a new one."
-msgstr "يحتوي هذا الحساب بالفعل على تثبيت لتطبيق GitHub. قم بإلغاء تثبيته قبل تسجيل تطبيق جديد."
+msgstr "يحتوي هذا الحساب بالفعل على تثبيت لتطبيق GitHub. أزل تثبيته قبل تسجيل تطبيق جديد."
 
-#: lib/tuist_web/controllers/github_app_manifest_controller.ex:311
+#: lib/tuist_web/controllers/github_app_manifest_controller.ex:316
 #, elixir-autogen, elixir-format
 msgid "%{url} resolves to a non-public IP address, so Tuist refuses to connect to it. Either expose the GitHub Enterprise Server API on a public address (allowlisting Tuist's egress IPs is enough), or self-host Tuist inside your network."
-msgstr "%{url} يحل إلى عنوان IP غير عام، لذا يرفض Tuist الاتصال به. إما أن تعرض واجهة برمجة تطبيقات GitHub Enterprise Server على عنوان عام (إدراج عناوين IP الصادرة لـ Tuist في القائمة البيضاء يكفي)، أو استضف Tuist ذاتيًا داخل شبكتك."
+msgstr "%{url} يُحلّ إلى عنوان IP غير عام، لذا يرفض Tuist الاتصال به. يمكنك إما عرض واجهة برمجة تطبيقات GitHub Enterprise Server على عنوان عام (يكفي إضافة عناوين IP الصادرة من Tuist إلى القائمة المسموح بها)، أو استضافة Tuist ذاتيًا داخل شبكتك."
 
-#: lib/tuist_web/controllers/github_app_manifest_controller.ex:378
+#: lib/tuist_web/controllers/github_app_manifest_controller.ex:398
 #, elixir-autogen, elixir-format
 msgid "GitHub Enterprise Server rejected the manifest with HTTP %{status}. The registration code is no longer usable — start the flow again from the integrations page."
-msgstr "رفض GitHub Enterprise Server البيان برمز HTTP %{status}. لم يعد رمز التسجيل قابلاً للاستخدام - ابدأ التدفق مرة أخرى من صفحة التكاملات."
+msgstr "رفض GitHub Enterprise Server ملف البيان بحالة HTTP %{status}. رمز التسجيل لم يعد قابلاً للاستخدام - ابدأ العملية مرة أخرى من صفحة التكاملات."
 
-#: lib/tuist_web/controllers/github_app_manifest_controller.ex:372
+#: lib/tuist_web/controllers/github_app_manifest_controller.ex:392
 #, elixir-autogen, elixir-format
 msgid "GitHub Enterprise Server returned 404 when converting the manifest. The temporary registration code may have expired (it's valid for one hour) — start the flow again from the integrations page."
-msgstr "أعاد خادم GitHub Enterprise رمز 404 عند تحويل البيان. قد تكون شفرة التسجيل المؤقتة منتهية الصلاحية (صالحة لمدة ساعة واحدة) - ابدأ العملية مرة أخرى من صفحة التكاملات."
+msgstr "أرجع GitHub Enterprise Server الخطأ 404 عند تحويل ملف البيان. ربما تكون صلاحية رمز التسجيل المؤقت قد انتهت (صالح لمدة ساعة واحدة) - ابدأ العملية مرة أخرى من صفحة التكاملات."
 
-#: lib/tuist_web/controllers/github_app_manifest_controller.ex:385
+#: lib/tuist_web/controllers/github_app_manifest_controller.ex:405
 #, elixir-autogen, elixir-format
 msgid "GitHub Enterprise Server returned HTTP %{status} when converting the manifest. Check the server logs for the request body and retry."
-msgstr "أعاد خادم GitHub Enterprise رمز HTTP %{status} عند تحويل البيان. تحقق من سجلات الخادم للحصول على نص الطلب وحاول مرة أخرى."
+msgstr "أرجع GitHub Enterprise Server حالة HTTP %{status} عند تحويل ملف البيان. تحقق من سجلات الخادم لجسم الطلب وأعد المحاولة."
 
-#: lib/tuist_web/components/app_layout_components.ex:584
+#: lib/tuist_web/components/app_layout_components.ex:608
 #, elixir-autogen, elixir-format
 msgid "General"
 msgstr "عام"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:25
+#: lib/tuist_web/components/dashboard_navigation.ex:35
 #, elixir-autogen, elixir-format
 msgid "Runners"
-msgstr "مشغّلات CI"
+msgstr "المشغّلات"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:60
+#: lib/tuist_web/components/dashboard_navigation.ex:100
 #, elixir-autogen, elixir-format
 msgid "Webhooks"
-msgstr "الويب هوك"
+msgstr "خطافات الويب"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:29
+#: lib/tuist_web/components/dashboard_navigation.ex:39
 #, elixir-autogen, elixir-format
 msgid "Workflows"
 msgstr "سير العمل"
@@ -1385,12 +1245,12 @@ msgstr "سير العمل"
 #: lib/tuist_web/live/ops_database_live.html.heex:485
 #, elixir-autogen, elixir-format
 msgid "%{n} row(s) · %{duration}%{trunc}"
-msgstr "%{n} صف(وف) · %{duration}%{trunc}"
+msgstr "%{n} صف · %{duration}%{trunc}"
 
 #: lib/tuist_web/live/ops_database_table_live.html.heex:15
 #, elixir-autogen, elixir-format
 msgid "%{rows} estimated row(s) · %{size}"
-msgstr "%{rows} صف(وف) مقدّر(ة) · %{size}"
+msgstr "%{rows} صف مقدر · %{size}"
 
 #: lib/tuist_web/live/ops_database_live.html.heex:23
 #, elixir-autogen, elixir-format
@@ -1402,8 +1262,7 @@ msgstr "النشاط"
 msgid "Archive settings"
 msgstr "إعدادات الأرشيف"
 
-#: lib/tuist_web/live/ops_database_live.html.heex:119
-#: lib/tuist_web/live/ops_database_live.html.heex:352
+#: lib/tuist_web/live/ops_database_live.html.heex:119 lib/tuist_web/live/ops_database_live.html.heex:352
 #, elixir-autogen, elixir-format
 msgid "Archives total"
 msgstr "إجمالي الأرشيفات"
@@ -1413,8 +1272,7 @@ msgstr "إجمالي الأرشيفات"
 msgid "Backup"
 msgstr "نسخة احتياطية"
 
-#: lib/tuist_web/live/ops_database_live.html.heex:33
-#: lib/tuist_web/live/ops_database_live.html.heex:105
+#: lib/tuist_web/live/ops_database_live.html.heex:33 lib/tuist_web/live/ops_database_live.html.heex:105
 #, elixir-autogen, elixir-format
 msgid "Backups"
 msgstr "النسخ الاحتياطية"
@@ -1429,8 +1287,7 @@ msgstr "النسخ الاحتياطية الأساسية"
 msgid "Capacity"
 msgstr "السعة"
 
-#: lib/tuist_web/live/ops_database_table_live.html.heex:29
-#: lib/tuist_web/live/ops_database_table_live.html.heex:97
+#: lib/tuist_web/live/ops_database_table_live.html.heex:29 lib/tuist_web/live/ops_database_table_live.html.heex:100
 #, elixir-autogen, elixir-format
 msgid "Columns"
 msgstr "الأعمدة"
@@ -1443,7 +1300,7 @@ msgstr "مكتمل"
 #: lib/tuist_web/live/ops_database_live.html.heex:66
 #, elixir-autogen, elixir-format
 msgid "Connected as"
-msgstr "متصل باسم"
+msgstr "متصل بصفتة"
 
 #: lib/tuist_web/live/ops_database_live.html.heex:87
 #, elixir-autogen, elixir-format
@@ -1453,31 +1310,29 @@ msgstr "الاتصالات"
 #: lib/tuist_web/live/ops_database_live.html.heex:468
 #, elixir-autogen, elixir-format
 msgid "Copy as CSV"
-msgstr "نسخ كـ CSV"
+msgstr "نسخ بصيغة CSV"
 
 #: lib/tuist_web/live/ops_database_live.html.heex:460
 #, elixir-autogen, elixir-format
 msgid "Copy as JSON"
-msgstr "نسخ كـ JSON"
+msgstr "نسخ بصيغة JSON"
 
 #: lib/tuist_web/live/ops_database_live.html.heex:452
 #, elixir-autogen, elixir-format
 msgid "Copy as Markdown"
-msgstr "نسخ كـ Markdown"
+msgstr "نسخ بصيغة Markdown"
 
-#: lib/tuist_web/live/ops_database_live.ex:181
+#: lib/tuist_web/live/ops_database_live.ex:187
 #, elixir-autogen, elixir-format
 msgid "Could not read the cluster's Backup resources from the Kubernetes API — check the server ServiceAccount's RBAC on postgresql.cnpg.io."
-msgstr "لم نتمكن من قراءة موارد النسخ الاحتياطي للعنقود من واجهة برمجة تطبيقات Kubernetes — تحقق من صلاحيات RBAC لحساب خدمة الخادم على postgresql.cnpg.io."
+msgstr "تعذّر قراءة موارد النسخ الاحتياطي للعنقود من واجهة برمجة تطبيقات Kubernetes - تحقق من RBAC لحساب خدمة الخادم على postgresql.cnpg.io."
 
-#: lib/tuist_web/components/app_layout_components.ex:657
-#: lib/tuist_web/live/ops_database_live.html.heex:3
-#: lib/tuist_web/live/ops_database_live.html.heex:58
+#: lib/tuist_web/components/app_layout_components.ex:691 lib/tuist_web/live/ops_database_live.html.heex:3 lib/tuist_web/live/ops_database_live.html.heex:58
 #, elixir-autogen, elixir-format
 msgid "Database"
 msgstr "قاعدة البيانات"
 
-#: lib/tuist_web/live/ops_database_table_live.html.heex:109
+#: lib/tuist_web/live/ops_database_table_live.html.heex:112
 #, elixir-autogen, elixir-format
 msgid "Default"
 msgstr "الافتراضي"
@@ -1495,7 +1350,7 @@ msgstr "تنزيل CSV"
 #: lib/tuist_web/live/ops_database_live.html.heex:188
 #, elixir-autogen, elixir-format
 msgid "Duplicate indexes"
-msgstr "مؤشرات مكررة"
+msgstr "فهارس مكررة"
 
 #: lib/tuist_web/live/ops_database_live.html.heex:214
 #, elixir-autogen, elixir-format
@@ -1510,15 +1365,14 @@ msgstr "نتيجة فارغة"
 #: lib/tuist_web/live/ops_database_live.html.heex:181
 #, elixir-autogen, elixir-format
 msgid "Every index has been used at least once."
-msgstr "تم استخدام كل مؤشر مرة واحدة على الأقل."
+msgstr "تم استخدام كل فهرس مرة واحدة على الأقل."
 
 #: lib/tuist_web/live/ops_database_live.html.heex:448
 #, elixir-autogen, elixir-format
 msgid "Export"
 msgstr "تصدير"
 
-#: lib/tuist_web/live/ops_database_table_live.html.heex:42
-#: lib/tuist_web/live/pulse_live.ex:410
+#: lib/tuist_web/live/ops_database_table_live.html.heex:42 lib/tuist_web/live/pulse_live.ex:408 lib/tuist_web/live/pulse_symptoms_live.ex:245
 #, elixir-autogen, elixir-format
 msgid "Filter"
 msgstr "تصفية"
@@ -1536,15 +1390,14 @@ msgstr "الهوية"
 #: lib/tuist_web/live/ops_database_live.html.heex:97
 #, elixir-autogen, elixir-format
 msgid "In recovery"
-msgstr "في وضع الاسترداد"
+msgstr "قيد الاسترداد"
 
 #: lib/tuist_web/live/ops_database_live.html.heex:168
 #, elixir-autogen, elixir-format
 msgid "Index"
 msgstr "فهرس"
 
-#: lib/tuist_web/live/ops_database_live.html.heex:18
-#: lib/tuist_web/live/ops_database_live.html.heex:194
+#: lib/tuist_web/live/ops_database_live.html.heex:18 lib/tuist_web/live/ops_database_live.html.heex:194
 #, elixir-autogen, elixir-format
 msgid "Indexes"
 msgstr "فهارس"
@@ -1557,17 +1410,17 @@ msgstr "آخر أرشيف WAL"
 #: lib/tuist_web/live/ops_database_live.html.heex:340
 #, elixir-autogen, elixir-format
 msgid "Last archived"
-msgstr "آخر مؤرشف"
+msgstr "آخر أرشفة"
 
 #: lib/tuist_web/live/ops_database_live.html.heex:346
 #, elixir-autogen, elixir-format
 msgid "Last archived WAL"
-msgstr "آخر سجل WAL مؤرشف"
+msgstr "آخر WAL مؤرشف"
 
 #: lib/tuist_web/live/ops_database_live.html.heex:358
 #, elixir-autogen, elixir-format
 msgid "Last failed WAL"
-msgstr "آخر سجل WAL فاشل"
+msgstr "آخر WAL فاشل"
 
 #: lib/tuist_web/live/ops_database_live.html.heex:233
 #, elixir-autogen, elixir-format
@@ -1577,7 +1430,7 @@ msgstr "الأقفال"
 #: lib/tuist_web/live/ops_database_live.html.heex:208
 #, elixir-autogen, elixir-format
 msgid "Long-running queries"
-msgstr "استعلامات طويلة الأمد"
+msgstr "الاستعلامات طويلة التشغيل"
 
 #: lib/tuist_web/live/ops_database_live.html.heex:317
 #, elixir-autogen, elixir-format
@@ -1589,10 +1442,10 @@ msgstr "الطريقة"
 msgid "Mode"
 msgstr "الوضع"
 
-#: lib/tuist_web/live/ops_database_live.ex:174
+#: lib/tuist_web/live/ops_database_live.ex:180
 #, elixir-autogen, elixir-format
 msgid "No CNPG cluster wired to this server (dev, or Postgres still on the external provider). Base backups appear once the server runs against the in-cluster cluster."
-msgstr "لا توجد مجموعة CNPG متصلة بهذا الخادم (تطوير، أو لا يزال PostgreSQL على الموفر الخارجي). تظهر النسخ الاحتياطية الأساسية بمجرد تشغيل الخادم مقابل المجموعة داخل العنقود."
+msgstr "لا توجد مجموعة CNPG متصلة بهذا الخادم (بيئة تطوير، أو Postgres لا يزال على المزود الخارجي). تظهر النسخ الاحتياطية الأساسية بمجرد تشغيل الخادم مقابل العنقود الداخلي."
 
 #: lib/tuist_web/live/ops_database_live.html.heex:329
 #, elixir-autogen, elixir-format
@@ -1617,17 +1470,17 @@ msgstr "لا توجد استعلامات طويلة"
 #: lib/tuist_web/live/ops_database_live.html.heex:283
 #, elixir-autogen, elixir-format
 msgid "No replicas attached"
-msgstr "لا توجد نسخ مرفقة"
+msgstr "لا توجد نُسخ مُرفقة"
 
-#: lib/tuist_web/live/ops_database_table_live.html.heex:79
+#: lib/tuist_web/live/ops_database_table_live.html.heex:82
 #, elixir-autogen, elixir-format
 msgid "No rows"
 msgstr "لا توجد صفوف"
 
-#: lib/tuist_web/live/ops_database_table_live.html.heex:81
+#: lib/tuist_web/live/ops_database_table_live.html.heex:84
 #, elixir-autogen, elixir-format
 msgid "No rows match the current filter on this page."
-msgstr "لا تتطابق أي صفوف مع الفلتر الحالي في هذه الصفحة."
+msgstr "لا توجد صفوف تطابق الفلتر الحالي في هذه الصفحة."
 
 #: lib/tuist_web/live/ops_database_live.html.heex:151
 #, elixir-autogen, elixir-format
@@ -1637,17 +1490,17 @@ msgstr "لا توجد جداول"
 #: lib/tuist_web/live/ops_database_live.html.heex:201
 #, elixir-autogen, elixir-format
 msgid "No two indexes cover the same column set."
-msgstr "لا يغطي فهرسان المجموعة نفسها من الأعمدة."
+msgstr "لا يوجد فهرسان يغطيان نفس مجموعة الأعمدة."
 
 #: lib/tuist_web/live/ops_database_live.html.heex:180
 #, elixir-autogen, elixir-format
 msgid "No unused indexes"
 msgstr "لا توجد فهارس غير مستخدمة"
 
-#: lib/tuist_web/live/ops_database_live.ex:156
+#: lib/tuist_web/live/ops_database_live.ex:162
 #, elixir-autogen, elixir-format
 msgid "Not configured"
-msgstr "غير مُهيّأ"
+msgstr "غير مُعدّ"
 
 #: lib/tuist_web/live/ops_database_live.html.heex:225
 #, elixir-autogen, elixir-format
@@ -1657,26 +1510,24 @@ msgstr "لا يوجد حالياً أي عملية تستغرق أكثر من 20
 #: lib/tuist_web/live/ops_database_live.html.heex:255
 #, elixir-autogen, elixir-format
 msgid "Nothing is holding a lock right now."
-msgstr "لا يوجد حالياً أي قفل محجوز."
+msgstr "لا يوجد حالياً أي عملية تحتجز قفلاً."
 
-#: lib/tuist_web/live/ops_database_table_live.html.heex:106
+#: lib/tuist_web/live/ops_database_table_live.html.heex:109
 #, elixir-autogen, elixir-format
 msgid "Nullable"
 msgstr "قابل للقيمة الفارغة"
 
-#: lib/tuist_web/live/ops_database_live.html.heex:211
-#: lib/tuist_web/live/ops_database_live.html.heex:236
+#: lib/tuist_web/live/ops_database_live.html.heex:211 lib/tuist_web/live/ops_database_live.html.heex:236
 #, elixir-autogen, elixir-format
 msgid "PID"
-msgstr "معرف العملية"
+msgstr "PID"
 
 #: lib/tuist_web/live/ops_database_live.html.heex:314
 #, elixir-autogen, elixir-format
 msgid "Phase"
 msgstr "المرحلة"
 
-#: lib/tuist_web/live/ops_database_live.html.heex:217
-#: lib/tuist_web/live/ops_database_live.html.heex:248
+#: lib/tuist_web/live/ops_database_live.html.heex:217 lib/tuist_web/live/ops_database_live.html.heex:248
 #, elixir-autogen, elixir-format
 msgid "Query"
 msgstr "استعلام"
@@ -1684,17 +1535,17 @@ msgstr "استعلام"
 #: lib/tuist_web/live/ops_database_live.html.heex:239
 #, elixir-autogen, elixir-format
 msgid "Relation"
-msgstr "العلاقة"
+msgstr "علاقة"
 
 #: lib/tuist_web/live/ops_database_live.html.heex:277
 #, elixir-autogen, elixir-format
 msgid "Replay lag (bytes)"
-msgstr "تأخر إعادة التشغيل (بالبايت)"
+msgstr "تأخر إعادة التطبيق (بايت)"
 
 #: lib/tuist_web/live/ops_database_live.html.heex:265
 #, elixir-autogen, elixir-format
 msgid "Replica"
-msgstr "النسخة المتماثلة"
+msgstr "نسخة متماثلة"
 
 #: lib/tuist_web/live/ops_database_live.html.heex:262
 #, elixir-autogen, elixir-format
@@ -1704,10 +1555,9 @@ msgstr "النسخ المتماثلة"
 #: lib/tuist_web/live/ops_database_live.html.heex:28
 #, elixir-autogen, elixir-format
 msgid "Replication"
-msgstr "التكرار"
+msgstr "النسخ المتماثل"
 
-#: lib/tuist_web/live/ops_database_table_live.html.heex:24
-#: lib/tuist_web/live/ops_database_table_live.html.heex:37
+#: lib/tuist_web/live/ops_database_table_live.html.heex:24 lib/tuist_web/live/ops_database_table_live.html.heex:37
 #, elixir-autogen, elixir-format
 msgid "Rows"
 msgstr "الصفوف"
@@ -1715,7 +1565,7 @@ msgstr "الصفوف"
 #: lib/tuist_web/live/ops_database_live.html.heex:145
 #, elixir-autogen, elixir-format
 msgid "Rows (est.)"
-msgstr "الصفوف (تقديري)"
+msgstr "الصفوف (تقديريًا)"
 
 #: lib/tuist_web/live/ops_database_live.html.heex:425
 #, elixir-autogen, elixir-format
@@ -1725,7 +1575,7 @@ msgstr "تشغيل"
 #: lib/tuist_web/live/ops_database_live.html.heex:416
 #, elixir-autogen, elixir-format
 msgid "SELECT / WITH / EXPLAIN / SHOW only. Runs inside a 5s read-only transaction."
-msgstr "SELECT / WITH / EXPLAIN / SHOW فقط. يتم التشغيل داخل معاملة للقراءة فقط مدتها 5 ثوانٍ."
+msgstr "SELECT / WITH / EXPLAIN / SHOW فقط. يُنفَّذ داخل معاملة للقراءة فقط مدتها 5 ثوانٍ."
 
 #: lib/tuist_web/live/ops_database_live.html.heex:38
 #, elixir-autogen, elixir-format
@@ -1740,7 +1590,7 @@ msgstr "محرر SQL"
 #: lib/tuist_web/live/ops_database_live.html.heex:174
 #, elixir-autogen, elixir-format
 msgid "Scans"
-msgstr "عمليات المسح"
+msgstr "المسوحات"
 
 #: lib/tuist_web/live/ops_database_live.html.heex:162
 #, elixir-autogen, elixir-format
@@ -1760,21 +1610,17 @@ msgstr "الإعداد"
 #: lib/tuist_web/live/ops_database_live.html.heex:285
 #, elixir-autogen, elixir-format
 msgid "Single-instance cluster, or replicas have not connected."
-msgstr "عنقود أحادي المثيل، أو لم تتصل النسخ المتماثلة."
+msgstr "عنقود أحادي النسخة، أو أن النسخ المتماثلة لم تتصل بعد."
 
-#: lib/tuist_web/live/ops_database_live.html.heex:83
-#: lib/tuist_web/live/ops_database_live.html.heex:142
-#: lib/tuist_web/live/ops_database_live.html.heex:171
-#: lib/tuist_web/live/ops_database_live.html.heex:191
+#: lib/tuist_web/live/ops_database_live.html.heex:83 lib/tuist_web/live/ops_database_live.html.heex:142 lib/tuist_web/live/ops_database_live.html.heex:171 lib/tuist_web/live/ops_database_live.html.heex:191
 #, elixir-autogen, elixir-format
 msgid "Size"
 msgstr "الحجم"
 
-#: lib/tuist_web/live/ops_database_table_live.html.heex:49
-#: lib/tuist_web/live/pulse_live.ex:396
+#: lib/tuist_web/live/ops_database_table_live.html.heex:50 lib/tuist_web/live/pulse_live.ex:396 lib/tuist_web/live/pulse_symptoms_live.ex:233
 #, elixir-autogen, elixir-format
 msgid "Sort by:"
-msgstr "ترتيب حسب:"
+msgstr "فرز حسب:"
 
 #: lib/tuist_web/live/ops_database_live.html.heex:268
 #, elixir-autogen, elixir-format
@@ -1794,24 +1640,22 @@ msgstr "حالة المزامنة"
 #: lib/tuist_web/live/ops_database_live.html.heex:165
 #, elixir-autogen, elixir-format
 msgid "Table"
-msgstr "جدول"
+msgstr "الجدول"
 
-#: lib/tuist_web/live/ops_database_table_live.ex:63
+#: lib/tuist_web/live/ops_database_table_live.ex:66
 #, elixir-autogen, elixir-format
 msgid "Table not found."
 msgstr "لم يتم العثور على الجدول."
 
-#: lib/tuist_web/live/ops_database_live.html.heex:13
-#: lib/tuist_web/live/ops_database_live.html.heex:131
-#: lib/tuist_web/live/ops_database_table_live.html.heex:7
+#: lib/tuist_web/live/ops_database_live.html.heex:13 lib/tuist_web/live/ops_database_live.html.heex:131 lib/tuist_web/live/ops_database_table_live.html.heex:7
 #, elixir-autogen, elixir-format
 msgid "Tables"
-msgstr "جداول"
+msgstr "الجداول"
 
-#: lib/tuist_web/live/ops_database_live.ex:186
+#: lib/tuist_web/live/ops_database_live.ex:192
 #, elixir-autogen, elixir-format
 msgid "The cluster has not produced any base backups yet."
-msgstr "لم يُنتج العنقود أي نسخ احتياطية أساسية بعد."
+msgstr "لم يُنتج العنقود أي نسخ احتياطية أساسية حتى الآن."
 
 #: lib/tuist_web/live/ops_database_live.html.heex:152
 #, elixir-autogen, elixir-format
@@ -1821,12 +1665,12 @@ msgstr "قاعدة البيانات فارغة."
 #: lib/tuist_web/live/ops_database_live.html.heex:519
 #, elixir-autogen, elixir-format
 msgid "The query returned no rows."
-msgstr "لم تُرجِع الاستعلام أي صفوف."
+msgstr "لم يُرجع الاستعلام أي صفوف."
 
 #: lib/tuist_web/live/ops_database_live.html.heex:159
 #, elixir-autogen, elixir-format
 msgid "Unused indexes"
-msgstr "فهارس غير مستخدمة"
+msgstr "الفهارس غير المستخدمة"
 
 #: lib/tuist_web/live/ops_database_live.html.heex:93
 #, elixir-autogen, elixir-format
@@ -1851,20 +1695,19 @@ msgstr "أرشيف WAL"
 #: lib/tuist_web/live/ops_database_live.html.heex:274
 #, elixir-autogen, elixir-format
 msgid "Write lag (bytes)"
-msgstr "وقت التأخير للكتابة (بايت)"
+msgstr "تأخر الكتابة (بايت)"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:63
+#: lib/tuist_web/components/dashboard_navigation.ex:117
 #, elixir-autogen, elixir-format
 msgid "Usage"
 msgstr "الاستخدام"
 
-#: lib/tuist_web/components/app_layout_components.ex:765
-#: lib/tuist_web/components/dashboard_search.ex:93
+#: lib/tuist_web/components/app_layout_components.ex:799 lib/tuist_web/components/dashboard_search.ex:93
 #, elixir-autogen, elixir-format
 msgid "Documentation"
 msgstr "التوثيق"
 
-#: lib/tuist_web/components/app_layout_components.ex:590
+#: lib/tuist_web/components/app_layout_components.ex:614
 #, elixir-autogen, elixir-format
 msgid "Tokens"
 msgstr "الرموز المميزة"
@@ -1872,57 +1715,49 @@ msgstr "الرموز المميزة"
 #: lib/tuist_web/live/ops_account_live.html.heex:407
 #, elixir-autogen, elixir-format
 msgid "Limits apply independently to Linux and macOS. A new runner starts only when both its vCPU and memory fit within that platform's remaining capacity."
-msgstr "تُطبَّق الحدود بشكل مستقل على Linux وmacOS. لا يبدأ مشغّل جديد إلا إذا كانت سعة المعالج الافتراضي والذاكرة ضمن السعة المتبقية لتلك المنصة."
+msgstr "تُطبق الحدود بشكل مستقل على Linux وmacOS. لا يبدأ مشغّل جديد إلا إذا كانت كل من vCPU والذاكرة تتناسبان مع السعة المتبقية لتلك المنصة."
 
-#: lib/tuist_web/live/ops_account_live.html.heex:419
-#: lib/tuist_web/live/ops_account_live.html.heex:718
+#: lib/tuist_web/live/ops_account_live.html.heex:419 lib/tuist_web/live/ops_account_live.html.heex:764
 #, elixir-autogen, elixir-format
 msgid "Linux"
 msgstr "Linux"
 
-#: lib/tuist_web/live/ops_account_live.html.heex:432
-#: lib/tuist_web/live/ops_account_live.html.heex:451
-#: lib/tuist_web/live/ops_account_live.html.heex:493
-#: lib/tuist_web/live/ops_account_live.html.heex:533
+#: lib/tuist_web/live/ops_account_live.html.heex:432 lib/tuist_web/live/ops_account_live.html.heex:451 lib/tuist_web/live/ops_account_live.html.heex:549
 #, elixir-autogen, elixir-format
 msgid "Memory limit (GB)"
-msgstr "حد الذاكرة (جيجابايت)"
+msgstr "حد الذاكرة (GB)"
 
 #: lib/tuist_web/live/ops_account_live.html.heex:404
 #, elixir-autogen, elixir-format
 msgid "Runner concurrency"
-msgstr "التشغيل المتزامن للمشغّلات"
+msgstr "تزامن المشغّلات"
 
-#: lib/tuist_web/live/ops_account_live.ex:138
+#: lib/tuist_web/live/ops_account_live.ex:155
 #, elixir-autogen, elixir-format
 msgid "Runner concurrency limits could not be updated."
-msgstr "لم يتم تحديث حدود التزامن للمشغّل."
+msgstr "تعذر تحديث حدود تزامن المشغّلات."
 
-#: lib/tuist_web/live/ops_account_live.ex:132
+#: lib/tuist_web/live/ops_account_live.ex:149
 #, elixir-autogen, elixir-format
 msgid "Runner concurrency limits updated."
-msgstr "تم تحديث حدود التزامن للمشغّل."
+msgstr "تم تحديث حدود تزامن المشغّلات."
 
 #: lib/tuist_web/live/ops_account_live.html.heex:461
 #, elixir-autogen, elixir-format
 msgid "Save runner limits"
 msgstr "حفظ حدود المشغّل"
 
-#: lib/tuist_web/live/ops_account_live.html.heex:438
-#: lib/tuist_web/live/ops_account_live.html.heex:717
+#: lib/tuist_web/live/ops_account_live.html.heex:438 lib/tuist_web/live/ops_account_live.html.heex:763
 #, elixir-autogen, elixir-format
 msgid "macOS"
 msgstr "macOS"
 
-#: lib/tuist_web/live/ops_account_live.html.heex:424
-#: lib/tuist_web/live/ops_account_live.html.heex:443
-#: lib/tuist_web/live/ops_account_live.html.heex:485
-#: lib/tuist_web/live/ops_account_live.html.heex:525
+#: lib/tuist_web/live/ops_account_live.html.heex:424 lib/tuist_web/live/ops_account_live.html.heex:443 lib/tuist_web/live/ops_account_live.html.heex:541
 #, elixir-autogen, elixir-format
 msgid "vCPU limit"
 msgstr "حد vCPU"
 
-#: lib/tuist_web/controllers/auth_controller.ex:1035
+#: lib/tuist_web/controllers/auth_controller.ex:1137
 #, elixir-autogen, elixir-format
 msgid "Your organization does not allow automatic enrollment for this email domain. Ask an organization admin to invite you."
 msgstr "لا تسمح مؤسستك بالتسجيل التلقائي لنطاق البريد الإلكتروني هذا. اطلب من مسؤول المؤسسة دعوتك."
@@ -1930,196 +1765,196 @@ msgstr "لا تسمح مؤسستك بالتسجيل التلقائي لنطاق 
 #: lib/tuist_web/live/ops_account_kura_deployment_live.ex:81
 #, elixir-autogen, elixir-format
 msgid "Superseded"
-msgstr "مستبدَل"
+msgstr "تم استبداله"
 
-#: lib/tuist_web/live/ops_account_live.ex:357
+#: lib/tuist_web/live/ops_account_live.ex:374
 #, elixir-autogen, elixir-format
 msgid "%{account} is now %{visibility}."
-msgstr "%{account} الآن %{visibility}."
+msgstr "%{account} أصبح الآن %{visibility}."
 
-#: lib/tuist_web/live/ops_account_live.ex:364
+#: lib/tuist_web/live/ops_account_live.ex:381
 #, elixir-autogen, elixir-format
 msgid "Account visibility could not be updated."
-msgstr "لم يتم تحديث إعدادات خصوصية الحساب."
+msgstr "تعذر تحديث رؤية الحساب."
 
-#: lib/tuist_web/live/ops_account_live.html.heex:807
+#: lib/tuist_web/live/ops_account_live.html.heex:853
 #, elixir-autogen, elixir-format
 msgid "Actions"
-msgstr "إجراءات"
+msgstr "الإجراءات"
 
-#: lib/tuist_web/live/ops_account_live.html.heex:789
+#: lib/tuist_web/live/ops_account_live.html.heex:835
 #, elixir-autogen, elixir-format
 msgid "Dashboards"
 msgstr "لوحات المعلومات"
 
-#: lib/tuist_web/live/ops_account_live.html.heex:813
+#: lib/tuist_web/live/ops_account_live.html.heex:859
 #, elixir-autogen, elixir-format
 msgid "Make private"
-msgstr "اجعلها خاصة"
+msgstr "جعلها خاصة"
 
-#: lib/tuist_web/live/ops_account_live.html.heex:814
+#: lib/tuist_web/live/ops_account_live.html.heex:860
 #, elixir-autogen, elixir-format
 msgid "Make public"
-msgstr "اجعلها عامة"
+msgstr "جعلها عامة"
 
-#: lib/tuist_web/live/ops_account_live.html.heex:804
+#: lib/tuist_web/live/ops_account_live.html.heex:850
 #, elixir-autogen, elixir-format
 msgid "Nothing."
-msgstr "لا يوجد."
+msgstr "لا شيء."
 
-#: lib/tuist_web/live/ops_account_live.html.heex:793
+#: lib/tuist_web/live/ops_account_live.html.heex:839
 #, elixir-autogen, elixir-format
 msgid "Private"
-msgstr "خاصة"
+msgstr "خاص"
 
-#: lib/tuist_web/live/ops_account_live.html.heex:792
+#: lib/tuist_web/live/ops_account_live.html.heex:838
 #, elixir-autogen, elixir-format
 msgid "Public"
-msgstr "عامة"
+msgstr "عام"
 
-#: lib/tuist_web/live/ops_account_live.html.heex:800
+#: lib/tuist_web/live/ops_account_live.html.heex:846
 #, elixir-autogen, elixir-format
 msgid "Public projects, runners, and usage. Members, webhooks, cache, billing, and settings stay private."
-msgstr "المشاريع والمشغّلات والاستخدام العام. يبقى الأعضاء والويب هوكس وذاكرة التخزين المؤقت والفوترة والإعدادات خاصة."
+msgstr "المشاريع العامة، والمشغّلات، والاستخدام. الأعضاء، وخطافات الويب، وذاكرة التخزين المؤقت، والفوترة، والإعدادات تبقى خاصة."
 
-#: lib/tuist_web/live/ops_account_live.html.heex:796
+#: lib/tuist_web/live/ops_account_live.html.heex:842
 #, elixir-autogen, elixir-format
 msgid "Signed-out visitors see"
-msgstr "يرى الزوار غير المسجّلين"
+msgstr "يرى الزوار غير المسجلين"
 
-#: lib/tuist_web/live/ops_account_live.html.heex:786
+#: lib/tuist_web/live/ops_account_live.html.heex:832
 #, elixir-autogen, elixir-format
 msgid "Visibility"
-msgstr "الظهور"
+msgstr "الرؤية"
 
 #: lib/tuist_web/live/ops_account_live.html.heex:38
 #, elixir-autogen, elixir-format
 msgid "Claim"
 msgstr "المطالبة"
 
-#: lib/tuist_web/live/ops_account_live.ex:1217
+#: lib/tuist_web/live/ops_account_live.ex:1240
 #, elixir-autogen, elixir-format
 msgid "Kura disk claim set to %{claim}. No running instance changed; it applies the next time volumes are built."
-msgstr "تم تعيين مطالبة قرص Kura إلى %{claim}. لم تتغيّر أي مشغّلة قيد التشغيل؛ سيتم تطبيقها في المرة التالية التي تُبنى فيها الأحجام."
+msgstr "تم تعيين مطالبة قرص Kura إلى %{claim}. لم تتغير أي مثيل قيد التشغيل؛ سيتم تطبيقه في المرة التالية التي يتم فيها إنشاء وحدات التخزين."
 
-#: lib/tuist_web/live/ops_account_live.ex:1246
+#: lib/tuist_web/live/ops_account_live.ex:1269
 #, elixir-autogen, elixir-format
 msgid "Kura disk claim lowered to %{claim}. %{count} running instance keeps its cache and evicts down to the new budget."
 msgid_plural "Kura disk claim lowered to %{claim}. %{count} running instances keep their caches and evict down to the new budget."
-msgstr[0] "خفّضت مطالبة قرص Kura إلى %{claim}. تحتفظ %{count} مشغّلة قيد التشغيل بذاكرتها المؤقتة وتُخلي البيانات لتتوافق مع الميزانية الجديدة."
-msgstr[1] "خفّضت مطالبة قرص Kura إلى %{claim}. تحتفظ %{count} مشغّلات قيد التشغيل بذواكرها المؤقتة وتُخلي البيانات لتتوافق مع الميزانية الجديدة."
-msgstr[2] "خفّضت مطالبة قرص Kura إلى %{claim}. تحتفظ %{count} مشغّلات قيد التشغيل بذواكرها المؤقتة وتُخلي البيانات لتتوافق مع الميزانية الجديدة."
-msgstr[3] "خفّضت مطالبة قرص Kura إلى %{claim}. تحتفظ %{count} مشغّلات قيد التشغيل بذواكرها المؤقتة وتُخلي البيانات لتتوافق مع الميزانية الجديدة."
-msgstr[4] "خفّضت مطالبة قرص Kura إلى %{claim}. تحتفظ %{count} مشغّلات قيد التشغيل بذواكرها المؤقتة وتُخلي البيانات لتتوافق مع الميزانية الجديدة."
-msgstr[5] "خفّضت مطالبة قرص Kura إلى %{claim}. تحتفظ %{count} مشغّلات قيد التشغيل بذواكرها المؤقتة وتُخلي البيانات لتتوافق مع الميزانية الجديدة."
+msgstr[0] "تم خفض حصة قرص Kura إلى %{claim}. يحتفظ %{count} مثيل قيد التشغيل بذاكرة التخزين المؤقت الخاصة به ويُفرّغ البيانات حتى يصل إلى الميزانية الجديدة."
+msgstr[1] "تم خفض حصة قرص Kura إلى %{claim}. يحتفظ %{count} مثيل قيد التشغيل بذاكرة التخزين المؤقت الخاصة به ويُفرّغ البيانات حتى يصل إلى الميزانية الجديدة."
+msgstr[2] "تم خفض حصة قرص Kura إلى %{claim}. يحتفظ %{count} مثيل قيد التشغيل بذاكرة التخزين المؤقت الخاصة به ويُفرّغ البيانات حتى يصل إلى الميزانية الجديدة."
+msgstr[3] "تم خفض حصة قرص Kura إلى %{claim}. تحتفظ %{count} مثيلات قيد التشغيل بذاكرة التخزين المؤقت الخاصة بها وتُفرّغ البيانات حتى تصل إلى الميزانية الجديدة."
+msgstr[4] "تم خفض حصة قرص Kura إلى %{claim}. تحتفظ %{count} مثيلاً قيد التشغيل بذاكرة التخزين المؤقت الخاصة بها وتُفرّغ البيانات حتى تصل إلى الميزانية الجديدة."
+msgstr[5] "تم خفض حصة قرص Kura إلى %{claim}. يحتفظ %{count} مثيل قيد التشغيل بذاكرة التخزين المؤقت الخاصة به ويُفرّغ البيانات حتى يصل إلى الميزانية الجديدة."
 
-#: lib/tuist_web/live/ops_account_live.ex:1261
+#: lib/tuist_web/live/ops_account_live.ex:1284
 #, elixir-autogen, elixir-format
 msgid "Kura disk claim raised to %{claim}. Up to %{count} running instance rebuilds its volumes, one replica at a time behind the standby that keeps serving."
 msgid_plural "Kura disk claim raised to %{claim}. Up to %{count} running instances rebuild their volumes, one replica at a time behind the standby that keeps serving."
-msgstr[0] "رُفعت مطالبة قرص Kura إلى %{claim}. تعيد ما يصل إلى %{count} مشغّلة قيد التشغيل بناء أحجامها، واحدة تلو الأخرى خلف النسخة الاحتياطية التي تواصل الخدمة."
-msgstr[1] "تم رفع مطالبة استخدام قرص Kura إلى %{claim}. تعيد ما يصل إلى %{count} من المثيلات قيد التشغيل بناء أحجامها، نسخة واحدة في كل مرة خلف النسخة الاحتياطية التي تواصل تقديم الخدمة."
-msgstr[2] "تم رفع مطالبة استخدام قرص Kura إلى %{claim}. تعيد ما يصل إلى %{count} من المثيلات قيد التشغيل بناء أحجامها، نسخة واحدة في كل مرة خلف النسخة الاحتياطية التي تواصل تقديم الخدمة."
-msgstr[3] "تم رفع مطالبة استخدام قرص Kura إلى %{claim}. تعيد ما يصل إلى %{count} من المثيلات قيد التشغيل بناء أحجامها، نسخة واحدة في كل مرة خلف النسخة الاحتياطية التي تواصل تقديم الخدمة."
-msgstr[4] "تم رفع مطالبة استخدام قرص Kura إلى %{claim}. تعيد ما يصل إلى %{count} من المثيلات قيد التشغيل بناء أحجامها، نسخة واحدة في كل مرة خلف النسخة الاحتياطية التي تواصل تقديم الخدمة."
-msgstr[5] "تم رفع مطالبة استخدام قرص Kura إلى %{claim}. تعيد ما يصل إلى %{count} من المثيلات قيد التشغيل بناء أحجامها، نسخة واحدة في كل مرة خلف النسخة الاحتياطية التي تواصل تقديم الخدمة."
+msgstr[0] "تم رفع حصة قرص Kura إلى %{claim}. يُعيد %{count} مثيل قيد التشغيل بناء وحدات التخزين الخاصة به، نسخة واحدة في كل مرة خلف الاحتياطي الذي يستمر في الخدمة."
+msgstr[1] "تم رفع حصة قرص Kura إلى %{claim}. يُعيد %{count} مثيل قيد التشغيل بناء وحدات التخزين الخاصة به، نسخة واحدة في كل مرة خلف الاحتياطي الذي يستمر في الخدمة."
+msgstr[2] "تم رفع حصة قرص Kura إلى %{claim}. يُعيد %{count} مثيل قيد التشغيل بناء وحدات التخزين الخاصة به، نسخة واحدة في كل مرة خلف الاحتياطي الذي يستمر في الخدمة."
+msgstr[3] "تم رفع حصة قرص Kura إلى %{claim}. تُعيد %{count} مثيلات قيد التشغيل بناء وحدات التخزين الخاصة بها، نسخة واحدة في كل مرة خلف الاحتياطي الذي يستمر في الخدمة."
+msgstr[4] "تم رفع حصة قرص Kura إلى %{claim}. تُعيد %{count} مثيلاً قيد التشغيل بناء وحدات التخزين الخاصة بها، نسخة واحدة في كل مرة خلف الاحتياطي الذي يستمر في الخدمة."
+msgstr[5] "تم رفع حصة قرص Kura إلى %{claim}. يُعيد %{count} مثيل قيد التشغيل بناء وحدات التخزين الخاصة به، نسخة واحدة في كل مرة خلف الاحتياطي الذي يستمر في الخدمة."
 
-#: lib/tuist_web/live/ops_account_live.ex:152
+#: lib/tuist_web/live/ops_account_live.ex:169
 #, elixir-autogen, elixir-format
 msgid "%{account} is on a runner trial and will not be billed for runner usage until it is cancelled."
-msgstr "%{account} في فترة تجريبية لمشغّلات CI ولن تُفوتَر على استخدامها حتى يتم إلغاؤها."
+msgstr "%{account} في فترة تجريبية للمشغّل ولن يتم فرض رسوم على استخدام المشغّل حتى يتم إلغاؤها."
 
-#: lib/tuist_web/live/ops_account_live.ex:204
+#: lib/tuist_web/live/ops_account_live.ex:221
 #, elixir-autogen, elixir-format
 msgid "%{account}'s runner trial is over. Runner usage is billable from now on."
-msgstr "انتهت الفترة التجريبية لمشغّلات CI الخاصة بـ %{account}. سيبدأ فوترة استخدام مشغّلات CI من الآن فصاعدًا."
+msgstr "انتهت الفترة التجريبية للمشغّل الخاصة بـ %{account}. أصبح استخدام المشغّل خاضعًا للفوترة من الآن فصاعدًا."
 
-#: lib/tuist_web/live/ops_account_live.html.heex:614
+#: lib/tuist_web/live/ops_account_live.html.heex:660
 #, elixir-autogen, elixir-format
 msgid "An account on a runner trial is not billed for runner usage. Usage is still metered and still reported, but the subscription carries no runner item for Stripe to invoice it against. The trial runs until it is cancelled here."
-msgstr "لا تُفوتَر الحسابات في الفترة التجريبية لمشغّلات CI على استخدامها. لا يزال الاستخدام مُقاسًا ومُبلغًا عنه، لكن الاشتراك لا يحتوي على عنصر خاص بمشغّلات CI لتقوم Stripe بإصدار فاتورة بحسبه. تستمر الفترة التجريبية حتى يتم إلغاؤها من هنا."
+msgstr "لا يتم فرض رسوم على الحساب الذي يخضع لفترة تجريبية للمشغّل مقابل استخدام المشغّل. لا يزال الاستخدام يُقاس ويُبلغ عنه، لكن الاشتراك لا يحتوي على بند مشغّل لتقوم Stripe بفوترته. تستمر الفترة التجريبية حتى يتم إلغاؤها من هنا."
 
-#: lib/tuist_web/live/ops_account_live.html.heex:650
+#: lib/tuist_web/live/ops_account_live.html.heex:696
 #, elixir-autogen, elixir-format
 msgid "Cancel runner trial"
-msgstr "إلغاء الفترة التجريبية لمشغّلات CI"
+msgstr "إلغاء الفترة التجريبية للمشغّل"
 
-#: lib/tuist_web/live/ops_account_live.ex:214
+#: lib/tuist_web/live/ops_account_live.ex:231
 #, elixir-autogen, elixir-format
 msgid "Could not cancel the trial: %{reason}"
-msgstr "تعذّر إلغاء الفترة التجريبية: %{reason}"
+msgstr "تعذر إلغاء الفترة التجريبية: %{reason}"
 
-#: lib/tuist_web/live/ops_account_live.ex:161
+#: lib/tuist_web/live/ops_account_live.ex:178
 #, elixir-autogen, elixir-format
 msgid "Could not start the trial: %{reason}"
-msgstr "تعذّر بدء الفترة التجريبية: %{reason}"
+msgstr "تعذر بدء الفترة التجريبية: %{reason}"
 
-#: lib/tuist_web/live/ops_account_live.html.heex:669
+#: lib/tuist_web/live/ops_account_live.html.heex:715
 #, elixir-autogen, elixir-format
 msgid "Expires"
-msgstr "تنتهي الصلاحية"
+msgstr "تنتهي صلاحيته"
 
-#: lib/tuist_web/live/ops_account_live.ex:673
+#: lib/tuist_web/live/ops_account_live.ex:690
 #, elixir-autogen, elixir-format
 msgid "No expiry"
-msgstr "لا تاريخ انتهاء"
+msgstr "بدون انتهاء"
 
-#: lib/tuist_web/live/ops_account_live.html.heex:624
+#: lib/tuist_web/live/ops_account_live.html.heex:670
 #, elixir-autogen, elixir-format
 msgid "On a runner trial"
 msgstr "في فترة تجريبية للمشغّل"
 
-#: lib/tuist_web/live/ops_account_live.html.heex:611
+#: lib/tuist_web/live/ops_account_live.html.heex:657
 #, elixir-autogen, elixir-format
 msgid "Runner trial"
-msgstr "فترة تجريبية للمشغّل"
+msgstr "الفترة التجريبية للمشغّل"
 
-#: lib/tuist_web/live/ops_account_live.html.heex:637
+#: lib/tuist_web/live/ops_account_live.html.heex:683
 #, elixir-autogen, elixir-format
 msgid "Start runner trial"
 msgstr "بدء الفترة التجريبية للمشغّل"
 
-#: lib/tuist_web/live/ops_account_live.html.heex:666
+#: lib/tuist_web/live/ops_account_live.html.heex:712
 #, elixir-autogen, elixir-format
 msgid "Minutes remaining"
 msgstr "الدقائق المتبقية"
 
-#: lib/tuist_web/live/ops_account_live.ex:671
+#: lib/tuist_web/live/ops_account_live.ex:688
 #, elixir-autogen, elixir-format
 msgid "Prepaid"
-msgstr "مدفوع مسبقاً"
+msgstr "مدفوعة مسبقًا"
 
-#: lib/tuist_web/live/ops_account_live.html.heex:656
+#: lib/tuist_web/live/ops_account_live.html.heex:702
 #, elixir-autogen, elixir-format
 msgid "Prepaid runner minutes"
-msgstr "دقائق مشغّل مدفوعة مسبقاً"
+msgstr "دقائق المشغّل المدفوعة مسبقًا"
 
-#: lib/tuist_web/live/ops_account_live.html.heex:663
+#: lib/tuist_web/live/ops_account_live.html.heex:709
 #, elixir-autogen, elixir-format
 msgid "Source"
 msgstr "المصدر"
 
-#: lib/tuist_web/live/ops_account_live.html.heex:674
+#: lib/tuist_web/live/ops_account_live.html.heex:720
 #, elixir-autogen, elixir-format
 msgid "This account has no prepaid runner minutes."
-msgstr "لا يحتوي هذا الحساب على دقائق مشغّل مدفوعة مسبقاً."
+msgstr "لا يحتوي هذا الحساب على دقائق مشغّل مدفوعة مسبقًا."
 
-#: lib/tuist_web/live/ops_account_live.ex:669
+#: lib/tuist_web/live/ops_account_live.ex:686
 #, elixir-autogen, elixir-format
 msgid "Trial"
-msgstr "نسخة تجريبية"
+msgstr "فترة تجريبية"
 
-#: lib/tuist_web/live/ops_account_live.html.heex:626
+#: lib/tuist_web/live/ops_account_live.html.heex:672
 #, elixir-autogen, elixir-format
 msgid "Cancelling adds the runner items to this account's subscription, which makes its runner usage billable from that moment. Minutes it ran during the trial stay free, including those already recorded in the current billing period."
-msgstr "يؤدي الإلغاء إلى إضافة عناصر المشغّل إلى اشتراك هذا الحساب، ما يجعل استخدام المشغّل خاضعاً للفوترة من تلك اللحظة. تظل الدقائق التي تم تشغيلها أثناء الفترة التجريبية مجانية، بما في ذلك تلك المسجّلة بالفعل في فترة الفوترة الحالية."
+msgstr "يؤدي الإلغاء إلى إضافة عناصر المشغّل إلى اشتراك هذا الحساب، مما يجعل استخدام المشغّل خاضعًا للفوترة من تلك اللحظة. تظل الدقائق التي تم تشغيلها خلال الفترة التجريبية مجانية، بما في ذلك تلك المسجلة بالفعل في فترة الفوترة الحالية."
 
-#: lib/tuist_web/live/ops_account_live.ex:925
+#: lib/tuist_web/live/ops_account_live.ex:948
 #, elixir-autogen, elixir-format
 msgid "%{floor} / %{burst} Mbps"
 msgstr "%{floor} / %{burst} ميغابت/ثانية"
 
-#: lib/tuist_web/live/ops_account_live.ex:940
+#: lib/tuist_web/live/ops_account_live.ex:963
 #, elixir-autogen, elixir-format
 msgid "%{mbps} Mbps"
 msgstr "%{mbps} ميغابت/ثانية"
@@ -2132,7 +1967,7 @@ msgstr "تجاوز الحد الأقصى (ميغابت/ثانية)"
 #: lib/tuist_web/live/ops_account_live.html.heex:44
 #, elixir-autogen, elixir-format
 msgid "Egress floor / ceiling"
-msgstr "الحد الأدنى/الأقصى لحركة الخروج"
+msgstr "الحد الأدنى / الحد الأقصى للبيانات الصادرة"
 
 #: lib/tuist_web/live/ops_account_live.html.heex:354
 #, elixir-autogen, elixir-format
@@ -2157,15 +1992,14 @@ msgstr "الافتراضي للمنطقة"
 #: lib/tuist_web/live/ops_account_live.html.heex:391
 #, elixir-autogen, elixir-format
 msgid "Save egress limits"
-msgstr "حفظ حدود حركة البيانات الصادرة"
+msgstr "حفظ حدود البيانات الصادرة"
 
 #: lib/tuist_web/live/ops_account_live.html.heex:47
 #, elixir-autogen, elixir-format
 msgid "Unshaped"
 msgstr "غير مقيد"
 
-#: lib/tuist_web/live/ops_account_live.ex:939
-#: lib/tuist_web/live/ops_account_live.ex:1068
+#: lib/tuist_web/live/ops_account_live.ex:962 lib/tuist_web/live/ops_account_live.ex:1091
 #, elixir-autogen, elixir-format
 msgid "unknown"
 msgstr "غير معروف"
@@ -2173,30 +2007,30 @@ msgstr "غير معروف"
 #: lib/tuist_web/live/ops_account_live.html.heex:328
 #, elixir-autogen, elixir-format
 msgid "The floor this account's pods reserve and the ceiling they may burst to, set per region because the boxes differ. Empty a field to hand that number back to the region, which is a default rather than a limit: where the two disagree the region's half gives way to the one you set. The only limit is each region's node budget, since the floor is what the scheduler bin-packs against it. Saving recreates the account's instances in that region so the new pair takes effect. They keep their volumes and restart one at a time behind the standby, so no cache is lost."
-msgstr "الحد الأدنى الذي تحجزه حاويات هذا الحساب والحد الأقصى الذي يمكنها الارتفاع إليه، يُحدد لكل منطقة لأن البنية التحتية تختلف. اترك الحقل فارغًا لإعادة الرقم إلى الإعداد الافتراضي للمنطقة، وهو إعداد افتراضي وليس حدًا: عند الاختلاف، يُطبَّق نصف قيمة المنطقة ما لم تُعيّن قيمة أخرى. الحد الوحيد هو ميزانية العقد لكل منطقة، إذ يعتمد المجدول على الحد الأدنى في توزيع المهام. يؤدي الحفظ إلى إعادة إنشاء مثيلات الحساب في تلك المنطقة لتفعيل القيم الجديدة. تحتفظ المثيلات بأحجام التخزين الخاصة بها وتُعاد تشغيلها واحدة تلو الأخرى خلف النسخة الاحتياطية، لذا لا تُفقد ذاكرة التخزين المؤقت."
+msgstr "الحد الأدنى الذي تحجوزه وحدات البود الخاصة بهذا الحساب والحد الأقصى الذي يمكن أن تصل إليه عند الذروة، يُعيّن لكل منطقة لأن الأجهزة تختلف. أفرغ أي حقل لإعادة هذا الرقم إلى القيمة الافتراضية للمنطقة، والتي تُعد قيمة افتراضية وليست حدًا: وفي حال التعارض، تُعطى الأولوية للقيمة التي تعيّنها. الحد الوحيد هو ميزانية العقود لكل منطقة، إذ يُعد الحد الأدنى هو ما يعتمد عليه المجدول في توزيع الحزم. يؤدي الحفظ إلى إعادة إنشاء مثيلات الحساب في تلك المنطقة لتفعيل القيمتين الجديدتين. تحافظ هذه المثيلات على وحدات التخزين الخاصة بها وتُعاد تشغيلها واحدة تلو الأخرى خلف المثيل الاحتياطي، بحيث لا تُفقد أي بيانات مخزنة مؤقتًا."
 
-#: lib/tuist_web/live/ops_account_live.ex:971
+#: lib/tuist_web/live/ops_account_live.ex:994
 #, elixir-autogen, elixir-format
 msgid "up to %{mbps}"
 msgstr "حتى %{mbps}"
 
-#: lib/tuist_web/live/ops_account_live.ex:881
+#: lib/tuist_web/live/ops_account_live.ex:904
 #, elixir-autogen, elixir-format
 msgid "Egress limits updated in %{regions}. %{count} instance is recreated to pick them up."
 msgid_plural "Egress limits updated in %{regions}. %{count} instances are recreated to pick them up."
-msgstr[0] "تم تحديث حدود الخروج في %{regions}. تتم إعادة إنشاء مثيل واحد (%{count}) لتطبيقها."
-msgstr[1] "تم تحديث حدود الخروج في %{regions}. تتم إعادة إنشاء %{count} من المثيلات لتطبيقها."
-msgstr[2] "تم تحديث حدود الخروج في %{regions}. تتم إعادة إنشاء %{count} من المثيلات لتطبيقها."
-msgstr[3] "تم تحديث حدود الخروج في %{regions}. تتم إعادة إنشاء %{count} من المثيلات لتطبيقها."
-msgstr[4] "تم تحديث حدود الخروج في %{regions}. تتم إعادة إنشاء %{count} من المثيلات لتطبيقها."
-msgstr[5] "تم تحديث حدود الخروج في %{regions}. تتم إعادة إنشاء %{count} من المثيلات لتطبيقها."
+msgstr[0] "تم تحديث حدود الخروج في %{regions}. يُعاد %{count} مثيل إنشاؤه لتطبيقها."
+msgstr[1] "تم تحديث حدود الخروج في %{regions}. يُعاد %{count} مثيل إنشاؤه لتطبيقها."
+msgstr[2] "تم تحديث حدود الخروج في %{regions}. يُعاد %{count} مثيل إنشاؤه لتطبيقها."
+msgstr[3] "تم تحديث حدود الخروج في %{regions}. تُعاد %{count} مثيلات إنشاؤها لتطبيقها."
+msgstr[4] "تم تحديث حدود الخروج في %{regions}. تُعاد %{count} مثيلاً إنشاؤها لتطبيقها."
+msgstr[5] "تم تحديث حدود الخروج في %{regions}. يُعاد %{count} مثيل إنشاؤه لتطبيقها."
 
-#: lib/tuist_web/live/ops_account_live.ex:856
+#: lib/tuist_web/live/ops_account_live.ex:879
 #, elixir-autogen, elixir-format
 msgid "No egress limits changed."
-msgstr "لم تتغير حدود الخروج."
+msgstr "لم تتغير حدود البيانات الصادرة."
 
-#: lib/tuist_web/live/ops_account_live.ex:895
+#: lib/tuist_web/live/ops_account_live.ex:918
 #, elixir-autogen, elixir-format
 msgid "Nothing was saved: %{regions} was rejected."
 msgid_plural "Nothing was saved: %{regions} were rejected."
@@ -2210,29 +2044,29 @@ msgstr[5] "لم يتم حفظ أي شيء: تم رفض %{regions}."
 #: lib/tuist_web/live/ops_account_live.html.heex:393
 #, elixir-autogen, elixir-format
 msgid "Saving recreates this account's Kura instances in the regions you changed. They keep their volumes and restart one at a time behind the standby, so no cache is lost. Continue?"
-msgstr "يؤدي الحفظ إلى إعادة إنشاء مثيلات Kura لهذا الحساب في المناطق التي غيّرتها. تحتفظ هذه المثيلات بأحجامها وتعيد التشغيل واحدة تلو الأخرى خلف المثيل الاحتياطي، لذا لا تُفقد ذاكرة التخزين المؤقت. هل تريد المتابعة؟"
+msgstr "يعيد الحفظ إنشاء مثيلات Kura لهذا الحساب في المناطق التي قمت بتغييرها. تحافظ على وحدات التخزين الخاصة بها وتُعاد تشغيلها واحدة تلو الأخرى خلف الخادم الاحتياطي، لذا لا تُفقد أي بيانات تخزين مؤقت. هل تريد المتابعة؟"
 
-#: lib/tuist_web/live/ops_account_live.ex:905
+#: lib/tuist_web/live/ops_account_live.ex:928
 #, elixir-autogen, elixir-format
 msgid "%{regions} was rejected and not saved."
 msgid_plural "%{regions} were rejected and not saved."
-msgstr[0] "تم رفض %{regions} ولم يتم حفظه."
+msgstr[0] "تم رفض %{regions} ولم يتم حفظها."
 msgstr[1] "تم رفض %{regions} ولم يتم حفظها."
 msgstr[2] "تم رفض %{regions} ولم يتم حفظها."
 msgstr[3] "تم رفض %{regions} ولم يتم حفظها."
 msgstr[4] "تم رفض %{regions} ولم يتم حفظها."
 msgstr[5] "تم رفض %{regions} ولم يتم حفظها."
 
-#: lib/tuist_web/live/ops_account_live.ex:962
+#: lib/tuist_web/live/ops_account_live.ex:985
 #, elixir-autogen, elixir-format
 msgid "up to %{mbps}, across %{count} box"
 msgid_plural "up to %{mbps}, across %{count} boxes"
-msgstr[0] "حتى %{mbps}، عبر %{count} صندوق"
-msgstr[1] "حتى %{mbps}، عبر %{count} صناديق"
-msgstr[2] "حتى %{mbps}، عبر %{count} صناديق"
-msgstr[3] "حتى %{mbps}، عبر %{count} صناديق"
-msgstr[4] "حتى %{mbps}، عبر %{count} صناديق"
-msgstr[5] "حتى %{mbps}، عبر %{count} صناديق"
+msgstr[0] "حتى %{mbps}، عبر %{count} جهاز"
+msgstr[1] "حتى %{mbps}، عبر %{count} جهاز"
+msgstr[2] "حتى %{mbps}، عبر %{count} جهاز"
+msgstr[3] "حتى %{mbps}، عبر %{count} أجهزة"
+msgstr[4] "حتى %{mbps}، عبر %{count} جهازاً"
+msgstr[5] "حتى %{mbps}، عبر %{count} جهاز"
 
 #: lib/tuist_web/live/ops_kura_rollouts_live.html.heex:3
 #, elixir-autogen, elixir-format
@@ -2244,40 +2078,38 @@ msgstr "سجل نشر Kura"
 msgid "Kura Rollouts"
 msgstr "عمليات نشر Kura"
 
-#: lib/tuist_web/live/ops_account_live.ex:1072
+#: lib/tuist_web/live/ops_account_live.ex:1095
 #, elixir-autogen, elixir-format
 msgid "%{count} days"
-msgstr "%{count} يوم"
+msgstr "%{count} أيام"
 
-#: lib/tuist_web/live/ops_account_kura_placement_live.html.heex:6
-#: lib/tuist_web/live/ops_account_kura_sizing_live.html.heex:6
+#: lib/tuist_web/live/ops_account_kura_placement_live.html.heex:6 lib/tuist_web/live/ops_account_kura_sizing_live.html.heex:6
 #, elixir-autogen, elixir-format
 msgid "%{count} decision"
 msgid_plural "%{count} decisions"
 msgstr[0] "%{count} قرار"
-msgstr[1] "%{count} قرارات"
-msgstr[2] "%{count} قرارات"
-msgstr[3] "%{count} قرارات"
-msgstr[4] "%{count} قرارات"
-msgstr[5] "%{count} قرارات"
+msgstr[1] "%{count} قرار"
+msgstr[2] "%{count} قرار"
+msgstr[3] "%{count} قرار"
+msgstr[4] "%{count} قرار"
+msgstr[5] "%{count} قرار"
 
-#: lib/tuist_web/live/ops_account_live.ex:1073
+#: lib/tuist_web/live/ops_account_live.ex:1096
 #, elixir-autogen, elixir-format
 msgid "%{count} hours"
 msgstr "%{count} ساعة"
 
-#: lib/tuist_web/live/ops_account_live.ex:1074
+#: lib/tuist_web/live/ops_account_live.ex:1097
 #, elixir-autogen, elixir-format
 msgid "%{count} minutes"
 msgstr "%{count} دقيقة"
 
-#: lib/tuist_web/live/ops_account_live.ex:1206
+#: lib/tuist_web/live/ops_account_live.ex:1229
 #, elixir-autogen, elixir-format
 msgid "%{used} of %{budget}"
-msgstr "‏%{used} من %{budget}"
+msgstr "%{used} من %{budget}"
 
-#: lib/tuist_web/live/ops_account_live.html.heex:166
-#: lib/tuist_web/live/ops_account_live.html.heex:249
+#: lib/tuist_web/live/ops_account_live.html.heex:166 lib/tuist_web/live/ops_account_live.html.heex:249
 #, elixir-autogen, elixir-format
 msgid "Apply proposal"
 msgstr "تطبيق الاقتراح"
@@ -2285,42 +2117,34 @@ msgstr "تطبيق الاقتراح"
 #: lib/tuist_web/live/ops_account_live.html.heex:244
 #, elixir-autogen, elixir-format
 msgid "Apply the proposed claim? Growing rebuilds volumes one replica at a time behind the standby; shrinking keeps the cache and evicts down."
-msgstr "هل تريد تطبيق المطالبة المقترحة؟ تنمو أحجام إعادة البناء بنسخة واحدة في كل مرة خلف النسخة الاحتياطية؛ بينما يحافظ التصغير على ذاكرة التخزين المؤقت ويقوم بالإخلاء."
+msgstr "تطبيق المطالبة المقترحة؟ يؤدي التوسع إلى إعادة بناء وحدات التخزين نسخة تلو الأخرى خلف النسخة الاحتياطية؛ بينما يحتفظ التصغير بذاكرة التخزين المؤقت ويقلل من الإخلاء."
 
 #: lib/tuist_web/live/ops_account_live.html.heex:267
 #, elixir-autogen, elixir-format
 msgid "Automatic sizing set this account's claim to %{claim}."
-msgstr "حدد التحجيم التلقائي مطالبة هذا الحساب إلى %{claim}."
+msgstr "قام الضبط التلقائي للحجم بتعيين مطالبة هذا الحساب إلى %{claim}."
 
-#: lib/tuist_web/live/ops_account_kura_placement_live.html.heex:23
-#: lib/tuist_web/live/ops_account_kura_sizing_live.html.heex:23
-#: lib/tuist_web/live/ops_account_live.html.heex:197
-#: lib/tuist_web/live/ops_account_live.html.heex:315
+#: lib/tuist_web/live/ops_account_kura_placement_live.html.heex:23 lib/tuist_web/live/ops_account_kura_sizing_live.html.heex:23 lib/tuist_web/live/ops_account_live.html.heex:197 lib/tuist_web/live/ops_account_live.html.heex:315
 #, elixir-autogen, elixir-format
 msgid "By"
 msgstr "بواسطة"
 
-#: lib/tuist_web/live/ops_account_kura_placement_live.html.heex:16
-#: lib/tuist_web/live/ops_account_kura_sizing_live.html.heex:16
-#: lib/tuist_web/live/ops_account_live.html.heex:190
-#: lib/tuist_web/live/ops_account_live.html.heex:308
+#: lib/tuist_web/live/ops_account_kura_placement_live.html.heex:16 lib/tuist_web/live/ops_account_kura_sizing_live.html.heex:16 lib/tuist_web/live/ops_account_live.html.heex:190 lib/tuist_web/live/ops_account_live.html.heex:308
 #, elixir-autogen, elixir-format
 msgid "Change"
-msgstr "تغيير"
+msgstr "التغيير"
 
 #: lib/tuist_web/live/ops_account_live.html.heex:280
 #, elixir-autogen, elixir-format
 msgid "Disk used"
 msgstr "مساحة القرص المستخدمة"
 
-#: lib/tuist_web/live/ops_account_live.html.heex:172
-#: lib/tuist_web/live/ops_account_live.html.heex:255
+#: lib/tuist_web/live/ops_account_live.html.heex:172 lib/tuist_web/live/ops_account_live.html.heex:255
 #, elixir-autogen, elixir-format
 msgid "Dismiss"
-msgstr "إغلاق"
+msgstr "تجاهل"
 
-#: lib/tuist_web/live/ops_account_kura_placement_live.html.heex:10
-#: lib/tuist_web/live/ops_account_kura_sizing_live.html.heex:10
+#: lib/tuist_web/live/ops_account_kura_placement_live.html.heex:10 lib/tuist_web/live/ops_account_kura_sizing_live.html.heex:10
 #, elixir-autogen, elixir-format
 msgid "History"
 msgstr "السجل"
@@ -2328,23 +2152,19 @@ msgstr "السجل"
 #: lib/tuist_web/live/ops_account_live.html.heex:291
 #, elixir-autogen, elixir-format
 msgid "No pod has reported its disk in the last week."
-msgstr "لم يُبلّغ أي Pod عن مساحة القرص خلال الأسبوع الماضي."
+msgstr "لم يبلغ أي pod عن مساحة القرص الخاصة به في الأسبوع الماضي."
 
 #: lib/tuist_web/live/ops_account_kura_sizing_live.html.heex:35
 #, elixir-autogen, elixir-format
 msgid "No sizing decisions"
-msgstr "لا قرارات لتحديد الحجم"
+msgstr "لا توجد قرارات تحجيم"
 
-#: lib/tuist_web/live/ops_account_live.ex:1096
-#: lib/tuist_web/live/ops_account_live.ex:1132
+#: lib/tuist_web/live/ops_account_live.ex:1119 lib/tuist_web/live/ops_account_live.ex:1155
 #, elixir-autogen, elixir-format
 msgid "Not resolved yet"
-msgstr "لم تُحل بعد"
+msgstr "لم يتم الحل بعد"
 
-#: lib/tuist_web/live/ops_account_kura_placement_live.html.heex:19
-#: lib/tuist_web/live/ops_account_kura_sizing_live.html.heex:19
-#: lib/tuist_web/live/ops_account_live.html.heex:193
-#: lib/tuist_web/live/ops_account_live.html.heex:311
+#: lib/tuist_web/live/ops_account_kura_placement_live.html.heex:19 lib/tuist_web/live/ops_account_kura_sizing_live.html.heex:19 lib/tuist_web/live/ops_account_live.html.heex:193 lib/tuist_web/live/ops_account_live.html.heex:311
 #, elixir-autogen, elixir-format
 msgid "Outcome"
 msgstr "النتيجة"
@@ -2357,141 +2177,131 @@ msgstr "Pod"
 #: lib/tuist_web/live/ops_account_live.html.heex:286
 #, elixir-autogen, elixir-format
 msgid "Reported"
-msgstr "مُبلَّغ"
-
-#: lib/tuist_web/live/ops_account_live.ex:1037
-#, elixir-autogen, elixir-format
-msgid "Seen on %{count} day of measurements (%{bytes} discarded, %{turnover}x the whole cache)."
-msgid_plural "Seen on %{count} days of measurements (%{bytes} discarded, %{turnover}x the whole cache)."
-msgstr[0] "مُشاهَد في %{count} يوم من القياسات (تم تجاهل %{bytes}، أي %{turnover}x حجم ذاكرة التخزين المؤقت بالكامل)."
-msgstr[1] "مُشاهَد في %{count} أيام من القياسات (تم تجاهل %{bytes}، أي %{turnover}x حجم ذاكرة التخزين المؤقت بالكامل)."
-msgstr[2] "مُشاهَد في %{count} أيام من القياسات (تم تجاهل %{bytes}، أي %{turnover}x حجم ذاكرة التخزين المؤقت بالكامل)."
-msgstr[3] "مُشاهَد في %{count} أيام من القياسات (تم تجاهل %{bytes}، أي %{turnover}x حجم ذاكرة التخزين المؤقت بالكامل)."
-msgstr[4] "مُشاهَد في %{count} أيام من القياسات (تم تجاهل %{bytes}، أي %{turnover}x حجم ذاكرة التخزين المؤقت بالكامل)."
-msgstr[5] "مُشاهَد في %{count} أيام من القياسات (تم تجاهل %{bytes}، أي %{turnover}x حجم ذاكرة التخزين المؤقت بالكامل)."
+msgstr "تم الإبلاغ"
 
 #: lib/tuist_web/live/ops_account_live.ex:1060
 #, elixir-autogen, elixir-format
+msgid "Seen on %{count} day of measurements (%{bytes} discarded, %{turnover}x the whole cache)."
+msgid_plural "Seen on %{count} days of measurements (%{bytes} discarded, %{turnover}x the whole cache)."
+msgstr[0] "شوهد في %{count} يوم من القياسات (%{bytes} تم تجاهلها، %{turnover}x من ذاكرة التخزين المؤقت بالكامل)."
+msgstr[1] "شوهد في %{count} يوم من القياسات (%{bytes} تم تجاهلها، %{turnover}x من ذاكرة التخزين المؤقت بالكامل)."
+msgstr[2] "شوهد في %{count} يومين من القياسات (%{bytes} تم تجاهلها، %{turnover}x من ذاكرة التخزين المؤقت بالكامل)."
+msgstr[3] "شوهد في %{count} أيام من القياسات (%{bytes} تم تجاهلها، %{turnover}x من ذاكرة التخزين المؤقت بالكامل)."
+msgstr[4] "شوهد في %{count} يومًا من القياسات (%{bytes} تم تجاهلها، %{turnover}x من ذاكرة التخزين المؤقت بالكامل)."
+msgstr[5] "شوهد في %{count} يوم من القياسات (%{bytes} تم تجاهلها، %{turnover}x من ذاكرة التخزين المؤقت بالكامل)."
+
+#: lib/tuist_web/live/ops_account_live.ex:1083
+#, elixir-autogen, elixir-format
 msgid "Seen on %{count} day of measurements."
 msgid_plural "Seen on %{count} consecutive days of measurements."
-msgstr[0] "مُشاهَد في %{count} يوم من القياسات."
-msgstr[1] "مُشاهَد في %{count} أيام متتالية من القياسات."
-msgstr[2] "مُشاهَد في %{count} أيام متتالية من القياسات."
-msgstr[3] "مُشاهَد في %{count} أيام متتالية من القياسات."
-msgstr[4] "مُشاهَد في %{count} أيام متتالية من القياسات."
-msgstr[5] "مُشاهَد في %{count} أيام متتالية من القياسات."
+msgstr[0] "شوهد في %{count} يوم من القياسات."
+msgstr[1] "شوهد في %{count} يوم من القياسات."
+msgstr[2] "شوهد في %{count} يومين متتاليين من القياسات."
+msgstr[3] "شوهد في %{count} أيام متتالية من القياسات."
+msgstr[4] "شوهد في %{count} يومًا متتاليًا من القياسات."
+msgstr[5] "شوهد في %{count} يوم من القياسات."
 
 #: lib/tuist_web/live/ops_account_live.html.heex:283
 #, elixir-autogen, elixir-format
 msgid "Segments"
-msgstr "شرائح"
+msgstr "الأجزاء"
 
-#: lib/tuist_web/live/ops_account_kura_sizing_live.ex:24
-#: lib/tuist_web/live/ops_account_live.ex:1099
+#: lib/tuist_web/live/ops_account_kura_sizing_live.ex:24 lib/tuist_web/live/ops_account_live.ex:1122
 #, elixir-autogen, elixir-format
 msgid "Sizing"
-msgstr "تحديد الحجم"
+msgstr "التحجيم"
 
-#: lib/tuist_web/live/ops_account_kura_sizing_live.html.heex:3
-#: lib/tuist_web/live/ops_account_live.html.heex:296
+#: lib/tuist_web/live/ops_account_kura_sizing_live.html.heex:3 lib/tuist_web/live/ops_account_live.html.heex:296
 #, elixir-autogen, elixir-format
 msgid "Sizing decisions"
-msgstr "قرارات تحديد الحجم"
+msgstr "قرارات التحجيم"
 
 #: lib/tuist_web/live/ops_account_kura_sizing_live.html.heex:37
 #, elixir-autogen, elixir-format
 msgid "Sizing has not decided anything for this account yet."
-msgstr "لم يتخذ تحديد الحجم أي قرار لهذا الحساب بعد."
+msgstr "لم يتخذ التحجيم أي قرار لهذا الحساب بعد."
 
-#: lib/tuist_web/live/ops_account_live.ex:290
+#: lib/tuist_web/live/ops_account_live.ex:307
 #, elixir-autogen, elixir-format
 msgid "Sizing proposal dismissed."
-msgstr "تم تجاهل اقتراح تغيير الحجم."
+msgstr "تم رفض اقتراح التحجيم."
 
 #: lib/tuist_web/live/ops_account_live.html.heex:216
 #, elixir-autogen, elixir-format
 msgid "Sizing proposes growing the disk claim from %{current} to %{recommended}."
-msgstr "يقترح تعديل الحجم زيادة مساحة القرص المحجوزة من %{current} إلى %{recommended}."
+msgstr "يقترح التحجيم زيادة مطالبة القرص من %{current} إلى %{recommended}."
 
 #: lib/tuist_web/live/ops_account_live.html.heex:224
 #, elixir-autogen, elixir-format
 msgid "Sizing proposes shrinking the disk claim from %{current} to %{recommended}."
-msgstr "يقترح تعديل الحجم تقليل مساحة القرص المحجوزة من %{current} إلى %{recommended}."
+msgstr "يقترح التحجيم تقليل مطالبة القرص من %{current} إلى %{recommended}."
 
-#: lib/tuist_web/live/ops_account_live.ex:1024
+#: lib/tuist_web/live/ops_account_live.ex:1047
 #, elixir-autogen, elixir-format
 msgid "The cache in %{region} has not filled past %{peak}% of the disk it reserves, and has discarded nothing."
-msgstr "لم تتجاوز ذاكرة التخزين المؤقت في %{region} نسبة %{peak}% من سعة القرص المحجوزة، ولم يتم التخلص من أي بيانات."
+msgstr "لم تتجاوز ذاكرة التخزين المؤقت في %{region} نسبة %{peak}% من مساحة القرص المخصصة لها، ولم تحذف أي بيانات."
 
-#: lib/tuist_web/live/ops_account_live.ex:1004
+#: lib/tuist_web/live/ops_account_live.ex:1027
 #, elixir-autogen, elixir-format
 msgid "The cache in %{region} is discarding work a median of %{shed_age} after it was written, when it should keep everything for at least %{floor}."
-msgstr "تتخلص ذاكرة التخزين المؤقت في %{region} من البيانات بعد فترة وسيطية تبلغ %{shed_age} من كتابتها، بينما ينبغي الاحتفاظ بكل البيانات لمدة لا تقل عن %{floor}."
+msgstr "تتخلص ذاكرة التخزين المؤقت في %{region} من المهام بعد مرور متوسط %{shed_age} على كتابتها، في حين أنه يجب عليها الاحتفاظ بكل شيء لمدة %{floor} على الأقل."
 
-#: lib/tuist_web/live/ops_account_live.ex:272
+#: lib/tuist_web/live/ops_account_live.ex:289
 #, elixir-autogen, elixir-format
 msgid "The proposal no longer applies; the next sizing sweep re-evaluates the account."
-msgstr "لم يعد الاقتراح ساري المفعول؛ ستعيد عملية فحص الأحجام التالية تقييم الحساب."
+msgstr "لم يعد الاقتراح ساريًا؛ ستعيد عملية فحص التحجيم التالية تقييم الحساب."
 
-#: lib/tuist_web/live/ops_account_live.html.heex:181
-#: lib/tuist_web/live/ops_account_live.html.heex:299
+#: lib/tuist_web/live/ops_account_live.html.heex:181 lib/tuist_web/live/ops_account_live.html.heex:299
 #, elixir-autogen, elixir-format
 msgid "View more"
 msgstr "عرض المزيد"
 
-#: lib/tuist_web/live/ops_account_kura_placement_live.html.heex:13
-#: lib/tuist_web/live/ops_account_kura_sizing_live.html.heex:13
-#: lib/tuist_web/live/ops_account_live.html.heex:187
-#: lib/tuist_web/live/ops_account_live.html.heex:305
+#: lib/tuist_web/live/ops_account_kura_placement_live.html.heex:13 lib/tuist_web/live/ops_account_kura_sizing_live.html.heex:13 lib/tuist_web/live/ops_account_live.html.heex:187 lib/tuist_web/live/ops_account_live.html.heex:305
 #, elixir-autogen, elixir-format
 msgid "When"
 msgstr "متى"
 
-#: lib/tuist_web/live/ops_account_kura_placement_live.html.heex:26
-#: lib/tuist_web/live/ops_account_kura_sizing_live.html.heex:29
-#: lib/tuist_web/live/ops_account_live.html.heex:200
-#: lib/tuist_web/live/ops_account_live.html.heex:321
+#: lib/tuist_web/live/ops_account_kura_placement_live.html.heex:26 lib/tuist_web/live/ops_account_kura_sizing_live.html.heex:29 lib/tuist_web/live/ops_account_live.html.heex:200 lib/tuist_web/live/ops_account_live.html.heex:321
 #, elixir-autogen, elixir-format
 msgid "Why"
 msgstr "لماذا"
 
-#: lib/tuist_web/live/ops_account_live.ex:1091
+#: lib/tuist_web/live/ops_account_live.ex:1114
 #, elixir-autogen, elixir-format
 msgid "applied"
-msgstr "مطبَّق"
+msgstr "مُطبَّق"
 
-#: lib/tuist_web/live/ops_account_live.ex:1107
+#: lib/tuist_web/live/ops_account_live.ex:1130
 #, elixir-autogen, elixir-format
 msgid "discarding work after %{shed_age}, target %{floor}"
-msgstr "التخلّي عن العمل بعد %{shed_age}، الهدف %{floor}"
+msgstr "التخلص من العمل بعد %{shed_age}، الهدف %{floor}"
 
-#: lib/tuist_web/live/ops_account_live.ex:1092
+#: lib/tuist_web/live/ops_account_live.ex:1115
 #, elixir-autogen, elixir-format
 msgid "dismissed"
 msgstr "مرفوض"
 
-#: lib/tuist_web/live/ops_account_live.ex:1121
+#: lib/tuist_web/live/ops_account_live.ex:1144
 #, elixir-autogen, elixir-format
 msgid "peaked at %{peak}% of its disk"
-msgstr "بلغ الذروة عند %{peak}% من مساحة القرص"
+msgstr "بلغت الذروة عند %{peak}% من مساحة القرص"
 
-#: lib/tuist_web/live/ops_account_live.ex:1093
+#: lib/tuist_web/live/ops_account_live.ex:1116
 #, elixir-autogen, elixir-format
 msgid "superseded"
-msgstr "تم استبداله"
+msgstr "مستبدل"
 
-#: lib/tuist_web/live/ops_account_live.ex:1094
+#: lib/tuist_web/live/ops_account_live.ex:1117
 #, elixir-autogen, elixir-format
 msgid "waiting"
 msgstr "في الانتظار"
 
-#: lib/tuist_web/live/ops_account_live.ex:1150
-#: lib/tuist_web/live/ops_account_live.ex:1157
+#: lib/tuist_web/live/ops_account_live.ex:1173 lib/tuist_web/live/ops_account_live.ex:1180
 #, elixir-autogen, elixir-format
 msgid "%{rate} runs a day over %{days} days"
-msgstr "%{rate} عملية تشغيل يوميًا على مدار %{days} يوم"
+msgstr "%{rate} تشغيل في اليوم على مدى %{days} أيام"
 
-#: lib/tuist_web/live/ops_account_live.ex:1143
+#: lib/tuist_web/live/ops_account_live.ex:1166
 #, elixir-autogen, elixir-format
 msgid "%{share}%% of runs over %{days} days"
 msgstr "%{share}%% من عمليات التشغيل خلال %{days} أيام"
@@ -2499,26 +2309,24 @@ msgstr "%{share}%% من عمليات التشغيل خلال %{days} أيام"
 #: lib/tuist_web/live/ops_account_live.html.heex:161
 #, elixir-autogen, elixir-format
 msgid "Apply the proposed placement? A new region starts empty and warms from its peers; a region being left keeps serving until the account is up elsewhere, then drains."
-msgstr "هل تريد تطبيق التوزيع المقترح؟ تبدأ المنطقة الجديدة فارغة وتسخن من نظيراتها؛ وتستمر المنطقة التي يتم التخلي عنها في تقديم الخدمة حتى يصبح الحساب نشطاً في مكان آخر، ثم تُفرَّغ."
+msgstr "تطبيق التوزيع المقترح؟ تبدأ المنطقة الجديدة فارغة وتُسخَّن من نظيراتها؛ والمنطقة التي يتم مغادرتها تواصل تقديم الخدمة حتى يصبح الحساب نشطًا في مكان آخر، ثم تُفرَّغ."
 
 #: lib/tuist_web/live/ops_account_kura_placement_live.html.heex:32
 #, elixir-autogen, elixir-format
 msgid "No placement decisions"
 msgstr "لا توجد قرارات توزيع"
 
-#: lib/tuist_web/live/ops_account_kura_placement_live.ex:24
-#: lib/tuist_web/live/ops_account_live.ex:1135
+#: lib/tuist_web/live/ops_account_kura_placement_live.ex:24 lib/tuist_web/live/ops_account_live.ex:1158
 #, elixir-autogen, elixir-format
 msgid "Placement"
 msgstr "التوزيع"
 
-#: lib/tuist_web/live/ops_account_live.ex:1198
+#: lib/tuist_web/live/ops_account_live.ex:1221
 #, elixir-autogen, elixir-format
 msgid "Placement added %{region}. It is provisioned on the account's next cache demand."
-msgstr "تمت إضافة التوزيع إلى %{region}. سيتم توفيره عند الطلب التالي على ذاكرة التخزين المؤقت للحساب."
+msgstr "تمت إضافة التوزيع %{region}. يتم تجهيزها عند الطلب التالي لذاكرة التخزين المؤقت للحساب."
 
-#: lib/tuist_web/live/ops_account_kura_placement_live.html.heex:3
-#: lib/tuist_web/live/ops_account_live.html.heex:178
+#: lib/tuist_web/live/ops_account_kura_placement_live.html.heex:3 lib/tuist_web/live/ops_account_live.html.heex:178
 #, elixir-autogen, elixir-format
 msgid "Placement decisions"
 msgstr "قرارات التوزيع"
@@ -2526,42 +2334,42 @@ msgstr "قرارات التوزيع"
 #: lib/tuist_web/live/ops_account_kura_placement_live.html.heex:34
 #, elixir-autogen, elixir-format
 msgid "Placement has not decided anything for this account yet."
-msgstr "لم يتخذ التوزيع أي قرار لهذا الحساب بعد."
+msgstr "لم يقرر التموضع أي شيء لهذا الحساب بعد."
 
 #: lib/tuist_web/live/ops_account_live.html.heex:116
 #, elixir-autogen, elixir-format
 msgid "Placement has recorded nothing for this account; it is served from wherever its instances already are."
-msgstr "لم يسجل التوزيع أي شيء لهذا الحساب؛ ويتم تقديمه من حيثما تتواجد النُسخ بالفعل."
+msgstr "لم يسجل التموضع أي شيء لهذا الحساب؛ يتم تقديمه من حيث توجد نُسخه بالفعل."
 
-#: lib/tuist_web/live/ops_account_live.ex:1202
+#: lib/tuist_web/live/ops_account_live.ex:1225
 #, elixir-autogen, elixir-format
 msgid "Placement is leaving %{region}. It drains once nothing else is waiting on it."
-msgstr "الموقع يغادر %{region}. سيتم إفراغه بمجرد عدم وجود أي طلبات معلقة عليه."
+msgstr "يغادر التموضع المنطقة %{region}. سيتم إفراغه بمجرد ألا يكون هناك أي شيء آخر ينتظره."
 
-#: lib/tuist_web/live/ops_account_live.ex:1189
+#: lib/tuist_web/live/ops_account_live.ex:1212
 #, elixir-autogen, elixir-format
 msgid "Placement moved to %{to}. %{from} keeps serving until %{to} is up, then drains."
-msgstr "تم نقل الموقع إلى %{to}. يستمر %{from} في الخدمة حتى يصبح %{to} جاهزاً، ثم يتم إفراغه."
+msgstr "انتقل التموضع إلى %{to}. يستمر %{from} في الخدمة حتى يصبح %{to} جاهزاً، ثم يُفرَّغ."
 
-#: lib/tuist_web/live/ops_account_live.ex:333
+#: lib/tuist_web/live/ops_account_live.ex:350
 #, elixir-autogen, elixir-format
 msgid "Placement proposal dismissed."
-msgstr "تم رفض اقتراح الموقع."
+msgstr "تم رفض اقتراح التموضع."
 
-#: lib/tuist_web/live/ops_account_live.ex:1178
+#: lib/tuist_web/live/ops_account_live.ex:1201
 #, elixir-autogen, elixir-format
 msgid "Placement proposes also serving this account from %{to}."
-msgstr "يقترح الموقع خدمة هذا الحساب أيضاً من %{to}."
+msgstr "يقترح التموضع أيضاً خدمة هذا الحساب من %{to}."
 
-#: lib/tuist_web/live/ops_account_live.ex:1182
+#: lib/tuist_web/live/ops_account_live.ex:1205
 #, elixir-autogen, elixir-format
 msgid "Placement proposes giving up %{from} for this account."
-msgstr "يقترح الموقع التخلي عن %{from} لهذا الحساب."
+msgstr "يقترح التموضع التخلي عن %{from} لهذا الحساب."
 
-#: lib/tuist_web/live/ops_account_live.ex:1164
+#: lib/tuist_web/live/ops_account_live.ex:1187
 #, elixir-autogen, elixir-format
 msgid "Placement proposes moving this account from %{from} to %{to}."
-msgstr "يقترح الموقع نقل هذا الحساب من %{from} إلى %{to}."
+msgstr "يقترح التموضع نقل هذا الحساب من %{from} إلى %{to}."
 
 #: lib/tuist_web/live/ops_account_live.html.heex:87
 #, elixir-autogen, elixir-format
@@ -2573,17 +2381,17 @@ msgstr "الدور"
 msgid "Since"
 msgstr "منذ"
 
-#: lib/tuist_web/live/ops_account_live.ex:315
+#: lib/tuist_web/live/ops_account_live.ex:332
 #, elixir-autogen, elixir-format
 msgid "The proposal no longer applies; the next placement sweep re-evaluates the account."
-msgstr "لم يعد العرض ساريًا؛ ستقوم عملية التوزيع التالية بإعادة تقييم الحساب."
+msgstr "لم يعد الاقتراح ساريًا؛ ستعيد دورة التوزيع التالية تقييم الحساب."
 
-#: lib/tuist_web/live/ops_account_live.ex:1127
+#: lib/tuist_web/live/ops_account_live.ex:1150
 #, elixir-autogen, elixir-format
 msgid "add %{region}"
 msgstr "إضافة %{region}"
 
-#: lib/tuist_web/live/ops_account_live.ex:1130
+#: lib/tuist_web/live/ops_account_live.ex:1153
 #, elixir-autogen, elixir-format
 msgid "leave %{region}"
 msgstr "مغادرة %{region}"
@@ -2596,7 +2404,7 @@ msgstr "أساسي"
 #: lib/tuist_web/live/ops_account_live.html.heex:104
 #, elixir-autogen, elixir-format
 msgid "retiring"
-msgstr "تقاعد"
+msgstr "قيد التقاعد"
 
 #: lib/tuist_web/live/ops_account_live.html.heex:92
 #, elixir-autogen, elixir-format
@@ -2606,7 +2414,7 @@ msgstr "ثانوي"
 #: lib/tuist_web/live/ops_account_live.html.heex:103
 #, elixir-autogen, elixir-format
 msgid "serving"
-msgstr "نشط"
+msgstr "يخدم"
 
 #: lib/tuist_web/live/ops_account_live.html.heex:137
 #, elixir-autogen, elixir-format
@@ -2621,17 +2429,17 @@ msgstr "أقرب منطقة"
 #: lib/tuist_web/live/ops_account_live.html.heex:142
 #, elixir-autogen, elixir-format
 msgid "No cache traffic has been attributed to this account in the last two weeks."
-msgstr "لم يُنسب أي حركة مرور لذاكرة التخزين المؤقت إلى هذا الحساب خلال الأسبوعين الماضيين."
+msgstr "لم تُنسب أي حركة مرور لذاكرة التخزين المؤقت إلى هذا الحساب في الأسبوعين الماضيين."
 
 #: lib/tuist_web/live/ops_account_live.html.heex:131
 #, elixir-autogen, elixir-format
 msgid "Resolutions"
-msgstr "عمليات الحل"
+msgstr "الدقة"
 
 #: lib/tuist_web/live/ops_account_live.html.heex:128
 #, elixir-autogen, elixir-format
 msgid "Runs"
-msgstr "التنفيذات"
+msgstr "عمليات التشغيل"
 
 #: lib/tuist_web/live/ops_account_live.html.heex:122
 #, elixir-autogen, elixir-format
@@ -2641,7 +2449,7 @@ msgstr "حركة المرور من"
 #: lib/tuist_web/live/ops_account_live.html.heex:74
 #, elixir-autogen, elixir-format
 msgid "Where this account runs follows where its cache traffic comes from. A first placement is a guess, so it is corrected quickly on a clear majority; after that the primary moves only when another region has durably carried most of its runs. An account gains a region when that region's own traffic clears an absolute floor, and gives one up when it falls well below it. Pinning a service region takes the account out of placement's hands entirely."
-msgstr "يتبع موقع تشغيل هذا الحساب مصدر حركة مرور ذاكرة التخزين المؤقت الخاصة به. يتم تحديد الموقع الأولي كتخمين، لذلك يتم تصحيحه بسرعة عند وجود أغلبية واضحة؛ بعد ذلك، لا يتغير الموقع الأساسي إلا عندما تتحمل منطقة أخرى بشكل مستدام معظم عمليات التنفيذ. يكتسب الحساب منطقة عندما تتجاوز حركة المرور الخاصة بهذه المنطقة حدًا أدنى مطلقًا، ويفقدها عندما تنخفض بشكل كبير عنه. يؤدي تثبيت منطقة خدمة إلى إزالة الحساب بالكامل من عملية التحديد التلقائي للموقع."
+msgstr "يتبع مكان تشغيل هذا الحساب مصدر حركة مرور ذاكرة التخزين المؤقت الخاصة به. يُعد التموضع الأولي تخميناً، لذا يُصحَّح بسرعة عند تحقيق أغلبية واضحة؛ وبعدها لا تتغير المنطقة الأساسية إلا إذا تولت منطقة أخرى معظم عمليات التشغيل بشكل مستدام. يكتسب الحساب منطقة جديدة عندما تتجاوز حركة المرور الخاصة بها حداً أدنى مطلقاً، ويتخلى عن منطقة عندما تنخفض حركتها بشكل كبير عن هذا الحد. ويؤدي تثبيت منطقة خدمة إلى إخراج الحساب من نطاق التموضع التلقائي تماماً."
 
 #: lib/tuist_web/controllers/error_html.ex:105
 #, elixir-autogen, elixir-format
@@ -2651,31 +2459,29 @@ msgstr "503"
 #: lib/tuist_web/plugs/loader_plug.ex:110
 #, elixir-autogen, elixir-format
 msgid "Run analytics are temporarily unavailable. Please try again in a moment."
-msgstr "تحليلات التنفيذ غير متاحة مؤقتًا. يرجى المحاولة مرة أخرى بعد لحظات."
+msgstr "تحليلات التشغيل غير متاحة مؤقتاً. يرجى المحاولة مرة أخرى بعد قليل."
 
 #: lib/tuist_web/controllers/error_html.ex:93
 #, elixir-autogen, elixir-format
 msgid "Sorry, this page is temporarily unavailable. Please try again in a moment."
-msgstr "عذرًا، هذه الصفحة غير متاحة مؤقتًا. يرجى المحاولة مرة أخرى بعد لحظات."
+msgstr "عذراً، هذه الصفحة غير متاحة مؤقتاً. يرجى المحاولة مرة أخرى بعد قليل."
 
 #: lib/tuist_web/controllers/error_html.ex:99
 #, elixir-autogen, elixir-format
 msgid "Temporarily unavailable"
-msgstr "غير متاح مؤقتًا"
+msgstr "غير متاح مؤقتاً"
 
 #: lib/tuist_web/controllers/error_html.ex:100
 #, elixir-autogen, elixir-format
 msgid "Temporarily unavailable."
-msgstr "غير متاح مؤقتًا."
+msgstr "غير متاح مؤقتاً."
 
-#: lib/tuist_web/components/app_layout_components.ex:294
-#: lib/tuist_web/components/dashboard_navigation.ex:201
+#: lib/tuist_web/components/app_layout_components.ex:305 lib/tuist_web/components/dashboard_navigation.ex:264
 #, elixir-autogen, elixir-format
 msgid "Modules"
 msgstr "الوحدات"
 
-#: lib/tuist_web/components/app_layout_components.ex:341
-#: lib/tuist_web/components/dashboard_navigation.ex:165
+#: lib/tuist_web/components/app_layout_components.ex:352 lib/tuist_web/components/dashboard_navigation.ex:228
 #, elixir-autogen, elixir-format
 msgid "Tasks"
 msgstr "المهام"
@@ -2695,101 +2501,100 @@ msgstr "لم نتمكن من تحميل البيانات. أعد تحميل ال
 msgid "No change"
 msgstr "لا تغيير"
 
-#: lib/tuist_web/live/ops_account_live.ex:1050
+#: lib/tuist_web/live/ops_account_live.ex:1073
 #, elixir-autogen, elixir-format
 msgid "Seen on %{count} day of measurements (%{bytes} discarded)."
 msgid_plural "Seen on %{count} days of measurements (%{bytes} discarded)."
-msgstr[0] "ظهور في %{count} يوم من القياسات (تم تجاهل %{bytes})."
-msgstr[1] "ظهور في %{count} أيام من القياسات (تم تجاهل %{bytes})."
-msgstr[2] "ظهور في %{count} أيام من القياسات (تم تجاهل %{bytes})."
-msgstr[3] "ظهور في %{count} أيام من القياسات (تم تجاهل %{bytes})."
-msgstr[4] "ظهور في %{count} أيام من القياسات (تم تجاهل %{bytes})."
-msgstr[5] "ظهور في %{count} أيام من القياسات (تم تجاهل %{bytes})."
+msgstr[0] "شوهد في %{count} يوم من القياسات (%{bytes} تم تجاهلها)."
+msgstr[1] "شوهد في %{count} يوم من القياسات (%{bytes} تم تجاهلها)."
+msgstr[2] "شوهد في %{count} يومين من القياسات (%{bytes} تم تجاهلها)."
+msgstr[3] "شوهد في %{count} أيام من القياسات (%{bytes} تم تجاهلها)."
+msgstr[4] "شوهد في %{count} يوماً من القياسات (%{bytes} تم تجاهلها)."
+msgstr[5] "شوهد في %{count} يوم من القياسات (%{bytes} تم تجاهلها)."
 
-#: lib/tuist_web/live/ops_account_live.ex:1171
+#: lib/tuist_web/live/ops_account_live.ex:1194
 #, elixir-autogen, elixir-format
 msgid "Placement proposes moving this account off its first region, %{from}, to %{to}."
-msgstr "تقترح ميزة Placement نقل هذا الحساب من منطقته الأولى، %{from}، إلى %{to}."
+msgstr "يقترح النقل نقل هذا الحساب من منطقه الأول، %{from}، إلى %{to}."
 
-#: lib/tuist_web/components/app_layout_components.ex:201
-#: lib/tuist_web/components/dashboard_navigation.ex:170
+#: lib/tuist_web/components/app_layout_components.ex:212 lib/tuist_web/components/dashboard_navigation.ex:233
 #, elixir-autogen, elixir-format
 msgid "Bazel Cache"
 msgstr "ذاكرة التخزين المؤقت لـ Bazel"
 
-#: lib/tuist_web/live/ops_account_live.ex:177
+#: lib/tuist_web/live/ops_account_live.ex:194
 #, elixir-autogen, elixir-format
 msgid "%{account}'s free tier starts over from now. It has the full allowance again until the end of the month."
-msgstr "تبدأ الباقة المجانية لحساب %{account} من جديد الآن. ستحصل على الحصة الكاملة مرة أخرى حتى نهاية الشهر."
+msgstr "تبدأ الطبقة المجانية لـ %{account} من جديد الآن. وستحصل على الحد الكامل مرة أخرى حتى نهاية الشهر."
 
-#: lib/tuist_web/live/ops_account_live.html.heex:587
+#: lib/tuist_web/live/ops_account_live.html.heex:633
 #, elixir-autogen, elixir-format
 msgid "Cache access blocked"
 msgstr "تم حظر الوصول إلى ذاكرة التخزين المؤقت"
 
-#: lib/tuist_web/live/ops_account_live.ex:189
+#: lib/tuist_web/live/ops_account_live.ex:206
 #, elixir-autogen, elixir-format
 msgid "Could not reset the free tier: %{reason}"
-msgstr "تعذرت إعادة تعيين الباقة المجانية: %{reason}"
+msgstr "تعذّر إعادة تعيين الطبقة المجانية: %{reason}"
 
-#: lib/tuist_web/live/ops_account_live.html.heex:548
+#: lib/tuist_web/live/ops_account_live.html.heex:594
 #, elixir-autogen, elixir-format
 msgid "Free tier"
-msgstr "الباقة المجانية"
+msgstr "الطبقة المجانية"
 
-#: lib/tuist_web/live/ops_account_live.html.heex:578
+#: lib/tuist_web/live/ops_account_live.html.heex:624
 #, elixir-autogen, elixir-format
 msgid "Last reset"
 msgstr "آخر إعادة تعيين"
 
-#: lib/tuist_web/live/ops_account_live.ex:676
+#: lib/tuist_web/live/ops_account_live.ex:693
 #, elixir-autogen, elixir-format
 msgid "Never"
-msgstr "أبداً"
+msgstr "أبدًا"
 
-#: lib/tuist_web/live/ops_account_live.html.heex:605
+#: lib/tuist_web/live/ops_account_live.html.heex:651
 #, elixir-autogen, elixir-format
 msgid "Reset free tier"
 msgstr "إعادة تعيين الطبقة المجانية"
 
-#: lib/tuist_web/live/ops_account_live.html.heex:589
+#: lib/tuist_web/live/ops_account_live.html.heex:635
 #, elixir-autogen, elixir-format
 msgid "This account is over its free tier and cannot reach the cache until it upgrades or the free tier is reset. Enforcement runs once a day, so an account can read as over the limit for up to a day before it is actually cut off."
-msgstr "هذا الحساب تجاوز حد الطبقة المجانية ولا يمكنه الوصول إلى ذاكرة التخزين المؤقت حتى تتم ترقيته أو إعادة تعيين الطبقة المجانية. يتم تشغيل آلية التنفيذ مرة واحدة يومياً، لذا قد يظهر الحساب وكأنه تجاوز الحد لمدة تصل إلى يوم قبل أن يتم قطع الخدمة فعلياً."
+msgstr "تجاوز هذا الحساب حد الطبقة المجانية ولا يمكنه الوصول إلى ذاكرة التخزين المؤقت حتى تتم ترقيته أو إعادة تعيين الطبقة المجانية. يُنفَّذ الحظر مرة واحدة يوميًا، لذا قد يظهر الحساب وكأنه تجاوز الحد لمدة تصل إلى يوم قبل أن يُقطع الوصول إليه فعليًا."
 
-#: lib/tuist_web/live/ops_account_live.html.heex:600
+#: lib/tuist_web/live/ops_account_live.html.heex:646
 #, elixir-autogen, elixir-format
 msgid "Reset this account's free tier? It gets the full allowance again for the rest of the month, and the runs it has already made stop counting."
-msgstr "هل تريد إعادة تعيين الطبقة المجانية لهذا الحساب؟ سيحصل على الحصة الكاملة مرة أخرى لبقية الشهر، ولن تُحتسب عمليات التشغيل التي نفذها بالفعل."
+msgstr "هل تريد إعادة تعيين الحد المجاني لهذا الحساب؟ سيحصل على المخصص الكامل مرة أخرى لبقية الشهر، ولن تُحسب عمليات التشغيل التي أجراها بالفعل."
 
-#: lib/tuist_web/authentication.ex:908
+#: lib/tuist_web/authentication.ex:1032
 #, elixir-autogen, elixir-format
 msgid "The project you are looking for doesn't exist or has been moved."
 msgstr "المشروع الذي تبحث عنه غير موجود أو تم نقله."
 
-#: lib/tuist_web/live/ops_account_live.ex:1234
+#: lib/tuist_web/live/ops_account_live.ex:1257
 #, elixir-autogen, elixir-format
 msgid "%{count} instance was lowered and keeps its cache, evicting down to the new budget."
 msgid_plural "%{count} instances were lowered and keep their caches, evicting down to the new budget."
-msgstr[0] "تم تخفيض %{count} مثيل والاحتفاظ بذاكرة التخزين المؤقت الخاصة به، مع طرد البيانات لتتناسب مع الميزانية الجديدة."
-msgstr[1] "تم تخفيض %{count} من المثيلات والاحتفاظ بذواكر التخزين المؤقت الخاصة بها، مع طرد البيانات لتتناسب مع الميزانية الجديدة."
-msgstr[2] "تم تخفيض %{count} من المثيلات والاحتفاظ بذواكر التخزين المؤقت الخاصة بها، مع طرد البيانات لتتناسب مع الميزانية الجديدة."
-msgstr[3] "تم تخفيض %{count} من المثيلات والاحتفاظ بذواكر التخزين المؤقت الخاصة بها، مع طرد البيانات لتتناسب مع الميزانية الجديدة."
-msgstr[4] "تم تخفيض %{count} من المثيلات والاحتفاظ بذواكر التخزين المؤقت الخاصة بها، مع طرد البيانات لتتناسب مع الميزانية الجديدة."
-msgstr[5] "تم تخفيض %{count} من المثيلات والاحتفاظ بذواكر التخزين المؤقت الخاصة بها، مع طرد البيانات لتتناسب مع الميزانية الجديدة."
+msgstr[0] "تم خفض %{count} مثيل واحتفظ بذاكرة التخزين المؤقت الخاصة به، ويُفرّغ البيانات حتى يصل إلى الميزانية الجديدة."
+msgstr[1] "تم خفض %{count} مثيل واحتفظ بذاكرة التخزين المؤقت الخاصة به، ويُفرّغ البيانات حتى يصل إلى الميزانية الجديدة."
+msgstr[2] "تم خفض %{count} مثيل واحتفظ بذاكرة التخزين المؤقت الخاصة به، ويُفرّغ البيانات حتى يصل إلى الميزانية الجديدة."
+msgstr[3] "تم خفض %{count} مثيلات واحتفظت بذاكرة التخزين المؤقت الخاصة بها، وتُفرّغ البيانات حتى تصل إلى الميزانية الجديدة."
+msgstr[4] "تم خفض %{count} مثيلاً واحتفظت بذاكرة التخزين المؤقت الخاصة بها، وتُفرّغ البيانات حتى تصل إلى الميزانية الجديدة."
+msgstr[5] "تم خفض %{count} مثيل واحتفظ بذاكرة التخزين المؤقت الخاصة به، ويُفرّغ البيانات حتى يصل إلى الميزانية الجديدة."
 
-#: lib/tuist_web/live/ops_account_live.ex:1228
+#: lib/tuist_web/live/ops_account_live.ex:1251
 #, elixir-autogen, elixir-format
 msgid "%{count} instance was raised and rebuilds its volumes, one replica at a time behind the standby that keeps serving."
 msgid_plural "%{count} instances were raised and rebuild their volumes, one replica at a time behind the standby that keeps serving."
-msgstr[0] "تم رفع %{count} نسخة وإعادة بناء أحجامها، نسخة واحدة في كل مرة خلف النسخة الاحتياطية التي تواصل الخدمة."
-msgstr[1] "تم رفع %{count} نسخ وإعادة بناء أحجامها، نسخة واحدة في كل مرة خلف النسخة الاحتياطية التي تواصل الخدمة."
-msgstr[2] "تم رفع %{count} نسخ وإعادة بناء أحجامها، نسخة واحدة في كل مرة خلف النسخة الاحتياطية التي تواصل الخدمة."
-msgstr[3] "تم رفع %{count} نسخ وإعادة بناء أحجامها، نسخة واحدة في كل مرة خلف النسخة الاحتياطية التي تواصل الخدمة."
-msgstr[4] "تم رفع %{count} نسخ وإعادة بناء أحجامها، نسخة واحدة في كل مرة خلف النسخة الاحتياطية التي تواصل الخدمة."
-msgstr[5] "تم رفع %{count} نسخ وإعادة بناء أحجامها، نسخة واحدة في كل مرة خلف النسخة الاحتياطية التي تواصل الخدمة."
+msgstr[0] "تم رفع %{count} مثيل ويُعيد بناء وحدات التخزين الخاصة به، نسخة واحدة في كل مرة خلف الاحتياطي الذي يستمر في الخدمة."
+msgstr[1] "تم رفع %{count} مثيل ويُعيد بناء وحدات التخزين الخاصة به، نسخة واحدة في كل مرة خلف الاحتياطي الذي يستمر في الخدمة."
+msgstr[2] "تم رفع %{count} مثيل ويُعيد بناء وحدات التخزين الخاصة به، نسخة واحدة في كل مرة خلف الاحتياطي الذي يستمر في الخدمة."
+msgstr[3] "تم رفع %{count} مثيلات وتُعيد بناء وحدات التخزين الخاصة بها، نسخة واحدة في كل مرة خلف الاحتياطي الذي يستمر في الخدمة."
+msgstr[4] "تم رفع %{count} مثيلاً وتُعيد بناء وحدات التخزين الخاصة بها، نسخة واحدة في كل مرة خلف الاحتياطي الذي يستمر في الخدمة."
+msgstr[5] "تم رفع %{count} مثيل ويُعيد بناء وحدات التخزين الخاصة به، نسخة واحدة في كل مرة خلف الاحتياطي الذي يستمر في الخدمة."
 
-#: lib/tuist_web/live/ops_account_live.ex:1227
+#: lib/tuist_web/live/ops_account_live.ex:1250
 #, elixir-autogen, elixir-format
 msgid "Kura disk claim moved to %{claim}."
 msgstr "تم نقل مطالبة قرص Kura إلى %{claim}."
@@ -2797,223 +2602,219 @@ msgstr "تم نقل مطالبة قرص Kura إلى %{claim}."
 #: lib/tuist_web/live/ops_account_live.html.heex:209
 #, elixir-autogen, elixir-format
 msgid "Sizing proposes growing the instances pinned below %{recommended} to it, the claim the account's other instances hold."
-msgstr "يقترح التحجيم زيادة حجم النسخ المثبتة دون %{recommended} لتصل إليه، وهي المطالبة التي تحتفظ بها النسخ الأخرى للحساب."
+msgstr "يقترح تغيير الحجم زيادة النسخ المثبتة أقل من %{recommended} لتصل إليه، وهي المطالبة التي تحتفظ بها النسخ الأخرى في الحساب."
 
-#: lib/tuist_web/live/ops_account_live.ex:1014
+#: lib/tuist_web/live/ops_account_live.ex:1037
 #, elixir-autogen, elixir-format
 msgid "The cache in %{region} has kept work for at least %{retention} before discarding it, when it needs to keep everything for %{floor}."
-msgstr "احتفظت ذاكرة التخزين المؤقت في %{region} بالعمل لمدة لا تقل عن %{retention} قبل التخلص منه، عندما تحتاج إلى الاحتفاظ بكل شيء لمدة %{floor}."
+msgstr "احتفظت ذاكرة التخزين المؤقت في %{region} بالعمل لمدة %{retention} على الأقل قبل التخلص منه، في حين أنها تحتاج إلى الاحتفاظ بكل شيء لمدة %{floor}."
 
-#: lib/tuist_web/live/ops_account_live.ex:1114
+#: lib/tuist_web/live/ops_account_live.ex:1137
 #, elixir-autogen, elixir-format
 msgid "keeps work %{retention}, needs %{floor}"
-msgstr "تحتفظ بالعمل %{retention}، وتحتاج %{floor}"
+msgstr "يحتفظ بالعمل %{retention}، ويحتاج إلى %{floor}"
 
 #: lib/tuist_web/live/ops_account_live.html.heex:261
 #, elixir-autogen, elixir-format
 msgid "Disk is sized automatically: the claim grows when the cache starts discarding work sooner than the plan promises to keep it, and shrinks when it goes a long time without filling up or keeps work for weeks longer than that. Growing rebuilds volumes one replica at a time behind the standby that keeps serving; shrinking keeps the cache and evicts down."
-msgstr "يتم ضبط حجم القرص تلقائياً: تزداد المطالبة عندما تبدأ ذاكرة التخزين المؤقت بالتخلص من العمل sooner مما تعد به الخطة بالاحتفاظ به، وتتقلص عندما يمر وقت طويل دون امتلاء أو تحتفظ بالعمل لأسابيع أطول من ذلك. تؤدي الزيادة إلى إعادة بناء الأحجام نسخة واحدة في كل مرة خلف النسخة الاحتياطية التي تواصل الخدمة؛ أما التقلص فيحافظ على ذاكرة التخزين المؤقت ويطرد البيانات الزائدة."
+msgstr "يُحدد حجم القرص تلقائيًا: تكبر المطالبة عندما تبدأ ذاكرة التخزين المؤقت في التخلص من العمل قبل الموعد الذي تعد الخطة بالاحتفاظ به فيه، وتصغر عندما تمر فترة طويلة دون أن تمتلئ أو تحتفظ بالعمل لأسابيع أطول من ذلك. تؤدي الزيادة إلى إعادة بناء وحدات التخزين نسخة واحدة في كل مرة خلف النسخة الاحتياطية التي تواصل تقديم الخدمة؛ بينما يحتفظ التصغير بذاكرة التخزين المؤقت ويخلي البيانات القديمة."
 
 #: lib/tuist_web/components/runs/pull_request_button.ex:25
 #, elixir-autogen, elixir-format
 msgid "PR #%{number}"
-msgstr "طلب سحب #%{number}"
+msgstr "PR #%{number}"
 
-#: lib/tuist_web/controllers/auth_controller.ex:1042
+#: lib/tuist_web/controllers/auth_controller.ex:1144
 #, elixir-autogen, elixir-format
 msgid "Your organization hasn't verified a login email domain that matches your email, so single sign-on can't create a Tuist account for you. If you were invited, sign up with the invited email address, accept the invitation, and then sign in with single sign-on to link your account."
-msgstr "لم تتحقق مؤسستك من نطاق بريد إلكتروني لتسجيل الدخول يطابق بريدك الإلكتروني، لذا لا يمكن لتسجيل الدخول الموحد إنشاء حساب Tuist لك. إذا تمت دعوتك، سجّل باستخدام عنوان البريد الإلكتروني المدعو إليه، واقبل الدعوة، ثم سجّل الدخول عبر تسجيل الدخول الموحد لربط حسابك."
+msgstr "لم تتحقق مؤسستك من نطاق بريد إلكتروني لتسجيل الدخول يطابق بريدك الإلكتروني، لذا لا يمكن لتسجيل الدخول الموحد إنشاء حساب Tuist لك. إذا تمت دعوتك، فقم بالتسجيل باستخدام عنوان البريد الإلكتروني المدعو، واقبل الدعوة، ثم سجل الدخول باستخدام تسجيل الدخول الموحد لربط حسابك."
 
-#: lib/tuist_web/components/app_layout_components.ex:139
-#: lib/tuist_web/components/app_layout_components.ex:403
-#: lib/tuist_web/components/dashboard_navigation.ex:153
+#: lib/tuist_web/components/app_layout_components.ex:143 lib/tuist_web/components/app_layout_components.ex:414 lib/tuist_web/components/dashboard_navigation.ex:216
 #, elixir-autogen, elixir-format
 msgid "Code Coverage"
-msgstr "تغطية الشيفرة البرمجية"
+msgstr "تغطية الكود"
 
 #: lib/tuist_web/live/ops_account_helpers.ex:43
 #, elixir-autogen, elixir-format
 msgid "Past due"
-msgstr "متأخر"
+msgstr "تجاوز موعد الاستحقاق"
 
 #: lib/tuist_web/components/layout_components.ex:61
 #, elixir-autogen, elixir-format
 msgid "%{page} for %{project} on Tuist. Explore the project's build, test, and cache insights."
-msgstr "%{page} لمشروع %{project} على Tuist. استكشف رؤى البناء والاختبار وذاكرة التخزين المؤقت للمشروع."
+msgstr "%{page} لـ %{project} على Tuist. استكشف رؤى البناء والاختبار وذاكرة التخزين المؤقت للمشروع."
 
-#: lib/tuist_web/controllers/github_app_manifest_controller.ex:347
+#: lib/tuist_web/controllers/github_app_manifest_controller.ex:352
 #, elixir-autogen, elixir-format
 msgid "Tuist could not reach %{url}. Confirm the GitHub Enterprise API URL is reachable from Tuist, or self-host Tuist if it's internal-only."
-msgstr "لم يتمكن Tuist من الوصول إلى %{url}. تأكد من إمكانية الوصول إلى عنوان URL الخاص بواجهة برمجة تطبيقات GitHub Enterprise من Tuist، أو قم باستضافة Tuist ذاتياً إذا كان مخصصاً للاستخدام الداخلي فقط."
+msgstr "لم يتمكن Tuist من الوصول إلى %{url}. تأكد من إمكانية الوصول إلى عنوان URL لواجهة برمجة تطبيقات GitHub Enterprise من Tuist، أو استضف Tuist ذاتيًا إذا كان للاستخدام الداخلي فقط."
 
-#: lib/tuist_web/controllers/github_app_manifest_controller.ex:318
+#: lib/tuist_web/controllers/github_app_manifest_controller.ex:323
 #, elixir-autogen, elixir-format
 msgid "Tuist could not resolve %{url}. Double-check the GitHub Enterprise API URL is correct and publicly resolvable."
-msgstr "لم يتمكن Tuist من حلّ %{url}. تحقق مرة أخرى من صحة عنوان URL الخاص بواجهة برمجة تطبيقات GitHub Enterprise وأنه قابل للحل علناً."
+msgstr "لم يتمكن Tuist من حل %{url}. تحقق جيدًا من صحة عنوان URL لواجهة برمجة تطبيقات GitHub Enterprise وإمكانية حله بشكل عام."
 
-#: lib/tuist_web/live/ops_account_live.ex:614
+#: lib/tuist_web/live/ops_account_live.ex:631
 #, elixir-autogen, elixir-format
 msgid "%{account} now holds a pool of %{credit} in runner credit, about %{minutes} baseline minutes, usable until %{date}."
-msgstr "يمتلك الحساب %{account} الآن رصيداً قدره %{credit} كرصيد للمشغلات، وهو ما يعادل حوالي %{minutes} دقيقة أساسية، ويمكن استخدامه حتى %{date}."
+msgstr "يحتوي %{account} الآن على حصة من %{credit} كرصيد لمشغلات CI، أي حوالي %{minutes} دقيقة أساسية، قابلة للاستخدام حتى %{date}."
 
-#: lib/tuist_web/live/ops_account_live.html.heex:694
+#: lib/tuist_web/live/ops_account_live.html.heex:740
 #, elixir-autogen, elixir-format
 msgid "Amount paid (USD)"
-msgstr "المبلغ المدفوع (دولار أمريكي)"
+msgstr "المبلغ المدفوع (USD)"
 
-#: lib/tuist_web/live/ops_account_live.html.heex:749
+#: lib/tuist_web/live/ops_account_live.html.heex:795
 #, elixir-autogen, elixir-format
 msgid "Baseline minutes"
-msgstr "دقائق الخط الأساسي"
+msgstr "الدقائق الأساسية"
 
-#: lib/tuist_web/live/ops_account_live.html.heex:732
+#: lib/tuist_web/live/ops_account_live.html.heex:778
 #, elixir-autogen, elixir-format
 msgid "Contract's last day"
 msgstr "آخر يوم في العقد"
 
-#: lib/tuist_web/live/ops_account_live.ex:665
+#: lib/tuist_web/live/ops_account_live.ex:682
 #, elixir-autogen, elixir-format
 msgid "Could not grant the pool: %{reason}"
-msgstr "لم نتمكن من منح المجموعة: %{reason}"
+msgstr "تعذر منح الحصة: %{reason}"
+
+#: lib/tuist_web/live/ops_account_live.ex:676
+#, elixir-autogen, elixir-format
+msgid "Could not grant the pool: a Stripe invoice id starts with in_."
+msgstr "تعذر منح الحصة: يجب أن يبدأ معرف فاتورة Stripe بـ in_."
 
 #: lib/tuist_web/live/ops_account_live.ex:659
 #, elixir-autogen, elixir-format
-msgid "Could not grant the pool: a Stripe invoice id starts with in_."
-msgstr "لم نتمكن من منح المجموعة: يبدأ معرف فاتورة Stripe بـ in_."
-
-#: lib/tuist_web/live/ops_account_live.ex:642
-#, elixir-autogen, elixir-format
 msgid "Could not grant the pool: choose the platforms the credit pays for."
-msgstr "لم نتمكن من منح المجموعة: اختر المنصات التي يغطيها الرصيد."
+msgstr "تعذر منح الحصة: اختر المنصات التي يغطيها الرصيد."
 
-#: lib/tuist_web/live/ops_account_live.ex:626
+#: lib/tuist_web/live/ops_account_live.ex:643
 #, elixir-autogen, elixir-format
 msgid "Could not grant the pool: enter the amount paid in dollars, a credit multiplier such as 1.25, the platforms, and the contract's last day."
-msgstr "لم نتمكن من منح المجموعة: أدخل المبلغ المدفوع بالدولار، ومضاعف الرصيد مثل 1.25، والمنصات، وآخر يوم في العقد."
+msgstr "تعذر منح الحصة: أدخل المبلغ المدفوع بالدولار، ومضاعف الرصيد مثل 1.25، والمنصات، وآخر يوم في العقد."
 
-#: lib/tuist_web/live/ops_account_live.ex:662
+#: lib/tuist_web/live/ops_account_live.ex:679
 #, elixir-autogen, elixir-format
 msgid "Could not grant the pool: no runner price is configured for this environment yet."
-msgstr "لم نتمكن من منح المجموعة: لم يُحدد سعر المشغّل لهذه البيئة بعد."
+msgstr "تعذر منح الحصة: لم يتم بعد تكوين سعر المشغّل لهذه البيئة."
 
-#: lib/tuist_web/live/ops_account_live.ex:632
+#: lib/tuist_web/live/ops_account_live.ex:649
 #, elixir-autogen, elixir-format
 msgid "Could not grant the pool: the amount paid has to be more than zero."
-msgstr "لم نتمكن من منح المجموعة: يجب أن يكون المبلغ المدفوع أكبر من صفر."
+msgstr "تعذر منح الحصة: يجب أن يكون المبلغ المدفوع أكبر من صفر."
+
+#: lib/tuist_web/live/ops_account_live.ex:670
+#, elixir-autogen, elixir-format
+msgid "Could not grant the pool: the contract's last day has to be after today and within thirteen months."
+msgstr "تعذر منح الحصة: يجب أن يكون اليوم الأخير للعقد بعد اليوم وضمن ثلاثة عشر شهراً."
 
 #: lib/tuist_web/live/ops_account_live.ex:653
 #, elixir-autogen, elixir-format
-msgid "Could not grant the pool: the contract's last day has to be after today and within thirteen months."
-msgstr "لا يمكن منح الحزمة: يجب أن يكون آخر يوم في العقد بعد اليوم وضمن ثلاثة عشر شهراً."
-
-#: lib/tuist_web/live/ops_account_live.ex:636
-#, elixir-autogen, elixir-format
 msgid "Could not grant the pool: the credit multiplier has to be between 1.0 and 2.0, with at most four decimal places."
-msgstr "لا يمكن منح الحزمة: يجب أن يكون مضاعف الرصيد بين 1.0 و2.0، بأربعة منازل عشرية على الأكثر."
+msgstr "تعذر منح الحصة: يجب أن يكون مضاعف الرصيد بين 1.0 و 2.0، بحد أقصى أربعة منازل عشرية."
 
-#: lib/tuist_web/live/ops_account_live.html.heex:743
+#: lib/tuist_web/live/ops_account_live.html.heex:789
 #, elixir-autogen, elixir-format
 msgid "Credit granted"
 msgstr "تم منح الرصيد"
 
-#: lib/tuist_web/live/ops_account_live.html.heex:701
+#: lib/tuist_web/live/ops_account_live.html.heex:747
 #, elixir-autogen, elixir-format
 msgid "Credit multiplier"
 msgstr "مضاعف الرصيد"
 
-#: lib/tuist_web/live/ops_account_live.html.heex:779
+#: lib/tuist_web/live/ops_account_live.html.heex:825
 #, elixir-autogen, elixir-format
 msgid "Grant pool"
-msgstr "منح الحزمة"
+msgstr "منح الحصة"
 
-#: lib/tuist_web/live/ops_account_live.html.heex:714
+#: lib/tuist_web/live/ops_account_live.html.heex:760
 #, elixir-autogen, elixir-format
 msgid "Platforms"
 msgstr "المنصات"
 
-#: lib/tuist_web/live/ops_account_live.ex:670
+#: lib/tuist_web/live/ops_account_live.ex:687
 #, elixir-autogen, elixir-format
 msgid "Pool"
-msgstr "الحزمة"
+msgstr "الحصة"
 
-#: lib/tuist_web/live/ops_account_live.html.heex:738
+#: lib/tuist_web/live/ops_account_live.html.heex:784
 #, elixir-autogen, elixir-format
 msgid "Stripe invoice (optional)"
 msgstr "فاتورة Stripe (اختياري)"
 
-#: lib/tuist_web/live/ops_account_live.html.heex:716
+#: lib/tuist_web/live/ops_account_live.html.heex:762
 #, elixir-autogen, elixir-format
 msgid "macOS and Linux"
-msgstr "macOS وLinux"
+msgstr "macOS و Linux"
 
-#: lib/tuist_web/live/ops_account_live.html.heex:725
+#: lib/tuist_web/live/ops_account_live.html.heex:771
 #, elixir-autogen, elixir-format
 msgid "Contract's first day"
 msgstr "اليوم الأول للعقد"
 
-#: lib/tuist_web/live/ops_account_live.ex:646
+#: lib/tuist_web/live/ops_account_live.ex:663
 #, elixir-autogen, elixir-format
 msgid "Could not grant the pool: the contract has to start on or before its last day and last at most a year."
-msgstr "لا يمكن منح المجمع: يجب أن يبدأ العقد في يوم يسبق أو يطابق آخر يوم له، وأن يستمر لمدة عام واحد على الأكثر."
+msgstr "تعذر منح المجموعة: يجب أن يبدأ العقد في آخر يوم أو قبله، وأن يستمر لمدة عام كحد أقصى."
 
-#: lib/tuist_web/live/ops_account_live.html.heex:757
+#: lib/tuist_web/live/ops_account_live.html.heex:803
 #, elixir-autogen, elixir-format
 msgid "First invoice paid from the pool"
-msgstr "أول فاتورة مدفوعة من المجمع"
+msgstr "أول فاتورة مدفوعة من المجموعة"
 
-#: lib/tuist_web/live/ops_account_live.html.heex:769
+#: lib/tuist_web/live/ops_account_live.html.heex:815
 #, elixir-autogen, elixir-format
 msgid "Invoices paid from the pool"
-msgstr "الفواتير المدفوعة من المجمع"
+msgstr "الفواتير المدفوعة من المجموعة"
 
-#: lib/tuist_web/live/ops_account_live.html.heex:763
+#: lib/tuist_web/live/ops_account_live.html.heex:809
 #, elixir-autogen, elixir-format
 msgid "Last invoice paid from the pool"
-msgstr "آخر فاتورة مدفوعة من المجمع"
+msgstr "آخر فاتورة مدفوعة من المجموعة"
 
-#: lib/tuist_web/live/ops_account_live.html.heex:771
+#: lib/tuist_web/live/ops_account_live.html.heex:817
 #, elixir-autogen, elixir-format
 msgid "No subscription to invoice against"
-msgstr "لا يوجد اشتراك لإصدار الفاتورة ضده"
+msgstr "لا يوجد اشتراك للفوترة"
 
-#: lib/tuist_web/live/ops_account_live.ex:419
+#: lib/tuist_web/live/ops_account_live.ex:436
 #, elixir-autogen, elixir-format
 msgid "%{account} already has an active subscription."
-msgstr "لدى %{account} بالفعل اشتراك نشط."
+msgstr "يوجد لدى %{account} بالفعل اشتراك نشط."
 
-#: lib/tuist_web/live/ops_account_live.ex:411
+#: lib/tuist_web/live/ops_account_live.ex:428
 #, elixir-autogen, elixir-format
 msgid "%{account} is now on the Open Source plan."
-msgstr "%{account} الآن على خطة المصادر المفتوحة."
+msgstr "أصبح %{account} الآن على خطة المصادر المفتوحة."
 
-#: lib/tuist_web/live/ops_account_live.html.heex:871
+#: lib/tuist_web/live/ops_account_live.html.heex:917
 #, elixir-autogen, elixir-format
 msgid "Put %{account} on the Open Source plan? Its usage is never invoiced, and Kura does not serve open source accounts."
-msgstr "وضع %{account} على خطة المصادر المفتوحة؟ لن يتم إصدار فواتير لاستخدامه، ولا تخدم Kura حسابات المصادر المفتوحة."
+msgstr "هل تريد وضع %{account} على خطة المصدر المفتوح؟ لا يتم إصدار فواتير لاستخدامه، ولا تقدم Kura خدماتها لحسابات المصدر المفتوح."
 
-#: lib/tuist_web/live/ops_account_live.html.heex:868
+#: lib/tuist_web/live/ops_account_live.html.heex:914
 #, elixir-autogen, elixir-format
 msgid "Start open source plan"
-msgstr "بدء خطة المصادر المفتوحة"
+msgstr "بدء خطة المصدر المفتوح"
 
 #: lib/tuist_web/controllers/origin_app_setup_controller.ex:105
 #, elixir-autogen, elixir-format
 msgid "Invalid Origin installation request. Please try again."
 msgstr "طلب تثبيت Origin غير صالح. يرجى المحاولة مرة أخرى."
 
-#: lib/tuist_web/live/pulse_live.ex:277
-#: lib/tuist_web/live/toolchain_cache_live.html.heex:66
+#: lib/tuist_web/live/pulse_live.ex:277 lib/tuist_web/live/pulse_symptoms_live.ex:153 lib/tuist_web/live/toolchain_cache_live.html.heex:59
 #, elixir-autogen, elixir-format
 msgid "Analytics"
 msgstr "التحليلات"
 
-#: lib/tuist_web/live/toolchain_cache_live.html.heex:9
-#: lib/tuist_web/live/toolchain_cache_live.html.heex:17
+#: lib/tuist_web/live/toolchain_cache_live.html.heex:9 lib/tuist_web/live/toolchain_cache_live.html.heex:17
 #, elixir-autogen, elixir-format
 msgid "Any"
-msgstr "أي"
+msgstr "الكل"
 
-#: lib/tuist_web/live/toolchain_cache_live.html.heex:55
+#: lib/tuist_web/live/toolchain_cache_live.html.heex:48
 #, elixir-autogen, elixir-format
 msgid "Apply"
 msgstr "تطبيق"
@@ -3043,50 +2844,40 @@ msgstr "آخر 30 يومًا"
 msgid "Last 7 days"
 msgstr "آخر 7 أيام"
 
-#: lib/tuist_web/live/toolchain_cache_live.ex:156
-#: lib/tuist_web/live/toolchain_cache_live.html.heex:8
-#: lib/tuist_web/live/toolchain_cache_live.html.heex:18
+#: lib/tuist_web/live/toolchain_cache_live.ex:156 lib/tuist_web/live/toolchain_cache_live.html.heex:8 lib/tuist_web/live/toolchain_cache_live.html.heex:18
 #, elixir-autogen, elixir-format
 msgid "Local"
 msgstr "محلي"
 
-#: lib/tuist_web/components/app_layout_components.ex:243
-#: lib/tuist_web/components/dashboard_navigation.ex:179
-#: lib/tuist_web/live/toolchain_cache_live.ex:189
+#: lib/tuist_web/components/app_layout_components.ex:254 lib/tuist_web/components/dashboard_navigation.ex:242 lib/tuist_web/live/toolchain_cache_live.ex:189
 #, elixir-autogen, elixir-format
 msgid "Mix Cache"
-msgstr "ذاكرة تخزين مختلطة"
+msgstr "ذاكرة التخزين المؤقت لـ Mix"
 
-#: lib/tuist_web/live/mix_build_live.ex:279
-#: lib/tuist_web/live/mix_build_live.ex:320
-#: lib/tuist_web/live/pulse_live.ex:629
-#: lib/tuist_web/live/toolchain_cache_live.ex:220
+#: lib/tuist_web/live/mix_build_live.ex:281 lib/tuist_web/live/mix_build_live.ex:322 lib/tuist_web/live/pulse_live.ex:632 lib/tuist_web/live/toolchain_cache_live.ex:220
 #, elixir-autogen, elixir-format
 msgid "No data"
 msgstr "لا توجد بيانات"
 
-#: lib/tuist_web/components/reapi_cache_outputs.ex:172
-#: lib/tuist_web/live/mix_build_live.ex:344
+#: lib/tuist_web/components/reapi_cache_outputs.ex:171 lib/tuist_web/live/mix_build_live.ex:346
 #, elixir-autogen, elixir-format
 msgid "All results"
 msgstr "جميع النتائج"
 
-#: lib/tuist_web/live/mix_build_live.ex:296
+#: lib/tuist_web/live/mix_build_live.ex:298
 #, elixir-autogen, elixir-format
 msgid "Hits divided by hits plus misses. Work without a cache lookup is excluded."
-msgstr "النسبة بين مرات العثور في ذاكرة التخزين المؤقت ومجموعها مع مرات عدم العثور. تُستبعد العمليات التي لا تتطلب بحثاً في ذاكرة التخزين المؤقت."
+msgstr "مرات العثور مقسومة على مجموع مرات العثور وعدم العثور. يُستبعد العمل الذي لا يتضمن بحثًا في ذاكرة التخزين المؤقت."
 
 #: lib/tuist_web/live/mix_build_live.html.heex:335
 #, elixir-autogen, elixir-format
 msgid "No matching cache entries"
 msgstr "لا توجد إدخالات مطابقة في ذاكرة التخزين المؤقت"
 
-#: lib/tuist_web/live/mix_build_live.ex:338
-#: lib/tuist_web/live/mix_build_live.ex:343
-#: lib/tuist_web/live/toolchain_cache_live.ex:377
+#: lib/tuist_web/live/mix_build_live.ex:340 lib/tuist_web/live/mix_build_live.ex:345 lib/tuist_web/live/toolchain_cache_live.ex:378
 #, elixir-autogen, elixir-format
 msgid "Not cached"
-msgstr "غير مخزّن مؤقتاً"
+msgstr "غير مخزن مؤقتًا"
 
 #: lib/tuist_web/live/mix_build_live.html.heex:342
 #, elixir-autogen, elixir-format
@@ -3096,207 +2887,194 @@ msgstr "السابق"
 #: lib/tuist_web/live/toolchain_cache_live.ex:204
 #, elixir-autogen, elixir-format
 msgid "Average and percentiles of individual build cache hit rates. Work without a cache lookup is excluded."
-msgstr "متوسط ومئات النسب المئوية لمعدلات العثور في ذاكرة التخزين المؤقت لكل بناء على حدة. تُستبعد العمليات التي لا تتطلب بحثاً في ذاكرة التخزين المؤقت."
+msgstr "متوسط ونسب مئوية لمعدلات العثور في ذاكرة التخزين المؤقت لكل بناء على حدة. يُستبعد العمل الذي لا يتضمن بحثًا في ذاكرة التخزين المؤقت."
 
-#: lib/tuist_web/live/toolchain_cache_live.html.heex:152
+#: lib/tuist_web/live/toolchain_cache_live.html.heex:145
 #, elixir-autogen, elixir-format
 msgid "No cache measurements yet"
 msgstr "لا توجد قياسات لذاكرة التخزين المؤقت بعد"
 
-#: lib/tuist_web/live/mix_build_live.ex:291
-#, elixir-autogen, elixir-format
-msgid "Artifacts restored from local snapshots or the shared remote CAS."
-msgstr "العناصر المستعادة من لقطات محلية أو من خدمة تخزين المحتوى القابلة للمشاركة عن بُعد."
-
 #: lib/tuist_web/live/mix_build_live.ex:293
 #, elixir-autogen, elixir-format
+msgid "Artifacts restored from local snapshots or the shared remote CAS."
+msgstr "تمت استعادة مخرجات البناء من لقطات محلية أو CAS بعيد مشترك."
+
+#: lib/tuist_web/live/mix_build_live.ex:295
+#, elixir-autogen, elixir-format
 msgid "Cache lookups without reusable local or remote artifacts."
-msgstr "عمليات بحث في ذاكرة التخزين المؤقت دون وجود عناصر محلية أو بعيدة قابلة لإعادة الاستخدام."
+msgstr "عمليات البحث في ذاكرة التخزين المؤقت بدون مخرجات بناء محلية أو بعيدة قابلة لإعادة الاستخدام."
 
 #: lib/tuist_web/live/mix_build_live.html.heex:187
 #, elixir-autogen, elixir-format
 msgid "Successful client CAS transfer or local fallback copy time. Local operations include verification and installation; remote transfers exclude local installation. Task rows identify the source. Excludes cache-key latency and compilation."
-msgstr "وقت نقل CAS الناجح للعميل أو وقت النسخ الاحتياطي المحلي. تتضمن العمليات المحلية التحقق والتثبيت؛ تستبعد عمليات النقل البعيدة التثبيت المحلي. تحدد صفوف المهام المصدر. يستبعد زمن انتقال مفتاح ذاكرة التخزين المؤقت وعملية الترجمة."
+msgstr "زمن نقل CAS الناجح للعميل أو زمن النسخ المحلي الاحتياطي. تشمل العمليات المحلية التحقق والتثبيت، وتستبعد عمليات النقل البعيدة التثبيت المحلي. تحدد صفوف المهام المصدر. يُستبعد زمن استجابة مفتاح ذاكرة التخزين المؤقت والبناء."
 
 #: lib/tuist_web/live/toolchain_cache_live.ex:190
 #, elixir-autogen, elixir-format
 msgid "Successful client CAS transfers and local fallback copies, with provenance on each build's task rows. Remote timings measure transfers; local timings include verification and installation. Throughput is bytes divided by operation time. Compilation and linked resources are excluded. CAS Outputs separately shows only Kura-reported remote transfers."
-msgstr "عمليات نقل CAS الناجحة للعميل ونسخ الاحتياطية المحلية، مع إظهار مصدر كل مهمة في صفوف البناء. تقيس التوقيتات البعيدة عمليات النقل؛ تشمل التوقيتات المحلية التحقق والتثبيت. الإنتاجية هي عدد البايتات مقسومًا على وقت العملية. تُستبعد عملية الترجمة والموارد المرتبطة. يعرض قسم مخرجات CAS فقط عمليات النقل البعيدة المبلغ عنها من Kura."
+msgstr "عمليات نقل CAS الناجحة للعميل وعمليات النسخ المحلي الاحتياطي، مع تحديد المصدر في صفوف مهام كل بناء. تقيس الأوقات البعيدة عمليات النقل؛ وتشمل الأوقات المحلية التحقق والتثبيت. الإنتاجية هي عدد البايتات مقسومًا على زمن العملية. يُستبعد البناء والموارد المرتبطة. يعرض قسم مخرجات CAS عمليات النقل البعيدة التي أبلغ عنها Kura فقط بشكل منفصل."
 
-#: lib/tuist_web/live/mix_build_live.ex:300
+#: lib/tuist_web/live/mix_build_live.ex:302
 #, elixir-autogen, elixir-format
 msgid "Successful client CAS download bytes and local snapshot copy bytes. CAS Outputs shows only Kura-reported remote transfers."
-msgstr "بايتات التنزيل الناجحة لـ CAS للعميل وبايتات نسخ اللقطات المحلية. يعرض قسم مخرجات CAS فقط عمليات النقل البعيدة المبلغ عنها من Kura."
+msgstr "وحدات البايت المنزّلة بنجاح من CAS للعميل ووحدات البايت المنسوخة من اللقطات المحلية. تُظهر مخرجات CAS عمليات النقل البعيد التي يبلغ عنها Kura فقط."
 
-#: lib/tuist_web/live/mix_build_live.ex:307
+#: lib/tuist_web/live/mix_build_live.ex:309
 #, elixir-autogen, elixir-format
 msgid "Successful client CAS upload bytes and local snapshot copy bytes. CAS Outputs shows only Kura-reported remote transfers."
-msgstr "بايتات الرفع الناجحة لـ CAS للعميل وبايتات نسخ اللقطات المحلية. يعرض قسم مخرجات CAS فقط عمليات النقل البعيدة المبلغ عنها من Kura."
+msgstr "وحدات البايت المرفوعة بنجاح إلى CAS من العميل ووحدات البايت المنسوخة من اللقطات المحلية. تُظهر مخرجات CAS عمليات النقل البعيد التي يبلغ عنها Kura فقط."
 
-#: lib/tuist_web/controllers/github_app_setup_controller.ex:98
-#: lib/tuist_web/controllers/integration_installation_controller.ex:108
+#: lib/tuist_web/controllers/github_app_setup_controller.ex:98 lib/tuist_web/controllers/integration_installation_controller.ex:128
 #, elixir-autogen, elixir-format
 msgid "This account already has a GitHub App registered for a different GitHub host."
-msgstr "هذا الحساب لديه بالفعل تطبيق GitHub مسجل لمضيف GitHub مختلف."
+msgstr "تم بالفعل تسجيل تطبيق GitHub لهذا الحساب على مضيف GitHub مختلف."
 
-#: lib/tuist_web/components/app_layout_components.ex:234
-#: lib/tuist_web/components/dashboard_navigation.ex:178
-#: lib/tuist_web/live/toolchain_cache_live.ex:181
+#: lib/tuist_web/components/app_layout_components.ex:245 lib/tuist_web/components/dashboard_navigation.ex:241 lib/tuist_web/live/toolchain_cache_live.ex:181
 #, elixir-autogen, elixir-format
 msgid "Cargo Cache"
-msgstr "ذاكرة تخزين مؤقت لـ Cargo"
+msgstr "ذاكرة التخزين المؤقت لـ Cargo"
 
 #: lib/tuist_web/live/ops_account_live.html.heex:134
 #, elixir-autogen, elixir-format
 msgid "Hits"
-msgstr "العثور في ذاكرة التخزين المؤقت"
+msgstr "مرات العثور"
 
-#: lib/tuist_web/live/ops_account_live.html.heex:562
-#: lib/tuist_web/live/ops_account_live.html.heex:571
+#: lib/tuist_web/live/ops_account_live.html.heex:608 lib/tuist_web/live/ops_account_live.html.heex:617
 #, elixir-autogen, elixir-format
 msgid "%{usage} of %{limit}"
 msgstr "%{usage} من %{limit}"
 
-#: lib/tuist_web/live/ops_account_live.html.heex:551
+#: lib/tuist_web/live/ops_account_live.html.heex:597
 #, elixir-autogen, elixir-format
 msgid "An Air account can reach the cache until it uses %{egress} of cache egress or %{requests} cache requests a month. Resetting starts the count over from now, so the account is unblocked and has the full allowance again for the rest of the month. It is not an exemption: the reset goes inert on the first of next month, when counting returns to the month boundary."
-msgstr "يمكن لحساب Air الوصول إلى ذاكرة التخزين المؤقت حتى يستهلك %{egress} من بيانات الذاكرة المُخرَجة أو %{requests} طلبات ذاكرة تخزين مؤقت شهرياً. تؤدي إعادة التعيين إلى بدء العد من جديد، ما يزيل الحظر عن الحساب ويمنحه الحصة الكاملة مرة أخرى لبقية الشهر. هذا ليس إعفاءً: تصبح إعادة التعيين غير فعالة في الأول من الشهر التالي، حين يعود العد ليعتمد على حدود الشهر."
+msgstr "يمكن لحساب Air الوصول إلى ذاكرة التخزين المؤقت حتى يستهلك %{egress} من بيانات الخرج لذاكرة التخزين المؤقت أو %{requests} طلب تخزين مؤقت شهريًا. إعادة التعيين تبدأ العد من جديد من الآن، بحيث يُرفع الحظر عن الحساب ويحصل على الحد الكامل مرة أخرى لبقية الشهر. هذا ليس إعفاءً: تصبح إعادة التعيين خاملة في الأول من الشهر التالي، عندما يعود العد إلى بداية الشهر."
 
-#: lib/tuist_web/live/ops_account_live.html.heex:560
+#: lib/tuist_web/live/ops_account_live.html.heex:606
 #, elixir-autogen, elixir-format
 msgid "Cache egress this period"
-msgstr "بيانات الذاكرة المُخرَجة هذه الفترة"
+msgstr "بيانات الخرج لذاكرة التخزين المؤقت في هذه الفترة"
 
-#: lib/tuist_web/live/ops_account_live.html.heex:569
+#: lib/tuist_web/live/ops_account_live.html.heex:615
 #, elixir-autogen, elixir-format
 msgid "Cache requests this period"
-msgstr "طلبات ذاكرة التخزين المؤقت هذه الفترة"
+msgstr "طلبات ذاكرة التخزين المؤقت في هذه الفترة"
 
 #: lib/tuist_web/live/ops_account_live.html.heex:468
 #, elixir-autogen, elixir-format
 msgid "Sandbox concurrency"
-msgstr "التزامن في البيئات المعزولة"
+msgstr "تزامن بيئة العزل"
 
-#: lib/tuist_web/live/ops_account_live.ex:100
+#: lib/tuist_web/live/ops_account_live.ex:102
 #, elixir-autogen, elixir-format
 msgid "Sandbox concurrency limits updated."
-msgstr "تم تحديث حدود التزامن للبيئات المعزولة."
+msgstr "تم تحديث حدود تزامن بيئة العزل."
 
-#: lib/tuist_web/live/ops_account_live.html.heex:501
+#: lib/tuist_web/live/ops_account_live.html.heex:517
 #, elixir-autogen, elixir-format
 msgid "Save sandbox limits"
-msgstr "حفظ حدود البيئات المعزولة"
+msgstr "حفظ حدود بيئة العزل"
 
-#: lib/tuist_web/live/ops_account_live.html.heex:679
+#: lib/tuist_web/live/ops_account_live.html.heex:725
 #, elixir-autogen, elixir-format
 msgid "A pool is runner credit paid up front for a contract term of up to a year, usually by bank transfer. It stays usable for the whole term instead of expiring each month, so quiet months do not forfeit minutes the customer already paid for, and usage past it is billed on demand. A term shorter than a year lines a new contract up with the end of an earlier one. The pool pays the invoices that carry the term's usage, shown below once both dates are in. Granting a pool bills nothing: charge for it on its own invoice, and enter that invoice's id here so the credit can be traced to it."
-msgstr "الحزمة الرصيد هي رصيد للمشغلات يُدفع مقدماً لعقد مدته تصل إلى عام، عادةً عبر التحويل البنكي. تبقى صالحة طوال مدة العقد بدلاً من انتهاء صلاحيتها كل شهر، لذا لا تفقد الدقائق التي دفعها العميل مسبقاً خلال الأشهر الهادئة، ويتم فوترة الاستخدام الزائد عنها عند الطلب. تسمح المدة الأقصر من عام بمحاذاة عقد جديد مع نهاية عقد سابق. تغطي الحزمة الفواتير التي تتضمن استخدام تلك المدة، وتظهر أدناه بمجرد توفر كلا التاريخين. لا يؤدي منح حزمة إلى أي رسوم: قم بفوترتها في فاتورة منفصلة، وأدخل معرف تلك الفاتورة هنا لتتبع الرصيد إليها."
+msgstr "المجمع هو رصيد مشغّل يُدفع مقدمًا لفترة عقد تصل إلى عام، عادةً عبر التحويل البنكي. يظل قابلًا للاستخدام طوال فترة العقد بدلاً من انتهاء صلاحيته كل شهر، لذا فإن الأشهر الهادئة لا تسقط الدقائق التي دفعها العميل بالفعل، ويُفرض فاتورة على الاستخدام الزائد عند الطلب. مدة العقد الأقصر من عام تُعدّ لعقد جديد مع نهاية العقد السابق. يسدد المجمع الفواتير التي تحمل استخدام الفترة، والتي تُعرض أدناه بمجرد ورود كلا التاريخين. منح المجمع لا يفرض أي رسوم: قم بفوترته في فاتورته الخاصة، وأدخل معرف تلك الفاتورة هنا حتى يمكن تتبع الرصيد إليها."
 
-#: lib/tuist_web/live/ops_account_live.html.heex:704
+#: lib/tuist_web/live/ops_account_live.html.heex:750
 #, elixir-autogen, elixir-format
 msgid "Credit granted per dollar paid: the on-demand price per minute divided by the deal's prepaid price per minute."
-msgstr "الرصيد الممنوح مقابل كل دولار مدفوع: سعر الدقيقة عند الطلب مقسوماً على السعر المدفوع مقدماً للدقيقة ضمن الصفقة."
+msgstr "الرصيد الممنوح لكل دولار مدفوع: سعر الطلب الفوري لكل دقيقة مقسومًا على سعر الدفع المسبق للصفقة لكل دقيقة."
 
-#: lib/tuist_web/components/app_layout_components.ex:616
-#: lib/tuist_web/live/ai_subscriptions_settings_live.ex:29
-#: lib/tuist_web/live/organization_ai_settings_live.ex:15
+#: lib/tuist_web/components/app_layout_components.ex:652 lib/tuist_web/live/organization_ai_settings_live.ex:15
 #, elixir-autogen, elixir-format
 msgid "AI"
 msgstr "الذكاء الاصطناعي"
 
-#: lib/tuist_web/live/ops_account_live.html.heex:508
+#: lib/tuist_web/live/ops_account_live.html.heex:524
 #, elixir-autogen, elixir-format
 msgid "Remote execution concurrency"
-msgstr "التزامن في التنفيذ عن بُعد"
+msgstr "تزامن التنفيذ عن بُعد"
 
-#: lib/tuist_web/live/ops_account_live.ex:115
+#: lib/tuist_web/live/ops_account_live.ex:132
 #, elixir-autogen, elixir-format
 msgid "Remote execution concurrency limits updated."
-msgstr "تم تحديث حدود التزامن في التنفيذ عن بُعد."
+msgstr "تم تحديث حدود تزامن التنفيذ عن بُعد."
 
-#: lib/tuist_web/live/ops_account_live.html.heex:511
+#: lib/tuist_web/live/ops_account_live.html.heex:527
 #, elixir-autogen, elixir-format
 msgid "Remote execution limits are independent of CI and sandboxes. Every Bazel action runs in its own VM with 2 vCPUs and 4 GB of memory; idle, busy and starting VMs count toward both limits. The bazel_remote_execution flag decides whether the account executes at all."
-msgstr "حدود التنفيذ عن بُعد مستقلة عن CI وصناديق الاختبار. يتم تشغيل كل إجراء Bazel في آلة افتراضية خاصة به مزودة بنواتين افتراضيتين و4 غيغابايت من الذاكرة؛ تحسب الآلات الافتراضية الخاملة والمشغولة والتي قيد التشغيل ضمن كلا الحدين. يحدد العلم bazel_remote_execution ما إذا كان الحساب سينفذ الإجراءات على الإطلاق."
+msgstr "حدود التنفيذ عن بُعد مستقلة عن التكامل المستمر وبيئات العزل. يعمل كل إجراء Bazel في آلة افتراضية خاصة به مزودة بـ 2 vCPU و 4 جيجابايت من الذاكرة؛ وتُحسب الآلات الافتراضية الخاملة والنشطة والقيد التشغيل ضمن كلا الحدين. يحدد خيار bazel_remote_execution ما إذا كان الحساب سينفذ العمليات من الأساس."
 
-#: lib/tuist_web/live/ops_account_live.html.heex:541
+#: lib/tuist_web/live/ops_account_live.html.heex:557
 #, elixir-autogen, elixir-format
 msgid "Save remote execution limits"
 msgstr "حفظ حدود التنفيذ عن بُعد"
 
-#: lib/tuist_web/controllers/auth_controller.ex:294
+#: lib/tuist_web/controllers/auth_controller.ex:309
 #, elixir-autogen, elixir-format
 msgid "Verify your email address with your sign-in provider, then try again."
-msgstr "تحقق من عنوان بريدك الإلكتروني مع موفر تسجيل الدخول، ثم حاول مرة أخرى."
+msgstr "تحقق من عنوان بريدك الإلكتروني مع مزود تسجيل الدخول، ثم حاول مرة أخرى."
 
-#: lib/tuist_web/controllers/auth_controller.ex:478
+#: lib/tuist_web/controllers/auth_controller.ex:525
 #, elixir-autogen, elixir-format
 msgid "Your account changed while you were signing in. Please try again."
-msgstr "تغير حسابك أثناء تسجيل الدخول. يرجى المحاولة مرة أخرى."
+msgstr "تغير حسابك أثناء تسجيل الدخول. يُرجى المحاولة مرة أخرى."
 
-#: lib/tuist_web/components/app_layout_components.ex:151
-#: lib/tuist_web/components/dashboard_navigation.ex:159
+#: lib/tuist_web/components/app_layout_components.ex:155 lib/tuist_web/components/app_layout_components.ex:426 lib/tuist_web/components/dashboard_navigation.ex:222
 #, elixir-autogen, elixir-format
 msgid "Test Selection"
 msgstr "اختيار الاختبارات"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:56
+#: lib/tuist_web/components/dashboard_navigation.ex:89
 #, elixir-autogen, elixir-format
 msgid "Logs"
 msgstr "السجلات"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:57
+#: lib/tuist_web/components/dashboard_navigation.ex:90
 #, elixir-autogen, elixir-format
 msgid "Traces"
-msgstr "التتبّعات"
+msgstr "التتبعات"
 
-#: lib/tuist_web/live/ops_account_live.html.heex:471
-#, elixir-autogen, elixir-format
-msgid "Sandbox limits are independent of CI. Creating, resuming and running sandboxes count toward the CPU and memory limits. Disk is budgeted per sandbox node, not per account."
-msgstr "حدود البيئات المعزولة مستقلة عن CI. إنشاء واستئناف وتشغيل البيئات المعزولة يُحتسب ضمن حدود وحدة المعالجة المركزية والذاكرة. مساحة القرص مخصّصة لكل عقدة بيئة معزولة، وليس لكل حساب."
-
-#: lib/tuist_web/components/dashboard_navigation.ex:105
+#: lib/tuist_web/components/dashboard_navigation.ex:163
 #, elixir-autogen, elixir-format
 msgid "Account AI"
 msgstr "الذكاء الاصطناعي للحساب"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:98
+#: lib/tuist_web/components/dashboard_navigation.ex:156
 #, elixir-autogen, elixir-format
 msgid "Account Authentication"
 msgstr "مصادقة الحساب"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:91
+#: lib/tuist_web/components/dashboard_navigation.ex:149
 #, elixir-autogen, elixir-format
 msgid "Account Integrations"
 msgstr "تكاملات الحساب"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:78
+#: lib/tuist_web/components/dashboard_navigation.ex:138
 #, elixir-autogen, elixir-format
 msgid "Account Settings"
 msgstr "إعدادات الحساب"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:85
+#: lib/tuist_web/components/dashboard_navigation.ex:143
 #, elixir-autogen, elixir-format
 msgid "Account Tokens"
 msgstr "رموز الحساب"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:76
+#: lib/tuist_web/components/dashboard_navigation.ex:136
 #, elixir-autogen, elixir-format
 msgid "Account: %{name}"
 msgstr "الحساب: %{name}"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:300
-#: lib/tuist_web/controllers/dashboard_search_controller.ex:138
+#: lib/tuist_web/components/dashboard_navigation.ex:364 lib/tuist_web/controllers/dashboard_search_controller.ex:139
 #, elixir-autogen, elixir-format
 msgid "App previews"
 msgstr "معاينات التطبيق"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:301
+#: lib/tuist_web/components/dashboard_navigation.ex:365
 #, elixir-autogen, elixir-format
 msgid "App size analysis"
 msgstr "تحليل حجم التطبيق"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:246
+#: lib/tuist_web/components/dashboard_navigation.ex:94
 #, elixir-autogen, elixir-format
 msgid "Automations"
 msgstr "الأتمتة"
@@ -3306,17 +3084,17 @@ msgstr "الأتمتة"
 msgid "Back to search"
 msgstr "العودة إلى البحث"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:291
+#: lib/tuist_web/components/dashboard_navigation.ex:355
 #, elixir-autogen, elixir-format
 msgid "Build and test insights"
-msgstr "رؤى البناء والاختبار"
+msgstr "تحليلات البناء والاختبارات"
 
 #: lib/tuist_web/components/dashboard_search.ex:176
 #, elixir-autogen, elixir-format
 msgid "Builds and test runs appear when you search by ID or link, or with a filter like is:test-run."
-msgstr "تظهر عمليات البناء وتشغيلات الاختبار عند البحث بالمعرّف أو الرابط، أو باستخدام مرشّح مثل is:test-run."
+msgstr "تظهر عمليات البناء وتشغيلات الاختبار عند البحث بالمعرّف أو الرابط، أو باستخدام مرشح مثل is:test-run."
 
-#: lib/tuist_web/components/dashboard_navigation.ex:326
+#: lib/tuist_web/components/dashboard_navigation.ex:384
 #, elixir-autogen, elixir-format
 msgid "Bundle Settings"
 msgstr "إعدادات الحزمة"
@@ -3329,34 +3107,34 @@ msgstr "إغلاق البحث"
 #: lib/tuist_web/components/dashboard_search.ex:49
 #, elixir-autogen, elixir-format
 msgid "Commit SHA or prefix"
-msgstr "SHA الالتزام أو بادئته"
+msgstr "Commit SHA أو البادئة"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:302
+#: lib/tuist_web/components/dashboard_navigation.ex:366
 #, elixir-autogen, elixir-format
 msgid "Compilation cache"
-msgstr "ذاكرة التخزين المؤقت للتجميع"
+msgstr "ذاكرة التخزين المؤقت للترجمة"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:295
+#: lib/tuist_web/components/dashboard_navigation.ex:359
 #, elixir-autogen, elixir-format
 msgid "Configure app bundle analysis"
 msgstr "تهيئة تحليل حزمة التطبيق"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:294
+#: lib/tuist_web/components/dashboard_navigation.ex:358
 #, elixir-autogen, elixir-format
 msgid "Configure automated project workflows"
-msgstr "تهيئة سير العمل الآلي للمشاريع"
+msgstr "تهيئة سير عمل المشروع الآلي"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:293
+#: lib/tuist_web/components/dashboard_navigation.ex:357
 #, elixir-autogen, elixir-format
 msgid "Configure project notifications"
 msgstr "تهيئة إشعارات المشروع"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:93
+#: lib/tuist_web/components/dashboard_navigation.ex:151
 #, elixir-autogen, elixir-format
 msgid "Connect repositories and CI providers"
 msgstr "ربط المستودعات وموفري CI"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:292
+#: lib/tuist_web/components/dashboard_navigation.ex:356
 #, elixir-autogen, elixir-format
 msgid "Connect this project to a repository"
 msgstr "ربط هذا المشروع بمستودع"
@@ -3381,25 +3159,25 @@ msgstr "فرع Git"
 msgid "Help"
 msgstr "مساعدة"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:107
+#: lib/tuist_web/components/dashboard_navigation.ex:165
 #, elixir-autogen, elixir-format
 msgid "Manage AI subscriptions and routing"
 msgstr "إدارة اشتراكات الذكاء الاصطناعي والتوجيه"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:100
+#: lib/tuist_web/components/dashboard_navigation.ex:158
 #, elixir-autogen, elixir-format
 msgid "Manage SSO, SCIM and sign-in security"
-msgstr "إدارة SSO وSCIM وأمان تسجيل الدخول"
+msgstr "إدارة أمان SSO وSCIM وتسجيل الدخول"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:87
+#: lib/tuist_web/components/dashboard_navigation.ex:145
 #, elixir-autogen, elixir-format
 msgid "Manage account API keys"
-msgstr "إدارة مفاتيح واجهة برمجة التطبيقات للحساب"
+msgstr "إدارة مفاتيح API للحساب"
 
 #: lib/tuist_web/components/dashboard_search.ex:188
 #, elixir-autogen, elixir-format
 msgid "Navigate"
-msgstr "تنقل"
+msgstr "التنقل"
 
 #: lib/tuist_web/components/dashboard_search.ex:174
 #, elixir-autogen, elixir-format
@@ -3416,7 +3194,7 @@ msgstr "لا توجد نتائج لـ “%{query}”"
 msgid "No results."
 msgstr "لا توجد نتائج."
 
-#: lib/tuist_web/components/dashboard_navigation.ex:245
+#: lib/tuist_web/components/dashboard_navigation.ex:308
 #, elixir-autogen, elixir-format
 msgid "Notifications"
 msgstr "الإشعارات"
@@ -3431,17 +3209,12 @@ msgstr "فتح %{page} في…"
 msgid "Pages"
 msgstr "الصفحات"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:320
-#, elixir-autogen, elixir-format
-msgid "Project Automations"
-msgstr "أتمتة المشاريع"
-
-#: lib/tuist_web/components/dashboard_navigation.ex:312
+#: lib/tuist_web/components/dashboard_navigation.ex:376
 #, elixir-autogen, elixir-format
 msgid "Project Integrations"
-msgstr "تكاملات المشاريع"
+msgstr "تكاملات المشروع"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:314
+#: lib/tuist_web/components/dashboard_navigation.ex:378
 #, elixir-autogen, elixir-format
 msgid "Project Notifications"
 msgstr "إشعارات المشروع"
@@ -3451,7 +3224,7 @@ msgstr "إشعارات المشروع"
 msgid "Project name"
 msgstr "اسم المشروع"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:296
+#: lib/tuist_web/components/dashboard_navigation.ex:360
 #, elixir-autogen, elixir-format
 msgid "Project settings"
 msgstr "إعدادات المشروع"
@@ -3459,12 +3232,12 @@ msgstr "إعدادات المشروع"
 #: lib/tuist_web/components/dashboard_search.ex:64
 #, elixir-autogen, elixir-format
 msgid "Pull request number, when recorded"
-msgstr "رقم طلب الدمج، عند التسجيل"
+msgstr "رقم طلب السحب، عند تسجيله"
 
 #: lib/tuist_web/components/dashboard_search.ex:71
 #, elixir-autogen, elixir-format
 msgid "Recent"
-msgstr "الأحدث"
+msgstr "الأخيرة"
 
 #: lib/tuist_web/components/dashboard_search.ex:185
 #, elixir-autogen, elixir-format
@@ -3474,22 +3247,19 @@ msgstr "إعادة المحاولة"
 #: lib/tuist_web/components/dashboard_search.ex:82
 #, elixir-autogen, elixir-format
 msgid "Run lookup covers the last 30 days. Dates use UTC."
-msgstr "تغطي عملية البحث عن عمليات التنفيذ آخر 30 يوماً. تستخدم التواريخ توقيت UTC."
+msgstr "يغطي البحث عن التشغيلات آخر 30 يومًا. التواريخ بالتوقيت العالمي المنسق (UTC)."
 
 #: lib/tuist_web/components/dashboard_search.ex:54
 #, elixir-autogen, elixir-format
 msgid "Run outcome"
-msgstr "نتيجة التنفيذ"
+msgstr "نتيجة التشغيل"
 
 #: lib/tuist_web/components/dashboard_search.ex:17
 #, elixir-autogen, elixir-format
 msgid "Search"
 msgstr "بحث"
 
-#: lib/tuist_web/components/app_layout_components.ex:792
-#: lib/tuist_web/components/dashboard_search.ex:12
-#: lib/tuist_web/components/dashboard_search.ex:134
-#: lib/tuist_web/components/dashboard_search.ex:150
+#: lib/tuist_web/components/app_layout_components.ex:826 lib/tuist_web/components/dashboard_search.ex:12 lib/tuist_web/components/dashboard_search.ex:134 lib/tuist_web/components/dashboard_search.ex:150
 #, elixir-autogen, elixir-format
 msgid "Search Tuist"
 msgstr "البحث في Tuist"
@@ -3502,12 +3272,12 @@ msgstr "البحث في %{project}…"
 #: lib/tuist_web/components/dashboard_search.ex:87
 #, elixir-autogen, elixir-format
 msgid "Search is busy. Try again shortly. You can still navigate to pages."
-msgstr "البحث مشغول. حاول مرة أخرى قريبًا. لا يزال بإمكانك التنقل إلى الصفحات."
+msgstr "البحث مشغول. حاول مرة أخرى بعد قليل. لا يزال بإمكانك التنقل بين الصفحات."
 
 #: lib/tuist_web/components/dashboard_search.ex:154
 #, elixir-autogen, elixir-format
 msgid "Search projects, tests, runs, and pages…"
-msgstr "البحث في المشاريع والاختبارات والتشغيلات والصفحات…"
+msgstr "البحث في المشاريع، والاختبارات، وعمليات التشغيل، والصفحات…"
 
 #: lib/tuist_web/components/dashboard_search.ex:168
 #, elixir-autogen, elixir-format
@@ -3522,12 +3292,12 @@ msgstr "جارٍ البحث…"
 #: lib/tuist_web/components/dashboard_search.ex:92
 #, elixir-autogen, elixir-format
 msgid "Some results are unavailable. You can still navigate to pages."
-msgstr "بعض النتائج غير متاحة. لا يزال بإمكانك التنقل إلى الصفحات."
+msgstr "بعض النتائج غير متاحة. لا يزال بإمكانك التنقل بين الصفحات."
 
 #: lib/tuist_web/components/dashboard_search.ex:78
 #, elixir-autogen, elixir-format
 msgid "Suggested filters"
-msgstr "الفلاتر المقترحة"
+msgstr "عوامل التصفية المقترحة"
 
 #: lib/tuist_web/components/dashboard_search.ex:39
 #, elixir-autogen, elixir-format
@@ -3539,31 +3309,122 @@ msgstr "نوع النتيجة"
 msgid "to close"
 msgstr "للإغلاق"
 
-#: lib/tuist_web/components/app_layout_components.ex:225
-#: lib/tuist_web/components/dashboard_navigation.ex:173
-#: lib/tuist_web/live/remote_execution_live.ex:38
+#: lib/tuist_web/components/app_layout_components.ex:236 lib/tuist_web/components/dashboard_navigation.ex:236 lib/tuist_web/live/remote_execution_live.ex:39
 #, elixir-autogen, elixir-format
 msgid "Remote execution"
 msgstr "التنفيذ عن بُعد"
 
-#: lib/tuist_web/live/ops_account_live.html.heex:645
+#: lib/tuist_web/live/ops_account_live.html.heex:691
 #, elixir-autogen, elixir-format
 msgid "This account has no paid plan. Cancelling its trial puts it back on Air's free runner allowance and cache caps, and its runner usage stays unbilled until it subscribes. Cancel the trial anyway?"
-msgstr "لا يحتوي هذا الحساب على خطة مدفوعة. سيؤدي إلغاء الفترة التجريبية إلى إعادة الحساب إلى حصة المشغّلات المجانية وحدود ذاكرة التخزين المؤقت الخاصة بخطة Air، ولن يتم فرض رسوم على استخدام المشغّل حتى الاشتراك. هل تريد إلغاء الفترة التجريبية على أي حال؟"
+msgstr "لا يحتوي هذا الحساب على خطة مدفوعة. سيؤدي إلغاء الفترة التجريبية إلى إعادته إلى الحد المجاني لمشغّلات Air وقيود ذاكرة التخزين المؤقت، وسيظل استخدام المشغّل بدون فوترة حتى يشترك. هل تريد إلغاء الفترة التجريبية على أي حال؟"
 
-#: lib/tuist_web/components/app_layout_components.ex:458
+#: lib/tuist_web/components/app_layout_components.ex:204 lib/tuist_web/components/app_layout_components.ex:471
 #, elixir-autogen, elixir-format
 msgid "Snapshots"
-msgstr "لقطات سريعة"
+msgstr "اللقطات"
 
-#: lib/tuist_web/components/app_layout_components.ex:213
-#: lib/tuist_web/components/dashboard_navigation.ex:171
-#: lib/tuist_web/live/once_cache_live.ex:28
+#: lib/tuist_web/components/app_layout_components.ex:224 lib/tuist_web/components/dashboard_navigation.ex:234 lib/tuist_web/live/once_cache_live.ex:28
 #, elixir-autogen, elixir-format
 msgid "Struo Cache"
-msgstr "Struo Cache"
+msgstr "ذاكرة التخزين المؤقت لـ Struo"
 
 #: lib/tuist_web/components/layout_components.ex:50
 #, elixir-autogen, elixir-format
 msgid "Tuist is a build platform for engineering teams and their coding agents. It supports build and test workflows across Xcode, Gradle, Bazel, Elixir, and Rust; Struo support is in canary. Features vary by toolchain, and Rust compilation caching is experimental."
-msgstr "Tuist هو منصة بناء لفرق الهندسة ووكلاء البرمجة الخاصين بها. يدعم سير عمل البناء والاختبار عبر Xcode وGradle وBazel وElixir وRust؛ دعم Struo متاح في قناة canary. تختلف الميزات حسب سلسلة الأدوات، وتخزين نتائج تجميع Rust تجريبي."
+msgstr "Tuist هو منصة بناء لفرق الهندسة ووكلاء البرمجة التابعين لها. وهو يدعم سير عمل البناء والاختبار عبر Xcode وGradle وBazel وElixir وRust؛ دعم Struo في مرحلة Canary. تختلف الميزات حسب سلسلة الأدوات، والتخزين المؤقت لترجمة Rust تجريبي."
+
+#: lib/tuist_web/live/ops_account_live.html.heex:564
+#, elixir-autogen, elixir-format
+msgid "Cache volume storage"
+msgstr "مساحة تخزين الذاكرة المؤقتة"
+
+#: lib/tuist_web/live/ops_account_live.ex:117
+#, elixir-autogen, elixir-format
+msgid "Included cache volume storage updated."
+msgstr "تم تحديث مساحة تخزين الذاكرة المؤقتة المضمنة."
+
+#: lib/tuist_web/live/ops_account_live.html.heex:581
+#, elixir-autogen, elixir-format
+msgid "Included storage (GB-months)"
+msgstr "التخزين المضمن (جيجابايت-أشهر)"
+
+#: lib/tuist_web/live/ops_account_live.html.heex:587
+#, elixir-autogen, elixir-format
+msgid "Save included storage"
+msgstr "حفظ التخزين المضمن"
+
+#: lib/tuist_web/live/ops_account_live.html.heex:567
+#, elixir-autogen, elixir-format
+msgid "The cache volume storage included each billing period. Leave it blank for the standard free tier; set it only when the account's contract includes more."
+msgstr "مساحة تخزين الذاكرة المؤقتة المضمنة في كل فترة فوترة. اتركها فارغة للطبقة المجانية القياسية؛ وقم بتعيينها فقط عندما يتضمن عقد الحساب مساحة أكبر."
+
+#: lib/tuist_web/live/ops_account_live.html.heex:493
+#, elixir-autogen, elixir-format
+msgid "Linux memory limit (GB)"
+msgstr "حد ذاكرة Linux (جيجابايت)"
+
+#: lib/tuist_web/live/ops_account_live.html.heex:485
+#, elixir-autogen, elixir-format
+msgid "Linux vCPU limit"
+msgstr "حد vCPU لـ Linux"
+
+#: lib/tuist_web/live/ops_account_live.html.heex:501
+#, elixir-autogen, elixir-format
+msgid "macOS vCPU limit"
+msgstr "حد vCPU لـ macOS"
+
+#: lib/tuist_web/components/app_layout_components.ex:642
+#, elixir-autogen, elixir-format
+msgid "Sandboxes"
+msgstr "بيئات العزل"
+
+#: lib/tuist_web/live/ops_database_table_live.html.heex:65 lib/tuist_web/live/pulse_live.ex:428 lib/tuist_web/live/pulse_symptoms_live.ex:255
+#, elixir-autogen, elixir-format
+msgid "Clear filters"
+msgstr "مسح عوامل التصفية"
+
+#: lib/tuist_web/live/ops_database_table_live.html.heex:43 lib/tuist_web/live/pulse_live.ex:409 lib/tuist_web/live/pulse_symptoms_live.ex:246
+#, elixir-autogen, elixir-format
+msgid "All filters in use"
+msgstr "جميع عوامل التصفية قيد الاستخدام"
+
+#: lib/tuist_web/controllers/github_app_manifest_controller.ex:368
+#, elixir-autogen, elixir-format
+msgid "GitHub Enterprise Server's answer did not include all of the new app's credentials, so Tuist did not save it. Start the flow again from the integrations page."
+msgstr "لم تتضمن استجابة GitHub Enterprise Server جميع بيانات اعتماد التطبيق الجديد، لذلك لم يقم Tuist بحفظه. ابدأ التدفق مرة أخرى من صفحة التكاملات."
+
+#: lib/tuist_web/authorization.ex:60
+#, elixir-autogen, elixir-format
+msgid "Sign in with your Tuist Google Workspace account to access this page."
+msgstr "سجّل الدخول باستخدام حساب Tuist Google Workspace الخاص بك للوصول إلى هذه الصفحة."
+
+#: lib/tuist_web/components/dashboard_navigation.ex:75
+#, elixir-autogen, elixir-format
+msgid "Images"
+msgstr "الصور"
+
+#: lib/tuist_web/components/terminal.ex:24
+#, elixir-autogen, elixir-format
+msgid "Copy command"
+msgstr "نسخ الأمر"
+
+#: lib/tuist_web/components/dashboard_navigation.ex:310
+#, elixir-autogen, elixir-format
+msgid "Test selection"
+msgstr "اختيار الاختبارات"
+
+#: lib/tuist_web/live/ops_account_live.html.heex:471
+#, elixir-autogen, elixir-format
+msgid "Sandbox limits are independent of CI. Creating, resuming and running Linux sandboxes count toward the Linux vCPU and memory limits; macOS sandboxes count toward the macOS vCPU limit, each at least half a host (8 vCPUs); cloud iOS simulators count toward the iOS simulator limit instead, four to a Mac. Disk is budgeted per sandbox node, not per account."
+msgstr "حدود بيئات العزل الرملية مستقلة عن CI. يُحتسب إنشاء واستئناف وتشغيل بيئات العزل الرملية لنظام Linux ضمن حدود vCPU والذاكرة لنظام Linux؛ وتُحتسب بيئات العزل الرملية لنظام macOS ضمن حد vCPU لنظام macOS، حيث يستهلك كل منها نصف مضيف على الأقل (8 vCPUs)؛ بينما تُحتسب محاكيات iOS السحابية ضمن حد محاكي iOS، بواقع أربعة لكل جهاز Mac. تُخصّص مساحة القرص لكل عقدة في بيئة العزل الرملية، وليس لكل حساب."
+
+#: lib/tuist_web/live/ops_account_live.html.heex:509
+#, elixir-autogen, elixir-format
+msgid "iOS simulator limit"
+msgstr "حد محاكي iOS"
+
+#: lib/tuist_web/components/dashboard_navigation.ex:311
+#, elixir-autogen, elixir-format
+msgid "Code coverage"
+msgstr "تغطية الشفرة"

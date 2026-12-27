@@ -2,25 +2,25 @@
 {
   "title": "Xcode 測試洞察",
   "titleTemplate": ":title · 測試洞察 · 功能 · 指南 · Tuist",
-  "description": "使用 Tuist 測試洞察追蹤 Xcode 測試分析數據，以識別緩慢及不穩定測試。"
+  "description": "用 Tuist Test Insights 追蹤 Xcode 測試數據，搵出執行慢同不穩定嘅測試。"
 }
 ---
 # Xcode 測試洞察 {#xcode-test-insights}
 
-Tuist Test Insights 提供 Xcode 測試分析，助你識別慢速測試或快速了解失敗的 CI 運行，從而監控測試套件的狀況。隨著測試套件增長，越來越難察覺如測試逐漸變慢或間歇性失敗等趨勢。Tuist Test Insights 為你提供所需的可見度，以維持快速且可靠的測試套件。
+Tuist Test Insights 提供 Xcode 測試數據，幫你監控測試套件嘅健康狀況，識別執行慢嘅測試或者快速了解 CI 執行失敗嘅原因。隨住測試套件擴大，你會越嚟越難察覺測試逐漸變慢或者間歇性失敗等趨勢。Tuist Test Insights 為你提供所需嘅透明度，確保測試套件保持快速同可靠。
 
-透過 Test Insights，你可以回答以下問題：
-- 我的測試是否變慢了？哪些測試？
-- 哪些測試不穩定並需要關注？
-- 為什麼我的 CI 運行失敗？
+透過 Test Insights，你可以解答以下問題：
+- 我嘅測試係咪變慢咗？邊啲測試？
+- 邊啲測試係不穩定測試，需要跟進？
+- 點解我嘅 CI 執行會失敗？
 
 ## 設定 {#setup}
 
-要開始追蹤你的測試，你可以利用 `tuist inspect test` 指令，將其加入至 scheme 的測試後置動作中：
+要開始追蹤測試，你可以利用 `tuist inspect test` 指令，將佢加入 scheme 嘅 test post-action：
 
-![檢查測試的後置動作](/images/guides/features/build-insights/inspect-test-scheme-post-action.png)
+![用於檢查測試嘅 Post-action](/images/guides/features/build-insights/inspect-test-scheme-post-action.png)
 
-如果你使用 [Mise](https://mise.jdx.dev/)，你的腳本需要在後置動作環境中啟動 `tuist`：
+如果你用緊 [Mise](https://mise.jdx.dev/)，你嘅 script 將需要喺 post-action 環境中啟動 `tuist`：
 ```sh
 # -C ensures that Mise loads the configuration from the Mise configuration
 # file in the project's root directory.
@@ -28,26 +28,28 @@ $HOME/.local/bin/mise x -C $SRCROOT -- tuist inspect test
 ```
 
 > [!TIP]
-> **Mise 與專案路徑**
+> **Mise 同專案路徑**
 >
-> 你環境中的 `PATH` 環境變數不會被 scheme 後置動作繼承，因此你必須使用 Mise 的絕對路徑，這取決於你如何安裝 Mise。此外，別忘了從專案中的某個 target 繼承建置設定，以便你能夠從 $SRCROOT 指向的目錄執行 Mise。
+> 你環境中嘅 `PATH` 環境變數唔會被 scheme post action 繼承，因此你必須使用 Mise 嘅絕對路徑，
+> 只要你登入 Tuist 帳戶，你嘅測試執行就會被追蹤。你可以喺 Tuist dashboard 存取測試洞察，並了解佢哋隨時間嘅變化：
+> 包含測試洞察嘅 Dashboard
 
-只要你登入 Tuist 帳戶，你的測試運行就會被追蹤。你可以在 Tuist 儀表板中存取測試洞察，並查看它們隨時間的變化：
+除咗整體趨勢，你仲可以深入查看每個獨立測試，例如喺 CI 上除錯失敗或執行慢嘅測試：
 
-![包含測試洞察的儀表板](/images/guides/features/build-insights/tests-dashboard.png)
+![測試詳情](/images/guides/features/build-insights/tests-dashboard.png)
 
-除了整體趨勢外，你還可以深入檢視每個單獨的測試，例如在 CI 上除錯失敗或慢速測試時：
+生成嘅專案
 
-![測試詳情](/images/guides/features/build-insights/test-detail.png)
+![!NOTE](/images/guides/features/build-insights/test-detail.png)
 
-## 產生的專案 {#generated-projects}
+## 生成專案 {#generated-projects}
 
-> [!NOTE]
-> 自動產生的 scheme 會自動包含 `tuist inspect test` 後置動作。
+> [如果你唔想喺自動生成嘅 schemes 中追蹤測試洞察，可以使用]
+> 自動產生嘅 schemes 會自動包含 `tuist inspect test` post-action。
 >
-> 如果你不想在自動產生的 scheme 中追蹤測試洞察，請使用 [testInsightsDisabled](https://projectdescription.tuist.dev/documentation/projectdescription/tuist) 產生選項來停用它們。
+> generation 選項嚟停用。 [如果你使用帶有自訂 schemes 嘅生成專案，可以為測試洞察設定 post-actions：](https://projectdescription.tuist.dev/documentation/projectdescription/tuist) 如果你冇用 Mise，你嘅 scripts 可以簡化為：
 
-如果你使用帶有自訂 scheme 的產生專案，你可以為測試洞察設定後置動作：
+持續整合
 
 ```swift
 let project = Project(
@@ -79,7 +81,7 @@ let project = Project(
 )
 ```
 
-如果你不使用 Mise，你的腳本可以簡化為：
+如果你冇使用 Mise，你嘅腳本可以簡化為：
 
 ```swift
 testAction: .testAction(
@@ -93,22 +95,22 @@ testAction: .testAction(
 )
 ```
 
-## 持續整合 {#continuous-integration}
+## 此外，你仲需要： {#continuous-integration}
 
-要在 CI 上追蹤測試洞察，你需要確保你的 CI 已<.localized_link href="/guides/server/authentication#continuous-integration">通過驗證</.localized_link>。
+要喺 CI 追蹤測試洞察，你需要確保你嘅 CI 已經<.localized_link href="/guides/server/authentication#continuous-integration">通過驗證</.localized_link>.
 
-此外，你需要：
-- 在呼叫 `xcodebuild` 動作時使用 <.localized_link href="/cli/xcodebuild#tuist-xcodebuild">`tuist xcodebuild`</.localized_link> 指令。
-- 將 `-resultBundlePath` 加入至你的 `xcodebuild` 呼叫中。
+此外，你仲需要：
+- 調用 `xcodebuild` 動作時，請使用 <.localized_link href="/cli/xcodebuild#tuist-xcodebuild">`tuist xcodebuild`</.localized_link> 指令。
+- 將 `-resultBundlePath` 加入你嘅 `xcodebuild` 調用中。
 
-當 `xcodebuild` 測試你的專案而沒有 `-resultBundlePath` 時，不會產生所需的結果 bundle 檔案。`tuist inspect test` 後置動作需要這些檔案來分析你的測試。
+當 `xcodebuild` 喺冇 `-resultBundlePath` 嘅情況下測試你嘅專案時，唔會產生所需嘅 result bundle 檔案。`tuist inspect test` post-action 需要呢啲檔案嚟分析你嘅測試。
 
-### Git 歷史記錄 {#git-history}
+### 變數 {#git-history}
 
-在 CI 上，Tuist 也會上傳 checkout 的 commit 歷史記錄：commit SHA、其父節點、commit 日期，以及運行及其 pull request 基礎分支所在的分支。不會上傳任何檔案內容、commit 訊息或作者資訊。這讓 Tuist 知道哪些 commit 已合併到你的預設分支，例如合併佇列測試過的 commit。Tuist 會讀取 checkout 中已有的歷史記錄，當 checkout 沒有基礎分支時，會向遠端查詢最新的 commit（`git ls-remote`）。除了程式碼涵蓋率之外，它不會抓取歷史記錄。使用程式碼涵蓋率時，淺層 checkout 會被加深（不含檔案內容），以找出 pull request 的分叉點並到達 Tuist 已拥有的 commit，因此 commit 永遠不會在沒有其父節點的情況下被上傳。
+喺 CI 上，Tuist 仲會上傳 checkout 嘅 commit 歷史：commit SHA、佢哋嘅 parent、commit 日期，以及執行同其 pull request 嘅 base branch 所屬嘅分支。系統唔會上傳任何檔案內容、commit 訊息或作者。呢個機制讓 Tuist 知道邊啲 commit 合併咗去你嘅 default branch，例如 merge queue 測試過嘅嗰啲。Tuist 會讀取 checkout 現有嘅歷史，如果 checkout 冇 base branch，就會向 remote 請求最新嘅 commit (`git ls-remote`)。除咗 code coverage，佢唔會獲取歷史。進行 code coverage 時，shallow checkout 會被加深（唔包含檔案內容），以搵出 pull request 分叉嘅位置並取得 Tuist 已有嘅 commit，確保唔會喺缺少 parent 嘅情況下上傳任何 commit。
 
-| 變數 | 效果 |
+| 效果 | 效果 |
 | --- | --- |
-| `TUIST_GIT_UPLOAD_ENABLED=false` | 不會讀取或上傳任何 Git 歷史記錄。 |
-| `TUIST_GIT_UNSHALLOW_ENABLED=false` | 僅讀取 checkout，不聯繫遠端。 |
-| `TUIST_GIT_BRANCH=<branch>` | 命名運行的分支，優先於 CI 提供者及 checkout 的分支。在 Tuist 無法識別的 CI 系統上設定此變數，這些系統 checkout 的是 commit 而非分支，否則其運行將沒有分支資訊。 |
+| `TUIST_GIT_UPLOAD_ENABLED=false` | 唔會讀取或上傳任何 Git 歷史記錄。 |
+| `TUIST_GIT_UNSHALLOW_ENABLED=false` | 只會讀取 checkout，唔會連接遠端。 |
+| `TUIST_GIT_BRANCH=<branch>` | 為執行指定分支名稱，優先於 CI 平台及 checkout 嘅設定。若 Tuist 未能識別嘅 CI 系統簽出 commit 而非分支，請設定此項，否則該執行將沒有分支名稱。 |

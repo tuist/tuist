@@ -72,6 +72,14 @@ defmodule TuistWeb.API.AnalyticsController do
               :multipart_complete_project
             ]
 
+  plug :validate_upload_id
+       when action in [
+              :multipart_generate_url,
+              :multipart_complete,
+              :multipart_generate_url_project,
+              :multipart_complete_project
+            ]
+
   tags ["Analytics"]
 
   operation(:create,
@@ -553,8 +561,10 @@ defmodule TuistWeb.API.AnalyticsController do
     request_id = Map.get(body_params, :id)
 
     case IdempotentRequests.run("command_event", selected_project.id, request_id, fn record ->
-           response = create_command_event(conn, body_params, selected_project, record)
-           {:ok, %{body: response, followed_up: true}}
+           with :ok <- reserve_id(request_id, selected_project) do
+             response = create_command_event(conn, body_params, selected_project, record)
+             {:ok, %{body: response, followed_up: true}}
+           end
          end) do
       {:ok, %{body: response}} ->
         conn
@@ -571,6 +581,21 @@ defmodule TuistWeb.API.AnalyticsController do
         |> put_status(:service_unavailable)
         |> put_resp_header("retry-after", "1")
         |> json(%{message: "A run with this id is still being created; retry this request"})
+
+      {:error, :id_conflict} ->
+        conn
+        |> put_status(:bad_request)
+        |> json(%{message: "The request parameters are invalid"})
+    end
+  end
+
+  # The lookup misses a run another project just reported, until its buffer
+  # flushes, and accepts any id when ClickHouse can't be read.
+  defp reserve_id(request_id, selected_project) do
+    if CommandEvents.id_of_another_project?(request_id, selected_project.id) do
+      {:error, :id_conflict}
+    else
+      IdempotentRequests.reserve("command_event", selected_project.id, request_id)
     end
   end
 
@@ -947,6 +972,7 @@ defmodule TuistWeb.API.AnalyticsController do
       ) do
     with {:ok, object_key} <-
            get_object_key(%{type: type, run_id: run_id, name: command_event_artifact.name}, conn) do
+      object_key = part_object_key(type, object_key, selected_project.account)
       expires_in = 120
       content_length = Map.get(multipart_upload_part, :content_length)
 
@@ -1010,14 +1036,17 @@ defmodule TuistWeb.API.AnalyticsController do
       ) do
     with {:ok, object_key} <-
            get_object_key(%{type: type, run_id: run_id, name: command_event_artifact.name}, conn) do
-      case Storage.multipart_complete_upload(
-             object_key,
-             upload_id,
-             Enum.map(parts, fn %{part_number: part_number, etag: etag} ->
-               {part_number, etag}
-             end),
-             selected_project.account
-           ) do
+      parts = Enum.map(parts, fn %{part_number: part_number, etag: etag} -> {part_number, etag} end)
+
+      result =
+        if stored_archive?(type, object_key, selected_project.account) do
+          Storage.multipart_abort(object_key, upload_id, selected_project.account)
+          :ok
+        else
+          Storage.multipart_complete_upload(object_key, upload_id, parts, selected_project.account)
+        end
+
+      case result do
         :ok ->
           conn
           |> put_status(:no_content)
@@ -1278,6 +1307,42 @@ defmodule TuistWeb.API.AnalyticsController do
       |> put_status(:bad_request)
       |> json(%{message: "The run id and the artifact name must be single path segments."})
       |> halt()
+    end
+  end
+
+  # An S3-compatible store may take an empty `uploadId` for none, and then a part
+  # URL writes the object itself and an abort deletes it.
+  defp validate_upload_id(%{body_params: body_params} = conn, _opts) do
+    %{upload_id: upload_id} = Map.get(body_params, :multipart_upload_part) || body_params.multipart_upload_parts
+
+    if String.trim(upload_id) == "" do
+      conn
+      |> put_status(:bad_request)
+      |> json(%{message: "The upload id can't be empty."})
+      |> halt()
+    else
+      conn
+    end
+  end
+
+  # An archive that members and agents download is not replaced once stored: a
+  # run's id is no secret, and any CI token of the project may upload. Completing
+  # another upload of it drops the upload and still succeeds, because CLIs older
+  # than 4.179.2 start over when the answer to a completion was lost. The run
+  # can't be required to exist instead, since remote test processing uploads the
+  # bundle before creating it.
+  defp stored_archive?(type, object_key, account) do
+    type in ["result_bundle", "stress_result_bundle", "session"] and Storage.object_exists?(object_key, account)
+  end
+
+  # Where a part URL could write the archive itself, it names a key nothing reads
+  # once the archive is stored. It is under the run, so retention covers it, and
+  # no run id or artifact name can produce it, as those are single segments.
+  defp part_object_key(type, object_key, account) do
+    if Storage.part_urls_can_write_object?(account) and stored_archive?(type, object_key, account) do
+      "#{Path.dirname(object_key)}/discarded/#{Path.basename(object_key)}"
+    else
+      object_key
     end
   end
 

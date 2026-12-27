@@ -2,7 +2,6 @@ defmodule TuistWeb.API.CargoControllerIntegrationTest do
   use TuistTestSupport.Cases.ConnCase, async: true
 
   import Ecto.Query
-  import Phoenix.ConnTest
 
   alias Tuist.Cargo
   alias Tuist.Cargo.CacheMetrics

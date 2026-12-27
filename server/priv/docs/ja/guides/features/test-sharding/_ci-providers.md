@@ -7,4 +7,4 @@ Tuistは以下のCIプロバイダーを自動的に検出します。
 - [Codemagic](#codemagic)
 - [Bitrise](#bitrise)
 
-その他のプロバイダーでは、`.tuist-shard-matrix.json`ファイルを参照して並列ジョブを設定してください。
+その他のプロバイダーの場合は、`.tuist-shard-matrix.json`ファイルを参照して、並列ジョブを設定してください。

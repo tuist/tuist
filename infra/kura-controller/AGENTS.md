@@ -10,9 +10,13 @@ Owns `KuraInstance` / `KuraGateway` product workload lifecycle, not CAPI node li
   replacement a resize needs is held, such as a colocated standby no host has
   disk for, so the resize never finishes and the image never lands; published
   on the resize path's early return, only while no other hold applies). A fully
-  updated set that is not Ready is a failing image, not a hold, and operator
-  OnDelete is never reported as one; the control plane's rollout gate relies on
-  both.
+  updated set that is not Ready is a failing image, not a hold, and an operator's
+  OnDelete or partition is not one either; the control plane's rollout gate
+  relies on both. The exception is a paused StatefulSet the operator also
+  annotated `kura.tuist.dev/operator-image-hold=true`: it reports `OperatorHold`
+  until every replica is updated and Ready, so the fleet rollout continues
+  without it. The controller never removes the annotation: remove it when lifting
+  the pause, or the next pause is skipped by rollouts too.
 
 - Pod CPU usage for autosizing includes only the `kura` container. Missing runtime
   metrics are omitted rather than recorded as zero; auxiliary-container usage

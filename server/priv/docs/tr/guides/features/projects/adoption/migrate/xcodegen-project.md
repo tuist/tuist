@@ -1,21 +1,21 @@
 ---
 {
-  "title": "XcodeGen projesini taşıma",
-  "titleTemplate": ":title · Taşıma · Benimseme · Projeler · Özellikler · Kılavuzlar · Tuist",
-  "description": "Projelerinizi XcodeGen'den Tuist'e nasıl taşıyacağınızı öğrenin."
+  "title": "XcodeGen projesini geçirin",
+  "titleTemplate": ":title · Geçiş · Benimseme · Projeler · Özellikler · Kılavuzlar · Tuist",
+  "description": "Projelerinizi XcodeGen'den Tuist'e nasıl geçireceğinizi öğrenin."
 }
 ---
-# Bir XcodeGen projesini taşıma {#migrate-an-xcodegen-project}
+# XcodeGen projesini geçirin {#migrate-an-xcodegen-project}
 
-[XcodeGen](https://github.com/yonaskolb/XcodeGen), Xcode projelerini tanımlamak için yapılandırma formatı olarak [YAML kullanan](https://github.com/yonaskolb/XcodeGen/blob/master/Docs/ProjectSpec.md) bir proje oluşturma aracıdır. Birçok kuruluş, **Xcode projeleriyle çalışırken ortaya çıkan sık Git çakışmalarından kurtulmak amacıyla bu aracı benimsedi.** Ancak sık yaşanan Git çakışmaları, kuruluşların karşılaştığı birçok sorundan yalnızca biridir. Xcode, geliştiricilere projeleri büyük ölçekte sürdürmeyi ve optimize etmeyi zorlaştıran çok sayıda karmaşıklık ve örtük yapılandırma sunar. XcodeGen, Xcode projeleri üreten bir araç olup bir proje yöneticisi olmadığından bu konuda tasarım gereği yetersiz kalır. Xcode projeleri oluşturmanın ötesinde size yardımcı olacak bir araca ihtiyacınız varsa Tuist'i değerlendirmek isteyebilirsiniz. Tuist'i kullanmak için geçiş yapmak zorunda değilsiniz: [XcodeGen ile Tuist karşılaştırması](https://tuist.dev/compare/xcodegen), Xcode önbelleği ve derleme içgörüleri gibi hangi yeteneklerin bir XcodeGen projesiyle çalıştığını ve geçişin ne zaman worthwhile olduğunu açıklar.
+[XcodeGen](https://github.com/yonaskolb/XcodeGen) proje oluşturma aracıdır ve YAML'ı [yapılandırma biçimi olarak](https://github.com/yonaskolb/XcodeGen/blob/master/Docs/ProjectSpec.md) kullanarak Xcode projelerini tanımlar. Pek çok kuruluş **Xcode projeleriyle çalışırken ortaya çıkan sık Git çakışmalarından kaçmak için onu benimsedi.** Ancak sık Git çakışmaları, kuruluşların yaşadığı pek çok sorundan sadece biridir. Xcode, geliştiricileri ölçekli projeleri sürdürmeyi ve optimize etmeyi zorlaştıran birçok karmaşıklığa ve örtük yapılandırmaya maruz bırakır. XcodeGen, tasarımı gereği bu konuda yetersiz kalır çünkü o bir proje yöneticisi değil, Xcode projeleri üreten bir araçtır. Xcode projeleri oluşturmanın ötesinde size yardımcı olacak bir araca ihtiyacınız varsa, Tuist'i düşünmek isteyebilirsiniz. Tuist'i kullanmak için geçiş yapmanız şart değil: [XcodeGen vs Tuist](https://tuist.dev/compare/xcodegen) Xcode önbelleği ve derleme içgörüleri gibi hangi özelliklerin bir XcodeGen projesiyle çalıştığını ve geçişin ne zaman anlamlı olduğunu açıklar.
 
 > [!TIP]
 > **YAML yerine Swift**
 >
-> Birçok kuruluş, yapılandırma formatı olarak Swift kullandığı için Tuist'i bir proje oluşturma aracı olarak da tercih eder. Swift, geliştiricilerin aşina olduğu bir programlama dilidir ve Xcode'un otomatik tamamlama, tür denetimi ve doğrulama özelliklerini kullanma kolaylığı sağlar.
+> Pek çok kuruluş, yapılandırma biçimi olarak Swift kullandığı için Tuist'i de bir proje oluşturma aracı olarak tercih etmektedir. Swift, geliştiricilerin aşina olduğu ve Xcode'un otomatik tamamlama, tür denetimi ve doğrulama özelliklerini kullanma kolaylığı sağlayan bir programlama dilidir.
 
 
-Aşağıda, projelerinizi XcodeGen'den Tuist'e taşımanıza yardımcı olacak bazı hususlar ve yönergeler yer almaktadır.
+Aşağıda, projelerinizi XcodeGen'den Tuist'e geçirmenize yardımcı olacak bazı hususlar ve yönergeler bulabilirsiniz.
 
 ## Proje oluşturma {#project-generation}
 
@@ -33,11 +33,11 @@ tuist generate
 <!-- -->
 :::
 
-Fark, düzenleme deneyiminde yatmaktadır. Tuist ile, anında açabilir ve üzerinde çalışmaya başlayabileceğiniz bir Xcode projesi oluşturan `tuist edit` komutunu çalıştırabilirsiniz. Bu, projenizde hızlı değişiklikler yapmak istediğinizde özellikle kullanışlıdır.
+Fark, düzenleme deneyiminde yatmaktadır. Tuist ile, anında açılıp üzerinde çalışmaya başlayabileceğiniz bir Xcode projesi oluşturan `tuist edit` komutunu çalıştırabilirsiniz. Bu, projenizde hızlı değişiklikler yapmak istediğinizde özellikle kullanışlıdır.
 
 ## `project.yaml` {#projectyaml}
 
-XcodeGen'in `project.yaml` tanım dosyası `Project.swift` haline gelir. Ayrıca, projelerin çalışma alanlarında nasıl gruplandırılacağını özelleştirmenin bir yolu olarak `Workspace.swift` dosyanız olabilir. Diğer projelerdeki hedeflere referans veren hedeflere sahip bir `Project.swift` projeniz de olabilir. Bu durumlarda, Tuist tüm projeleri içeren bir Xcode Çalışma Alanı oluşturur.
+XcodeGen'in `project.yaml` açıklama dosyası `Project.swift` olur. Ayrıca, projelerin çalışma alanlarında nasıl gruplandırılacağını özelleştirmek için bir `Workspace.swift` dosyanız olabilir. Diğer projelerden hedeflere referans veren hedeflere sahip bir `Project.swift` projeniz de olabilir. Bu durumlarda Tuist, tüm projeleri içeren bir Xcode Çalışma Alanı oluşturur.
 
 ::: code-group
 
@@ -58,12 +58,12 @@ XcodeGen'in `project.yaml` tanım dosyası `Project.swift` haline gelir. Ayrıca
 > [!TIP]
 > **Xcode'un dili**
 >
-> Hem XcodeGen hem de Tuist, Xcode'un dilini ve kavramlarını benimser. Ancak, Tuist'in Swift tabanlı yapılandırması, Xcode'un otomatik tamamlama, tür denetimi ve doğrulama özelliklerini kullanma kolaylığı sağlar.
+> Hem XcodeGen hem de Tuist Xcode'un dilini ve kavramlarını benimser. Ancak Tuist'in Swift tabanlı yapılandırması, Xcode'un otomatik tamamlama, tür denetimi ve doğrulama özelliklerini kullanma kolaylığını sağlar.
 
 
-## Şablonlar {#spec-templates}
+## Tanım şablonları {#spec-templates}
 
-Proje yapılandırması için bir dil olarak YAML'in dezavantajlarından biri, kutudan çıkar çıkmaz YAML dosyaları arasında yeniden kullanılabilirliği desteklememesidir. Bu, projeleri tanımlarken yaygın bir ihtiyaçtır ve XcodeGen bunu kendi özel çözümü olan *"şablonlar"* ile çözmek zorunda kalmıştır. Tuist'te yeniden kullanılabilirlik, dilin kendisine, yani Swift'e ve tüm manifest dosyalarınızda kodun yeniden kullanılmasına olanak tanıyan <.localized_link href="/guides/features/projects/code-sharing">proje açıklama yardımcılar</.localized_link> adlı bir Swift modülüne dahildir.
+YAML'ın proje yapılandırması için bir dil olarak dezavantajlarından biri, kutudan çıktığı haliyle YAML dosyaları arasında yeniden kullanımı desteklememesidir. Bu, projeleri tanımlarken sıkça karşılaşılan bir ihtiyaçtır ve XcodeGen bunu kendi özel çözümü olan *"şablonlar"*. Tuist'te ise yeniden kullanılabilirlik dilin kendisine, yani Swift'e ve <.localized_link href="/guides/features/projects/code-sharing">proje tanımı yardımcıları</.localized_link> adlı Swift modülü aracılığıyla yerleşiktir ve tüm manifest dosyalarınızda kodu yeniden kullanmanıza olanak tanır.
 
 ::: code-group
 ```swift [Tuist/ProjectDescriptionHelpers/Target+Features.swift]

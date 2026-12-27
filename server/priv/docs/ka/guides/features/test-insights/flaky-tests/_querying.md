@@ -1,8 +1,8 @@
-## არასტაბილური და კარანტინში მყოფი მდგომარეობის მოთხოვნა {#querying}
+## არასტაბილური და კარანტინში მოთავსებული ტესტების სტატუსის მოძიება {#querying}
 
 ### CLI {#querying-cli}
 
-`tuist test case` ბრძანებების ხე ასახავს ყველაფერს, რასაც Tuist აკვირდება სატესტო შემთხვევასთან დაკავშირებით:
+`tuist test case` ბრძანებების ხე გაძლევთ სრულ ინფორმაციას ყველაფერზე, რასაც Tuist აკვირდება სატესტო შემთხვევის შესახებ:
 
 ```sh
 tuist test case list --flaky                       # only flaky test cases
@@ -13,8 +13,8 @@ tuist test case run list <test_case_id>            # run history with status and
 tuist test case run show <test_case_run_id>        # single run, including failure breakdown
 ```
 
-ყველა ეს ბრძანება იღებს `--json` სკრიპტებისთვის.
+ყველა მათგანი იღებს `--json` პარამეტრს სკრიპტებისთვის.
 
 ### REST API {#querying-rest-api}
 
-იგივე მონაცემები ხელმისაწვდომია HTTP-ით. მარშრუტების, ფილტრების და პასუხის ველების სრული ჩამონათვალისთვის იხილეთ [სატესტო შემთხვევების ბოლოწერტილები](https://tuist.dev/api/docs#tag/test-cases) API-ის ცნობარში. სატესტო შემთხვევის მდგომარეობის შესაცვლელად (არასტაბილურად მონიშვნა ან მონიშვნის მოხსნა, დადუმება, გამოტოვება), გაგზავნეთ `PATCH /api/projects/{account_handle}/{project_handle}/tests/test-cases/{test_case_id}` `is_flaky` ან `state` პარამეტრებით. იგივე ცვლილება შესაძლებელია `tuist test case update` ბრძანებით და `update_test_case` MCP ინსტრუმენტით.
+იგივე მონაცემები ხელმისაწვდომია HTTP-ით. იხილეთ [სატესტო შემთხვევების ენდპოინტები](https://tuist.dev/api/docs#tag/test-cases) API-ის ცნობარში მარშრუტების, ფილტრებისა და პასუხის ველების სრული სიისთვის. სატესტო შემთხვევის სტატუსის შესაცვლელად (არასტაბილურად მონიშვნა ან მონიშვნის მოხსნა, დადუმება, გამოტოვება), გააგზავნეთ `PATCH /api/projects/{account_handle}/{project_handle}/tests/test-cases/{test_case_id}` `is_flaky` ან `state` მნიშვნელობებით. იგივე ცვლილების განხორციელება შესაძლებელია `tuist test case update` ბრძანებითა და `update_test_case` MCP ინსტრუმენტით.

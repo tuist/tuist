@@ -116,6 +116,7 @@ defmodule Tuist.Runners do
   alias Tuist.Runners.Bitrise
   alias Tuist.Runners.Buildkite
   alias Tuist.Runners.CacheGrant
+  alias Tuist.Runners.CacheVolumes.Identity
   alias Tuist.Runners.Catalog
   alias Tuist.Runners.Claims
   alias Tuist.Runners.Concurrency
@@ -1794,7 +1795,9 @@ defmodule Tuist.Runners do
              :ok <- stamp_account_label(namespace, pod_name, account) do
           # Fork-exclusion: only a trusted (same-repo, non-fork) job gets the
           # account's cache-signing grant. Trust is determined fail-closed.
-          trusted = job_trusted?(candidate, account)
+          # A runner that asks for its executed job's grant gets none here, so
+          # the claimed job's trust isn't checked.
+          trusted = not execution_grant?(candidate, fleet_name, context) and job_trusted?(candidate, account)
           assigned_job? = provider(candidate) in ["api", "buildkite", "gitlab"]
 
           record_affinity_outcome(fleet_name, affinity_outcome)
@@ -1866,7 +1869,7 @@ defmodule Tuist.Runners do
              # a poller that says its runner asks for the grant of the job it
              # actually executes (`CacheVolumes.cache_grant/1`) gets none here.
              cache_signing_grant:
-               if(trusted and not execution_grant?(candidate, fleet_name, context),
+               if(trusted,
                  do:
                    CacheGrant.mint(candidate.account_id,
                      site: runner_grant_site(fleet_name, context),
@@ -2056,11 +2059,13 @@ defmodule Tuist.Runners do
 
   # A job is trusted only when its workflow run's head repository is the base
   # repository — a same-repo push or PR, whose author has write access — not a
-  # fork. Fail-closed: a missing run id, an API error, an unexpected response
-  # shape, or any exception is treated as UNTRUSTED, so the cache volume is
-  # withheld and the job runs cold rather than risk a fork poisoning the shared
-  # master. Runs in the committed-dispatch path, so an error here only costs
-  # warmth, never correctness.
+  # fork. A merge queue's run names the base repository even for a fork's pull
+  # request, so its queued pull requests are checked too
+  # (`Identity.verify_merge_queue/1`). Fail-closed: a missing run id, an API
+  # error, an unexpected response shape, or any exception is treated as
+  # UNTRUSTED, so the cache volume is withheld and the job runs cold rather than
+  # risk a fork poisoning the shared master. Runs in the committed-dispatch path,
+  # so an error here only costs warmth, never correctness.
   #
   # GitHub's answer comes from the run its `workflow_run` webhook reported
   # (`WorkflowRuns`), and from its API only when that run is not stored or does
@@ -2077,17 +2082,29 @@ defmodule Tuist.Runners do
   end
 
   defp github_job_trusted?(candidate, account) do
+    case github_job_trust(candidate, account) do
+      :ok ->
+        true
+
+      {:error, reason} ->
+        CacheGrant.log_refusal(candidate, reason)
+        false
+    end
+  end
+
+  defp github_job_trust(candidate, account) do
     with run_id when is_integer(run_id) <- Map.get(candidate, :workflow_run_id),
-         repository when is_binary(repository) and repository != "" <- Map.get(candidate, :repository) do
-      case stored_same_repository(candidate, account, run_id, repository) do
-        {:ok, same_repository?} -> same_repository?
-        :unknown -> api_same_repository?(account, run_id, repository)
-      end
+         repository when is_binary(repository) and repository != "" <- Map.get(candidate, :repository),
+         :unknown <- stored_same_repository(candidate, account, run_id, repository),
+         :unknown <- api_same_repository(account, run_id, repository) do
+      {:error, :run_unavailable}
     else
-      _ -> false
+      {:ok, true} -> Identity.verify_merge_queue(Map.put(candidate, :provider, "github"))
+      {:ok, false} -> {:error, :not_same_repository}
+      _ -> {:error, :run_unavailable}
     end
   rescue
-    _ -> false
+    _ -> {:error, :check_failed}
   end
 
   defp stored_same_repository(%{run_attempt: attempt}, account, run_id, repository) when is_integer(attempt) do
@@ -2103,7 +2120,7 @@ defmodule Tuist.Runners do
 
   defp stored_same_repository(_candidate, _account, _run_id, _repository), do: :unknown
 
-  defp api_same_repository?(account, run_id, repository) do
+  defp api_same_repository(account, run_id, repository) do
     with {:ok, installation} <- VCS.get_github_app_installation_for_account(account.id),
          {:ok, run} <-
            GitHubClient.get_workflow_run(%{
@@ -2113,9 +2130,9 @@ defmodule Tuist.Runners do
            }),
          head when is_binary(head) <- get_in(run, ["head_repository", "full_name"]),
          base when is_binary(base) <- get_in(run, ["repository", "full_name"]) do
-      String.downcase(head) == String.downcase(base)
+      {:ok, String.downcase(head) == String.downcase(base)}
     else
-      _ -> false
+      _ -> :unknown
     end
   end
 

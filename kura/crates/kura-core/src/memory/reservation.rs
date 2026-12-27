@@ -45,16 +45,50 @@ pub(super) enum AdmissionClass {
 }
 
 pub struct MemoryPermit {
-    pub(super) _transient: TransientMemoryReservation,
+    pub(super) _transient: Arc<TransientMemoryReservation>,
+}
+
+/// Keeps a permit's reservation after the permit is dropped.
+#[derive(Clone)]
+pub struct MemoryHold {
+    _transient: Arc<TransientMemoryReservation>,
+}
+
+tokio::task_local! {
+    static READ_HOLD: MemoryHold;
+}
+
+impl MemoryHold {
+    /// Runs `read` so that the blocking reads it starts hold this reservation
+    /// too. A blocking read outlives a request that is dropped, and memory it
+    /// is still filling must not be admitted to another one.
+    pub async fn during<T>(hold: Option<Self>, read: impl Future<Output = T>) -> T {
+        match hold {
+            Some(hold) => READ_HOLD.scope(hold, read).await,
+            None => read.await,
+        }
+    }
+
+    pub(crate) fn current() -> Option<Self> {
+        READ_HOLD.try_with(Clone::clone).ok()
+    }
 }
 
 impl MemoryPermit {
+    pub fn hold(&self) -> MemoryHold {
+        MemoryHold {
+            _transient: self._transient.clone(),
+        }
+    }
+
+    /// Fails while a [`MemoryHold`] still needs the whole reservation.
     pub fn shrink_to(&mut self, retained_bytes: usize) -> Result<(), ()> {
         let retained_bytes = u64::try_from(retained_bytes).map_err(|_| ())?;
-        if retained_bytes > self._transient.bytes {
+        let transient = Arc::get_mut(&mut self._transient).ok_or(())?;
+        if retained_bytes > transient.bytes {
             return Err(());
         }
-        self._transient.try_resize_foreground(retained_bytes)
+        transient.try_resize_foreground(retained_bytes)
     }
 }
 
@@ -237,7 +271,7 @@ impl ForegroundMemoryReservation {
             return Ok(None);
         }
         Ok(Some(MemoryPermit {
-            _transient: self.transient.try_split_off_floor_backed(bytes)?,
+            _transient: Arc::new(self.transient.try_split_off_floor_backed(bytes)?),
         }))
     }
 }

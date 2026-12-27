@@ -237,7 +237,8 @@ defmodule Tuist.ReleaseTest do
                ~s(GRANT SELECT ON TABLE "public".accounts, "public".projects, "public".automation_alerts, "public".webhook_endpoints, "public".feature_flags, "public".coverage_commits, "public".git_repositories, "public".git_refs, "public".git_commits, "public".git_commit_parents, "public".recent_shard_plans TO "tuist_processor"),
                ~s|GRANT SELECT, UPDATE (compressed, state, error, updated_at) ON TABLE "public".bazel_profile_uploads TO "tuist_processor"|,
                ~s|GRANT SELECT (account_id, event_name, project_id, refresh_before) ON TABLE "public".mcp_event_subscriptions TO "tuist_processor"|,
-               ~s(GRANT SELECT, INSERT ON TABLE "public".mcp_event_job_keys TO "tuist_processor")
+               ~s(GRANT SELECT, INSERT ON TABLE "public".mcp_event_job_keys TO "tuist_processor"),
+               ~s(GRANT SELECT, INSERT ON TABLE "public".idempotent_requests TO "tuist_processor")
              ]
     end
 
@@ -271,6 +272,7 @@ defmodule Tuist.ReleaseTest do
                ~s|GRANT SELECT (account_id, event_name, project_id, refresh_before) ON TABLE :"tuist_schema".mcp_event_subscriptions TO tuist_processor;|
 
       assert sql =~ ~s(GRANT SELECT, INSERT ON TABLE :"tuist_schema".mcp_event_job_keys TO tuist_processor;)
+      assert sql =~ ~s(GRANT SELECT, INSERT ON TABLE :"tuist_schema".idempotent_requests TO tuist_processor;)
     end
   end
 

@@ -141,6 +141,18 @@ defmodule Tuist.Tests.Workers.IngestTestReportWorkerTest do
     assert Agent.get(objects, & &1) == %{}
   end
 
+  test "a retry writes the report when only another project's run has its id", %{project: project, user: user} do
+    attrs = attrs(project, user)
+    other_project = ProjectsFixtures.project_fixture()
+    {:ok, _other} = Tests.create_test(%{attrs | project_id: other_project.id})
+
+    assert :ok = IngestTestReportWorker.accept(project, attrs)
+    assert :ok = perform_job(IngestTestReportWorker, job_args(attrs.id), attempt: 2)
+
+    assert {:ok, %{project_id: project_id}} = Tests.get_test(attrs.id, project_id: project.id)
+    assert project_id == project.id
+  end
+
   test "a retry writes a processed run whose processing row is all that's stored", %{project: project, user: user} do
     attrs = attrs(project, user, %{build_system: "xcode"})
     {:ok, _placeholder} = Tests.create_test(%{attrs | status: "processing", test_modules: []})

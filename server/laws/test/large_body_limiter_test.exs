@@ -29,8 +29,8 @@ defmodule TuistWeb.LargeBodyLimiterLawsTest do
   end
 
   laws "large body admission" do
-    # The limiter only enumerates lists converted from its queue.
-    cutoff_impls(Enumerable, except: [List])
+    # The limiter enumerates the queue as a list and the active holders as a map.
+    cutoff_impls(Enumerable, except: [List, Map])
     cutoff(&Range.size/1)
 
     def accounted?(state) do
@@ -44,6 +44,8 @@ defmodule TuistWeb.LargeBodyLimiterLawsTest do
     end
 
     server_law(capacity_recovered,
+      # Only compiled Lean computes the iteration order of the holders map.
+      trust: :native,
       servers: [limiter: {LargeBodyLimiter, [budget_bytes: 3_000_000]}],
       clients: [requests: {Request, nil}],
       instances: 2,

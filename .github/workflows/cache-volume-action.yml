@@ -106,7 +106,7 @@ jobs:
     environment: github-automation
     timeout-minutes: 15
     permissions:
-      contents: write
+      contents: read
       actions: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -180,11 +180,21 @@ jobs:
           bash ci/cache-volume/publish.sh packages/cache-volume-buildkite distributions/buildkite "$VERSION" "$SOURCE_COMMIT"
           bash ci/cache-volume/publish.sh packages/cache-volume-gitlab distributions/gitlab "$VERSION" "$SOURCE_COMMIT"
           bash ci/cache-volume/publish.sh packages/cache-volume-bitrise distributions/bitrise "$VERSION" "$SOURCE_COMMIT"
+      # The release's tag points at the source commit. When main has moved past
+      # it with workflow changes, creating that tag needs the workflows
+      # permission, which GITHUB_TOKEN never has.
+      - id: release-token
+        if: steps.check.outputs.cache-volume-should-release == 'true'
+        uses: ./.github/actions/github-app-token
+        with:
+          private-key: ${{ secrets.TUIST_AUTOMATION_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-workflows: write
       - name: Record coordinated release
         if: steps.check.outputs.cache-volume-should-release == 'true'
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
-          token: ${{ github.token }}
+          token: ${{ steps.release-token.outputs.token }}
           target_commitish: ${{ steps.prepare.outputs.source-commit }}
           tag_name: ${{ steps.prepare.outputs.tag }}
           name: Cache Volume Integrations ${{ steps.prepare.outputs.version }}

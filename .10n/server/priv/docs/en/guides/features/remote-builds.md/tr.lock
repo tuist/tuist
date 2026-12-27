@@ -1,0 +1,62 @@
+{
+  "hash": "a489c463c9faf1a5d89fa22a14e19c1063c4f91e188d0905812df0ab2cd76237",
+  "source_path": "server/priv/docs/en/guides/features/remote-builds.md",
+  "output_path": "server/priv/docs/tr/guides/features/remote-builds.md",
+  "output_hash": "025187d1d52b8a032c313bbc7a4720698e1adccfbd347aad03fcbdd7da0703b7",
+  "hash_tree": {
+    "root": {
+      "kind": "translation_input",
+      "label": "server/priv/docs/en/guides/features/remote-builds.md",
+      "metadata": {},
+      "children": [
+        {
+          "kind": "source",
+          "label": "server/priv/docs/en/guides/features/remote-builds.md",
+          "metadata": {
+            "content_hash": "522265bdd5d9a02c551c3bd34a2eb9970835949a47c0e70aa0b782864f52ff4a"
+          },
+          "children": [],
+          "hash": "498d70513270fb5106c5d35aac85e99443b17a7c994bd236eaaa5ac30fa599ef"
+        },
+        {
+          "kind": "translation_config",
+          "label": "generation",
+          "metadata": {
+            "engine": "l10n-rust",
+            "engine_version": 1,
+            "provider": "openai-compatible",
+            "endpoint": "https://atlas.tuist.dev/inference/v1",
+            "model": "Translator",
+            "source_language": "en",
+            "language": "Turkish",
+            "locale": "tr",
+            "frontmatter_mode": "translate",
+            "retries": 2,
+            "validation": [],
+            "validator_hashes": []
+          },
+          "children": [],
+          "hash": "826d13c7647d526ede5c30f0cc944ad9d00ed6da142c34071f80ecaf260e4b87"
+        },
+        {
+          "kind": "context_bundle",
+          "label": "context",
+          "metadata": {
+            "content_hash": "3399a916ac0d5e3a063aa2e5c2d3aa84eafc099698629c24696dcae9e4c46156"
+          },
+          "children": [],
+          "hash": "d022cba771ea32606b3177f09564db45327c29cba4daef6c59982c29835c2f52"
+        }
+      ],
+      "hash": "a489c463c9faf1a5d89fa22a14e19c1063c4f91e188d0905812df0ab2cd76237"
+    }
+  },
+  "baseline_schema_version": 1,
+  "model": "Translator",
+  "protection_state": "recorded",
+  "provider": "openai-compatible",
+  "server_context": null,
+  "source_commit_sha": "fa90ffd552af205d37f55b83df4c533523ce79c5",
+  "translated_at": "2026-12-26T22:37:57Z",
+  "translation_session_id": null
+}

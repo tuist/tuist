@@ -1,0 +1,62 @@
+{
+  "hash": "620403458bcc7d7a38505dcd19b63cc3ddf63f2d7ff17c56af96d235e154a90e",
+  "source_path": "server/priv/docs/en/guides/features/sandboxes/opencode.md",
+  "output_path": "server/priv/docs/es/guides/features/sandboxes/opencode.md",
+  "output_hash": "8c63a66439bdd0045048cdd19108beb26e6885ff7079211e96956401956b1409",
+  "hash_tree": {
+    "root": {
+      "kind": "translation_input",
+      "label": "server/priv/docs/en/guides/features/sandboxes/opencode.md",
+      "metadata": {},
+      "children": [
+        {
+          "kind": "source",
+          "label": "server/priv/docs/en/guides/features/sandboxes/opencode.md",
+          "metadata": {
+            "content_hash": "f57f9238de8a760c81438d9b8ecee2aa7abc450beff6b1b8799072f5ad7f4331"
+          },
+          "children": [],
+          "hash": "a30fccc5490e47885f545721919cf8b73aff7b2486ebafec76751af683578b13"
+        },
+        {
+          "kind": "translation_config",
+          "label": "generation",
+          "metadata": {
+            "engine": "l10n-rust",
+            "engine_version": 1,
+            "provider": "openai-compatible",
+            "endpoint": "https://atlas.tuist.dev/inference/v1",
+            "model": "Translator",
+            "source_language": "en",
+            "language": "Spanish",
+            "locale": "es",
+            "frontmatter_mode": "translate",
+            "retries": 2,
+            "validation": [],
+            "validator_hashes": []
+          },
+          "children": [],
+          "hash": "1e3b74663807967fb795c41af50e1204d5597ba89242e4be36bb8fbadcb4753e"
+        },
+        {
+          "kind": "context_bundle",
+          "label": "context",
+          "metadata": {
+            "content_hash": "34a2d2f95d0455a9bb37081058cf2c2c56934ead6bc597d62a8342c44c29c6c0"
+          },
+          "children": [],
+          "hash": "750c41c3bc49c8f1fc3018b6ac2ae4e9c506accba7058f4df8cce32f6b7471ca"
+        }
+      ],
+      "hash": "620403458bcc7d7a38505dcd19b63cc3ddf63f2d7ff17c56af96d235e154a90e"
+    }
+  },
+  "baseline_schema_version": 1,
+  "model": "Translator",
+  "protection_state": "recorded",
+  "provider": "openai-compatible",
+  "server_context": null,
+  "source_commit_sha": "6ed6a4b19504c545c9a78c1004c8ba4940de9c21",
+  "translated_at": "2026-12-26T18:43:42Z",
+  "translation_session_id": null
+}

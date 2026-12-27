@@ -237,7 +237,7 @@ msgstr ""
 msgid "Not found"
 msgstr ""
 
-#: lib/tuist_web/authorization.ex:50
+#: lib/tuist_web/authorization.ex:51
 #, elixir-autogen, elixir-format
 msgid "Only operations roles can access this page."
 msgstr ""
@@ -283,7 +283,7 @@ msgstr ""
 #: lib/tuist_web/components/app_layout_components.ex:488
 #: lib/tuist_web/components/dashboard_navigation.ex:269
 #: lib/tuist_web/components/dashboard_search.ex:76
-#: lib/tuist_web/controllers/dashboard_search_controller.ex:137
+#: lib/tuist_web/controllers/dashboard_search_controller.ex:141
 #, elixir-autogen, elixir-format
 msgid "Previews"
 msgstr ""
@@ -384,17 +384,17 @@ msgstr ""
 msgid "The authentication URL is not supported"
 msgstr ""
 
-#: lib/tuist_web/authorization.ex:77
+#: lib/tuist_web/authorization.ex:78
 #, elixir-autogen, elixir-format
 msgid "The page you are looking for doesn't exist or has been moved."
 msgstr ""
 
-#: lib/tuist_web/controllers/preview_controller.ex:150
+#: lib/tuist_web/controllers/preview_controller.ex:154
 #, elixir-autogen, elixir-format
 msgid "The preview ipa doesn't exist or has expired."
 msgstr ""
 
-#: lib/tuist_web/controllers/api/analytics_controller.ex:679
+#: lib/tuist_web/controllers/api/analytics_controller.ex:704
 #: lib/tuist_web/controllers/api/cache/plugs/loader_query_plug.ex:36
 #: lib/tuist_web/plugs/loader_plug.ex:138
 #, elixir-autogen, elixir-format
@@ -467,8 +467,8 @@ msgstr ""
 msgid "You are not authorized to view this page"
 msgstr ""
 
-#: lib/tuist_web/authorization.ex:47
-#: lib/tuist_web/authorization.ex:70
+#: lib/tuist_web/authorization.ex:48
+#: lib/tuist_web/authorization.ex:71
 #, elixir-autogen, elixir-format
 msgid "You need to be authenticated to access this page."
 msgstr ""
@@ -553,7 +553,7 @@ msgstr ""
 msgid "Cache"
 msgstr ""
 
-#: lib/tuist_web/controllers/preview_controller.ex:171
+#: lib/tuist_web/controllers/preview_controller.ex:175
 #, elixir-autogen, elixir-format
 msgid "The preview APK doesn't exist or has expired."
 msgstr ""
@@ -3240,7 +3240,7 @@ msgid "Account: %{name}"
 msgstr ""
 
 #: lib/tuist_web/components/dashboard_navigation.ex:364
-#: lib/tuist_web/controllers/dashboard_search_controller.ex:139
+#: lib/tuist_web/controllers/dashboard_search_controller.ex:143
 #, elixir-autogen, elixir-format
 msgid "App previews"
 msgstr ""
@@ -3582,7 +3582,7 @@ msgstr ""
 msgid "GitHub Enterprise Server's answer did not include all of the new app's credentials, so Tuist did not save it. Start the flow again from the integrations page."
 msgstr ""
 
-#: lib/tuist_web/authorization.ex:60
+#: lib/tuist_web/authorization.ex:61
 #, elixir-autogen, elixir-format
 msgid "Sign in with your Tuist Google Workspace account to access this page."
 msgstr ""

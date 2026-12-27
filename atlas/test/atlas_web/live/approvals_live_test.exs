@@ -39,7 +39,7 @@ defmodule AtlasWeb.ApprovalsLiveTest do
     assert has_element?(foreign_view, "#approval-not-pending")
     refute has_element?(foreign_view, "#tool-approval-#{approval.id}")
 
-    {:ok, view, _html} = live(conn, ~p"/approvals/#{approval.id}")
+    {:ok, view, _html} = live(conn, ~p"/approvals/#{String.upcase(approval.id)}")
     view |> element("#tool-approval-approve-#{approval.id}") |> render_click()
     assert Repo.reload!(approval).status == "approved"
     assert Repo.reload!(foreign).status == "pending"
@@ -50,6 +50,44 @@ defmodule AtlasWeb.ApprovalsLiveTest do
              Repo.get_by!(Activity, action: "mcp_tool_approval.approved", target_id: approval.id)
 
     assert actor_id == user.id
+  end
+
+  test "a closed request's link says how it closed", %{conn: conn} do
+    {conn, user} = log_in_user(conn)
+    {_other_conn, other} = log_in_user(build_conn())
+    past = DateTime.add(DateTime.utc_now(:second), -60)
+
+    # Files a request, applies `changes` to its row and returns what its link shows.
+    closed = fn owner, changes ->
+      args = %{"intent" => "request #{System.unique_integer([:positive])}"}
+      {:approval_required, approval} = MCP.authorize_tool_call(owner, "tuist-ops", "request-cluster-elevation", args)
+      approval |> Ecto.Changeset.change(changes) |> Repo.update!()
+
+      {:ok, view, _html} = live(conn, ~p"/approvals/#{approval.id}")
+      refute has_element?(view, "#tool-approval-#{approval.id}")
+      view |> element("#approval-not-pending") |> render()
+    end
+
+    assert closed.(user, status: "approved", decided_at: past) =~ "can use it once until"
+
+    lapsed = closed.(user, status: "approved", decided_at: past, expires_at: past)
+    assert lapsed =~ "did not use it before it expired"
+    refute lapsed =~ "can use it once"
+
+    # A spent approval reads as used both within its hour and after it.
+    assert closed.(user, status: "approved", decided_at: past, consumed_at: past) =~ "the agent used it"
+
+    assert closed.(user, status: "approved", decided_at: past, consumed_at: past, expires_at: past) =~
+             "the agent used it"
+
+    assert closed.(user, status: "rejected", decided_at: past) =~ "You rejected this request"
+    assert closed.(user, expires_at: past) =~ "without a decision"
+
+    # Another person's request reveals nothing, and reads like one that does not exist.
+    foreign = closed.(other, status: "rejected", decided_at: past)
+    assert foreign =~ "not waiting for your approval"
+    {:ok, view, _html} = live(conn, ~p"/approvals/not-a-request")
+    assert view |> element("#approval-not-pending") |> render() == foreign
   end
 
   describe "Slack post approvals" do
@@ -170,7 +208,7 @@ defmodule AtlasWeb.ApprovalsLiveTest do
     refute has_element?(view, "#tool-approval-#{legacy.id}")
 
     {:ok, view, _html} = live(conn, ~p"/approvals/#{legacy.id}")
-    assert has_element?(view, "#approval-not-pending")
+    assert has_element?(view, "#approval-not-pending", "not waiting for your approval")
     refute has_element?(view, "#gmail-send-requests")
     render_click(view, "decide_tool_approval", %{"id" => legacy.id, "decision" => "approved"})
     assert Repo.reload!(legacy).status == "pending"

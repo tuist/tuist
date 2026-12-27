@@ -33,11 +33,11 @@ defmodule Tuist.Runners.CacheVolumes.Identity do
   The job's identity as its CI provider reports it. `writer_branch` is the
   branch whose changes the job may save, nil for a job that only reads.
 
-  A merge queue job has one only when its runner profile names the queue and
-  every pull request it builds comes from the repository itself. GitHub reports
-  the job's run as the repository's own even for a fork's pull request, so the
-  queue is read to tell them apart, and a job whose queue cannot be read saves
-  nothing. Without the profile's leave the queue is not read at all.
+  A merge queue job has one only when every pull request it builds comes from
+  the repository itself. GitHub reports the job's run as the repository's own
+  even for a fork's pull request, so the queue is read to tell them apart, and a
+  job whose queue cannot be read saves nothing. The queue is not read when the
+  job's runner profile doesn't let it save anyway.
   """
   def resolve(job) do
     with {:ok, %{writer_branch: branch} = identity} <- provider_identity(job) do
@@ -48,7 +48,7 @@ defmodule Tuist.Runners.CacheVolumes.Identity do
         not queue_allowed?(job, branch) ->
           {:ok, Map.merge(identity, %{writer_branch: nil, read_only_reason: "runner_profile"})}
 
-        same_repository_queue?(job, identity) ->
+        same_repository_queue(job, identity.repository_id, branch) == {:ok, true} ->
           {:ok, identity}
 
         true ->
@@ -57,11 +57,35 @@ defmodule Tuist.Runners.CacheVolumes.Identity do
     end
   end
 
-  defp queue_allowed?(job, branch) do
-    case Profiles.get_for_dispatch_label(job.account_id, Map.get(job, :requested_dispatch_label)) do
-      %Profile{cache_writer_branches: patterns} -> Profile.cache_writer_branch?(patterns, branch)
-      nil -> false
+  @doc """
+  Whether a GitHub job whose run names the repository as its own head builds only
+  the repository's own pull requests. The run of a merge queue names it even for a
+  fork's, whatever event started the run, so trust that rests on the head
+  repository needs this check too. `resolve/1` doesn't make it for every job: it
+  leaves `same_repository` true, and skips the queue of a job that can't save.
+  """
+  def verify_merge_queue(job) do
+    branch = Map.get(job, :head_branch)
+
+    if is_binary(branch) and branch != "" and not Profile.merge_queue_branch?(branch) do
+      :ok
+    else
+      with {:ok, %{"head_branch" => branch, "repository" => %{"id" => repository_id}}}
+           when is_binary(branch) and is_integer(repository_id) <- github_run(job),
+           true <- Profile.merge_queue_branch?(branch),
+           {:ok, false} <- same_repository_queue(job, repository_id, branch) do
+        {:error, :merge_queue_fork}
+      else
+        false -> :ok
+        {:ok, true} -> :ok
+        _ -> {:error, :merge_queue_unverified}
+      end
     end
+  end
+
+  defp queue_allowed?(job, branch) do
+    profile = Profiles.get_for_dispatch_label(job.account_id, Map.get(job, :requested_dispatch_label))
+    Profile.cache_writer?(profile || %Profile{}, branch)
   end
 
   defp provider_identity(%{provider: "github"} = job) do
@@ -344,24 +368,23 @@ defmodule Tuist.Runners.CacheVolumes.Identity do
   # The answer holds for a queue ref's lifetime: the ref names its pull request
   # and the entry before it, and a pull request never changes its head repository.
   # Other providers build queue refs too, but don't say whose pull request it is.
-  defp same_repository_queue?(%{provider: "github"} = job, %{repository_id: repository_id, writer_branch: branch}) do
-    {:ok, true} ==
-      KeyValueStore.get_or_update(
-        ["runners", "github_merge_queue_same_repository", job.account_id, repository_id, branch],
-        [ttl: @merge_queue_ttl, cache_errors: false],
-        fn ->
-          with {:ok, installation} <- VCS.get_github_app_installation_for_account(job.account_id),
-               github = %{repository_full_handle: job.repository, installation: installation},
-               {:ok, pull_requests} <- queued_pull_requests(github, branch) do
-            same_repository_pull_requests(github, repository_id, pull_requests)
-          else
-            _ -> {:error, :unavailable}
-          end
+  defp same_repository_queue(%{provider: "github"} = job, repository_id, branch) do
+    KeyValueStore.get_or_update(
+      ["runners", "github_merge_queue_same_repository", job.account_id, repository_id, branch],
+      [ttl: @merge_queue_ttl, cache_errors: false],
+      fn ->
+        with {:ok, installation} <- VCS.get_github_app_installation_for_account(job.account_id),
+             github = %{repository_full_handle: job.repository, installation: installation},
+             {:ok, pull_requests} <- queued_pull_requests(github, branch) do
+          same_repository_pull_requests(github, repository_id, pull_requests)
+        else
+          _ -> {:error, :unavailable}
         end
-      )
+      end
+    )
   end
 
-  defp same_repository_queue?(_job, _identity), do: false
+  defp same_repository_queue(_job, _repository_id, _branch), do: {:error, :unavailable}
 
   # The pull requests a queue ref adds to its base branch. The ref
   # (`gh-readonly-queue/<base>/pr-<number>-<parent>`) names one and the commit it
@@ -792,16 +815,63 @@ defmodule Tuist.Runners.CacheVolumes.Identity do
   # A merge request pipeline saves under its source branch when the connection's
   # API token shows the merge request comes from the project itself. GitLab sets
   # the ref, so the merge request number can't be supplied by the pipeline. A
-  # missing token or a failed lookup leaves the job read-only.
+  # merge train pipeline also builds the merge requests ahead of its own, so they
+  # must come from the project too. A missing token or a failed lookup leaves the
+  # job read-only.
   defp gitlab_merge_request_writer_branch(assigned, identity, remote) do
     with %GitLab.Connection{account_id: account_id, url: url, api_token: api_token} <-
            assigned.connection_id && GitLab.get_connection(assigned.connection_id),
          true <- account_id == assigned.account_id and url == assigned.url and is_binary(api_token) and api_token != "",
          {:ok, iid} <- gitlab_merge_request_iid(remote),
-         {:ok, merge_request} <- GitLabClient.get_merge_request(url, api_token, identity.repository_id, iid) do
-      gitlab_merge_request_source_branch(merge_request, identity.repository_id, iid)
+         {:ok, merge_request} <- GitLabClient.get_merge_request(url, api_token, identity.repository_id, iid),
+         branch when is_binary(branch) <- gitlab_merge_request_source_branch(merge_request, identity.repository_id, iid),
+         true <-
+           not String.ends_with?(remote["ref"], "/train") or
+             same_project_train?({url, api_token, identity.repository_id}, merge_request["target_branch"], remote) do
+      branch
     else
       _ -> nil
+    end
+  end
+
+  # Each entry of a train is a commit on top of the entry before it, with a train
+  # pipeline of its own that names its merge request. The commits are read rather
+  # than GitLab's list of the train, which drops a removed merge request while
+  # pipelines that build it still run. A commit without a train pipeline, such as
+  # one of several a fast-forward train rebased, can't be told apart from a fork's.
+  defp same_project_train?({url, api_token, project_id} = project, target_branch, %{"commit" => %{"id" => sha}})
+       when is_binary(target_branch) do
+    case GitLabClient.list_commits_ahead(url, api_token, project_id, target_branch, sha, @max_queue_entries + 1) do
+      {:ok, commits} when is_list(commits) and length(commits) <= @max_queue_entries ->
+        Enum.all?(commits, fn %{"id" => id} -> id == sha or same_project_train_entry?(project, id) end)
+
+      _ ->
+        false
+    end
+  end
+
+  defp same_project_train?(_project, _target_branch, _remote), do: false
+
+  defp same_project_train_entry?({url, api_token, project_id}, sha) do
+    with {:ok, pipelines} when is_list(pipelines) <-
+           GitLabClient.list_merge_request_pipelines(url, api_token, project_id, sha),
+         [_ | _] = iids <-
+           for(
+             %{"ref" => ref} <- pipelines,
+             [_, iid] <- [Regex.run(~r/\Arefs\/merge-requests\/([1-9][0-9]{0,9})\/train\z/, ref)],
+             uniq: true,
+             do: iid
+           ) do
+      Enum.all?(iids, fn iid ->
+        iid = String.to_integer(iid)
+
+        case GitLabClient.get_merge_request(url, api_token, project_id, iid) do
+          {:ok, merge_request} -> is_binary(gitlab_merge_request_source_branch(merge_request, project_id, iid))
+          _ -> false
+        end
+      end)
+    else
+      _ -> false
     end
   end
 

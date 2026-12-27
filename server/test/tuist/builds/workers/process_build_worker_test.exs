@@ -8,6 +8,7 @@ defmodule Tuist.Builds.Workers.ProcessBuildWorkerTest do
   alias Tuist.ClickHouseRepo
   alias Tuist.IngestRepo
   alias Tuist.Processor.BuildProcessor
+  alias TuistTestSupport.Fixtures.ProjectsFixtures
   alias TuistTestSupport.Fixtures.RunsFixtures
 
   setup :verify_on_exit!
@@ -18,7 +19,7 @@ defmodule Tuist.Builds.Workers.ProcessBuildWorkerTest do
     %{account: account} =
       TuistTestSupport.Fixtures.AccountsFixtures.user_fixture(preload: [:account])
 
-    project = TuistTestSupport.Fixtures.ProjectsFixtures.project_fixture()
+    project = ProjectsFixtures.project_fixture()
 
     {:ok, build} =
       RunsFixtures.build_fixture(
@@ -307,6 +308,37 @@ defmodule Tuist.Builds.Workers.ProcessBuildWorkerTest do
 
       assert {:discard, :corrupt_archive} =
                ProcessBuildWorker.perform(oban_job(job_args(build.id, account.id, project.id), 1, 5))
+    end
+  end
+
+  describe "perform/1 build identity" do
+    setup do
+      stub(Tuist.Storage, :download_to_file, fn _, _, _ -> {:ok, :done} end)
+      stub(BuildProcessor, :process_build, fn _, _, consume -> consume.(%{parsed_data() | "targets" => []}) end)
+      :ok
+    end
+
+    test "discards a job whose build id another project reported first", %{account: account, build: build} do
+      other_project = ProjectsFixtures.project_fixture()
+
+      assert {:discard, :id_conflict} =
+               ProcessBuildWorker.perform(oban_job(job_args(build.id, account.id, other_project.id)))
+
+      assert {:error, :not_found} = Builds.get_build(build.id, project_id: other_project.id)
+    end
+
+    test "keeps the time the build was reported when its placeholder isn't readable yet", %{
+      account: account,
+      project: project
+    } do
+      build_id = UUIDv7.generate()
+      reported_at = ~N[2026-12-01 10:00:00.123456]
+      metadata = %{"inserted_at" => NaiveDateTime.to_iso8601(reported_at)}
+      job = %{oban_job(job_args(build_id, account.id, project.id)) | meta: %{"build_metadata" => metadata}}
+
+      ProcessBuildWorker.perform(job)
+
+      assert {:ok, %{status: "success", inserted_at: ^reported_at}} = Builds.get_build(build_id, project_id: project.id)
     end
   end
 

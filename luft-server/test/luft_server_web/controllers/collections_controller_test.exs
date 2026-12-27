@@ -142,6 +142,28 @@ defmodule LuftServerWeb.CollectionsControllerTest do
     assert Repo.aggregate(LuftServer.Git.OpsRepository, :count) == 1
   end
 
+  @tag :capture_log
+  test "a lost repository fails releases closed and is never recreated", ctx do
+    hash = propose(ctx, ctx.definition, nil)
+    stored = Agent.get_and_update(LuftServer.FakeGit, &{&1, %{}})
+    proposal = %{"definition" => ctx.definition, "baseline" => nil}
+
+    assert %{"error" => %{"code" => "REPOSITORY_MISSING"}} =
+             call(ctx.token, :post, "/releases", proposal) |> json_response(503)
+
+    assert call(ctx.reviewer, :post, "/releases/#{hash}/approve", %{}).status == 503
+    assert Agent.get(LuftServer.FakeGit, & &1) == %{}
+
+    Agent.update(LuftServer.FakeGit, fn _ -> stored end)
+    assert call(ctx.reviewer, :post, "/releases/#{hash}/approve", %{}).status == 200
+
+    # A merge that meets the loss is not a conflict: it can be retried once restored.
+    stored = Agent.get_and_update(LuftServer.FakeGit, &{&1, %{}})
+    assert call(ctx.token, :post, "/releases/#{hash}/merge", %{}).status == 503
+    Agent.update(LuftServer.FakeGit, fn _ -> stored end)
+    assert call(ctx.token, :post, "/releases/#{hash}/merge", %{}).status == 200
+  end
+
   test "different organizations get different repositories and cannot review each other's commits",
        ctx do
     first =

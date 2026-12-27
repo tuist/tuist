@@ -2,60 +2,60 @@
 {
   "title": "Elixir 測試洞察",
   "titleTemplate": ":title · 測試洞察 · 功能 · 指南 · Tuist",
-  "description": "在 Tuist 儀表板追蹤 Elixir 專案的測試，以監控測試效能。"
+  "description": "喺 Tuist 儀表板追蹤你 Elixir 專案嘅測試，監控測試表現。"
 }
 ---
 # Elixir 測試洞察 {#elixir-test-insights}
 
-Tuist 嘅 Hex 套件會喺每次測試執行之後上載你 Elixir 專案嘅測試結果，令你可以直接喺 Tuist 儀表板查看測試表現同不穩定測試。
+Tuist 嘅 Hex package 會喺每次測試執行後上傳你 Elixir 專案嘅測試結果，令你直接喺 Tuist 儀表板了解測試表現同不穩定測試。
 
-> [!IMPORTANT]
-> **必要條件**
+> [重要]
+> **要求**
 >
-> - 完成 <.localized_link href="/guides/get-started/elixir-project">開始使用 Elixir</.localized_link>
+> - 完成 <.localized_link href="/guides/get-started/elixir-project">Elixir 入門</.localized_link>
 
-## 報告你嘅測試執行 {#report-your-test-runs}
+## 匯報測試執行 {#report-your-test-runs}
 
-共用設定會安裝測試整合。繼續使用 `mix test`，參數、輸出同退出碼都一樣：
+共享設定會安裝測試整合。繼續使用 `mix test`，保持相同嘅參數、輸出同退出代碼：
 
 ```bash
 mix test test/my_app_test.exs:12 --trace
 ```
 
-Tuist 會喺執行完畢時報告；唔需要額外嘅測試別名。
+Tuist 會喺測試完成時匯報執行結果，無需額外嘅測試 alias。
 
-你可以喺 Tuist 儀表板存取你嘅測試洞察，並觀察佢哋隨時間嘅變化：
+你可以喺 Tuist 儀表板查看測試洞察，了解佢哋隨時間嘅變化：
 
 ![Phoenix 應用程式嘅測試儀表板](/images/guides/features/elixir/tests-dashboard.png)
 
 ## 追蹤內容 {#what-is-tracked}
 
-套件會收集 ExUnit 嘅結果，包括：
-- 個別測試嘅通過/失敗狀態同持續時間
-- 每個測試所屬嘅模組同 `describe` 區塊
+該 package 會收集 ExUnit 嘅結果，包括：
+- 獨立測試嘅通過/失敗狀態同時間
+- 每個測試所屬嘅 module 同 `describe` block
 - 每次失敗嘅訊息同位置
-- 跨執行偵測不穩定測試
-- 分支同提交，以及喺持續整合環境下嘅提供者同執行
-- 喺持續整合環境下，檢出嘅 [Git 歷史](#git-history)
+- 跨執行嘅不穩定測試偵測
+- 分支同提交，以及喺持續整合入面嘅供應商同執行
+- 喺持續整合入面， [Git 歷史](#git-history) 簽出嘅
 
-文件測試會好似其他測試咁報告。使用 `--cover` 時，亦會上載執行嘅行覆蓋率：請參閱 <.localized_link href="/guides/features/test-code-coverage/elixir">Elixir 代碼覆蓋率</.localized_link>。
+Doctests 會同其他測試一樣被報告。使用 `--cover` 時，執行嘅行覆蓋率亦會一齊上傳：請參閱 <.localized_link href="/guides/features/test-code-coverage/elixir">Elixir 程式碼覆蓋率</.localized_link>.
 
 > [!NOTE]
-> 套件透過一個 ExUnit 格式器進行報告，該格式器會添加到你已經使用嘅格式器旁邊。如果你喺命令行傳遞 `--formatter`，Mix 會替換整個列表，導致執行唔會被報告，任務會向你發出警告。
+> 呢個套件會透過一個 ExUnit formatter 嚟上報，佢會加喺你已經用緊嘅 formatter 旁邊。如果你喺 command line 傳入 `--formatter`，Mix 會替換成個 list，咁樣個 run 就唔會上報，個 task 亦都會警告你。
 
 ### Git 歷史 {#git-history}
 
-喺持續整合環境下，套件亦會上載檢出嘅提交歷史：提交 SHA、其父提交、提交日期，以及執行及其拉取請求基礎分支所處嘅分支。唔會上載檔案內容、提交訊息或作者。呢樣資料會告訴 Tuist 哪些提交已合併到你嘅預設分支，例如合併隊列測試過嘅提交。套件會讀取檢出已有嘅歷史，如果檢出冇基礎分支，就會向遠端查詢其最新提交（`git ls-remote`）。除咗代碼覆蓋率（`--cover`）之外，佢唔會獲取歷史。使用代碼覆蓋率時，淺層檢出會加深（唔包含檔案內容），以找出拉取請求嘅分支點，並喺持續整合環境下到達 Tuist 已有嘅提交，確保提交永遠唔會喺冇父提交嘅情況下上載。
+喺持續整合環境入面，套件仲會上傳 checkout 嘅 commit 歷史：包括 commit SHA、佢哋嘅 parent、commit 日期，同埋個 run 同埋佢 pull request 嘅 base branch 所喺嘅分支。唔會上傳任何檔案內容、commit message 或者作者資料。呢個機制係用嚟話畀 Tuist 知邊啲 commit 合併咗去你嘅 default branch，例如 merge queue 測試過嗰啲。套件會讀取 checkout 已經有嘅歷史，如果 checkout 冇 base branch，就會向 remote 請求佢最新嘅 commit (`git ls-remote`)。除咗 code coverage (`--cover`) 之外，佢唔會抓取歷史。如果有 code coverage，shallow checkout 會被加深（唔包括檔案內容），搵出 pull request 係喺邊度分叉出嚟，同埋喺持續整合環境入面，對齊 Tuist 已經有嘅 commit，確保每個 commit 上傳時都會帶住佢嘅 parent。
 
-| 變量 | 效果 |
+| 變數 | 效果 |
 | --- | --- |
-| `TUIST_GIT_UPLOAD_ENABLED=false` | 唔會讀取或上載任何 Git 歷史。 |
-| `TUIST_GIT_UNSHALLOW_ENABLED=false` | 只讀取檢出，唔會聯絡遠端。 |
-| `TUIST_GIT_BRANCH=<branch>` | 命名執行嘅分支，優先於 CI 提供者同檢出嘅分支。喺 Tuist 唔識別嘅 CI 系統上設置，呢啲系統檢出嘅係提交而非分支，否則執行會冇分支。 |
+| `TUIST_GIT_UPLOAD_ENABLED=false` | 唔會讀取或上傳任何 Git 歷史。 |
+| `TUIST_GIT_UNSHALLOW_ENABLED=false` | 只讀取 checkout，唔會聯絡 remote。 |
+| `TUIST_GIT_BRANCH=<branch>` | 指定 run 嘅分支，優先過 CI provider 同 checkout 嘅設定。如果 Tuist 認唔到個 CI 系統，而個系統只係 checkout 一個 commit 而唔係 branch，就要設定呢個變數，否則個 run 就會冇分支。 |
 
 ## 疑難排解 {#troubleshooting}
 
-報告永遠唔會改變你測試嘅結果：如果報告無法發送，執行會照常退出，亦唔會打印任何內容。要查看報告為何未發送，請設置 `TUIST_DEBUG=1`：
+報告功能絕對唔會改變你嘅測試結果：如果報告發送唔到，個 run 會好似平時咁結束，唔會印出任何內容。想睇點解報告冇發送，請設定 `TUIST_DEBUG=1`:
 
 ```bash
 TUIST_DEBUG=1 mix test

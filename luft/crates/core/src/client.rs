@@ -161,6 +161,15 @@ impl MobileClient {
                 Err(error) => self.read_error(error),
             };
         }
+        if let Some(call) = self.prepare_plugin(input, host) {
+            return match call {
+                Ok(call) => {
+                    let result = call.execute(host);
+                    self.finish_plugin(call, result, host)
+                }
+                Err(error) => self.read_error(error),
+            };
+        }
         let result = self.run(input, host).and_then(|data| {
             if let Some(profile) = self.vault.profiles.iter().find(|p| {
                 Some(&p.id) == self.vault.active_profile_id.as_ref()

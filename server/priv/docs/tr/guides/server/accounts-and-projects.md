@@ -2,54 +2,51 @@
 {
   "title": "Hesaplar ve projeler",
   "titleTemplate": ":title | Server | Guides | Tuist",
-  "description": "Tuist'te hesapları ve projeleri nasıl oluşturup yöneteceğinizi öğrenin."
+  "description": "Tuist'te hesapların ve projelerin nasıl oluşturulacağını ve yönetileceğini öğrenin."
 }
 ---
 # Hesaplar ve projeler {#accounts-and-projects}
 
-Bazı Tuist özellikleri, verilerin kalıcılığını sağlayan ve diğer hizmetlerle etkileşime girebilen bir sunucu gerektirir. Sunucuyla etkileşim kurmak için yerel projenize bağladığınız bir hesap ve bir projeye ihtiyacınız vardır.
+Bazı Tuist özellikleri, veri kalıcılığı sağlayan ve diğer hizmetlerle etkileşime girebilen bir sunucu gerektirir. Sunucuyla etkileşime geçmek için yerel projenize bağladığınız bir hesaba ve bir projeye ihtiyacınız vardır.
 
 ## Hesaplar {#accounts}
 
-Sunucuyu kullanmak için bir hesaba ihtiyacınız olacaktır. İki tür hesap bulunur:
+Sunucuyu kullanmak için bir hesaba ihtiyacınız var. Kaydolduğunuzda ilk organizasyonunuzla birlikte bir hesap oluşturulur, böylece projeleriniz için hemen bir alanınız olur. Hesap adı, kimlik sağlayıcısından (örn. GitHub) veya e-posta adresinizin ilk kısmından gelir ve aynı zamanda kullanıcı adınızdır.
 
-- **Kişisel hesap:** Bu hesaplar kaydolduğunuzda otomatik olarak oluşturulur ve kimlik sağlayıcısından (örneğin GitHub) veya e-posta adresinin ilk kısmından alınan bir tanıtıcı ile tanımlanır.
-- **Organizasyon hesabı:** Bu hesaplar manuel olarak oluşturulur ve geliştirici tarafından tanımlanan bir tanıtıcı ile tanımlanır. Organizasyonlar, projelerde işbirliği yapmak üzere diğer üyelerin davet edilmesine olanak tanır.
+Organizasyonlar projelerin sahibidir ve diğer üyeleri iş birliği için davet etmenize olanak tanır. Bir *tanıtıcı* URL'ler oluşturulurken kullanılır. Şirketiniz için bir tane gibi daha fazlasını oluşturabilir ve ilkinin **Ayarlar** artık ihtiyaç duymadığınızda. Silmek, projelerini siler ve oturum açma bilgilerinizi ve kullanıcı adınızı korur, böylece bu adı başka bir organizasyon için kullanamazsınız.
 
-[GitHub](https://github.com) ile aşinaysanız kavram benzerdir; kişisel ve organizasyon hesaplarınız olabilir ve bunlar URL'ler oluşturulurken kullanılan bir *tanıtıcı* ile tanımlanır.
-
-Organizasyonu <.localized_link href="/cli/organization">`tuist organization`</.localized_link> altındaki alt komutlar aracılığıyla yönetebilirsiniz. Yeni bir organizasyon hesabı oluşturmak için şunu çalıştırın:
+Organizasyonu <.localized_link href="/cli/organization">`tuist organization`</.localized_link> altındaki alt komutlarla yönetebilirsiniz. Yeni bir organizasyon oluşturmak için şu komutu çalıştırın:
 ```bash
 tuist organization create {account-handle}
 ```
 
-### Organizasyon üyeliği {#organization-membership}
+### Kuruluş üyeliği {#organization-membership}
 
-Kullanıcılar bir davet, otomatik tek oturum açma kaydı veya <.localized_link href="/guides/integrations/authentication/scim">Çapraz Alan Kimlik Yönetimi sistemi sağlama</.localized_link> yoluyla organizasyon üyesi olabilir.
+Kullanıcılar bir davet, otomatik tek oturum açma kaydı veya <.localized_link href="/guides/integrations/authentication/scim">Etki Alanı Arası Kimlik Yönetim Sistemi sağlama</.localized_link> aracılığıyla kuruluş üyesi olabilirler..
 
-Bir organizasyonun kimlik sağlayıcısıyla kimlik doğrulaması yapmak tek başına üyelik sağlamaz. Organizasyonun <.localized_link href="/guides/integrations/authentication/sso#choose-an-enrollment-policy">tek oturum açma kayıt politikası</.localized_link>, güvenilir alanından gelen bir kullanıcının davete mi ihtiyacı olduğunu yoksa otomatik olarak katılmasına mı izin verildiğini belirler.
+Kuruluşun kimlik sağlayıcısıyla kimlik doğrulama yapmak tek başına üyelik sağlamaz. Kuruluşun <.localized_link href="/guides/integrations/authentication/sso#choose-an-enrollment-policy">tek oturum açma kayıt politikası</.localized_link>, güvenilir etki alanından gelen bir kullanıcının davete ihtiyaç duyup duymadığını veya otomatik olarak katılıp katılamayacağını belirler.
 
-Yöneticiler panodan veya <.localized_link href="/cli/organization/invite">`tuist organization invite`</.localized_link> ile bir üye davet edebilir. Davetli kabul ettiğinde `user` dışında bir rol vermek için `--role admin` veya `--role viewer` parametrelerini geçirin.
+Yöneticiler, panelden veya <.localized_link href="/cli/organization/invite">`tuist organization invite`</.localized_link> ile bir üye davet edebilir. Davet edilen kişiye kabul ettiğinde `user` dışında bir rol vermek için `--role admin` veya `--role viewer` parametresini kullanın.
 
 ### Roller {#roles}
 
-Her organizasyon üyesi üç rolden birine sahiptir:
+Her kuruluş üyesi üç rolden birine sahiptir:
 
 | Rol | Sağladıkları |
 | --- | --- |
-| **Yönetici** | Bir kullanıcının yapabileceği her şey artı organizasyonu yönetme: üyeler ve davetler, projeler, faturalandırma, token'lar, webhook'lar ve ayarlar. |
-| **Kullanıcı** | Organizasyonun işini okur ve üzerinde işlem yapar: derlemeleri ve testleri çalıştırma, önbelleğe yazma, önizlemeler oluşturma ve silme ve bir test senaryosunun durumunu değiştirme. |
-| **Görüntüleyici** | Organizasyonun işini okur ancak hiçbirini değiştirmez. Panolar, derlemeler, test çalıştırmaları, kararsız ve karantinaya alınmış testler, önizlemeler, paketler ve çalıştırıcı etkinliği okunabilir durumdadır. Makinede komut çalıştırdığı için bir çalıştırıcıya etkileşimli kabuk veya VNC oturumu bağlamak mümkün değildir. |
+| **Yönetici** | Bir kullanıcının yapabileceği her şey artı kuruluşu yönetme: üyeler ve davetler, projeler, faturalandırma, belirteçler, web kancaları ve ayarlar. |
+| **Kullanıcı** | Kuruluşun çalışmalarını okur ve üzerinde işlem yapar: derlemeleri ve testleri çalıştırma, önbelleğe yazma, önizlemeler oluşturma ve silme ve bir test senaryosunun durumunu değiştirme. |
+| **Görüntüleyici** | Kuruluşun çalışmalarını okur ve hiçbirinde değişiklik yapmaz. Panolar, derlemeler, test çalıştırmaları, kararsız ve karantinaya alınmış testler, önizlemeler, paketler ve runner etkinliklerinin tümü okunabilirdir. Bir runner'a etkileşimli kabuk veya VNC oturumu bağlamak bu yetki kapsamında değildir, çünkü makinede komut çalıştırılmasını sağlar. Bir çalıştırmanın oturum arşivini indirmek de bu yetki kapsamında değildir, çünkü günlükleri kimlik bilgileri içerebilir. |
 
-Birini davet ederken bir rol seçin ve daha sonra panodaki **Üyeler** bölümünden değiştirin. Bu şekilde ayarlanan bir rol, sonraki bir oturum açma işlemiyle asla üzerine yazılmaz.
+Birini davet ederken bir rol seçin ve daha sonra **Üyeler** bölümünden değiştirin. Bu şekilde ayarlanan bir rol, sonraki oturum açmalarda asla değiştirilmez.
 
 ## Projeler {#projects}
 
-Projelerinizin uzaktan bir proje aracılığıyla hesabınızla entegre edilmesi gerekir. GitHub karşılaştırmasına devam edersek, değişikliklerinizi gönderdiğiniz yerel ve uzak bir deponuz olması gibidir. Projeleri oluşturmak ve yönetmek için <.localized_link href="/cli/project">`tuist project`</.localized_link> kullanabilirsiniz.
+Projelerinizin bir uzak proje aracılığıyla hesabınızla bütünleştirilmesi gerekir. GitHub karşılaştırmasına devam edersek, bu durum değişikliklerinizi gönderdiğiniz yerel ve uzak bir depoya sahip olmak gibidir. Projeleri oluşturmak ve yönetmek için <.localized_link href="/cli/project">`tuist project`</.localized_link> komutunu kullanabilirsiniz.
 
-Projeler, organizasyon tanıtıcısı ve proje tanıtıcısının birleştirilmesiyle elde edilen tam bir tanıtıcı ile tanımlanır. Örneğin, `tuist` tanıtıcısına sahip bir organizasyonunuz ve `tuist` tanıtıcısına sahip bir projeniz varsa tam tanıtıcı `tuist/tuist` olur.
+Projeler, kuruluş tanıtıcısı ve proje tanıtıcısının birleştirilmesiyle elde edilen tam bir tanıtıcı ile tanımlanır. Örneğin, `tuist` tanıtıcısına sahip bir kuruluşunuz ve `tuist` tanıtıcısına sahip bir projeniz varsa, tam tanıtıcı `tuist/tuist` olur..
 
-Yerel ve uzak proje arasındaki bağlama yapılandırma dosyası aracılığıyla yapılır. Böyle bir dosyanız yoksa `Tuist.swift` konumunda oluşturun ve aşağıdaki içeriği ekleyin:
+Yerel ve uzak proje arasındaki bağlama, yapılandırma dosyası aracılığıyla yapılır. Eğer bir yapılandırma dosyanız yoksa, `Tuist.swift` dosyasını oluşturun ve aşağıdaki içeriği ekleyin:
 
 ```swift
 let tuist = Tuist(fullHandle: "{account-handle}/{project-handle}") // e.g. tuist/tuist
@@ -58,7 +55,7 @@ let tuist = Tuist(fullHandle: "{account-handle}/{project-handle}") // e.g. tuist
 > [!WARNING]
 > **Yalnızca Tuist projesine özgü özellikler**
 >
-> <.localized_link href="/guides/features/cache/module-cache">Modül önbellekleme</.localized_link> gibi bazı özelliklerin Tuist tarafından yönetilen bir proje gerektirdiğini unutmayın. Projenizi yönetmek için Tuist kullanmıyorsanız bu özellikleri kullanamazsınız.
+> Bazı <.localized_link href="/guides/features/cache/module-cache">modül önbelleğe alma</.localized_link> gibi özelliklerin Tuist tarafından yönetilen bir proje gerektirdiğini unutmayın. Projenizi yönetmek için Tuist kullanmıyorsanız, bu özellikleri kullanamazsınız.
 
 
-Projenizin URL'si tam tanıtıcı kullanılarak oluşturulur. Örneğin, herkese açık olan Tuist panosu [tuist.dev/tuist/tuist](https://tuist.dev/tuist/tuist) adresinden erişilebilir; burada `tuist/tuist` projenin tam tanıtıcısıdır.
+Projenizin URL'si tam tanıtıcı kullanılarak oluşturulur. Örneğin, genel olan Tuist panosuna şu adresten erişilebilir: [tuist.dev/tuist/tuist](https://tuist.dev/tuist/tuist), burada `tuist/tuist` projenin tam tanıtıcısıdır.

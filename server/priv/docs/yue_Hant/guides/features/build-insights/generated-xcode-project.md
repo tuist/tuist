@@ -1,18 +1,18 @@
 ---
 {
-  "title": "已生成嘅 Xcode 專案",
-  "titleTemplate": ":title · 構建洞察 · 功能 · 指南 · Tuist",
-  "description": "喺 Tuist 儀表板追蹤由 Tuist 生成嘅 Xcode 專案構建分析。"
+  "title": "自動產生嘅 Xcode 專案",
+  "titleTemplate": ":title · 建構洞察 · 功能 · 指南 · Tuist",
+  "description": "喺 Tuist 儀表板追蹤 Tuist 自動產生嘅 Xcode 專案嘅建構洞察。"
 }
 ---
-# 生成的 Xcode 專案 {#generated-xcode-project-build-insights}
+# 自動產生嘅 Xcode 專案 {#generated-xcode-project-build-insights}
 
 > [!NOTE]
-> 自動生成的 Scheme 會自動包含 `tuist inspect build` 後置動作。
+> 自動產生嘅 schemes 會自動包含 `tuist inspect build` post-action。
 >
-> 如果你不想在生成的 Scheme 中追蹤建置洞察，請使用 [buildInsightsDisabled](https://projectdescription.tuist.dev/documentation/projectdescription/tuist) 停用。
+> 如果你唔想喺自動產生嘅 schemes 追蹤建構洞察，可以用 [buildInsightsDisabled](https://projectdescription.tuist.dev/documentation/projectdescription/tuist).
 
-如果你使用帶有自訂 Scheme 的生成專案，你需要自行加入後置動作。對於 [Mise](https://mise.jdx.dev/)：
+如果你用緊自動產生嘅專案同自訂 schemes，你需要自己加入 post-action。對於 [Mise](https://mise.jdx.dev/):
 
 ```swift
 let project = Project(
@@ -43,7 +43,7 @@ let project = Project(
 )
 ```
 
-如果你沒有使用 Mise，你需要確保 `tuist` 在 Scheme 的環境中可用，因為 Xcode 後置動作不會繼承你 shell 的 `PATH`。對於 [Homebrew](https://brew.sh/) 安裝：
+如果你冇用 Mise，你需要確保 `tuist` 喺 scheme 嘅環境入面可用，因為 Xcode post-actions 唔會繼承你 shell 嘅 `PATH`。對於 [Homebrew](https://brew.sh/) 安裝：
 
 ```swift
 buildAction: .buildAction(

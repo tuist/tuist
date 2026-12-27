@@ -130,7 +130,7 @@ defmodule TuistWeb.PublicOverviewCache do
 
   defp fetch(project, keys, loader, locale, timeout \\ :infinity) do
     identity =
-      {:v2, project.id, project.build_system, project.account.name, project.name, locale, Enum.sort(List.wrap(keys))}
+      {:v3, project.id, project.build_system, project.account.name, project.name, locale, Enum.sort(List.wrap(keys))}
 
     key = "public-overview:" <> Base.encode16(:crypto.hash(:sha256, :erlang.term_to_binary(identity)), case: :lower)
 

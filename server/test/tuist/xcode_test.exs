@@ -173,6 +173,52 @@ defmodule Tuist.XcodeTest do
       assert Enum.map(targets_ch, & &1.selective_testing_hit) == [:miss, :miss, :remote]
     end
 
+    test "a run's targets leave out those another project reported with the run's id" do
+      event = CommandEventsFixtures.command_event_fixture()
+      other_event = CommandEventsFixtures.command_event_fixture(id: event.id)
+
+      with_flushed_ingestion_buffers(fn ->
+        Xcode.create_xcode_graph(%{
+          command_event: event,
+          xcode_graph: %{
+            name: "Graph",
+            projects: [
+              %{
+                "name" => "Project",
+                "path" => ".",
+                "targets" => [
+                  %{
+                    "name" => "Secret",
+                    "binary_cache_metadata" => %{"hash" => "binary", "hit" => "miss"},
+                    "selective_testing_metadata" => %{"hash" => "selective", "hit" => "miss"}
+                  }
+                ]
+              }
+            ]
+          }
+        })
+      end)
+
+      targets = fn run ->
+        {%{test_modules: tested}, _meta} = Xcode.selective_testing_analytics(run)
+        {%{cacheable_targets: cacheable}, _meta} = Xcode.binary_cache_analytics(run)
+        preloaded = ClickHouseRepo.preload(run, xcode_targets: Xcode.xcode_targets_preload_query(run))
+
+        [
+          Enum.map(tested, & &1.name),
+          Enum.map(cacheable, & &1.name),
+          Enum.map(preloaded.xcode_targets, & &1.name),
+          List.duplicate("Secret", Xcode.selective_testing_counts(run).total_count),
+          List.duplicate("Secret", Xcode.binary_cache_counts(run).total_count),
+          if(Xcode.has_selective_testing_data?(run), do: ["Secret"], else: []),
+          if(Xcode.has_binary_cache_data?(run), do: ["Secret"], else: [])
+        ]
+      end
+
+      assert targets.(event) == List.duplicate(["Secret"], 7)
+      assert targets.(other_event) == List.duplicate([], 7)
+    end
+
     test "has_selective_testing_data?/1 returns true when selective testing data exists" do
       # Given
       command_event = CommandEventsFixtures.command_event_fixture()

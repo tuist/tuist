@@ -1,64 +1,239 @@
 {
   "navigation": {
     "groups": {
-      "builds": { "text": "构建" },
-      "tests": { "text": "测试" },
-      "compute": { "text": "计算" },
-      "bundles": { "text": "应用包" },
-      "other-features": { "text": "其他功能" }
+      "builds": {
+        "text": "构建"
+      },
+      "tests": {
+        "text": "测试"
+      },
+      "compute": {
+        "text": "算力"
+      },
+      "bundles": {
+        "text": "包"
+      },
+      "other-features": {
+        "text": "其他功能"
+      }
     },
     "items": {
-      "agentic-coding": { "text": "智能体编程" },
-      "amp": { "text": "Amp" },
-      "api": { "text": "API" },
-      "bazel": { "text": "Bazel" },
-      "bazel-cache": { "text": "Bazel 缓存" },
-      "bitrise": { "text": "Bitrise" },
-      "build-and-publish": { "text": "构建与发布" },
-      "buildkite": { "text": "Buildkite" },
-      "cache-volumes": { "text": "缓存卷" },
-      "calendar": { "text": "日历" },
-      "channels": { "text": "渠道" },
-      "claude": { "text": "Claude" },
-      "compatibility": { "text": "兼容性" },
-      "coverage": { "text": "覆盖率" },
-      "data-retention": { "text": "数据保留" },
-      "docker": { "text": "Docker" },
-      "elixir": { "text": "Elixir" },
-      "elixir-cache": { "text": "Elixir 缓存" },
-      "entire": { "text": "Entire" },
-      "github-actions": { "text": "GitHub Actions" },
-      "gitlab-ci": { "text": "GitLab CI" },
-      "gradle": { "text": "Gradle" },
-      "grafana": { "text": "Grafana" },
-      "images": { "text": "镜像" },
-      "implicit-dependencies": { "text": "隐式依赖" },
-      "iphone-app": { "text": "iPhone 应用" },
-      "macos-app": { "text": "macOS 应用" },
-      "new-project": { "text": "新项目" },
-      "once": { "text": "Struo" },
-      "once-cache": { "text": "Struo 缓存" },
-      "once-project": { "text": "Struo 项目" },
-      "once-remote-execution": { "text": "Struo 远程执行" },
-      "origin": { "text": "Origin" },
-      "profiles": { "text": "配置文件" },
-      "project-description": { "text": "项目描述" },
-      "release": { "text": "发布" },
-      "release-calendar": { "text": "发布日历" },
-      "release-channels": { "text": "发布渠道" },
-      "run-previews": { "text": "运行预览" },
-      "rust": { "text": "Rust" },
-      "rust-cache": { "text": "Rust 缓存" },
-      "rust-project": { "text": "Rust 项目" },
-      "sandboxes": { "text": "沙盒" },
-      "scim-provisioning": { "text": "SCIM 配置" },
-      "server-api": { "text": "服务器 API" },
-      "single-sign-on": { "text": "单点登录" },
-      "supported-types": { "text": "支持的类型" },
-      "webhooks": { "text": "Webhook" },
-      "xcodegen-project": { "text": "XcodeGen 项目" },
-      "xcodeproj-integration": { "text": "Xcodeproj 集成" },
-      "ufeatures-architecture": { "text": "uFeatures 架构" }
+      "agent-frameworks": {
+        "text": "智能体框架"
+      },
+      "agent-platforms": {
+        "text": "智能体平台"
+      },
+      "agentic-coding": {
+        "text": "智能体编程"
+      },
+      "amp": {
+        "text": "Amp"
+      },
+      "android-emulators": {
+        "text": "Android 模拟器"
+      },
+      "api": {
+        "text": "API"
+      },
+      "automations": {
+        "text": "自动化"
+      },
+      "bazel": {
+        "text": "Bazel"
+      },
+      "bazel-cache": {
+        "text": "Bazel 缓存"
+      },
+      "bitrise": {
+        "text": "Bitrise"
+      },
+      "build-and-publish": {
+        "text": "构建与发布"
+      },
+      "buildkite": {
+        "text": "Buildkite"
+      },
+      "cache-volumes": {
+        "text": "缓存卷"
+      },
+      "calendar": {
+        "text": "日历"
+      },
+      "channels": {
+        "text": "渠道"
+      },
+      "claude": {
+        "text": "Claude"
+      },
+      "cloud-simulators": {
+        "text": "云端模拟器"
+      },
+      "compatibility": {
+        "text": "兼容性"
+      },
+      "coverage": {
+        "text": "覆盖率"
+      },
+      "custom-images": {
+        "text": "自定义镜像"
+      },
+      "data-retention": {
+        "text": "数据保留"
+      },
+      "devin": {
+        "text": "Devin"
+      },
+      "docker": {
+        "text": "Docker"
+      },
+      "e2e": {
+        "text": "e2e"
+      },
+      "elixir": {
+        "text": "Elixir"
+      },
+      "elixir-cache": {
+        "text": "Elixir 缓存"
+      },
+      "entire": {
+        "text": "全部"
+      },
+      "gemini": {
+        "text": "Gemini"
+      },
+      "github-actions": {
+        "text": "GitHub Actions"
+      },
+      "gitlab-ci": {
+        "text": "GitLab CI"
+      },
+      "gradle": {
+        "text": "Gradle"
+      },
+      "grafana": {
+        "text": "Grafana"
+      },
+      "images": {
+        "text": "镜像"
+      },
+      "implicit-dependencies": {
+        "text": "隐式依赖"
+      },
+      "iphone-app": {
+        "text": "iPhone 应用"
+      },
+      "macos-app": {
+        "text": "macOS 应用"
+      },
+      "mastra": {
+        "text": "Mastra"
+      },
+      "new-project": {
+        "text": "新建项目"
+      },
+      "once": {
+        "text": "Struo"
+      },
+      "once-cache": {
+        "text": "Struo 缓存"
+      },
+      "once-project": {
+        "text": "Struo 项目"
+      },
+      "once-remote-execution": {
+        "text": "Struo 远程执行"
+      },
+      "opencode": {
+        "text": "OpenCode"
+      },
+      "orca": {
+        "text": "Orca"
+      },
+      "origin": {
+        "text": "来源"
+      },
+      "pi": {
+        "text": "Pi"
+      },
+      "pi-roam": {
+        "text": "Pi Roam"
+      },
+      "profiles": {
+        "text": "配置文件"
+      },
+      "project-description": {
+        "text": "项目描述"
+      },
+      "release": {
+        "text": "发布"
+      },
+      "release-calendar": {
+        "text": "发布日历"
+      },
+      "release-channels": {
+        "text": "发布渠道"
+      },
+      "rex": {
+        "text": "Rex"
+      },
+      "run-previews": {
+        "text": "运行预览"
+      },
+      "rust": {
+        "text": "Rust"
+      },
+      "rust-cache": {
+        "text": "Rust 缓存"
+      },
+      "rust-project": {
+        "text": "Rust 项目"
+      },
+      "sandboxes": {
+        "text": "沙盒"
+      },
+      "scim-provisioning": {
+        "text": "SCIM 配置"
+      },
+      "server-api": {
+        "text": "服务器 API"
+      },
+      "single-sign-on": {
+        "text": "单点登录"
+      },
+      "smolagents": {
+        "text": "smolagents"
+      },
+      "supported-types": {
+        "text": "支持的类型"
+      },
+      "t3-code": {
+        "text": "T3 代码"
+      },
+      "testing": {
+        "text": "测试"
+      },
+      "vercel-ai-sdk": {
+        "text": "Vercel AI SDK"
+      },
+      "openai-agents-sdk": {
+        "text": "OpenAI 智能体 SDK"
+      },
+      "langchain-deep-agents": {
+        "text": "LangChain Deep Agents"
+      },
+      "webhooks": {
+        "text": "Webhooks"
+      },
+      "xcodegen-project": {
+        "text": "XcodeGen 项目"
+      },
+      "xcodeproj-integration": {
+        "text": "Xcodeproj 集成"
+      },
+      "ufeatures-architecture": {
+        "text": "uFeatures 架构"
+      }
     }
   },
   "aside": {
@@ -67,7 +242,7 @@
         "text": "语言 🌍"
       },
       "description": {
-        "text": "你可以帮助 Tuist 支持更多语言，或改进本页面的语言指引。"
+        "text": "你可以帮助 Tuist 支持更多语言，或改进本页的语言指引。"
       },
       "cta": {
         "text": "贡献"
@@ -104,7 +279,7 @@
           "select-text": "选择",
           "navigate-text": "导航",
           "close-text": "关闭",
-          "search-by-text": "搜索提供商"
+          "search-by-text": "搜索提供者"
         },
         "no-results-screen": {
           "no-results-text": "未找到相关结果",
@@ -247,13 +422,13 @@
           "text": "语言"
         },
         "releases": {
-          "text": "发布"
+          "text": "版本发布"
         },
         "cli": {
           "text": "CLI",
           "items": {
             "logging": {
-              "text": "日志记录"
+              "text": "日志"
             }
           }
         }
@@ -304,7 +479,7 @@
           "text": "Xcode",
           "items": {
             "create-a-generated-project": {
-              "text": "创建生成的项目"
+              "text": "创建生成项目"
             }
           }
         }
@@ -314,10 +489,10 @@
       "text": "指南",
       "items": {
         "get-started": {
-          "text": "入门",
+          "text": "快速开始",
           "items": {
             "choose-your-path": {
-              "text": "入门"
+              "text": "快速开始"
             },
             "existing-xcode-project": {
               "text": "Xcode 项目"
@@ -354,7 +529,7 @@
               "text": "安装 Tuist"
             },
             "get-started": {
-              "text": "入门"
+              "text": "快速开始"
             }
           }
         },
@@ -498,7 +673,7 @@
               }
             },
             "selective-testing": {
-              "text": "选择性测试",
+              "text": "选择",
               "items": {
                 "generated-xcode-project": {
                   "text": "生成的 Xcode 项目"
@@ -520,6 +695,9 @@
                   "text": "生成的 Xcode 项目"
                 }
               }
+            },
+            "remote-builds": {
+              "text": "远程"
             },
             "insights": {
               "text": "洞察",
@@ -628,7 +806,7 @@
           }
         },
         "share": {
-          "text": "分享",
+          "text": "共享",
           "items": {
             "previews": {
               "text": "预览"

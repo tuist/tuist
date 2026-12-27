@@ -17,6 +17,7 @@ defmodule Tuist.Tests.Coverage.ReportedTest do
   alias Tuist.Tests.Coverage.Patch
   alias Tuist.Tests.Coverage.Reported
   alias Tuist.Tests.Coverage.Workers.CommitWorker
+  alias Tuist.Tests.TestModuleRun
   alias TuistTestSupport.Fixtures.AccountsFixtures
   alias TuistTestSupport.Fixtures.CommandEventsFixtures
   alias TuistTestSupport.Fixtures.CoverageFixtures
@@ -590,6 +591,26 @@ defmodule Tuist.Tests.Coverage.ReportedTest do
 
     assert %{kind: "reported", skipped_tests_count: 1, carried_tests_count: 1, gap_files_count: 0, carried_from: ["base"]} =
              Reported.compute(project, "head")
+  end
+
+  test "a module another project reported with the run's id doesn't count as run", %{project: project, account: account} do
+    head = pruned_target_runs(project, account)
+    selective_testing(project, head, [{"AppTests", :miss}, {"TextKitTests", :local}])
+
+    IngestRepo.insert_all(TestModuleRun, [
+      %{
+        id: UUIDv7.generate(),
+        test_run_id: head.id,
+        project_id: ProjectsFixtures.project_fixture().id,
+        name: "TextKitTests",
+        status: "success",
+        duration: 1,
+        test_case_count: 1,
+        inserted_at: NaiveDateTime.utc_now()
+      }
+    ])
+
+    assert %{kind: "reported", skipped_tests_count: 1, carried_tests_count: 1} = Reported.compute(project, "head")
   end
 
   # A base whose two test targets both ran, SnapshotTests in an app whose

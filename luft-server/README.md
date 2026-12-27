@@ -219,28 +219,92 @@ activates anything. Keep this file outside source control.
 
 #### Organization plugins
 
-A plugin is currently a name and an icon that every member sees in Luft's
-sidebar. It has no screen, logic or data. People create, edit and delete plugins
-by asking in a thread: the agent's `list_plugins`, `save_plugin` and
-`delete_plugin` tools act as the person who asked and need that person's
-`can_create_threads`. Changes apply at once, without a second reviewer.
+A plugin is an entry in everyone's sidebar that can also store records, run Lua
+on them and draw a native screen. People create, change and delete plugins by
+asking in a thread; the agent's tools act as the person who asked and need that
+person's `can_create_threads`. Personal accounts, and servers without
+`LUFT_GIT_ENDPOINT`, have no plugins and no plugin tools.
 
-`LuftServer.Plugins` keeps each one as `plugins/<id>/plugin.json`
-(`{"format":1,"name":...,"icon":...}`) on main of the organization's ops
-repository, one commit per change, so Git holds the history. Edits keep manifest
-keys this version does not know. Icon names are a fixed list shared with
-`luft/crates/core/src/plugins.rs`; never remove or rename one.
-`GET /api/accounts/:account_handle/plugins` returns `{plugins:[{id,name,icon}]}`
-to any member. Personal accounts, and servers without `LUFT_GIT_ENDPOINT`, get an
-empty list and no plugin tools.
+Everything lives in the organization's ops repository:
 
-A plugin change moves main, like another account's merge does. A behavior
+| Where | What |
+| --- | --- |
+| `main`: `plugins/<id>/plugin.json` | The catalog: `{"format":1,"name":...,"icon":...}`. `save_plugin` changes it at once, without a second person. |
+| `plugins/<id>` branch: `app.json` | The live version's contract, number, author and approver |
+| `logic.lua`, `tests.lua`, `migrations/<n>.lua` | The Lua a person agreed to |
+| `screen.tsx`, `screen.js` | The screen's source and its NSH bundle |
+| `data/<collection>/<id>.json` | One file per record |
+| `requests.json` | The last 50 changes, so a client can repeat one safely |
+| `deleted-plugins/<id>/<commit>` branch | A deleted plugin, kept until someone removes it |
+
+Each plugin has its own branch so that using one never moves main or another
+plugin. Every change is one commit made against exactly what it read; when
+someone else wrote in between, the action runs again. Collections hold up to
+1,000 records: a list reads every record of its collection, which takes about
+100 ms at that size. A record holds up to 32 KB, and one call reads up to 32 MB
+and writes up to 16 MB of them. At most four calls run at once on a server, three
+of them for one organization; others wait up to three seconds and then get a 429.
+A call that has held its slot for ten seconds reads no more records and answers
+503, so slow storage can't keep others out for long.
+A delete removes a record from the plugin, not from the branch's history.
+
+`publish_plugin` (`Threads.PublishPlugin`, `Plugins.Release`) checks a version by
+running its tests, building its screen and rehearsing its migration on the
+stored records. Then Luft writes the question itself, naming any data that goes
+away, and publishes only the files that were checked, only if the person who
+answers can change plugins, and only over the version they were shown. Code and
+converted records land in one commit. It counts what goes away by comparing every
+record before and after, so a migration or rename can't drop a value unnamed, and
+it reads only the collections whose fields change. `delete_plugin` asks the same
+way once a plugin has a version.
+
+`Plugins.Logic` runs the Lua in its own process with a work budget, a heap cap, a
+deadline and a cap on record calls. It has no files, network or secrets, and
+only sees its own plugin's records. It does share this server's process, so it
+suits plugins an organization writes for itself, not ones from outside authors.
+
+| Endpoint under `/api/accounts/:account_handle/plugins` | Who |
+| --- | --- |
+| `GET /` returns `{plugins:[{id,name,icon}]}` | Members |
+| `GET /:id` returns the contract, `version`, `screen` and `can_act`; 404 while the plugin is only a name | Members |
+| `POST /:id/query` with `collection` and `where`, `search`, `sort`, `offset`, `limit` | Members |
+| `POST /:id/actions/:action` with `request_id`, `input` and optionally the `version` the person saw, which must still be live | `can_create_threads` |
+
+A plugin's own screen runs in the iPhone and iPad app, which treats it as
+untrusted: the app owns the bar and its Back, asks before a destructive action
+and names the record itself, and draws the records without the screen when that
+fails or doesn't go back.
+
+Opening, querying and acting on a plugin, and saving, publishing and deleting one
+from a thread, each log one line through `Plugins.Events`, refusals included:
+`plugin_event`, `plugin_outcome`, `user_sub`, `session_id`, `organization_id`,
+`plugin`, and the collection or action. A query adds `plugin_offset` and
+`plugin_returned`. Requests carry `client_address` and `user_agent`; thread work
+carries `thread_id` and, once someone agreed, `approved_by`. Record contents,
+filters, input and refusal messages are never logged. `GET /` isn't either,
+because every open app polls it. Find who read an organization's records in Pulse
+with `plugin_event=query` and its `organization_id`.
+
+A 422 carries a `message` for the person. Edits to the catalog keep manifest keys
+this version does not know.
+
+Published plugins are never edited to suit a new Luft. `priv/plugins/surface.json`
+lists what they rely on (field types, Lua functions, limits, screen components);
+add to it, but never remove an entry or lower a limit. Icon names are a fixed
+list shared with `luft/crates/core/src/plugins.rs` under the same rule. Tests
+compare the list with the code and run the saved plugins in
+`test/fixtures/plugins` unedited. Their screens are built only where `nsh` is
+installed, which CI doesn't have.
+
+A change to the catalog moves main, like another account's merge does. A behavior
 release proposed before it can no longer merge and has to be proposed and
 reviewed again.
 
-There is no activation signal yet: nobody can use a plugin that is only a name
-and an icon, and creating one is setup. Add the signal with the first plugin
-capability people can use.
+The activation signal is a plugin branch's first `Run <action>` commit: a person
+completed an action that changed a record. Creating or publishing a plugin,
+refused actions and migrations never make one. It covers every organization,
+holds no record content, and lasts as long as the branch. An action that only
+reads is not counted.
 
 #### Organization ops repositories
 
@@ -250,18 +314,43 @@ this mapping neither limits their number nor grants access to them. The central
 Luft database stores only the scalar Tuist organization ID and an opaque UUID
 in `organization_ops_repositories`. Accounts within that organization
 share the repository but retain separate installations, grants and release refs.
-Resource records, invocation results and grants remain in PostgreSQL, not Git.
+Behavior resource records, invocation results and grants remain in PostgreSQL, not Git;
+plugin records are in Git.
 
 Apply `20261126000000_create_organization_ops_repositories` to the Luft
 database. Rerun the trusted initializer for each existing behavior database to
 add its nullable commit/review/merge columns; it preserves releases and resource rows.
 The initializer does not infer a `merge` grant from an existing activation grant.
-Set `LUFT_GIT_ENDPOINT=host:port` to the private Git gRPC endpoint. Provisioning
-is lazy, after verified Tuist scope, installation binding and author grants;
-there is no public raw-Git, repository-selection or credential endpoint. The Git
-service itself does not isolate tenants: it must stay private and reachable only
-by trusted services. Production enablement also needs the corresponding network
+Set `LUFT_GIT_ENDPOINT=host:port` to the private Git gRPC endpoint. Luft creates
+the repository when a member first opens the organization in an app that lists
+plugins, or on the first save or proposal if that comes earlier, always after
+verifying the Tuist scope; there is no public raw-Git, repository-selection or
+credential endpoint. The Git service itself does not isolate tenants: it must
+stay private and reachable only by trusted services. Production enablement also needs the corresponding network
 policy. Production sets the endpoint through the chart's `git.endpoint`.
+
+`provisioned_at` records that the repository was created. If Enroute later does
+not know it, or lacks an object it should hold, Luft treats the data as lost:
+plugin reads and changes and releases fail with `repository_missing` (503), the
+server logs `Git storage lost data of organization <id>` with Enroute's reason,
+and nothing recreates the repository. [Restoring it](../infra/helm/luft-git/README.md#backup-and-restore) under the
+same key clears the error by itself. To give up on the old contents instead, assign a new key, and
+the next open creates an empty repository:
+
+```sql
+UPDATE organization_ops_repositories
+SET id = gen_random_uuid(), provisioned_at = NULL
+WHERE organization_id = <organization_id>;
+```
+
+Keeping the old key would find the same damaged repository again. Whatever is
+left under it stays in Enroute, and releases pinned to it stop verifying.
+
+The check cannot see a repository that still exists but went back to an older
+state or lost its main branch. Rows from before the `provisioned_at` column are
+recorded on their next use, so an earlier loss goes unnoticed. Server releases
+from before the column still recreate a lost repository on save, so look for the
+log line before rolling back to one.
 
 Proposals fork the observed `refs/heads/main` into
 `refs/heads/releases/<account_id>/<hash>` and write only

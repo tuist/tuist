@@ -168,7 +168,9 @@ defmodule Tuist.Tests.Coverage.RunInputsTest do
       }
     end
 
-    insert_rows("test_module_runs", [module.(1), module.(0)])
+    # Another shard's modules, or another project's under the same run id, are not this shard's.
+    other_project = %{module.(1) | project_id: ProjectsFixtures.project_fixture().id}
+    insert_rows("test_module_runs", [module.(1), module.(0), other_project])
     assert RunInputs.status(project.id, "c1") == :wait
 
     insert_rows("test_module_runs", [module.(1)])

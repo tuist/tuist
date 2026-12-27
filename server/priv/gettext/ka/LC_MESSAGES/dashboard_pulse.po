@@ -1,136 +1,128 @@
-## This file is a PO Template file.
-##
-## "msgid"s here are often extracted from source code.
-## Add new messages manually only if they're dynamic
-## messages that can't be statically extracted.
-##
-## Run "mix gettext.extract" to bring this file up to
-## date. Leave "msgstr"s empty as changing them here has no
-## effect: edit them in PO (.po) files instead.
+#  This file is a PO Template file.
 #
+#  "msgid"s here are often extracted from source code.
+#  Add new messages manually only if they're dynamic
+#  messages that can't be statically extracted.
+#
+#  Run "mix gettext.extract" to bring this file up to
+#  date. Leave "msgstr"s empty as changing them here has no
+#  effect: edit them in PO (.po) files instead.
 msgid ""
-msgstr "Language: ka\nMIME-Version: 1.0\nContent-Type: text/plain; charset=UTF-8\nContent-Transfer-Encoding: 8bit\nPlural-Forms: nplurals=1; plural=0;\n"
+msgstr ""
+"Language: ka\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
 
-#: lib/tuist_web/live/pulse_live.ex:958
+#: lib/tuist_web/live/pulse_live.ex:977
 #, elixir-autogen, elixir-format
 msgid "All log entries with a service name in the selected period, independently of table search. The chart shows entries per interval."
-msgstr "ყველა ლოგის ჩანაწერი სერვისის სახელით შერჩეულ პერიოდში, ცხრილის ძიებისგან დამოუკიდებლად. გრაფიკი აჩვენებს ჩანაწერებს ინტერვალების მიხედვით."
+msgstr "ყველა ჟურნალის ჩანაწერი სერვისის სახელით არჩეულ პერიოდში, ცხრილის ძიებისგან დამოუკიდებლად. გრაფიკი აჩვენებს ჩანაწერებს ინტერვალის მიხედვით."
 
-#: lib/tuist_web/live/pulse_live.ex:992
+#: lib/tuist_web/live/pulse_live.ex:1011
 #, elixir-autogen, elixir-format
 msgid "All recorded spans in the selected period, not distinct traces. The chart shows spans per interval."
-msgstr "ყველა დაფიქსირებული სპანი შერჩეულ პერიოდში, არა უნიკალური ტრეისები. გრაფიკი აჩვენებს სპანებს ინტერვალების მიხედვით."
+msgstr "ყველა ჩაწერილი სპანი არჩეულ პერიოდში, არა განცალკევებული ტრეისები. გრაფიკი აჩვენებს სპანებს ინტერვალის მიხედვით."
 
-#: lib/tuist_web/live/pulse_live.ex:1012
+#: lib/tuist_web/live/pulse_live.ex:1031
 #, elixir-autogen, elixir-format
 msgid "Approximate 95th percentile of span durations over the entire selected period, in milliseconds. The chart shows the percentile per interval."
-msgstr "სპანების ხანგრძლივობის მიახლოებითი 95-ე პროცენტილი მთელ შერჩეულ პერიოდში, მილიწამებში. გრაფიკი აჩვენებს პროცენტილს ინტერვალების მიხედვით."
+msgstr "სპანების ხანგრძლივობის მიახლოებითი 95-ე პროცენტილი მთლიანი არჩეული პერიოდისთვის, მილიწამებში. გრაფიკი აჩვენებს პროცენტილს ინტერვალის მიხედვით."
 
-#: lib/tuist_web/live/pulse_live.ex:1057
+#: lib/tuist_web/live/pulse_live.ex:1076
 #, elixir-autogen, elixir-format
 msgid "Check your query and time range, then try again."
 msgstr "შეამოწმეთ თქვენი მოთხოვნა და დროის დიაპაზონი, შემდეგ კი სცადეთ ხელახლა."
 
-#: lib/tuist_web/live/pulse_live.ex:800
+#: lib/tuist_web/live/pulse_live.ex:803
 #, elixir-autogen, elixir-format
 msgid "Duration (ms)"
-msgstr "ხანგრძლივობა (მწმ)"
+msgstr "ხანგრძლივობა (მს)"
 
 #: lib/tuist_web/live/pulse_live.ex:337
 #, elixir-autogen, elixir-format
 msgid "Each point is the p95 span duration for one interval, not an individual span."
-msgstr "თითოეული წერტილი წარმოადგენს p95 სპანის ხანგრძლივობას ერთი ინტერვალისთვის და არა ინდივიდუალურ სპანს."
+msgstr "თითოეული წერტილი არის p95 სპანის ხანგრძლივობა ერთი ინტერვალისთვის და არა ცალკეული სპანი."
 
-#: lib/tuist_web/live/pulse_live.ex:965
+#: lib/tuist_web/live/pulse_live.ex:984
 #, elixir-autogen, elixir-format
 msgid "Error logs"
-msgstr "შეცდომის ლოგები"
+msgstr "შეცდომის ჟურნალები"
 
-#: lib/tuist_web/live/pulse_live.ex:999
+#: lib/tuist_web/live/pulse_live.ex:1018
 #, elixir-autogen, elixir-format
 msgid "Error spans"
 msgstr "შეცდომის სპანები"
 
-#: lib/tuist_web/live/pulse_live.ex:935
+#: lib/tuist_web/live/pulse_live.ex:954
 #, elixir-autogen, elixir-format
 msgid "Healthy targets"
 msgstr "ჯანსაღი სამიზნეები"
 
-#: lib/tuist_web/live/pulse_live.ex:791
+#: lib/tuist_web/live/pulse_live.ex:794
 #, elixir-autogen, elixir-format
 msgid "Labels"
 msgstr "ლეიბლები"
 
-#: lib/tuist_web/live/pulse_live.ex:916
+#: lib/tuist_web/live/pulse_live.ex:935
 #, elixir-autogen, elixir-format
 msgid "Last 15 minutes"
 msgstr "ბოლო 15 წუთი"
 
-#: lib/tuist_web/live/pulse_live.ex:918
-#: lib/tuist_web/live/pulse_symptoms_live.ex:577
+#: lib/tuist_web/live/pulse_live.ex:937 lib/tuist_web/live/pulse_symptoms_live.ex:580
 #, elixir-autogen, elixir-format
 msgid "Last 24 hours"
 msgstr "ბოლო 24 საათი"
 
-#: lib/tuist_web/live/pulse_live.ex:917
+#: lib/tuist_web/live/pulse_live.ex:936
 #, elixir-autogen, elixir-format
 msgid "Last 6 hours"
 msgstr "ბოლო 6 საათი"
 
-#: lib/tuist_web/live/pulse_live.ex:919
+#: lib/tuist_web/live/pulse_live.ex:938
 #, elixir-autogen, elixir-format
 msgid "Last hour"
 msgstr "ბოლო საათი"
 
-#: lib/tuist_web/live/pulse_live.ex:792
+#: lib/tuist_web/live/pulse_live.ex:795
 #, elixir-autogen, elixir-format
 msgid "Latest value"
 msgstr "უახლესი მნიშვნელობა"
 
-#: lib/tuist_web/live/pulse_error_live.ex:173
-#: lib/tuist_web/live/pulse_error_live.ex:261
-#: lib/tuist_web/live/pulse_live.ex:817
-#: lib/tuist_web/live/pulse_live.ex:832
+#: lib/tuist_web/live/pulse_error_live.ex:173 lib/tuist_web/live/pulse_error_live.ex:261 lib/tuist_web/live/pulse_live.ex:820 lib/tuist_web/live/pulse_live.ex:835
 #, elixir-autogen, elixir-format
 msgid "Level"
 msgstr "დონე"
 
-#: lib/tuist_web/live/pulse_live.ex:955
+#: lib/tuist_web/live/pulse_live.ex:974
 #, elixir-autogen, elixir-format
 msgid "Log entries"
 msgstr "ლოგის ჩანაწერები"
 
-#: lib/tuist_web/live/pulse_live.ex:968
+#: lib/tuist_web/live/pulse_live.ex:987
 #, elixir-autogen, elixir-format
 msgid "Log entries labelled error or fatal in the selected period. The chart shows entries per interval."
-msgstr "არჩეულ პერიოდში შეცდომად (error) ან კრიტიკულად (fatal) მონიშნული ლოგის ჩანაწერები. დიაგრამა ასახავს ჩანაწერებს ინტერვალების მიხედვით."
+msgstr "ლოგის ჩანაწერები, რომლებიც მონიშნულია როგორც error ან fatal შერჩეულ პერიოდში. გრაფიკი აჩვენებს ჩანაწერებს ინტერვალების მიხედვით."
 
-#: lib/tuist_web/live/pulse_live.ex:978
+#: lib/tuist_web/live/pulse_live.ex:997
 #, elixir-autogen, elixir-format
 msgid "Log entries labelled warn or warning in the selected period. The chart shows entries per interval."
-msgstr "არჩეულ პერიოდში გაფრთხილებად (warn/warning) მონიშნული ლოგის ჩანაწერები. დიაგრამა ასახავს ჩანაწერებს ინტერვალების მიხედვით."
+msgstr "ლოგის ჩანაწერები, რომლებიც მონიშნულია როგორც warn ან warning შერჩეულ პერიოდში. გრაფიკი აჩვენებს ჩანაწერებს ინტერვალების მიხედვით."
 
-#: lib/tuist_web/live/pulse_live.ex:906
-#: lib/tuist_web/live/pulse_symptom_live.ex:462
-#: lib/tuist_web/live/pulse_symptoms_live.ex:451
+#: lib/tuist_web/live/pulse_live.ex:925 lib/tuist_web/live/pulse_symptom_live.ex:460 lib/tuist_web/live/pulse_symptoms_live.ex:454
 #, elixir-autogen, elixir-format
 msgid "Logs"
 msgstr "ლოგები"
 
-#: lib/tuist_web/live/pulse_error_live.ex:355
-#: lib/tuist_web/live/pulse_live.ex:818
+#: lib/tuist_web/live/pulse_error_live.ex:355 lib/tuist_web/live/pulse_live.ex:821
 #, elixir-autogen, elixir-format
 msgid "Message"
 msgstr "შეტყობინება"
 
-#: lib/tuist_web/live/pulse_live.ex:790
+#: lib/tuist_web/live/pulse_live.ex:793
 #, elixir-autogen, elixir-format
 msgid "Metric"
 msgstr "მეტრიკა"
 
-#: lib/tuist_web/live/pulse_live.ex:905
-#: lib/tuist_web/live/pulse_symptom_live.ex:460
-#: lib/tuist_web/live/pulse_symptoms_live.ex:450
+#: lib/tuist_web/live/pulse_live.ex:924 lib/tuist_web/live/pulse_symptom_live.ex:458 lib/tuist_web/live/pulse_symptoms_live.ex:453
 #, elixir-autogen, elixir-format
 msgid "Metrics"
 msgstr "მეტრიკები"
@@ -140,174 +132,160 @@ msgstr "მეტრიკები"
 msgid "No measurements in this period"
 msgstr "ამ პერიოდში გაზომვები არ არის"
 
-#: lib/tuist_web/live/pulse_live.ex:465
+#: lib/tuist_web/live/pulse_live.ex:468
 #, elixir-autogen, elixir-format
 msgid "No telemetry matches this query and time range."
-msgstr "ამ მოთხოვნასა და დროის ინტერვალში ტელემეტრია არ იძებნება."
+msgstr "ამ მოთხოვნას და დროის შუალედს ტელემეტრიის მონაცემები არ ემთხვევა."
 
-#: lib/tuist_web/live/pulse_live.ex:257
-#: lib/tuist_web/live/pulse_symptoms_live.ex:138
+#: lib/tuist_web/live/pulse_live.ex:257 lib/tuist_web/live/pulse_symptoms_live.ex:138
 #, elixir-autogen, elixir-format
 msgid "Period:"
 msgstr "პერიოდი:"
 
-#: lib/tuist_web/live/pulse_live.ex:1067
+#: lib/tuist_web/live/pulse_live.ex:1086
 #, elixir-autogen, elixir-format
 msgid "Pulse could not complete this query. Adjust the query or refresh to try again."
-msgstr "Pulse-მა ვერ შეასრულა ეს მოთხოვნა. შეცვალეთ მოთხოვნა ან განაახლეთ გვერდი ხელახლა სცადეთ."
+msgstr "Pulse-მა ვერ შეასრულა მოთხოვნა. შეცვალეთ მოთხოვნა ან განაახლეთ გვერდი ხელახლა ცდისთვის."
 
-#: lib/tuist_web/live/pulse_live.ex:925
+#: lib/tuist_web/live/pulse_live.ex:944
 #, elixir-autogen, elixir-format
 msgid "Reporting targets"
-msgstr "სამიზნეები ანგარიშგებისთვის"
+msgstr "ანგარიშგების სამიზნეები"
 
 #: lib/tuist_web/live/pulse_live.ex:251
 #, elixir-autogen, elixir-format
 msgid "Resume live"
-msgstr "დაუბრუნდეთ პირდაპირ რეჟიმს"
+msgstr "პირდაპირი რეჟიმის გაგრძელება"
 
-#: lib/tuist_web/live/pulse_live.ex:799
+#: lib/tuist_web/live/pulse_live.ex:802
 #, elixir-autogen, elixir-format
 msgid "Root span"
-msgstr "ფესვა (Root span)"
+msgstr "საწყისი სპანი"
 
-#: lib/tuist_web/live/pulse_live.ex:442
+#: lib/tuist_web/live/pulse_live.ex:445
 #, elixir-autogen, elixir-format
 msgid "Run query"
-msgstr "მოთხოვნის შესრულება"
+msgstr "მოთხოვნის გაშვება"
 
 #: lib/tuist_web/live/pulse_live.ex:388
 #, elixir-autogen, elixir-format
 msgid "Search telemetry"
-msgstr "ტელემეტრიის ძებნა"
+msgstr "ტელემეტრიის ძიება"
 
-#: lib/tuist_web/live/pulse_live.ex:387
-#: lib/tuist_web/live/pulse_symptoms_live.ex:224
+#: lib/tuist_web/live/pulse_live.ex:387 lib/tuist_web/live/pulse_symptoms_live.ex:224
 #, elixir-autogen, elixir-format
 msgid "Search..."
-msgstr "ძებნა..."
+msgstr "ძიება..."
 
-#: lib/tuist_web/live/pulse_live.ex:522
-#: lib/tuist_web/live/pulse_live.ex:798
-#: lib/tuist_web/live/pulse_live.ex:807
-#: lib/tuist_web/live/pulse_live.ex:816
-#: lib/tuist_web/live/pulse_live.ex:831
-#: lib/tuist_web/live/pulse_symptom_live.ex:209
+#: lib/tuist_web/live/pulse_live.ex:525 lib/tuist_web/live/pulse_live.ex:801 lib/tuist_web/live/pulse_live.ex:810 lib/tuist_web/live/pulse_live.ex:819 lib/tuist_web/live/pulse_live.ex:834 lib/tuist_web/live/pulse_symptom_live.ex:207
 #, elixir-autogen, elixir-format
 msgid "Service"
 msgstr "სერვისი"
 
-#: lib/tuist_web/live/pulse_live.ex:989
+#: lib/tuist_web/live/pulse_live.ex:1008
 #, elixir-autogen, elixir-format
 msgid "Spans"
 msgstr "სპანები"
 
-#: lib/tuist_web/live/pulse_live.ex:1002
+#: lib/tuist_web/live/pulse_live.ex:1021
 #, elixir-autogen, elixir-format
 msgid "Spans with error status in the selected period. The chart shows spans per interval."
-msgstr "სპანები შეცდომის სტატუსით შერჩეულ პერიოდში. გრაფიკზე ნაჩვენებია სპანების რაოდენობა ინტერვალების მიხედვით."
+msgstr "სპანები შეცდომის სტატუსით არჩეულ პერიოდში. გრაფიკი აჩვენებს სპანების რაოდენობას თითოეულ ინტერვალში."
 
-#: lib/tuist_web/live/pulse_live.ex:797
+#: lib/tuist_web/live/pulse_live.ex:800
 #, elixir-autogen, elixir-format
 msgid "Started (UTC)"
-msgstr "დაწყებული (UTC)"
+msgstr "დაწყებულია (UTC)"
 
-#: lib/tuist_web/live/pulse_live.ex:944
+#: lib/tuist_web/live/pulse_live.ex:963
 #, elixir-autogen, elixir-format
 msgid "Targets reporting up = 0 at the end of the period. Missing samples are not counted as unhealthy."
-msgstr "მიზნები, რომლებიც პერიოდის ბოლოს ანგარიშობენ up = 0-ს. გამოტოვებული ნიმუშები არ ითვლება ჯანმრთელად."
+msgstr "პერიოდის ბოლოს up=0 სტატუსის მქონე სამიზნეები. გამოტოვებული ნიმუშები არასტაბილურად არ ჩაითვლება."
 
-#: lib/tuist_web/live/pulse_live.ex:937
+#: lib/tuist_web/live/pulse_live.ex:956
 #, elixir-autogen, elixir-format
 msgid "Targets reporting up = 1 at the end of the period."
-msgstr "მიზნები, რომლებიც პერიოდის ბოლოს ანგარიშობენ up = 1-ს."
+msgstr "პერიოდის ბოლოს up=1 სტატუსის მქონე სამიზნეები."
 
-#: lib/tuist_web/live/pulse_live.ex:928
+#: lib/tuist_web/live/pulse_live.ex:947
 #, elixir-autogen, elixir-format
 msgid "Targets with an up sample at the end of the period. The chart shows the target count over time."
-msgstr "მიზნები up ნიმუშით პერიოდის ბოლოს. გრაფიკზე ნაჩვენებია მიზნების რაოდენობა დროის განმავლობაში."
+msgstr "სამიზნეები, რომლებსაც პერიოდის ბოლოს აქვთ up ნიმუში. გრაფიკი აჩვენებს სამიზნეების რაოდენობას დროთა განმავლობაში."
 
-#: lib/tuist_web/live/pulse_live.ex:588
+#: lib/tuist_web/live/pulse_live.ex:591
 #, elixir-autogen, elixir-format
 msgid "Telemetry pages"
 msgstr "ტელემეტრიის გვერდები"
 
-#: lib/tuist_web/live/pulse_live.ex:449
+#: lib/tuist_web/live/pulse_live.ex:452
 #, elixir-autogen, elixir-format
 msgid "Telemetry unavailable"
 msgstr "ტელემეტრია მიუწვდომელია"
 
-#: lib/tuist_web/live/pulse_live.ex:1054
+#: lib/tuist_web/live/pulse_live.ex:1073
 #, elixir-autogen, elixir-format
 msgid "The Pulse connection is not configured. Contact your administrator."
-msgstr "Pulse-თან კავშირი არ არის კონფიგურირებული. დაუკავშირდით თქვენს ადმინისტრატორს."
+msgstr "Pulse-ის კავშირი არ არის კონფიგურირებული. დაუკავშირდით თქვენს ადმინისტრატორს."
 
-#: lib/tuist_web/live/pulse_live.ex:1061
+#: lib/tuist_web/live/pulse_live.ex:1080
 #, elixir-autogen, elixir-format
 msgid "This query exceeds the result limit. Narrow the time range or native query and try again."
-msgstr "მოთხოვნა აღემატება შედეგების ლიმიტს. შეამცირეთ დროის დიაპაზონი ან ნატიური მოთხოვნა და სცადეთ ხელახლა."
+msgstr "ეს მოთხოვნა აღემატება შედეგების ლიმიტს. შეამცირეთ დროის შუალედი ან native query და სცადეთ ხელახლა."
 
-#: lib/tuist_web/live/pulse_error_live.ex:115
-#: lib/tuist_web/live/pulse_error_live.ex:258
-#: lib/tuist_web/live/pulse_live.ex:815
+#: lib/tuist_web/live/pulse_error_live.ex:115 lib/tuist_web/live/pulse_error_live.ex:258 lib/tuist_web/live/pulse_live.ex:818
 #, elixir-autogen, elixir-format
 msgid "Time (UTC)"
 msgstr "დრო (UTC)"
 
-#: lib/tuist_web/live/pulse_error_live.ex:132
-#: lib/tuist_web/live/pulse_live.ex:801
-#: lib/tuist_web/live/pulse_live.ex:819
+#: lib/tuist_web/live/pulse_error_live.ex:132 lib/tuist_web/live/pulse_live.ex:804 lib/tuist_web/live/pulse_live.ex:822
 #, elixir-autogen, elixir-format
 msgid "Trace ID"
 msgstr "Trace ID"
 
-#: lib/tuist_web/live/pulse_live.ex:907
-#: lib/tuist_web/live/pulse_symptom_live.ex:461
-#: lib/tuist_web/live/pulse_symptoms_live.ex:452
+#: lib/tuist_web/live/pulse_live.ex:926 lib/tuist_web/live/pulse_symptom_live.ex:459 lib/tuist_web/live/pulse_symptoms_live.ex:455
 #, elixir-autogen, elixir-format
 msgid "Traces"
 msgstr "ტრეისები"
 
-#: lib/tuist_web/live/pulse_live.ex:941
+#: lib/tuist_web/live/pulse_live.ex:960
 #, elixir-autogen, elixir-format
 msgid "Unhealthy targets"
-msgstr "არაჯანსაღი სამიზნეები"
+msgstr "არასტაბილური სამიზნეები"
 
-#: lib/tuist_web/live/pulse_live.ex:975
+#: lib/tuist_web/live/pulse_live.ex:994
 #, elixir-autogen, elixir-format
 msgid "Warning logs"
-msgstr "გაფრთხილების ჟურნალი"
+msgstr "გაფრთხილების ლოგები"
 
-#: lib/tuist_web/live/pulse_live.ex:1009
+#: lib/tuist_web/live/pulse_live.ex:1028
 #, elixir-autogen, elixir-format
 msgid "p95 span duration"
 msgstr "p95 სპანის ხანგრძლივობა"
 
-#: lib/tuist_web/live/pulse_live.ex:651
+#: lib/tuist_web/live/pulse_live.ex:654
 #, elixir-autogen, elixir-format
 msgid "vs previous 15 minutes"
 msgstr "წინა 15 წუთთან შედარებით"
 
-#: lib/tuist_web/live/pulse_live.ex:653
-#: lib/tuist_web/live/pulse_symptoms_live.ex:584
+#: lib/tuist_web/live/pulse_live.ex:656 lib/tuist_web/live/pulse_symptoms_live.ex:587
 #, elixir-autogen, elixir-format
 msgid "vs previous 24 hours"
 msgstr "წინა 24 საათთან შედარებით"
 
-#: lib/tuist_web/live/pulse_live.ex:652
+#: lib/tuist_web/live/pulse_live.ex:655
 #, elixir-autogen, elixir-format
 msgid "vs previous 6 hours"
 msgstr "წინა 6 საათთან შედარებით"
 
-#: lib/tuist_web/live/pulse_live.ex:654
+#: lib/tuist_web/live/pulse_live.ex:657
 #, elixir-autogen, elixir-format
 msgid "vs previous hour"
 msgstr "წინა საათთან შედარებით"
 
-#: lib/tuist_web/live/pulse_live.ex:910
+#: lib/tuist_web/live/pulse_live.ex:929
 #, elixir-autogen, elixir-format
 msgid "Text search (* for all)"
-msgstr "ტექსტური ძებნა (* ყველასთვის)"
+msgstr "ტექსტის ძიება (* ყველასთვის)"
 
 #: lib/tuist_web/live/pulse_error_live.ex:548
 #, elixir-autogen, elixir-format
@@ -319,39 +297,27 @@ msgstr "დამატებითი მონაცემები"
 msgid "Contexts"
 msgstr "კონტექსტები"
 
-#: lib/tuist_web/live/pulse_error_live.ex:119
-#: lib/tuist_web/live/pulse_error_live.ex:267
-#: lib/tuist_web/live/pulse_error_live.ex:376
-#: lib/tuist_web/live/pulse_live.ex:528
-#: lib/tuist_web/live/pulse_live.ex:833
-#: lib/tuist_web/live/pulse_symptom_live.ex:210
+#: lib/tuist_web/live/pulse_error_live.ex:119 lib/tuist_web/live/pulse_error_live.ex:267 lib/tuist_web/live/pulse_error_live.ex:376 lib/tuist_web/live/pulse_live.ex:531 lib/tuist_web/live/pulse_live.ex:836 lib/tuist_web/live/pulse_symptom_live.ex:208
 #, elixir-autogen, elixir-format
 msgid "Environment"
 msgstr "გარემო"
 
-#: lib/tuist_web/live/pulse_live.ex:1023
+#: lib/tuist_web/live/pulse_live.ex:1042
 #, elixir-autogen, elixir-format
 msgid "Error events"
 msgstr "შეცდომის მოვლენები"
 
-#: lib/tuist_web/live/pulse_error_live.ex:87
-#: lib/tuist_web/live/pulse_live.ex:908
-#: lib/tuist_web/live/pulse_symptom_live.ex:463
-#: lib/tuist_web/live/pulse_symptoms_live.ex:453
+#: lib/tuist_web/live/pulse_error_live.ex:87 lib/tuist_web/live/pulse_live.ex:927 lib/tuist_web/live/pulse_symptom_live.ex:461 lib/tuist_web/live/pulse_symptoms_live.ex:456
 #, elixir-autogen, elixir-format
 msgid "Errors"
 msgstr "შეცდომები"
 
-#: lib/tuist_web/live/pulse_error_live.ex:127
-#: lib/tuist_web/live/pulse_error_live.ex:273
+#: lib/tuist_web/live/pulse_error_live.ex:127 lib/tuist_web/live/pulse_error_live.ex:273
 #, elixir-autogen, elixir-format
 msgid "Event ID"
 msgstr "მოვლენის ID"
 
-#: lib/tuist_web/live/pulse_error_live.ex:220
-#: lib/tuist_web/live/pulse_live.ex:574
-#: lib/tuist_web/live/pulse_live.ex:808
-#: lib/tuist_web/live/pulse_symptom_live.ex:288
+#: lib/tuist_web/live/pulse_error_live.ex:220 lib/tuist_web/live/pulse_live.ex:577 lib/tuist_web/live/pulse_live.ex:811 lib/tuist_web/live/pulse_symptom_live.ex:286
 #, elixir-autogen, elixir-format
 msgid "Events"
 msgstr "მოვლენები"
@@ -371,34 +337,30 @@ msgstr "გამონაკლისი"
 msgid "External"
 msgstr "გარე"
 
-#: lib/tuist_web/live/pulse_live.ex:760
-#: lib/tuist_web/live/pulse_live.ex:809
+#: lib/tuist_web/live/pulse_live.ex:763 lib/tuist_web/live/pulse_live.ex:812
 #, elixir-autogen, elixir-format
 msgid "First seen"
-msgstr "პირველად გამოჩნდა"
+msgstr "პირველად დაფიქსირებული"
 
 #: lib/tuist_web/live/pulse_error_live.ex:197
 #, elixir-autogen, elixir-format
 msgid "First seen in this period"
-msgstr "ამ პერიოდში პირველად გამოჩნდა"
+msgstr "პირველად დაფიქსირებული ამ პერიოდში"
 
 #: lib/tuist_web/live/pulse_error_live.ex:413
 #, elixir-autogen, elixir-format
 msgid "In app"
 msgstr "აპლიკაციაში"
 
-#: lib/tuist_web/live/pulse_live.ex:495
-#: lib/tuist_web/live/pulse_live.ex:806
+#: lib/tuist_web/live/pulse_live.ex:498 lib/tuist_web/live/pulse_live.ex:809
 #, elixir-autogen, elixir-format
 msgid "Issue"
-msgstr "შეცდომა"
+msgstr "პრობლემა"
 
-#: lib/tuist_web/live/pulse_error_live.ex:202
-#: lib/tuist_web/live/pulse_live.ex:759
-#: lib/tuist_web/live/pulse_live.ex:810
+#: lib/tuist_web/live/pulse_error_live.ex:202 lib/tuist_web/live/pulse_live.ex:762 lib/tuist_web/live/pulse_live.ex:813
 #, elixir-autogen, elixir-format
 msgid "Last seen"
-msgstr "ბოლოს გამოჩნდა"
+msgstr "ბოლოს დაფიქსირებული"
 
 #: lib/tuist_web/live/pulse_error_live.ex:371
 #, elixir-autogen, elixir-format
@@ -415,32 +377,27 @@ msgstr "გამონაკლისი არ დაფიქსირებ�
 msgid "No stack frames recorded"
 msgstr "სტეკის ფრეიმები არ ჩაწერილა"
 
-#: lib/tuist_web/live/pulse_error_live.ex:158
-#: lib/tuist_web/live/pulse_error_live.ex:211
-#: lib/tuist_web/live/pulse_error_live.ex:248
-#: lib/tuist_web/live/pulse_symptom_live.ex:267
+#: lib/tuist_web/live/pulse_error_live.ex:158 lib/tuist_web/live/pulse_error_live.ex:211 lib/tuist_web/live/pulse_error_live.ex:248 lib/tuist_web/live/pulse_symptom_live.ex:265
 #, elixir-autogen, elixir-format
 msgid "Occurrences"
-msgstr "შემთხვევები"
+msgstr "გამოვლენები"
 
-#: lib/tuist_web/live/pulse_error_live.ex:123
-#: lib/tuist_web/live/pulse_error_live.ex:270
-#: lib/tuist_web/live/pulse_error_live.ex:380
+#: lib/tuist_web/live/pulse_error_live.ex:123 lib/tuist_web/live/pulse_error_live.ex:270 lib/tuist_web/live/pulse_error_live.ex:380
 #, elixir-autogen, elixir-format
 msgid "Release"
-msgstr "გამოცემა"
+msgstr "რელიზი"
 
 #: lib/tuist_web/live/pulse_error_live.ex:356
 #, elixir-autogen, elixir-format
 msgid "Stack trace"
-msgstr "სტეკის ტრასირება"
+msgstr "სტეკის ტრეისი"
 
 #: lib/tuist_web/live/pulse_error_live.ex:457
 #, elixir-autogen, elixir-format
 msgid "Tags"
-msgstr "ჭდეები"
+msgstr "ტეგები"
 
-#: lib/tuist_web/live/pulse_live.ex:1043
+#: lib/tuist_web/live/pulse_live.ex:1062
 #, elixir-autogen, elixir-format
 msgid "Affected services"
 msgstr "დაზარალებული სერვისები"
@@ -448,16 +405,14 @@ msgstr "დაზარალებული სერვისები"
 #: lib/tuist_web/live/pulse_error_live.ex:86
 #, elixir-autogen, elixir-format
 msgid "Back to issue"
-msgstr "უკან პრობლემაზე"
+msgstr "პრობლემაზე დაბრუნება"
 
-#: lib/tuist_web/live/pulse_live.ex:1046
+#: lib/tuist_web/live/pulse_live.ex:1065
 #, elixir-autogen, elixir-format
 msgid "Distinct named services with Sentry events in the selected period. The chart shows affected services per interval."
-msgstr "Sentry-ის მოვლენების მქონე განსხვავებული დასახელებული სერვისები შერჩეულ პერიოდში. დიაგრამა აჩვენებს დაზარალებულ სერვისებს ინტერვალების მიხედვით."
+msgstr "უნიკალური სახელების მქონე სერვისები Sentry-ის მოვლენებით მითითებულ პერიოდში. გრაფიკი აჩვენებს დაზარალებულ სერვისებს თითოეული ინტერვალისთვის."
 
-#: lib/tuist_web/live/pulse_error_live.ex:42
-#: lib/tuist_web/live/pulse_error_live.ex:95
-#: lib/tuist_web/live/pulse_error_live.ex:105
+#: lib/tuist_web/live/pulse_error_live.ex:42 lib/tuist_web/live/pulse_error_live.ex:95 lib/tuist_web/live/pulse_error_live.ex:105
 #, elixir-autogen, elixir-format
 msgid "Error details"
 msgstr "შეცდომის დეტალები"
@@ -472,32 +427,30 @@ msgstr "შეცდომის დეტალები მიუწვდო�
 msgid "Event details"
 msgstr "მოვლენის დეტალები"
 
-#: lib/tuist_web/live/pulse_live.ex:550
+#: lib/tuist_web/live/pulse_live.ex:553
 #, elixir-autogen, elixir-format
 msgid "Events over the selected period"
-msgstr "მოვლენები შერჩეულ პერიოდში"
+msgstr "მოვლენები მითითებულ პერიოდში"
 
-#: lib/tuist_web/live/pulse_live.ex:1033
+#: lib/tuist_web/live/pulse_live.ex:1052
 #, elixir-autogen, elixir-format
 msgid "Fatal events"
-msgstr "კრიტიკული მოვლენები"
+msgstr "ფატალური მოვლენები"
 
 #: lib/tuist_web/live/pulse_error_live.ex:278
 #, elixir-autogen, elixir-format
 msgid "No occurrences in this period"
-msgstr "ამ პერიოდში შემთხვევები არ ფიქსირდება"
+msgstr "ამ პერიოდში მოვლენები არ არის"
 
-#: lib/tuist_web/live/pulse_error_live.ex:182
-#: lib/tuist_web/live/pulse_live.ex:731
-#: lib/tuist_web/live/pulse_symptom_live.ex:409
+#: lib/tuist_web/live/pulse_error_live.ex:182 lib/tuist_web/live/pulse_live.ex:734 lib/tuist_web/live/pulse_symptom_live.ex:407
 #, elixir-autogen, elixir-format
 msgid "Not recorded"
-msgstr "არ არის ჩაწერილი"
+msgstr "არ აღრიცხულა"
 
 #: lib/tuist_web/live/pulse_error_live.ex:285
 #, elixir-autogen, elixir-format
 msgid "Occurrence pages"
-msgstr "შემთხვევის გვერდები"
+msgstr "მოვლენების გვერდები"
 
 #: lib/tuist_web/live/pulse_error_live.ex:190
 #, elixir-autogen, elixir-format
@@ -507,17 +460,17 @@ msgstr "პლატფორმა"
 #: lib/tuist_web/live/pulse_error_live.ex:695
 #, elixir-autogen, elixir-format
 msgid "Pulse could not load these details. Return to Errors and try again."
-msgstr "Pulse-მა ვერ ჩატვირთა ეს დეტალები. დაბრუნდით შეცდომებზე და სცადეთ ხელახლა."
+msgstr "Pulse-მა ვერ ჩატვირთა ეს დეტალები. დაბრუნდით შეცდომებში და სცადეთ ხელახლა."
 
-#: lib/tuist_web/live/pulse_live.ex:1026
+#: lib/tuist_web/live/pulse_live.ex:1045
 #, elixir-autogen, elixir-format
 msgid "Sentry events in the selected period, not grouped issues. The chart shows events per interval."
-msgstr "Sentry-ის მოვლენები შერჩეულ პერიოდში, დაჯგუფებული პრობლემების გარეშე. გრაფიკი აჩვენებს მოვლენებს ინტერვალების მიხედვით."
+msgstr "Sentry-ის მოვლენები შერჩეულ პერიოდში, დაჯგუფებული პრობლემების გარეშე. გრაფიკი აჩვენებს მოვლენებს ინტერვალის მიხედვით."
 
-#: lib/tuist_web/live/pulse_live.ex:1036
+#: lib/tuist_web/live/pulse_live.ex:1055
 #, elixir-autogen, elixir-format
 msgid "Sentry events labelled fatal in the selected period. The chart shows events per interval."
-msgstr "Sentry-ის მოვლენები, რომლებიც შერჩეულ პერიოდში fatal-ად იყო მონიშნული. გრაფიკი აჩვენებს მოვლენებს ინტერვალების მიხედვით."
+msgstr "Sentry-ის ფატალურად მონიშნული მოვლენები შერჩეულ პერიოდში. გრაფიკი აჩვენებს მოვლენებს ინტერვალის მიხედვით."
 
 #: lib/tuist_web/live/pulse_error_live.ex:137
 #, elixir-autogen, elixir-format
@@ -529,10 +482,10 @@ msgstr "Span ID"
 msgid "This issue or event was not found in the selected period."
 msgstr "ეს პრობლემა ან მოვლენა შერჩეულ პერიოდში ვერ მოიძებნა."
 
-#: lib/tuist_web/live/pulse_live.ex:547
+#: lib/tuist_web/live/pulse_live.ex:550
 #, elixir-autogen, elixir-format
 msgid "Trend"
-msgstr "ტრენდი"
+msgstr "ტენდენცია"
 
 #: lib/tuist_web/live/pulse_error_live.ex:364
 #, elixir-autogen, elixir-format
@@ -542,12 +495,12 @@ msgstr "მოვლენის ნახვა"
 #: lib/tuist_web/live/pulse_error_live.ex:386
 #, elixir-autogen, elixir-format
 msgid "This event recorded a message, not an exception."
-msgstr "ამ მოვლენაში ჩაიწერა შეტყობინება, არა გამონაკლისი."
+msgstr "ეს მოვლენა ჩაიწერა შეტყობინებად და არა გამონაკლისად."
 
 #: lib/tuist_web/live/pulse_error_live.ex:524
 #, elixir-autogen, elixir-format
 msgid "Breadcrumbs"
-msgstr "ნავიგაციის ბილიკები"
+msgstr "ბრედქრამბები"
 
 #: lib/tuist_web/live/pulse_error_live.ex:570
 #, elixir-autogen, elixir-format
@@ -574,61 +527,58 @@ msgstr "ვერსია"
 msgid "Unavailable"
 msgstr "მიუწვდომელია"
 
-#: lib/tuist_web/live/pulse_live.ex:753
+#: lib/tuist_web/live/pulse_live.ex:756
 #, elixir-autogen, elixir-format
 msgid "Seen in %{count} environment"
 msgid_plural "Seen in %{count} environments"
 msgstr[0] "ნანახია %{count} გარემოში"
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:363
+#: lib/tuist_web/live/pulse_symptoms_live.ex:366
 #, elixir-autogen, elixir-format
 msgid "Activity"
 msgstr "აქტივობა"
 
-#: lib/tuist_web/live/pulse_symptom_live.ex:439
+#: lib/tuist_web/live/pulse_symptom_live.ex:437
 #, elixir-autogen, elixir-format
 msgid "Annotated"
 msgstr "ანოტირებული"
 
-#: lib/tuist_web/live/pulse_symptom_live.ex:332
+#: lib/tuist_web/live/pulse_symptom_live.ex:330
 #, elixir-autogen, elixir-format
 msgid "At"
-msgstr "დრო"
+msgstr "როცა"
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:487
+#: lib/tuist_web/live/pulse_symptoms_live.ex:490
 #, elixir-autogen, elixir-format
 msgid "Audit"
 msgstr "აუდიტი"
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:479
+#: lib/tuist_web/live/pulse_symptoms_live.ex:482
 #, elixir-autogen, elixir-format
 msgid "Availability"
 msgstr "ხელმისაწვდომობა"
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:486
+#: lib/tuist_web/live/pulse_symptoms_live.ex:489
 #, elixir-autogen, elixir-format
 msgid "Board"
 msgstr "დაფა"
 
-#: lib/tuist_web/live/pulse_symptom_live.ex:223
-#: lib/tuist_web/live/pulse_symptoms_live.ex:333
-#: lib/tuist_web/live/pulse_symptoms_live.ex:515
+#: lib/tuist_web/live/pulse_symptom_live.ex:221 lib/tuist_web/live/pulse_symptoms_live.ex:336 lib/tuist_web/live/pulse_symptoms_live.ex:518
 #, elixir-autogen, elixir-format
 msgid "Confidence"
-msgstr "ნდობა"
+msgstr "სანდოობა"
 
-#: lib/tuist_web/live/pulse_symptom_live.ex:435
+#: lib/tuist_web/live/pulse_symptom_live.ex:433
 #, elixir-autogen, elixir-format
 msgid "De-escalated"
-msgstr "დე-ესკალაცია"
+msgstr "დეესკალაცია"
 
-#: lib/tuist_web/live/pulse_symptom_live.ex:466
-#: lib/tuist_web/live/pulse_symptoms_live.ex:456
+#: lib/tuist_web/live/pulse_symptom_live.ex:464 lib/tuist_web/live/pulse_symptoms_live.ex:459
 #, elixir-autogen, elixir-format
 msgid "Deployments"
-msgstr "განთავსებები"
+msgstr "განლაგებები"
 
-#: lib/tuist_web/live/pulse_symptom_live.ex:240
+#: lib/tuist_web/live/pulse_symptom_live.ex:238
 #, elixir-autogen, elixir-format
 msgid "Detection feedback"
 msgstr "აღმოჩენის უკუკავშირი"
@@ -638,27 +588,27 @@ msgstr "აღმოჩენის უკუკავშირი"
 msgid "Detection feedback saved."
 msgstr "აღმოჩენის უკუკავშირი შენახულია."
 
-#: lib/tuist_web/live/pulse_symptom_live.ex:434
+#: lib/tuist_web/live/pulse_symptom_live.ex:432
 #, elixir-autogen, elixir-format
 msgid "Escalated"
-msgstr "ესკალირებული"
+msgstr "ესკალაცია"
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:323
+#: lib/tuist_web/live/pulse_symptoms_live.ex:326
 #, elixir-autogen, elixir-format
 msgid "Estimated probability that this service is degraded, not the percentage of requests affected."
-msgstr "შეფასებული ალბათობა, რომ ეს სერვისი გაუარესდა და არა მოთხოვნების პროცენტული მაჩვენებელი, რომლებზეც გავლენა იქონია."
+msgstr "ამ სერვისის გაუარესების სავარაუდო ალბათობა და არა იმ მოთხოვნების პროცენტული წილი, რომლებზეც ის მოქმედებს."
 
-#: lib/tuist_web/live/pulse_symptom_live.ex:341
+#: lib/tuist_web/live/pulse_symptom_live.ex:339
 #, elixir-autogen, elixir-format
 msgid "Evidence"
 msgstr "მტკიცებულება"
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:304
+#: lib/tuist_web/live/pulse_symptoms_live.ex:307
 #, elixir-autogen, elixir-format
 msgid "Evidence sources"
 msgstr "მტკიცებულების წყაროები"
 
-#: lib/tuist_web/live/pulse_symptom_live.ex:347
+#: lib/tuist_web/live/pulse_symptom_live.ex:345
 #, elixir-autogen, elixir-format
 msgid "Example IDs"
 msgstr "მაგალითის ID-ები"
@@ -678,249 +628,237 @@ msgstr "24 საათის განმავლობაში"
 msgid "For 7 days"
 msgstr "7 დღის განმავლობაში"
 
-#: lib/tuist_web/live/pulse_symptom_live.ex:368
+#: lib/tuist_web/live/pulse_symptom_live.ex:366
 #, elixir-autogen, elixir-format
 msgid "History"
 msgstr "ისტორია"
 
-#: lib/tuist_web/live/pulse_symptom_live.ex:212
+#: lib/tuist_web/live/pulse_symptom_live.ex:210
 #, elixir-autogen, elixir-format
 msgid "Impact"
 msgstr "გავლენა"
 
-#: lib/tuist_web/live/pulse_symptom_live.ex:324
+#: lib/tuist_web/live/pulse_symptom_live.ex:322
 #, elixir-autogen, elixir-format
 msgid "Kind"
 msgstr "ტიპი"
 
-#: lib/tuist_web/live/pulse_symptom_live.ex:465
-#: lib/tuist_web/live/pulse_symptoms_live.ex:455
+#: lib/tuist_web/live/pulse_symptom_live.ex:463 lib/tuist_web/live/pulse_symptoms_live.ex:458
 #, elixir-autogen, elixir-format
 msgid "Kubernetes events"
 msgstr "Kubernetes-ის მოვლენები"
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:578
+#: lib/tuist_web/live/pulse_symptoms_live.ex:581
 #, elixir-autogen, elixir-format
 msgid "Last 30 days"
 msgstr "ბოლო 30 დღე"
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:579
+#: lib/tuist_web/live/pulse_symptoms_live.ex:582
 #, elixir-autogen, elixir-format
 msgid "Last 7 days"
 msgstr "ბოლო 7 დღე"
 
-#: lib/tuist_web/live/pulse_symptom_live.ex:230
+#: lib/tuist_web/live/pulse_symptom_live.ex:228
 #, elixir-autogen, elixir-format
 msgid "Last updated"
 msgstr "ბოლო განახლება"
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:477
+#: lib/tuist_web/live/pulse_symptoms_live.ex:480
 #, elixir-autogen, elixir-format
 msgid "Latency"
 msgstr "დაყოვნება"
 
-#: lib/tuist_web/live/pulse_symptom_live.ex:360
+#: lib/tuist_web/live/pulse_symptom_live.ex:358
 #, elixir-autogen, elixir-format
 msgid "Masked excerpts"
-msgstr "დამალული ამონარიდები"
+msgstr "დაფარული ამონაწერები"
 
-#: lib/tuist_web/live/pulse_symptom_live.ex:275
+#: lib/tuist_web/live/pulse_symptom_live.ex:273
 #, elixir-autogen, elixir-format
 msgid "Measurements are unavailable for this window. Missing data is not zero events."
-msgstr "გაზომვები ხელმიუწვდომელია ამ პერიოდისთვის. მონაცემთა ნაკლებობა არ ნიშნავს, რომ მოვლენების რაოდენობა ნულია."
+msgstr "გაზომვები ამ ფანჯრისთვის მიუწვდომელია. მონაცემთა ნაკლებობა არ ნიშნავს ნულოვან მოვლენებს."
 
-#: lib/tuist_web/live/pulse_symptom_live.ex:436
-#: lib/tuist_web/live/pulse_symptoms_live.ex:496
+#: lib/tuist_web/live/pulse_symptom_live.ex:434 lib/tuist_web/live/pulse_symptoms_live.ex:499
 #, elixir-autogen, elixir-format
 msgid "Merged"
-msgstr "გაერთიანებული"
+msgstr "შერწყმული"
 
 #: lib/tuist_web/live/pulse_symptom_live.ex:161
 #, elixir-autogen, elixir-format
 msgid "Mute %{phenomenon}"
-msgstr "ჩააყუჩე %{phenomenon}"
+msgstr "%{phenomenon}-ის დადუმება"
 
-#: lib/tuist_web/live/pulse_symptom_live.ex:258
+#: lib/tuist_web/live/pulse_symptom_live.ex:256
 #, elixir-autogen, elixir-format
 msgid "Muted until %{time}"
-msgstr "ჩაყუჩებულია %{time}-მდე"
+msgstr "დადუმებულია %{time}-მდე"
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:510
+#: lib/tuist_web/live/pulse_symptoms_live.ex:513
 #, elixir-autogen, elixir-format
 msgid "No symptoms match these filters."
-msgstr "ამ ფილტრებს არ შეესაბამება არცერთი სიმპტომი."
+msgstr "ამ ფილტრებს არცერთი სიმპტომი არ ემთხვევა."
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:505
+#: lib/tuist_web/live/pulse_symptoms_live.ex:508
 #, elixir-autogen, elixir-format
 msgid "No symptoms on this page."
 msgstr "ამ გვერდზე სიმპტომები არ არის."
 
-#: lib/tuist_web/live/pulse_symptom_live.ex:426
+#: lib/tuist_web/live/pulse_symptom_live.ex:424
 #, elixir-autogen, elixir-format
 msgid "No, not a problem"
 msgstr "არა, პრობლემა არ არის"
 
-#: lib/tuist_web/live/pulse_symptom_live.ex:430
-#: lib/tuist_web/live/pulse_symptom_live.ex:454
+#: lib/tuist_web/live/pulse_symptom_live.ex:428 lib/tuist_web/live/pulse_symptom_live.ex:452
 #, elixir-autogen, elixir-format
 msgid "Not a problem"
 msgstr "პრობლემა არ არის"
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:508
+#: lib/tuist_web/live/pulse_symptoms_live.ex:511
 #, elixir-autogen, elixir-format
 msgid "Nothing has needed investigation yet."
-msgstr "ჯერ არაფერი საჭიროებს გამოკვლევას."
+msgstr "გამოკვლევა ჯერ არაფერს დასჭირვებია."
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:481
+#: lib/tuist_web/live/pulse_symptoms_live.ex:484
 #, elixir-autogen, elixir-format
 msgid "Novelty"
 msgstr "სიახლე"
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:516
+#: lib/tuist_web/live/pulse_symptoms_live.ex:519
 #, elixir-autogen, elixir-format
 msgid "Observation"
 msgstr "დაკვირვება"
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:495
+#: lib/tuist_web/live/pulse_symptoms_live.ex:498
 #, elixir-autogen, elixir-format
 msgid "Open"
-msgstr "გახსნა"
+msgstr "ღია"
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:614
+#: lib/tuist_web/live/pulse_symptoms_live.ex:617
 #, elixir-autogen, elixir-format
 msgid "Open symptoms"
-msgstr "სიმპტომების გახსნა"
+msgstr "ღია სიმპტომები"
 
-#: lib/tuist_web/live/pulse_symptom_live.ex:219
-#: lib/tuist_web/live/pulse_symptom_live.ex:433
-#: lib/tuist_web/live/pulse_symptoms_live.ex:514
+#: lib/tuist_web/live/pulse_symptom_live.ex:217 lib/tuist_web/live/pulse_symptom_live.ex:431 lib/tuist_web/live/pulse_symptoms_live.ex:517
 #, elixir-autogen, elixir-format
 msgid "Opened"
 msgstr "გახსნილი"
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:374
+#: lib/tuist_web/live/pulse_symptoms_live.ex:377
 #, elixir-autogen, elixir-format
 msgid "Opened %{time}"
-msgstr "გახსნილი %{time}"
+msgstr "გახსნილია %{time}"
 
-#: lib/tuist_web/live/pulse_symptom_live.ex:196
+#: lib/tuist_web/live/pulse_symptom_live.ex:194
 #, elixir-autogen, elixir-format
 msgid "Overview"
 msgstr "მიმოხილვა"
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:485
+#: lib/tuist_web/live/pulse_symptoms_live.ex:488
 #, elixir-autogen, elixir-format
 msgid "Page"
 msgstr "გვერდი"
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:560
+#: lib/tuist_web/live/pulse_symptoms_live.ex:563
 #, elixir-autogen, elixir-format
 msgid "Phenomenon"
-msgstr "ფენომენი"
+msgstr "მოვლენა"
 
 #: lib/tuist_web/live/pulse_symptom_live.ex:43
 #, elixir-autogen, elixir-format
 msgid "Phenomenon muted on this entity."
-msgstr "ამ ერთეულზე ფენომენი დადუმებულია."
+msgstr "მოვლენა დადუმებულია ამ ობიექტზე."
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:480
+#: lib/tuist_web/live/pulse_symptoms_live.ex:483
 #, elixir-autogen, elixir-format
 msgid "Platform events"
 msgstr "პლატფორმის მოვლენები"
 
-#: lib/tuist_web/live/pulse_symptom_live.ex:464
-#: lib/tuist_web/live/pulse_symptoms_live.ex:454
+#: lib/tuist_web/live/pulse_symptom_live.ex:462 lib/tuist_web/live/pulse_symptoms_live.ex:457
 #, elixir-autogen, elixir-format
 msgid "Probes"
 msgstr "ზონდები"
 
-#: lib/tuist_web/live/pulse_symptom_live.ex:429
-#: lib/tuist_web/live/pulse_symptom_live.ex:453
+#: lib/tuist_web/live/pulse_symptom_live.ex:427 lib/tuist_web/live/pulse_symptom_live.ex:451
 #, elixir-autogen, elixir-format
 msgid "Real problem"
 msgstr "რეალური პრობლემა"
 
-#: lib/tuist_web/live/pulse_symptom_live.ex:328
+#: lib/tuist_web/live/pulse_symptom_live.ex:326
 #, elixir-autogen, elixir-format
 msgid "Reference"
-msgstr "მითითება"
+msgstr "ცნობარი"
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:261
+#: lib/tuist_web/live/pulse_symptoms_live.ex:264
 #, elixir-autogen, elixir-format
 msgid "Refresh the page to try again."
-msgstr "გადატვირთეთ გვერდი და სცადეთ ხელახლა."
+msgstr "განაახლეთ გვერდი და სცადეთ ხელახლა."
 
-#: lib/tuist_web/live/pulse_symptom_live.ex:438
+#: lib/tuist_web/live/pulse_symptom_live.ex:436
 #, elixir-autogen, elixir-format
 msgid "Reopened"
-msgstr "ხელახლა გაიხსნა"
+msgstr "ხელახლა გახსნილი"
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:476
+#: lib/tuist_web/live/pulse_symptoms_live.ex:479
 #, elixir-autogen, elixir-format
 msgid "Request errors"
 msgstr "მოთხოვნის შეცდომები"
 
-#: lib/tuist_web/live/pulse_symptom_live.ex:235
-#: lib/tuist_web/live/pulse_symptom_live.ex:437
-#: lib/tuist_web/live/pulse_symptoms_live.ex:497
+#: lib/tuist_web/live/pulse_symptom_live.ex:233 lib/tuist_web/live/pulse_symptom_live.ex:435 lib/tuist_web/live/pulse_symptoms_live.ex:500
 #, elixir-autogen, elixir-format
 msgid "Resolved"
-msgstr "მოგვარებულია"
+msgstr "მოგვარებული"
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:478
+#: lib/tuist_web/live/pulse_symptoms_live.ex:481
 #, elixir-autogen, elixir-format
 msgid "Saturation"
-msgstr "გაჯერება"
+msgstr "სატურაცია"
 
 #: lib/tuist_web/live/pulse_symptoms_live.ex:225
 #, elixir-autogen, elixir-format
 msgid "Search symptoms"
 msgstr "სიმპტომების ძიება"
 
-#: lib/tuist_web/live/pulse_symptom_live.ex:354
+#: lib/tuist_web/live/pulse_symptom_live.ex:352
 #, elixir-autogen, elixir-format
 msgid "Series"
-msgstr "სერია"
+msgstr "სერიები"
 
-#: lib/tuist_web/live/pulse_symptom_live.ex:202
+#: lib/tuist_web/live/pulse_symptom_live.ex:200
 #, elixir-autogen, elixir-format
 msgid "Severity"
-msgstr "მნიშვნელობა"
+msgstr "სიმძიმე"
 
-#: lib/tuist_web/live/pulse_symptom_live.ex:381
+#: lib/tuist_web/live/pulse_symptom_live.ex:379
 #, elixir-autogen, elixir-format
 msgid "Severity: %{severity}"
-msgstr "მნიშვნელობა: %{severity}"
+msgstr "სიმძიმე: %{severity}"
 
-#: lib/tuist_web/live/pulse_symptom_live.ex:244
-#: lib/tuist_web/live/pulse_symptoms_live.ex:301
+#: lib/tuist_web/live/pulse_symptom_live.ex:242 lib/tuist_web/live/pulse_symptoms_live.ex:304
 #, elixir-autogen, elixir-format
 msgid "Sources"
 msgstr "წყაროები"
 
-#: lib/tuist_web/live/pulse_symptom_live.ex:206
+#: lib/tuist_web/live/pulse_symptom_live.ex:204
 #, elixir-autogen, elixir-format
 msgid "State"
 msgstr "მდგომარეობა"
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:294
-#: lib/tuist_web/live/pulse_symptoms_live.ex:553
+#: lib/tuist_web/live/pulse_symptoms_live.ex:297 lib/tuist_web/live/pulse_symptoms_live.ex:556
 #, elixir-autogen, elixir-format
 msgid "Status"
 msgstr "სტატუსი"
 
-#: lib/tuist_web/live/pulse_symptom_live.ex:318
+#: lib/tuist_web/live/pulse_symptom_live.ex:316
 #, elixir-autogen, elixir-format
 msgid "Suspected change"
 msgstr "სავარაუდო ცვლილება"
 
-#: lib/tuist_web/live/pulse_symptom_live.ex:77
-#: lib/tuist_web/live/pulse_symptoms_live.ex:279
+#: lib/tuist_web/live/pulse_symptom_live.ex:77 lib/tuist_web/live/pulse_symptoms_live.ex:282
 #, elixir-autogen, elixir-format
 msgid "Symptom"
 msgstr "სიმპტომი"
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:389
+#: lib/tuist_web/live/pulse_symptoms_live.ex:392
 #, elixir-autogen, elixir-format
 msgid "Symptom pages"
 msgstr "სიმპტომების გვერდები"
@@ -930,23 +868,22 @@ msgstr "სიმპტომების გვერდები"
 msgid "Symptoms"
 msgstr "სიმპტომები"
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:592
+#: lib/tuist_web/live/pulse_symptoms_live.ex:595
 #, elixir-autogen, elixir-format
 msgid "Symptoms opened"
-msgstr "გახსნილი სიმპტომები"
+msgstr "სიმპტომები გახსნილია"
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:603
+#: lib/tuist_web/live/pulse_symptoms_live.ex:606
 #, elixir-autogen, elixir-format
 msgid "Symptoms resolved"
-msgstr "მოგვარებული სიმპტომები"
+msgstr "სიმპტომები მოგვარებულია"
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:260
+#: lib/tuist_web/live/pulse_symptoms_live.ex:263
 #, elixir-autogen, elixir-format
 msgid "Symptoms unavailable"
-msgstr "მიუწვდომელი სიმპტომები"
+msgstr "სიმპტომები მიუწვდომელია"
 
-#: lib/tuist_web/live/pulse_symptom_live.ex:467
-#: lib/tuist_web/live/pulse_symptoms_live.ex:457
+#: lib/tuist_web/live/pulse_symptom_live.ex:465 lib/tuist_web/live/pulse_symptoms_live.ex:460
 #, elixir-autogen, elixir-format
 msgid "Telemetry health"
 msgstr "ტელემეტრიის მდგომარეობა"
@@ -954,90 +891,104 @@ msgstr "ტელემეტრიის მდგომარეობა"
 #: lib/tuist_web/live/pulse_symptom_live.ex:61
 #, elixir-autogen, elixir-format
 msgid "The symptom could not be updated."
-msgstr "სიმპტომის განახლება ვერ მოხდა."
+msgstr "სიმპტომის განახლება ვერ მოხერხდა."
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:556
+#: lib/tuist_web/live/pulse_symptoms_live.ex:559
 #, elixir-autogen, elixir-format
 msgid "Tier"
 msgstr "დონე"
 
-#: lib/tuist_web/live/pulse_symptom_live.ex:149
-#: lib/tuist_web/live/pulse_symptoms_live.ex:283
+#: lib/tuist_web/live/pulse_symptom_live.ex:149 lib/tuist_web/live/pulse_symptoms_live.ex:286
 #, elixir-autogen, elixir-format
 msgid "Untitled symptom"
-msgstr "უსათაურო სიმპტომი"
+msgstr "უსახელო სიმპტომი"
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:517
+#: lib/tuist_web/live/pulse_symptoms_live.ex:520
 #, elixir-autogen, elixir-format
 msgid "Updated"
-msgstr "განახლებულია"
+msgstr "განახლდა"
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:369
+#: lib/tuist_web/live/pulse_symptoms_live.ex:372
 #, elixir-autogen, elixir-format
 msgid "Updated %{time}"
 msgstr "განახლდა %{time}"
 
-#: lib/tuist_web/live/pulse_symptom_live.ex:431
+#: lib/tuist_web/live/pulse_symptom_live.ex:429
 #, elixir-autogen, elixir-format
 msgid "Was this a real problem?"
-msgstr "იყო ეს რეალური პრობლემა?"
+msgstr "იყო თუ არა ეს რეალური პრობლემა?"
 
-#: lib/tuist_web/live/pulse_symptom_live.ex:425
+#: lib/tuist_web/live/pulse_symptom_live.ex:423
 #, elixir-autogen, elixir-format
 msgid "Yes, a real problem"
 msgstr "დიახ, რეალური პრობლემა"
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:471
+#: lib/tuist_web/live/pulse_symptoms_live.ex:474
 #, elixir-autogen, elixir-format
 msgid "affected users/min"
-msgstr "დაზარალებული მომხმარებელი/წთ"
+msgstr "დაზარალებული მომხმარებლები/წთ"
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:469
+#: lib/tuist_web/live/pulse_symptoms_live.ex:472
 #, elixir-autogen, elixir-format
 msgid "failed requests/min"
-msgstr "შეცდომით დასრულებული მოთხოვნა/წთ"
+msgstr "წარუმატებელი მოთხოვნები/წთ"
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:470
+#: lib/tuist_web/live/pulse_symptoms_live.ex:473
 #, elixir-autogen, elixir-format
 msgid "stuck jobs/min"
-msgstr "გაჭედილი დავალება/წთ"
+msgstr "გაჭედილი დავალებები/წთ"
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:581
+#: lib/tuist_web/live/pulse_symptoms_live.ex:584
 #, elixir-autogen, elixir-format
 msgid "vs 24 hours ago"
 msgstr "24 საათის წინანდელთან შედარებით"
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:582
+#: lib/tuist_web/live/pulse_symptoms_live.ex:585
 #, elixir-autogen, elixir-format
 msgid "vs 30 days ago"
 msgstr "30 დღის წინანდელთან შედარებით"
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:583
+#: lib/tuist_web/live/pulse_symptoms_live.ex:586
 #, elixir-autogen, elixir-format
 msgid "vs 7 days ago"
 msgstr "7 დღის წინანდელთან შედარებით"
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:585
+#: lib/tuist_web/live/pulse_symptoms_live.ex:588
 #, elixir-autogen, elixir-format
 msgid "vs previous 30 days"
-msgstr "წინა 30-დღიან პერიოდთან შედარებით"
+msgstr "წინა 30 დღესთან შედარებით"
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:586
+#: lib/tuist_web/live/pulse_symptoms_live.ex:589
 #, elixir-autogen, elixir-format
 msgid "vs previous 7 days"
 msgstr "წინა 7 დღესთან შედარებით"
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:618
+#: lib/tuist_web/live/pulse_symptoms_live.ex:621
 #, elixir-autogen, elixir-format
 msgid "Board or page symptoms open now, compared with the start of the period. The chart shows how many were open at the end of each hour or day."
-msgstr "დაფაზე ან გვერდის სიმპტომები, რომლებიც ახლა ღიაა, შედარებული პერიოდის დასაწყისთან. დიაგრამა აჩვენებს, რამდენი იყო ღია თითოეული საათის ან დღის ბოლოს."
+msgstr "დაფაზე ან პეიჯერზე ამჟამად ღია სიმპტომები, პერიოდის დასაწყისთან შედარებით. გრაფიკი აჩვენებს, თუ რამდენი იყო ღია თითოეული საათის ან დღის ბოლოს."
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:607
+#: lib/tuist_web/live/pulse_symptoms_live.ex:610
 #, elixir-autogen, elixir-format
 msgid "Times board or page symptoms resolved in the selected period, after several quiet windows."
-msgstr "ჯერები, როდესაც დაფაზე ან გვერდის სიმპტომები გადაწყდა შერჩეულ პერიოდში, რამდენიმე მშვიდი ფანჯრის შემდეგ."
+msgstr "დაფაზე ან პეიჯერზე სიმპტომების მოგვარების შემთხვევები არჩეულ პერიოდში, რამდენიმე მშვიდი ინტერვალის შემდეგ."
 
-#: lib/tuist_web/live/pulse_symptoms_live.ex:596
+#: lib/tuist_web/live/pulse_symptoms_live.ex:599
 #, elixir-autogen, elixir-format
 msgid "Times symptoms that reached the board or paged opened or reopened in the selected period. Symptoms that stayed at audit tier, which the evaluator only logs, are not counted."
-msgstr "ჯერები, როდესაც სიმპტომები, რომლებმაც დაფას მიაღწიეს ან გვერდზე გაიგზავნა, გაიხსნა ან ხელახლა გაიხსნა შერჩეულ პერიოდში. სიმპტომები, რომლებიც აუდიტის დონეზე დარჩა და რომლებსაც შემფასებელი მხოლოდ აღრიცხავს, არ შედის."
+msgstr "სიმპტომების გახსნის ან ხელახლა გახსნის შემთხვევები, რომლებმაც მიაღწია დაფამდე ან გამოიწვია პეიჯინგი არჩეულ პერიოდში. სიმპტომები, რომლებიც დარჩა აუდიტის დონეზე და რომლებსაც შემფასებელი მხოლოდ აღრიცხავს, არ დაითვლება."
+
+#: lib/tuist_web/live/pulse_live.ex:842
+#, elixir-autogen, elixir-format
+msgid "Enter environment"
+msgstr "გარემოს შეყვანა"
+
+#: lib/tuist_web/live/pulse_live.ex:841
+#, elixir-autogen, elixir-format
+msgid "Enter level"
+msgstr "დონის შეყვანა"
+
+#: lib/tuist_web/live/pulse_live.ex:840
+#, elixir-autogen, elixir-format
+msgid "Enter service"
+msgstr "სერვისში შესვლა"

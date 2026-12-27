@@ -2,14 +2,14 @@
 {
   "title": "Runners",
   "titleTemplate": ":title · 功能 · 指南 · Tuist",
-  "description": "Tuist Runners 係專為 GitHub Actions、Buildkite、GitLab CI 同 Bitrise 提供嘅受管 macOS 同 Linux 執行環境，具備與運算資源並置且可與你本地機器共享嘅快取。"
+  "description": "Tuist Runners 係為 GitHub Actions、Buildkite、GitLab CI 同 Bitrise 提供嘅托管 macOS 同 Linux 執行器，快取同運算資源放置喺一齊，並同你嘅本機共享。"
 }
 ---
 # Runners {#runners}
 
-Tuist Runners 係專為你嘅 GitHub Actions、Buildkite、GitLab CI 同 Bitrise pipeline 而設嘅托管 macOS 同 Linux runner。唔使喺 CI 供應商提供嘅主機上執行 job，你只需要將 job 指向 Tuist <.localized_link href="/guides/features/runners/profiles">profile</.localized_link>，佢就會喺 Tuist 嘅機群上運行，並與你團隊已經使用緊嘅同一個 <.localized_link href="/guides/features/cache">cache</.localized_link> 並排運作，無須安裝任何 runner agent，亦無須維護基礎設施。如果想了解喺更換機器之前乜嘢會影響你嘅 CI 賬單，請參閱 [CI costs](https://tuist.dev/solutions/ci-costs)。
+Tuist Runners 係為你嘅 GitHub Actions、Buildkite、GitLab CI 同 Bitrise 流水線提供嘅托管 macOS 同 Linux 執行器。唔使喺 CI 供應商嘅托管機器上運行 job，你只需要將 job 指向 Tuist <.localized_link href="/guides/features/runners/profiles">profile</.localized_link>，佢就會喺 Tuist 嘅機群上運行，緊貼你團隊已經用緊嘅同一個 <.localized_link href="/guides/features/cache">快取</.localized_link>，唔使安裝 runner agent，亦唔使維護基礎設施。想喺轉換機器前了解咩因素影響你嘅 CI 賬單，請睇 [CI 成本](https://tuist.dev/solutions/ci-costs).
 
-採用通常只需要對 job 做一行更改：
+採用佢哋通常只需要改動 job 嘅一行設定：
 
 ::: code-group
 
@@ -36,122 +36,109 @@ Tuist Runners 係專為你嘅 GitHub Actions、Buildkite、GitLab CI 同 Bitrise
 
 ## Linux 上嘅 Android 模擬器 {#android-emulators}
 
-Linux runner 預設透過 `/dev/kvm` 提供硬件加速虛擬化。使用你平常嘅 Linux <.localized_link href="/guides/features/runners/profiles">profile</.localized_link>（例如 `tuist-linux`）來運行 x86_64 Android 模擬器，包括 Gradle Managed Devices。訪問設備無須特別嘅 runner profile、KVM 設定動作、權限變更或 `sudo`。
+Linux runner 透過 `/dev/kvm` 喺每個 profile 提供硬件加速虛擬化，因此 x86_64 Android 模擬器（包括 Gradle Managed Devices）無需額外設定即可運行。如要安裝模擬器並喺幾秒內從快照啟動，請參閱 <.localized_link href="/guides/features/runners/android-emulators">Android 模擬器</.localized_link>.
 
-Runner 映像包含 Android SDK。喺啟動設備之前，請安裝模擬器及其運行時庫。對於一個已經定義咗名為 `pixel6` 嘅 Gradle Managed Device 嘅項目，GitHub Actions job 會係咁樣：
+## 並行限制 {#concurrency-limits}
 
-```yaml
-jobs:
-  android-test:
-    runs-on: tuist-linux
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-      - name: Install emulator dependencies
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends \
-            libx11-6 libxcomposite1 libxcursor1 libxi6 libxtst6 libxrandr2 \
-            libxrender1 libpulse0 libnss3 libxkbcommon-x11-0 libxcb-cursor0 \
-            libasound2 libglu1-mesa
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'emulator'
-      - name: Check hardware acceleration
-        run: |
-          test -r /dev/kvm && test -w /dev/kvm
-          "$ANDROID_HOME/emulator/emulator" -accel-check
-      - name: Run instrumented tests
-        run: ./gradlew :app:pixel6DebugAndroidTest
+每個帳戶喺 macOS 同 Linux 上都有獨立嘅 vCPU 同記憶體並行限制。喺 Tuist 接受 job 之前，佢會將 job 嘅 <.localized_link href="/guides/features/runners/profiles#machine-shapes">machine shape</.localized_link> 同目前喺該平台上運行嘅所有 job 進行對比。只有當 vCPU 同記憶體都符合剩餘容量時，job 先會啟動；否則佢會保持排隊狀態，直到有可用容量。一個平台上嘅工作永遠唔會消耗另一個平台嘅容量。
+
+Air 帳戶嘅並發限制係固定嘅：兩個標準 macOS 任務（16 vCPU / 48 GB）同 Linux 上嘅 16 vCPU / 64 GB。Pro 同 Enterprise 帳戶嘅起步限制係六個標準 macOS 任務（48 vCPU / 144 GB）同 Linux 上嘅 64 vCPU / 128 GB，Tuist 會根據經常性用量，以及最近排入佇列但無法同活躍 runner 一併執行嘅工作，自動增加預留空間。當限制較低（最多 12 個標準 macOS 任務，或 Linux 上嘅 128 vCPU / 512 GB）時，限制可以每小時調整一次，預留空間足以容納帳戶在過去一小時內同時執行或排入佇列嘅最大工作量，再額外增加四分一作為緩衝。超過呢個水平後，每日最多調整一次，每次最多增加 50%，直至達到安全上限，確保突然嘅流量激增唔會帶來無限並發。自動調整只會提高限制：現有嘅授權同合約最低容量都會保留。較高嘅帳戶限制並唔保證有即時可用嘅機器。
+
+Runners 儀表板嘅 **「並行」** 部分顯示每小時獲准使用嘅 vCPU 同記憶體峰值，並用階梯線顯示每小時開始時已知嘅限制。紅柱達到該歷史閾值；佢哋本身並唔能證明 job 有等待。一小時內嘅增加可能會使其峰值高於該時段開始時嘅線。當前限制同每個圖表一齊顯示。歷史追蹤開始前嘅時段冇限制線，而唔係假設嘅歷史值。
+
+如果工作流繼續喺安全上限排隊， [聯絡我哋](mailto:contact@tuist.dev) ，提供你嘅帳戶代號、平台同預期並行工作負載，等我哋可以檢視所需容量。
+
+## 互動存取 {#interactive-access}
+
+當 job 被認領或運行時，你可以喺佢嘅 runner 上開啟 shell 或觀看佢嘅畫面，例如檢查失敗嘅 build 或卡住嘅模擬器。兩者都需要可以附加到 runner 嘅角色； **Viewer** 角色唔得。
+
+| | 儀表板 | CLI | 平台 |
+| --- | --- | --- | --- |
+| Shell | **終端機** 分頁喺 job 頁面 | `tuist runner ssh <job>` | macOS 同 Linux |
+| Screen | **VNC** 分頁喺 job 頁面 | `tuist runner vnc <job>` | macOS |
+
+兩個指令都接受 Tuist runner job URL、GitHub Actions job URL 或 GitHub Actions workflow job ID：
+
+```bash
+tuist runner ssh https://github.com/my-org/my-app/actions/runs/29385019740/job/87256360989
+tuist runner vnc 87256360989
 ```
 
-使用你嘅 Android Gradle Plugin 所需嘅 Java 版本，並將測試任務替換為你項目中嘅 managed-device 任務。配置 **x86_64** 系統映像。選擇一個有足夠內存供 Gradle 同模擬器使用嘅 runner shape；並發設備會共享該 job 嘅 CPU 同內存分配。
+`tuist runner vnc` 透過 Tuist 伺服器喺 `127.0.0.1` 上提供 job 嘅畫面，並持續運行直到你用 Ctrl-C 停止佢。佢會印出俾你嘅 VNC 檢視器使用嘅一次性密碼，並喺 macOS 上用「畫面共享」開啟畫面。使用 `--no-open` 連接其他檢視器，例如 Linux 上嘅 TigerVNC 或 Remmina，並使用 `--port` 選擇本機端口而唔係使用空閒端口。
 
-以普通 runner 用戶身份運行模擬器。此示例中嘅 `sudo` 僅用於安裝操作系統軟件包。
+工作結束時存取就會終止。如果想保留機器作除錯用，可以喺你想檢查嘅步驟之後，加一個等待嘅步驟，例如 `sleep 1800`。
 
-模擬器使用嵌套虛擬化，因此其計時可能與實體 Android 設備不同。請將模擬器基準測試視為對該 CI 環境嘅測量，而非實體設備性能。
+## 網絡存取 {#network-access}
 
-## 並發限制 {#concurrency-limits}
+工作可以建立連接至公共互聯網嘅出站連線。私人位址範圍 (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`) 會被封鎖，而且 runner 唔會接受任何入站連線。
 
-每個賬戶對於 macOS 同 Linux 都有獨立嘅 vCPU 同內存並發限制。喺 Tuist 接受 job 之前，它會檢查該 job 嘅 <.localized_link href="/guides/features/runners/profiles#machine-shapes">machine shape</.localized_link> 是否適合該平台上當前運行嘅所有 job。只有當其 vCPU 同內存都符合剩餘容量時，job 才會開始；否則它會保持排隊狀態，直到有可用容量。喺一個平台上嘅工作永遠不會消耗另一個平台嘅容量。
-
-Air 賬戶有固定嘅並發限制：兩個標準 macOS job（16 vCPU / 48 GB）同 Linux 上嘅 16 vCPU / 64 GB。Pro 同 Enterprise 賬戶起始為六個標準 macOS job（48 vCPU / 144 GB）同 Linux 上嘅 64 vCPU / 128 GB，Tuist 會根據經常性使用情況同最近無法與活躍 runner 並排運行嘅排隊工作自動增加餘量。當限制較低時（最多十二個標準 macOS job，或 Linux 上嘅 128 vCPU / 512 GB），它可以每小時增長一次以容納所有排隊工作。超過此限制後，它每天最多增長一次，每次最多增長 50%，直至達到安全上限，因此突然嘅激增不會授予無限並發權限。自動調整只會增加限制：現有配額同合約規定嘅最低容量會被保留。較高嘅賬戶限制並不保證機器立即可用。
-
-Runners 儀表板中嘅 **Concurrency** 部分顯示每小時峰值已接受嘅 vCPU 同內存使用量，並用階梯線表示每小時開始時已知嘅限制。紅色條形圖表示達到咗該歷史閾值；它們本身並不能證明 job 曾等待。一小時內嘅增加可能會使其峰值高於桶起始線。當前限制顯示喺每個圖表旁邊。歷史追蹤開始之前嘅時期沒有限制線，而不是假設嘅歷史值。
-
-如果工作流繼續喺安全上限處排隊，請 [聯繫我哋](mailto:contact@tuist.dev) 並提供你嘅賬戶名稱、平台同預期嘅並行工作量，以便我哋審查所需容量。
-
-## 網絡訪問 {#network-access}
-
-Job 可以打開到公共互聯網嘅出站連接。私有地址範圍（`10.0.0.0/8`、`172.16.0.0/12`、`192.168.0.0/16`）被阻止，且 runner 不接受任何入站連接。
-
-| 平台 | 出站端口 |
+| 平台 | 出站連接埠 |
 | --- | --- |
 | Linux | TCP 22 (SSH)、80 (HTTP) 同 443 (HTTPS)，加上 DNS |
-| macOS | 所有端口 |
+| macOS | 所有連接埠 |
 
-SSH 涵蓋 `git@` 依賴項、SSH 子模塊、部署密鑰以及 `ssh` 或 `scp` 部署。如果 Linux 工作流需要其他出站端口，請 [聯繫我哋](mailto:contact@tuist.dev)。
+SSH 涵蓋 `git@` 依賴、SSH 子模組、部署金鑰，以及 `ssh` 或 `scp` 部署。如果 Linux 工作流需要其他出站連接埠， [聯絡我哋](mailto:contact@tuist.dev).
 
 <.home_cards>
   <.home_card
     title="GitHub Actions"
-    details="連接 GitHub，將 runs-on 指向 Tuist profile，並喺機群上運行你嘅第一個 job。"
+    details="Connect GitHub, point runs-on at a Tuist profile, and run your first job on the fleet."
     link="/guides/features/runners/ci-providers/github-actions"
 />
   <.home_card
     title="Buildkite"
-    details="連接你嘅集群，以 Tuist profile 命名隊列，並從步驟中定位它。"
+    details="Connect your cluster, name a queue after a Tuist profile, and target it from a step."
     link="/guides/features/runners/ci-providers/buildkite"
 />
   <.home_card
     title="GitLab CI"
-    details="連接一次 GitLab，並使用 pipeline 標籤為每個 job 選擇機器。"
+    details="Connect GitLab once and choose each job’s machine with pipeline tags."
     link="/guides/features/runners/ci-providers/gitlab-ci"
 />
   <.home_card
     title="Bitrise"
-    details="連接你嘅工作區，並喺 Tuist profiles 上運行你自託管 runner 池嘅構建。"
+    details="Connect your workspace and run builds of your self-hosted runner pools on Tuist profiles."
     link="/guides/features/runners/ci-providers/bitrise"
 />
   <.home_card
     title="API"
-    details="通過一個請求從你自己嘅 git forge 或編排器運行 job，並通過 webhooks 跟蹤它們。"
+    details="Run jobs from your own git forge or orchestrator with one request and follow them with webhooks."
     link="/guides/features/runners/ci-providers/api"
 />
   <.home_card
     title="Profiles"
-    details="通過你從 job 中引用嘅命名機器 profile 來選擇平台、大小同 Xcode 版本。"
+    details="Choose a platform, size, and Xcode version with named machine profiles you reference from your jobs."
     link="/guides/features/runners/profiles"
 />
   <.home_card
     title="Images"
-    details="查看 macOS 同 Linux runner 上預裝咗乜嘢：Xcode、模擬器、Metal 工具鏈、Docker、Android SDK 等等。"
+    details="See what's preinstalled on macOS and Linux runners: Xcode, simulators, the Metal toolchain, Docker, the Android SDK and more."
     link="/guides/features/runners/images"
 />
   <.home_card
     title="Cache volumes"
-    details="喺 job 之間保留 Xcode、模塊同 Gradle cache 以及任何其他目錄，每次運行都有專用嘅可寫副本。"
+    details="Keep the Xcode, module and Gradle caches and any other directory between jobs, with a private writable copy for each run."
     link="/guides/features/runners/cache-volumes"
 />
 </.home_cards>
 
-## Struo graph actions {#struo-graph-actions}
+## Struo 圖動作 {#struo-graph-actions}
 
 <a id="once-graph-actions"></a>
 
-當賬戶啟用遠程執行且服務器宣傳兼容嘅 worker 能力時，Struo 可以喺 Tuist 嘅 Linux workers 上執行符合資格嘅 graph command actions。呢種係 action 級別嘅執行，同上面提到嘅 CI provider jobs 分開。請參閱 <.localized_link href="/guides/features/runners/struo">Struo remote execution</.localized_link> 以了解設置、鏡像要求同兼容性檢查。
+當帳戶啟用遠端執行並伺服器廣播相容嘅 worker 功能時，Struo 可以喺 Tuist 嘅 Linux worker 上執行符合資格嘅圖表指令動作。呢個係動作層級嘅執行，同上面嘅 CI 提供者工作分開。請參閱 <.localized_link href="/guides/features/runners/struo">Struo 遠端執行</.localized_link> 了解設定、映像需求同相容性檢查。
 
-## 點解選擇 Tuist Runners {#why-tuist-runners}
+## 點解要用 Tuist Runners {#why-tuist-runners}
 
-大多數 CI runner 提供商通過提供更強大嘅機器同持久 cache（通常係掛載返入你 CI 運行中嘅共享卷）來加快 job 速度。這確實有幫助，但卷只係一塊磁盤：它會保留之前 CI 運行留下嘅任何內容。它不會複製以保持最新構建產物靠近構建運行位置，亦無法覆蓋你代碼被構建嘅其他地方。
+大部分 CI runner 提供者會透過提供更強大嘅機器同持久快取嚟加快工作速度，通常係掛載返你 CI 執行環境嘅共享磁碟區。呢個做法有幫助，但磁碟區只係一個磁碟：佢只會攜帶之前 CI 執行碰巧留下嘅內容。佢唔會進行複製，將最新嘅建構產物保留喺靠近執行建構嘅位置，亦都無法延伸到代碼被建構嘅其他位置。
 
-構建不再局限於單一地點。相同嘅代碼會喺開發者筆記本電腦、CI 環境，以及越來越多由編碼代理同其他自動化環境中編譯。Tuist Runners 之所以不同，係因為它們共享所有這些環境已經讀寫嘅同一個 <.localized_link href="/guides/features/cache">cache</.localized_link>，無論你使用乜嘢構建系統。隊友喺筆記本電腦上預熱嘅產物、代理生成嘅產物，或早期構建留下嘅產物，都會喺 runner 上命中 cache，反之亦然。無需單獨預熱 CI cache，而且速度提升並不限於 CI。
+建構已經唔再只發生喺一個地方。同一份代碼會喺開發者筆電、CI 環境，以及越來越多由編碼代理同其他自動化環境中編譯。Tuist Runners 嘅唔同之處在於，無論你使用咩建構系統，佢哋都共享同一個 <.localized_link href="/guides/features/cache">快取</.localized_link>，而呢啲環境都已經喺度讀寫呢個快取。隊友喺筆電上預熱嘅產物、代理產生嘅產物，或者之前建構留低嘅產物，喺 runner 上都會命中，反之亦然。冇獨立嘅 CI 快取需要預熱，而且速度提升亦都唔限於 CI。
 
-除此之外，cache 同 runner 位於同一私有網絡上，因此 cache 讀寫保持喺內部並靠近計算資源，而無需穿越公共互聯網。
+除此以外，快取同 runner 放置喺同一個私人網絡上，所以快取讀寫會保持喺內部並靠近運算資源，而唔係跨越公共互聯網。
 
-總結如下：
+總結嚟講：
 
-- **跨所有環境共享。** Runner 讀寫嘅 cache 同你嘅開發者機器、CI 同編碼代理所用嘅相同，因此任何地方完成嘅工作都會為所有地方預熱 cache。
-- **與計算資源共存。** Cache 流量停留喺 runner 旁邊嘅內部網絡上，而非經過公共入口。
-- **單一系統，非附加組件。** Caching、<.localized_link href="/guides/features/selective-testing">選擇性測試</.localized_link>、<.localized_link href="/guides/features/test-sharding">測試分片</.localized_link> 同 <.localized_link href="/guides/features/build-insights">構建洞察</.localized_link> 都針對同一項目同賬戶運行，因此 runner 並非獨立嘅構建數據孤島。
+- **跨所有環境共享** Runner 讀寫嘅快取同你嘅開發者機器、CI 同編碼代理一樣，所以任何地方完成嘅工作都可以為所有地方嘅快取預熱。
+- **與運算資源同置** 快取流量會保留喺 runner 旁邊嘅內部網絡，而唔係經過公共入口。
+- **快照會使用 runner 嘅儲存空間。** <.localized_link href="/guides/features/snapshots">快照</.localized_link>映像檔會上傳至 runner 本身嘅儲存空間，並從中下載。
+- **統一系統，而非拼湊而成** 快取、<.localized_link href="/guides/features/selective-testing">選擇性測試</.localized_link>, <.localized_link href="/guides/features/test-sharding">測試分片</.localized_link>同 <.localized_link href="/guides/features/build-insights">建構洞察</.localized_link>都針對同一個專案同帳戶運行，所以 runner 唔係一個獨立嘅建構數據孤島。

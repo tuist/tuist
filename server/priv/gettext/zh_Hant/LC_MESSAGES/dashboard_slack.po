@@ -1,15 +1,16 @@
-## This file is a PO Template file.
-##
-## "msgid"s here are often extracted from source code.
-## Add new messages manually only if they're dynamic
-## messages that can't be statically extracted.
-##
-## Run "mix gettext.extract" to bring this file up to
-## date. Leave "msgstr"s empty as changing them here has no
-## effect: edit them in PO (.po) files instead.
+#  This file is a PO Template file.
 #
+#  "msgid"s here are often extracted from source code.
+#  Add new messages manually only if they're dynamic
+#  messages that can't be statically extracted.
+#
+#  Run "mix gettext.extract" to bring this file up to
+#  date. Leave "msgstr"s empty as changing them here has no
+#  effect: edit them in PO (.po) files instead.
 msgid ""
-msgstr "Language: zh_Hant\nMIME-Version: 1.0\nContent-Type: text/plain; charset=UTF-8\nContent-Transfer-Encoding: 8bit\nPlural-Forms: nplurals=1; plural=0;\n"
+msgstr ""
+"Language: zh_Hant\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
 
 #: lib/tuist_web/controllers/slack_oauth_controller.ex:198
 #, elixir-autogen, elixir-format
@@ -24,10 +25,9 @@ msgstr "Slack 授權無效。請再試一次。"
 #: lib/tuist_web/controllers/slack_oauth_controller.ex:81
 #, elixir-autogen, elixir-format
 msgid "Invalid authorization request. Please try again."
-msgstr "授權請求無效。請再試一次。"
+msgstr "授權要求無效。請再試一次。"
 
-#: lib/tuist_web/controllers/slack_oauth_controller.ex:128
-#: lib/tuist_web/controllers/slack_oauth_controller.ex:167
+#: lib/tuist_web/controllers/slack_oauth_controller.ex:128 lib/tuist_web/controllers/slack_oauth_controller.ex:167
 #, elixir-autogen, elixir-format
 msgid "Slack authorization failed: %{reason}"
 msgstr "Slack 授權失敗：%{reason}"
@@ -35,7 +35,7 @@ msgstr "Slack 授權失敗：%{reason}"
 #: lib/tuist_web/controllers/slack_oauth_controller.ex:132
 #, elixir-autogen, elixir-format
 msgid "Failed to save channel selection. Please try again."
-msgstr "儲存頻道選擇失敗。請再試一次。"
+msgstr "儲存頻道選取失敗。請再試一次。"
 
 #: lib/tuist_web/controllers/slack_oauth_controller.ex:194
 #, elixir-autogen, elixir-format
@@ -50,7 +50,7 @@ msgstr "找不到警示規則。請再試一次。"
 #: lib/tuist_web/controllers/slack_oauth_controller.ex:73
 #, elixir-autogen, elixir-format
 msgid "Authorization request expired. Please start the Slack connection process again."
-msgstr "授權請求已過期。請重新啟動 Slack 連線流程。"
+msgstr "授權要求已過期。請重新開始 Slack 連線程序。"
 
 #: lib/tuist_web/controllers/slack_oauth_controller.ex:159
 #, elixir-autogen, elixir-format

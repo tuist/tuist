@@ -194,7 +194,7 @@ defmodule TuistWeb.RunDetailLive do
     {analytics, meta} = load_binary_cache_data(socket.assigns.run, params)
 
     socket
-    |> assign(:module_cache_metrics, CommandEvents.module_cache_output_metrics(socket.assigns.run.id))
+    |> assign(:module_cache_metrics, CommandEvents.module_cache_output_metrics(socket.assigns.run))
     |> assign_binary_cache_data(analytics, meta, params)
   end
 

@@ -91,7 +91,9 @@ defmodule TuistWeb.AgentAuthControllerTest do
       refute html_body =~ response["claim_token"]
       refute html_body =~ "<div class=\"otp\">"
 
-      assert %AgentRegistration{email: ^email, registration_ip: "127.0.0.1"} =
+      registration_ip = TuistWeb.RemoteIp.get(conn)
+
+      assert %AgentRegistration{email: ^email, registration_ip: ^registration_ip} =
                Repo.get!(AgentRegistration, String.replace_prefix(response["registration_id"], "reg_", ""))
     end
 

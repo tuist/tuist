@@ -10,27 +10,27 @@ defmodule Tuist.Docs.Redirects do
 
   @docs_path_regex ~r{^/(?<locale>[^/]+)/docs(?<rest>/.*)?$}
 
-  # Only English source pages moved; published translations keep their slugs.
-  @struo_redirects Map.new(
-                     for representation <- ~w(docs docs-markdown),
-                         {from, to} <- [
-                           {"get-started/once-project", "get-started/struo-project"},
-                           {"features/cache/once", "features/cache/struo"},
-                           {"features/build-insights/once", "features/build-insights/struo"},
-                           {"features/test-insights/once", "features/test-insights/struo"},
-                           {"features/test-insights/flaky-tests/once", "features/test-insights/flaky-tests/struo"},
-                           {"features/test-sharding/once", "features/test-sharding/struo"},
-                           {"features/previews/once", "features/previews/struo"},
-                           {"features/runners/once", "features/runners/struo"}
-                         ],
-                         do: {"/en/#{representation}/guides/#{from}", "/en/#{representation}/guides/#{to}"}
-                   )
+  @page_path_regex ~r{^/(?<locale>[^/]+)/(?<representation>docs|docs-markdown)(?<page>/.+)$}
+
+  # Retired pages that were published in several languages, both as HTML and as
+  # Markdown. Every combination redirects to the same language and representation.
+  @retired_pages %{
+    "/guides/get-started/once-project" => "/guides/get-started/struo-project",
+    "/guides/features/cache/once" => "/guides/features/cache/struo",
+    "/guides/features/build-insights/once" => "/guides/features/build-insights/struo",
+    "/guides/features/test-insights/once" => "/guides/features/test-insights/struo",
+    "/guides/features/test-insights/flaky-tests/once" => "/guides/features/test-insights/flaky-tests/struo",
+    "/guides/features/test-sharding/once" => "/guides/features/test-sharding/struo",
+    "/guides/features/previews/once" => "/guides/features/previews/struo",
+    "/guides/features/runners/once" => "/guides/features/runners/struo",
+    "/guides/cache/architecture" => "/guides/features/cache/self-hosting",
+    "/cli/release-channels" => "/cli/release/channels",
+    "/guides/server/self-host/release-channels" => "/guides/server/self-host/release/channels"
+  }
 
   @rules [
     # Release navigation
-    {:exact, "/cli/release-channels", "/cli/release/channels"},
     {:exact, "/cli/release-channels/calendar", "/cli/release/calendar"},
-    {:exact, "/guides/server/self-host/release-channels", "/guides/server/self-host/release/channels"},
     {:exact, "/guides/server/self-host/release-channels/calendar", "/guides/server/self-host/release/calendar"},
 
     # Legacy docs.tuist.io pages
@@ -229,9 +229,12 @@ defmodule Tuist.Docs.Redirects do
   def resolve(request_path, query_string \\ "")
 
   def resolve(request_path, query_string) when is_binary(request_path) do
-    case Map.fetch(@struo_redirects, request_path) do
-      {:ok, destination} -> {:ok, append_query_string(destination, query_string)}
-      :error -> resolve_legacy(request_path, query_string)
+    with %{"locale" => locale, "representation" => representation, "page" => page} <-
+           Regex.named_captures(@page_path_regex, request_path),
+         {:ok, destination} <- Map.fetch(@retired_pages, page) do
+      {:ok, append_query_string("/#{locale}/#{representation}#{destination}", query_string)}
+    else
+      _ -> resolve_legacy(request_path, query_string)
     end
   end
 

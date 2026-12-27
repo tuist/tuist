@@ -41,7 +41,9 @@ on:
 env:
   MISE_GITHUB_TOKEN: ${{ github.token }}
   GITHUB_TOKEN: ${{ github.token }}
-  TUIST_ENABLE_CACHING: "true"
+  # Off, because any CI job can save to that cache: releases compile everything
+  # themselves (.github/AGENTS.md, "Deploy sources, credentials and action pins").
+  TUIST_ENABLE_CACHING: "false"
   MISE_GITHUB_ATTESTATIONS: 0
 
 jobs:
@@ -72,8 +74,6 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
           token: ${{ steps.ee-token.outputs.token }}
-      - uses: tuist/xcode-cache@v1
-      - uses: tuist/module-cache@v1
       - uses: ./.github/actions/mise
         with:
           install_args: "--locked tuist jq"
@@ -146,7 +146,7 @@ jobs:
       matrix:
         include:
           - arch: x86_64
-            runner: tuist-linux-large
+            runner: tuist-linux-publish-large
           - arch: aarch64
             runner: tuist-linux-xlarge
     steps:
@@ -172,26 +172,6 @@ jobs:
           sed -i "s/^let releaseVersion = \".*\"$/let releaseVersion = \"${{ inputs.version }}\"/" cli/Sources/tuist/ReleaseVersion.swift
           grep -qxF "let releaseVersion = \"${{ inputs.version }}\"" cli/Sources/tuist/ReleaseVersion.swift
 
-      # .build is only valid for the compiler that produced it.
-      - name: Read the Swift version
-        id: swift
-        run: |
-          version="$(swift --version 2>&1 | sed -n 's/.*Swift version \([0-9.]*\).*/\1/p' | head -1)"
-          test -n "$version"
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-      # The checkout gives every source file a new mtime, so SwiftPM still
-      # compiles every first-party module from the release commit. The volume
-      # keeps the pinned third-party graph (BoringSSL, NIO, gRPC, swift-syntax)
-      # and the registry downloads.
-      - uses: tuist/cache-volume@v1
-        with:
-          key: cli-linux-release-build-${{ matrix.arch }}-swift-${{ steps.swift.outputs.version }}
-          path: .build
-      - uses: tuist/cache-volume@v1
-        with:
-          key: cli-linux-release-swiftpm
-          path: ~/.cache/org.swift.swiftpm
-
       # When a registry identity lookup times out, SwiftPM still exits 0 but
       # fetches that package from source control next to its registry copy, and
       # the build then fails on duplicate targets. Treat those warnings as a
@@ -216,8 +196,6 @@ jobs:
             # queries the registry, and passes the check above.
             git checkout -- Package.resolved
             ACCOUNT_HOME="$(getent passwd "$(id -u)" | cut -d: -f6)"
-            # .build and the SwiftPM cache are volume mount points, so they
-            # are emptied in place rather than removed.
             for dir in \
               "${BUILD_PATH:-.build}" \
               "$HOME/.cache/org.swift.swiftpm" \

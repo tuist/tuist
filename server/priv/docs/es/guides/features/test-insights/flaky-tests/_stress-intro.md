@@ -1,1 +1,1 @@
-La puerta de estrés vuelve a ejecutar los casos de prueba que añade tu rama, varias veces cada uno en un proceso nuevo, e informa de los que resultan inestables. Verás una nueva prueba inestable en la pull request que la introdujo, no semanas después.
+El stress gate vuelve a ejecutar los casos de test que añade tu rama, varias veces, cada uno en un proceso nuevo, e informa de los que resultan inestables. Así detectas un nuevo test inestable en el pull request que lo introdujo, y no semanas después.

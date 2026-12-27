@@ -1,15 +1,15 @@
 ---
 {
-  "title": "Çalıştırıcılar",
+  "title": "Runner'lar",
   "titleTemplate": ":title · Özellikler · Kılavuzlar · Tuist",
-  "description": "Tuist Çalıştırıcıları; GitHub Actions, Buildkite, GitLab CI ve Bitrise için yönetilen macOS ve Linux çalıştırıcılarıdır. Önbellek, hesaplama kaynağının yanında konumlandırılır ve yerel makinelerinizle paylaşılır."
+  "description": "Tuist Runner'ları, GitHub Actions, Buildkite, GitLab CI ve Bitrise için yönetilen macOS ve Linux runner'larıdır; önbellek, hesaplama kaynaklarıyla aynı konumda bulunur ve yerel makinelerinizle paylaşılır."
 }
 ---
-# Çalıştırıcılar {#runners}
+# Runner'lar {#runners}
 
-Tuist Çalıştırıcıları, GitHub Actions, Buildkite, GitLab CI ve Bitrise işlem hatlarınız için yönetilen macOS ve Linux çalıştırıcılardır. İşleri CI sağlayıcınızın barındırdığı makinelerde çalıştırmak yerine, bir işi bir Tuist <.localized_link href="/guides/features/runners/profiles">profiline</.localized_link> yönlendirirsiniz; iş, ekibinizin zaten kullandığı aynı <.localized_link href="/guides/features/cache">önbelleğin</.localized_link> yanında, Tuist’in filolarında çalışır. Kurulması gereken bir çalıştırıcı aracısı veya bakımını yapmanız gereken bir altyapı yoktur. Makineleri değiştirmeden önce CI faturanızı neyin etkilediğini anlamak için [CI maliyetlerine](https://tuist.dev/solutions/ci-costs) bakın.
+Tuist Runner'ları, GitHub Actions, Buildkite, GitLab CI ve Bitrise pipeline'larınız için yönetilen macOS ve Linux runner'larıdır. İşleri CI sağlayıcınızın barındırdığı makinelerde çalıştırmak yerine, bir işi bir Tuist <.localized_link href="/guides/features/runners/profiles">profili</.localized_link>ne yönlendirirsiniz ve iş, ekibinizin zaten kullandığı <.localized_link href="/guides/features/cache">önbellek</.localized_link>le aynı konumda bulunan Tuist filosunda çalışır; kurulması gereken bir runner ajanı veya bakımını yapmanız gereken bir altyapı yoktur. Makineleri değiştirmeden önce CI faturanızı neyin oluşturduğunu hesaplamak için bkz. [CI maliyetleri](https://tuist.dev/solutions/ci-costs).
 
-Bunları benimsemek genellikle bir işte tek satırlık bir değişikliktir:
+Bunları kullanmaya başlamak genellikle bir işte tek satırlık bir değişikliği gerektirir:
 
 ::: code-group
 
@@ -34,104 +34,90 @@ Bunları benimsemek genellikle bir işte tek satırlık bir değişikliktir:
 <!-- -->
 :::
 
-## Linux üzerinde Android öykünücüleri {#android-emulators}
+## Linux'ta Android emülatörleri {#android-emulators}
 
-Linux çalıştırıcıları varsayılan olarak `/dev/kvm` üzerinden donanım hızlandırmalı sanallaştırma sağlar. Gradle Yönetilen Cihazlar dahil olmak üzere x86_64 Android öykünücülerini çalıştırmak için olağan Linux <.localized_link href="/guides/features/runners/profiles">profilinizi</.localized_link>, örneğin `tuist-linux`, kullanın. Cihaza erişmek için özel bir çalıştırıcı profili, KVM kurulum eylemi, izin değişikliği veya `sudo` gerekmez.
-
-Çalıştırıcı imajı Android SDK’yı içerir. Bir cihazı başlatmadan önce öykünücüyü ve çalışma zamanı kütüphanelerini yükleyin. Zaten `pixel6` adlı bir Gradle Yönetilen Cihaz tanımlayan bir proje için GitHub Actions işi şu şekilde görünür:
-
-```yaml
-jobs:
-  android-test:
-    runs-on: tuist-linux
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-      - name: Install emulator dependencies
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends \
-            libx11-6 libxcomposite1 libxcursor1 libxi6 libxtst6 libxrandr2 \
-            libxrender1 libpulse0 libnss3 libxkbcommon-x11-0 libxcb-cursor0 \
-            libasound2 libglu1-mesa
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'emulator'
-      - name: Check hardware acceleration
-        run: |
-          test -r /dev/kvm && test -w /dev/kvm
-          "$ANDROID_HOME/emulator/emulator" -accel-check
-      - name: Run instrumented tests
-        run: ./gradlew :app:pixel6DebugAndroidTest
-```
-
-Android Gradle Eklentinizin gerektirdiği Java sürümünü kullanın ve test görevini projenizin yönetilen-cihaz göreviyle değiştirin. Bir **x86_64** sistem imajı yapılandırın. Hem Gradle hem de öykünücüler için yeterli belleğe sahip bir çalıştırıcı şekli seçin; eşzamanlı cihazlar işin CPU ve bellek tahsisini paylaşır.
-
-Öykünücüyü normal çalıştırıcı kullanıcısı olarak çalıştırın. Bu örnekte `sudo` yalnızca işletim sistemi paketlerini yüklemek içindir.
-
-Öykünücüler iç içe sanallaştırma kullandığından zamanlamaları fiziksel bir Android cihazdan farklı olabilir. Öykünücü kıyaslamalarını fiziksel cihaz performansı yerine o CI ortamının ölçümleri olarak değerlendirin.
+Linux runner'ları, her profilde `/dev/kvm` üzerinden donanım hızlandırmalı sanallaştırma sağladığından, Gradle Managed Devices dahil x86_64 Android emülatörleri ek kurulum gerektirmeden çalışır. Emülatörü kurmak ve birkaç saniye içinde bir anlık görüntüden başlatmak için <.localized_link href="/guides/features/runners/android-emulators">Android emülatörleri</.localized_link> sayfasına bakın..
 
 ## Eşzamanlılık sınırları {#concurrency-limits}
 
-Her hesabın macOS ve Linux için bağımsız vCPU ve bellek eşzamanlılık sınırları vardır. Tuist bir işi kabul etmeden önce, işin <.localized_link href="/guides/features/runners/profiles#machine-shapes">makine şeklini</.localized_link> o platformda şu anda çalışan tüm işlere göre kontrol eder. İş, vCPU’su ve belleği kalan kapasiteye sığdığında başlar; aksi takdirde kapasite uygun olana kadar kuyrukta kalır. Bir platformdaki işler asla diğer platformun kapasitesini tüketmez.
+Her hesabın macOS ve Linux için bağımsız vCPU ve bellek eşzamanlılık sınırları vardır. Tuist bir işi kabul etmeden önce, işin <.localized_link href="/guides/features/runners/profiles#machine-shapes">makine şeklini</.localized_link> o platformda şu anda çalışan tüm işlere karşı kontrol eder. İş, yalnızca vCPU'su ve belleği kalan kapasiteye sığdığında başlar; aksi takdirde kapasite kullanılabilir hale gelene kadar kuyrukta bekler. Bir platformdaki işler asla diğer platformun kapasitesini tüketmez.
 
-Air hesaplarının sabit eşzamanlılık sınırları vardır: iki standart macOS işi (16 vCPU / 48 GB) ve Linux’ta 16 vCPU / 64 GB. Pro ve Enterprise hesapları altı standart macOS işi (48 vCPU / 144 GB) ve Linux’ta 64 vCPU / 128 GB ile başlar; Tuist, yinelenen kullanıma ve aktif çalıştırıcıların yanına sığmayan son kuyruk işlerine dayanarak otomatik olarak ek alan sağlar. Bir sınır düşükken (on iki standart macOS işine veya Linux’ta 128 vCPU / 512 GB’a kadar), saatte bir kez kadar sıklıkla tüm kuyruk işlerini karşılayacak şekilde büyüyebilir. Bunun üzerinde, günlük en fazla bir kez ve her seferinde en fazla %50 oranında, bir güvenlik tavanına kadar büyür; böylece ani bir artış sınırsız eşzamanlılık sağlamaz. Otomatik ayarlamalar yalnızca sınırları artırır: mevcut tahsisler ve sözleşmeli asgari kapasite korunur. Daha yüksek bir hesap limiti, makinelerin hemen kullanılabilir olduğunu garanti etmez.
+Air hesaplarının sabit eş zamanlılık sınırları vardır: iki standart macOS işi (16 vCPU / 48 GB) ve Linux'ta 16 vCPU / 64 GB. Pro ve Enterprise hesapları altı standart macOS işi (48 vCPU / 144 GB) ve Linux'ta 64 vCPU / 128 GB ile başlar; Tuist, tekrarlayan kullanıma ve aktif çalıştırıcıların kapasitesine sığmayan yakın zamanlı kuyruk işlerine göre otomatik olarak ek pay ekler. Sınır düşükken (en fazla on iki standart macOS işi veya Linux'ta 128 vCPU / 512 GB), saatte en fazla bir kez artırılabilir; bu artış, hesabınızın son bir saatte aynı anda çalıştırdığı veya kuyruğa aldığı maksimum iş yükünü ve buna ek olarak %25 daha ek payı kapsayacak şekilde yapılır. Bu seviyenin üzerindeyse, günde en fazla bir kez ve seferde en fazla %50 oranında, bir güvenlik tavanına kadar artırılabilir; böylece ani yük artışları sınırsız eş zamanlılık sağlamaz. Otomatik ayarlamalar yalnızca sınırları artırır: mevcut tahsisler ve sözleşmesel minimum kapasite korunur. Daha yüksek bir hesap limiti, makinelerin anında kullanılabilir olacağını garanti etmez.
 
-Çalıştırıcılar panosundaki **Eşzamanlılık** bölümü, her saat için kabul edilen en yüksek vCPU ve bellek kullanımını gösterir; her saatin başında bilinen limit için basamaklı bir çizgi bulunur. Kırmızı çubuklar o geçmiş eşiğe ulaşmıştır; bunlar tek başına bir işin beklediğini kanıtlamaz. Bir saat içindeki artış, zirveyi kova başlangıç çizgisinin üzerine çıkarabilir. Mevcut limitler her grafiğin yanında gösterilir. Geçmiş izlemenin başladığı dönemlerden önceki dönemlerde varsayılan bir geçmiş değeri yerine limit çizgisi bulunmaz.
+Runner'lar **Eşzamanlılık** bölümü, her saat için kabul edilen en yüksek vCPU ve bellek kullanımını gösterir ve her saatin başında bilinen sınır için kademeli bir çizgi içerir. Kırmızı çubuklar o geçmiş eşiğe ulaşmıştır; bunlar tek başlarına bir işin beklediğini kanıtlamaz. Bir saat içindeki bir artış, en yüksek değeri zaman aralığı başlangıç çizgisinin üzerine çıkarabilir. Mevcut sınırlar her grafiğin yanında gösterilir. Geçmiş izleme başlamadan önceki dönemlerde, varsayılan bir geçmiş değer yerine sınır çizgisi bulunmaz.
 
-İş akışları güvenlik tavanında kuyrukta kalmaya devam ederse, gerekli kapasiteyi inceleyebilmemiz için hesap kullanıcı adınızı, platformu ve beklenen paralel iş yükünüzü belirterek [bize ulaşın](mailto:contact@tuist.dev).
+İş akışları güvenlik tavanında kuyruğa alınmaya devam ederse, [bizimle iletişime geçin](mailto:contact@tuist.dev) hesap tanıtıcınız, platformunuz ve beklenen paralel iş yükünüzle birlikte, böylece gerekli kapasiteyi inceleyebiliriz.
+
+## Etkileşimli erişim {#interactive-access}
+
+Bir iş talep edildiğinde veya çalışırken, runner'ında bir kabuk açabilir veya ekranını izleyebilirsiniz; örneğin başarısız olan bir derlemeyi veya takılı kalmış bir simülatörü incelemek için. Her ikisi de runner'lara bağlanabilen bir rol gerektirir; **Görüntüleyici** rolü bağlanamaz.
+
+| | Panel | CLI | Platformlar |
+| --- | --- | --- | --- |
+| Kabuk | **Terminal** iş sayfasındaki sekmesi | `tuist runner ssh <job>` | macOS ve Linux |
+| Ekran | **VNC** iş sayfasındaki sekmesi | `tuist runner vnc <job>` | macOS |
+
+Her iki komut da bir Tuist runner iş URL'si, bir GitHub Actions iş URL'si veya bir GitHub Actions iş akışı iş kimliği alır:
+
+```bash
+tuist runner ssh https://github.com/my-org/my-app/actions/runs/29385019740/job/87256360989
+tuist runner vnc 87256360989
+```
+
+`tuist runner vnc`, Tuist sunucusu üzerinden işin ekranını `127.0.0.1` üzerinde sunar ve siz Ctrl-C ile durdurana kadar çalışmaya devam eder. VNC görüntüleyiciniz için tek kullanımlık bir parola yazdırır ve macOS'ta ekranı Ekran Paylaşımı'nda açar. Linux'ta TigerVNC veya Remmina gibi başka bir görüntüleyiciyle bağlanmak için `--no-open` ve boşta bir port yerine yerel portu seçmek için `--port` kullanın.
+
+Erişim, iş sona erdiğinde biter. Makineyi hata ayıklama için açık tutmak istiyorsanız, incelemek istediğiniz adımdan sonra `sleep 1800` gibi bekleyen bir adım ekleyin.
 
 ## Ağ erişimi {#network-access}
 
-İşler genel internete giden bağlantılar açabilir. Özel adres aralıkları (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`) engellenir ve çalıştırıcılar gelen bağlantıları kabul etmez.
+İşler, genel internete giden bağlantılar açabilir. Özel adres aralıkları (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`) engellenir ve runner'lar gelen hiçbir bağlantıyı kabul etmez.
 
 | Platform | Giden portlar |
 | --- | --- |
 | Linux | TCP 22 (SSH), 80 (HTTP) ve 443 (HTTPS), artı DNS |
 | macOS | Tüm portlar |
 
-SSH, `git@` bağımlılıklarını, SSH alt modüllerini, dağıtım anahtarlarını ve `ssh` veya `scp` dağıtımlarını kapsar. Bir Linux iş akışı başka bir giden porta ihtiyaç duyuyorsa [bize ulaşın](mailto:contact@tuist.dev).
+SSH, `git@` bağımlılıklarını, SSH alt modüllerini, dağıtım anahtarlarını ve `ssh` veya `scp` dağıtımlarını kapsar. Bir Linux iş akışının başka bir giden porta ihtiyacı varsa, [bizimle iletişime geçin](mailto:contact@tuist.dev).
 
 <.home_cards>
   <.home_card
     title="GitHub Actions"
-    details="GitHub’ı bağlayın, runs-on değerini bir Tuist profiline yönlendirin ve ilk işinizi filoda çalıştırın."
+    details="Connect GitHub, point runs-on at a Tuist profile, and run your first job on the fleet."
     link="/guides/features/runners/ci-providers/github-actions"
 />
   <.home_card
     title="Buildkite"
-    details="Kümenizi bağlayın, bir kuyruğu bir Tuist profiliyle adlandırın ve bir adımdan bu kuyruğu hedefleyin."
+    details="Connect your cluster, name a queue after a Tuist profile, and target it from a step."
     link="/guides/features/runners/ci-providers/buildkite"
 />
   <.home_card
     title="GitLab CI"
-    details="GitLab’ı bir kez bağlayın ve her işin makinesini işlem hattı etiketleriyle seçin."
+    details="Connect GitLab once and choose each job’s machine with pipeline tags."
     link="/guides/features/runners/ci-providers/gitlab-ci"
 />
   <.home_card
     title="Bitrise"
-    details="Çalışma alanınızı bağlayın ve kendi kendine barındırılan çalıştırıcı havuzlarınızın derlemelerini Tuist profillerinde çalıştırın."
+    details="Connect your workspace and run builds of your self-hosted runner pools on Tuist profiles."
     link="/guides/features/runners/ci-providers/bitrise"
 />
   <.home_card
     title="API"
-    details="Kendi git forjunuzdan veya orkestratörünüzden tek bir istekle işleri çalıştırın ve webhook’larla takip edin."
+    details="Run jobs from your own git forge or orchestrator with one request and follow them with webhooks."
     link="/guides/features/runners/ci-providers/api"
 />
   <.home_card
-    title="Profiller"
-    details="İşlerinizden başvurduğunuz adlandırılmış makine profilleriyle bir platform, boyut ve Xcode sürümü seçin."
+    title="Profiles"
+    details="Choose a platform, size, and Xcode version with named machine profiles you reference from your jobs."
     link="/guides/features/runners/profiles"
 />
   <.home_card
-    title="İmajlar"
-    details="macOS ve Linux çalıştırıcılarında önceden yüklü olanları görün: Xcode, simülatörler, Metal araç zinciri, Docker, Android SDK ve daha fazlası."
+    title="Images"
+    details="See what's preinstalled on macOS and Linux runners: Xcode, simulators, the Metal toolchain, Docker, the Android SDK and more."
     link="/guides/features/runners/images"
 />
   <.home_card
-    title="Önbellek birimleri"
-    details="Xcode, modül ve Gradle önbelleklerini ve diğer dizinleri işler arasında koruyun; her çalıştırma için özel, yazılabilir bir kopya sağlanır."
+    title="Cache volumes"
+    details="Keep the Xcode, module and Gradle caches and any other directory between jobs, with a private writable copy for each run."
     link="/guides/features/runners/cache-volumes"
 />
 </.home_cards>
@@ -140,18 +126,19 @@ SSH, `git@` bağımlılıklarını, SSH alt modüllerini, dağıtım anahtarlar�
 
 <a id="once-graph-actions"></a>
 
-Hesapta uzaktan yürütme etkinleştirildiğinde ve sunucu uyumlu çalıştırıcı yeteneklerini duyurduğunda Struo, uygun grafik komut eylemlerini Tuist'in Linux çalışanlarında yürütebilir. Bu, yukarıdaki CI sağlayıcı işlerinden ayrı olarak eylem düzeyinde bir yürütmedir. Kurulum, imaj gereksinimleri ve uyumluluk kontrolleri için <.localized_link href="/guides/features/runners/struo">Struo uzaktan yürütme</.localized_link> bölümüne bakın.
+Struo, hesapta uzaktan yürütme etkinleştirildiğinde ve sunucu uyumlu çalışan yeteneklerini duyurduğunda, Tuist'in Linux çalışanlarında uygun grafik komut eylemlerini yürütebilir. Bu, yukarıdaki CI sağlayıcı işlerinden ayrı, eylem düzeyinde bir yürütmedir. Kurulum, imaj gereksinimleri ve uyumluluk kontrolleri için <.localized_link href="/guides/features/runners/struo">Struo uzaktan yürütme</.localized_link> bölümüne bakın.
 
-## Neden Tuist Runners {#why-tuist-runners}
+## Neden Tuist Runner'ları {#why-tuist-runners}
 
-Çoğu CI çalıştırıcı sağlayıcısı, size daha güçlü makineler ve kalıcı bir önbellek (genellikle CI çalıştırmalarınıza yeniden monte edilen paylaşılan bir birim) sunarak işleri hızlandırır. Bu yardımcı olur ancak bir birim yalnızca bir diskten ibarettir: önceki CI çalıştırmalarının üzerinde bıraktığı her şeyi taşır. Yalnızca en güncel yapıtları derlemelerin çalıştığı yere yakın tutmak için çoğaltılmaz ve kodunuzun derlendiği diğer yerlere asla ulaşmaz.
+Çoğu CI runner sağlayıcısı, daha güçlü makineler ve kalıcı bir önbellek, genellikle CI çalıştırmalarınıza yeniden bağlanan paylaşımlı bir birim sunarak işleri hızlandırır. Bu işe yarar, ancak bir birim sadece bir disktir: önceki CI çalıştırmalarının üzerinde bıraktığı her şeyi taşır. Yalnızca en yeni yapıları derlemelerin çalıştığı yerlere yakın tutmak için çoğaltılmaz ve kodunuzun derlendiği diğer yerlere asla ulaşmaz.
 
-Derleme artık tek bir yerde gerçekleşmiyor. Aynı kod, geliştirici dizüstü bilgisayarlarında, CI ortamında ve giderek artan şekilde kodlama ajanları ile diğer otomatik ortamlarda derleniyor. Tuist Runners farklıdır çünkü kullandığınız derleme sistemi ne olursa olsun, tüm bu ortamların zaten okuyup yazdığı aynı <.localized_link href="/guides/features/cache">önbelleği</.localized_link> paylaşır. Bir ekip arkadaşının dizüstü bilgisayarında önceden ısıttığı, bir ajanın ürettiği veya önceki bir derlemenin geride bıraktığı yapıtlar çalıştırıcıda isabet oluşturur ve tam tersi de geçerlidir. Isıtılması gereken ayrı bir CI önbelleği yoktur ve hızlanma yalnızca CI ile sınırlı değildir.
+Derleme artık tek bir yerde gerçekleşmiyor. Aynı kod geliştirici dizüstü bilgisayarlarında, CI ortamlarında ve giderek daha fazla kodlama ajanları ve diğer otomatik ortamlar tarafından derleniyor. Tuist Runner'ları farklıdır çünkü kullandığınız derleme sisteminden bağımsız olarak, bu ortamların halihazırda okuyup yazdığı aynı <.localized_link href="/guides/features/cache">önbelleği</.localized_link> paylaşırlar. Bir ekip arkadaşının dizüstü bilgisayarında hazırladığı, bir ajanın ürettiği veya daha önceki bir derlemenin geride bıraktığı yapılar runner'da bir isabet olur ve bunun tersi de geçerlidir. Isıtılması gereken ayrı bir CI önbelleği yoktur ve hızlandırma yalnızca CI ile sınırlı değildir.
 
-Buna ek olarak, önbellek aynı özel ağ üzerinde çalıştırıcıyla birlikte konumlandırılır; böylece önbellek okuma ve yazma işlemleri genel internet üzerinden geçmek yerine dahili kalır ve hesaplama kaynağına yakın gerçekleşir.
+Üstelik önbellek, aynı özel ağ üzerinde runner ile aynı konumdadır, bu sayede önbellek okuma ve yazma işlemleri genel interneti geçmek yerine dahili kalır ve işlem gücüne yakın tutulur.
 
-Bir araya getirildiğinde:
+Özetle:
 
-- **Tüm ortamlarda paylaşılır.** Çalıştırıcı, geliştirici makineleriniz, CI ve kodlama ajanlarınızla aynı önbelleği okur ve yazar; böylece herhangi bir yerde yapılan iş, önbelleği her yerde ısıtır.
-- **Hesaplama kaynağıyla birlikte konumlandırılır.** Önbellek trafiği, genel bir giriş noktası üzerinden değil, çalıştırıcının yanındaki dahili ağda kalır.
-- **Ayrı bir sistem değil, bütünleşik.** Önbellekleme, <.localized_link href="/guides/features/selective-testing">seçici test</.localized_link>, <.localized_link href="/guides/features/test-sharding">test parçalama</.localized_link> ve <.localized_link href="/guides/features/build-insights">derleme içgörülerinin</.localized_link> tümü aynı proje ve hesap üzerinden çalışır; böylece çalıştırıcı, derleme verilerinin ayrı bir yalıtılmış bölümü haline gelmez.
+- **Her ortamda paylaşılır.** Runner, geliştirici makineleriniz, CI ve kodlama ajanlarıyla aynı önbelleği okur ve yazar; bu sayede herhangi bir yerde yapılan iş, önbelleği her yerde hazırlar.
+- **İşlem gücüyle aynı konumda.** Önbellek trafiği, genel bir giriş üzerinden değil, runner'ın yanındaki dahili ağ üzerinde kalır.
+- **Snapshot'lar, runner'ların depolama alanını kullanır.** <.localized_link href="/guides/features/snapshots">Snapshot</.localized_link> görüntüleri, runner'ların kendi depolama alanına yüklenir ve oradan indirilir.
+- **Tek bir sistem, sonradan eklenmiş değil.** Önbelleğe alma, <.localized_link href="/guides/features/selective-testing">seçici test</.localized_link>, <.localized_link href="/guides/features/test-sharding">test parçalama</.localized_link> ve <.localized_link href="/guides/features/build-insights">derleme içgörüleri</.localized_link> aynı proje ve hesap üzerinde çalışır, bu nedenle runner ayrı bir derleme verisi deposu değildir.

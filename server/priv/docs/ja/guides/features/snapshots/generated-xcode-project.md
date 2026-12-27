@@ -1,8 +1,8 @@
 ---
 {
   "title": "生成されたXcodeプロジェクト",
-  "titleTemplate": ":title · スナップショット · 機能 · ガイド · Tuist",
-  "description": "Tuistで生成したプロジェクトのSwiftUIプレビューをスナップショットとして保存し、Tuistで変更を確認します。"
+  "titleTemplate": ":title · Snapshots · Features · Guides · Tuist",
+  "description": "Tuistで生成されたプロジェクトのすべてのSwiftUIプレビューをスナップショット化し、Tuistで変更をレビューします。"
 }
 ---
 # 生成されたXcodeプロジェクトのスナップショット {#generated-xcode-project-snapshots}
@@ -10,15 +10,15 @@
 > [!IMPORTANT]
 > **要件**
 >
-> - アカウントでスナップショットが有効になっていること。現在は招待制です。[お問い合わせ](mailto:contact@tuist.dev)いただくか、[コミュニティSlack](https://slack.tuist.dev)でアクセスリクエストを送ってください。
-> - <.localized_link href="/guides/get-started/generated-xcode-project">Tuistに接続された</.localized_link>プロジェクト。
-> - プレビューのレンダリングにはiOS 17またはmacOS 14が必要です。
+> - アカウントでスナップショットが有効になっていること。現在は招待制となっています: [お問い合わせ](mailto:contact@tuist.dev) または [Discordコミュニティ](https://discord.gg/VDX5Tq8x99) からアクセスをリクエストしてください。
+> - <.localized_link href="/guides/get-started/generated-xcode-project">Tuistに接続された</.localized_link>プロジェクト.
+> - プレビューをレンダリングするためのiOS 17またはmacOS 14
 
-[tuist/snapshots](https://github.com/tuist/snapshots)ライブラリはアプリ内のすべてのSwiftUIプレビューを画像としてレンダリングするため、手動でスナップショットテストを作成する必要がありません。`tuist test`は実行後に画像をアップロードし、Tuistがそれらを<.localized_link href="/guides/features/snapshots#how-it-works">ベースライン</.localized_link>と比較します。
+その [tuist/snapshots](https://github.com/tuist/snapshots) ライブラリは、アプリ内のすべてのSwiftUIプレビューを画像としてレンダリングするため、スナップショットテストを手動で記述する必要がありません。`tuist test`は実行後に画像をアップロードし、Tuistがそれらを<.localized_link href="/guides/features/snapshots#how-it-works">ベースライン</.localized_link>と比較します。.
 
 ## セットアップ {#set-up}
 
-パッケージを`Tuist/Package.swift`に追加してください:
+パッケージを `Tuist/Package.swift` に追加します:
 
 ```swift
 let package = Package(
@@ -29,7 +29,7 @@ let package = Package(
 )
 ```
 
-次に、アプリと`TuistSnapshotsTesting`に依存するユニットテストターゲットと、それを実行するスキームを追加します。スキームはスナップショットセットの名前を定義します:
+次に、アプリと `TuistSnapshotsTesting` に依存するユニットテストターゲットと、それを実行するスキームを追加します。スキームはスナップショットセットの名前を付けます:
 
 ```swift
 import ProjectDescription
@@ -61,7 +61,7 @@ let project = Project(
 )
 ```
 
-ターゲットにテストクラスを追加します。各プレビューが個別のテストになります:
+ターゲットにテストクラスを追加します。各プレビューは独自のテストになります:
 
 ```swift
 import TuistSnapshotsTesting
@@ -69,19 +69,19 @@ import TuistSnapshotsTesting
 final class PreviewSnapshotTests: PreviewSnapshotTestCase {}
 ```
 
-パッケージを取得するために`tuist install`を実行してください。
+パッケージを取得するために `tuist install` を実行します。
 
 ## 実行 {#run}
 
-`tuist test`でスキームを実行し、常に同じシミュレーターを使用してください。異なるデバイスでは異なるサイズの画像がレンダリングされるためです:
+スキームを `tuist test` で実行します。異なるデバイスでは異なるサイズの画像がレンダリングされるため、常に同じシミュレーターで実行してください:
 
 ```bash
 tuist test AppSnapshots --device "iPhone 17"
 ```
 
-CIでは、テストがレンダリングした画像は実行後にアップロードされ、画像に変更があり誰も承認していない場合、コマンドは失敗します。ローカル実行では何もアップロードされません。コミットされていない変更がアップロードされてしまうのを防ぐためです。
+CIでは、テストがレンダリングした画像は実行後にアップロードされ、画像が変更されており、かつ誰も変更を承認していない場合にコマンドが失敗します。ローカル実行では、未コミットの変更がアップロードされてしまうため、何もアップロードされません。
 
 > [!TIP]
-> <.localized_link href="/guides/features/selective-testing">選択的テスト</.localized_link>を使用すると、スナップショットテストターゲットは画像が合格するか承認された場合にのみスキップされるため、誰もレビューしていない変更を含むターゲットが再実行でスキップされることはありません。実行がターゲットをスキップする場合、レンダリングされなかった画像は削除ではなくスキップとしてカウントされます。
+> <.localized_link href="/guides/features/selective-testing">選択的テスト</.localized_link>を使用すると、スナップショットテストターゲットは、その画像が合格または承認された後にのみスキップされるため、誰も変更をレビューしていないターゲットを再実行でスキップすることはできません。実行がターゲットをスキップする場合、レンダリングされなかった画像は削除されたのではなく、スキップされたものとしてカウントされます。
 
 <!-- @snippet: ./_previews-library -->

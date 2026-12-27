@@ -7,7 +7,7 @@
 ---
 # CLI {#cli}
 
-La CLI de Tuist es una de las interfaces para interactuar con Tuist y la más habitual si utilizas <.localized_link href="/guides/features/projects">proyectos generados</.localized_link>. Ofrece comandos para generar proyectos, almacenar binarios en caché, ejecutar tests, compartir previsualizaciones y mucho más.
+La CLI de Tuist es una de las interfaces para interactuar con Tuist, y la más común si estás usando <.localized_link href="/guides/features/projects">proyectos generados</.localized_link>. Proporciona comandos para generar proyectos, almacenar binarios en caché, ejecutar tests, compartir previsualizaciones y más.
 
 ## Primeros pasos {#getting-started}
 
@@ -21,8 +21,8 @@ tuist --help
 
 ## Configuración {#configuration}
 
-El comportamiento de la CLI se puede configurar mediante un archivo `tuist.toml`. Consulta la <.localized_link href="/references/tuist-toml">referencia de tuist.toml</.localized_link> para ver todas las opciones disponibles.
+El comportamiento de la CLI se puede configurar mediante un `tuist.toml` archivo. Consulta la <.localized_link href="/references/tuist-toml">referencia de tuist.toml</.localized_link> para ver todas las opciones disponibles.
 
 ## Solución de problemas {#troubleshooting}
 
-Si encuentras problemas, consulta la <.localized_link href="/cli/debugging">guía de depuración</.localized_link> para obtener herramientas que te ayuden a diagnosticarlos, incluidos los registros de sesión y las grabaciones de red.
+Si tienes problemas, consulta la <.localized_link href="/cli/debugging">guía de depuración</.localized_link> con herramientas para diagnosticar problemas, incluidos los registros de sesión y las grabaciones de red.

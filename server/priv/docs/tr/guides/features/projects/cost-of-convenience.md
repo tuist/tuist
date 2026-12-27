@@ -2,48 +2,83 @@
 {
   "title": "Kolaylığın bedeli",
   "titleTemplate": ":title · Projeler · Özellikler · Kılavuzlar · Tuist",
-  "description": "Xcode'un örtük davranışlarının nasıl sorunlara yol açtığı ve Tuist'in bunları nasıl önlediği."
+  "description": "Xcode'un örtülü davranışlarının nasıl sorunlara yol açtığı ve Tuist'in bunları nasıl önlediği."
 }
 ---
 # Kolaylığın bedeli {#the-cost-of-convenience}
 
-**Küçükten büyük ölçeğe kadar her boyuttaki projeler** için çalışan bir kod düzenleyici tasarlamak zorlu bir görevdir. Birçok araç, çözümünü katmanlayarak ve genişletilebilirlik sağlayarak bu soruna yaklaşır. En alttaki katman çok düşük seviyededir ve temel derleme sistemine yakındır; en üstteki katman ise kullanımı kolay ancak daha az esnek olan yüksek seviyeli bir soyutlamadır. Böylece basit işleri kolaylaştırır, geri kalan her şeyi de mümkün kılarlar.
+Her boyuttaki projeler için çalışan bir kod editörü tasarlamak **küçükten büyük ölçeğe, her boyuttaki projeler**, zorlu bir görevdir.
+Birçok araç, çözümünü katmanlara ayırarak ve genişletilebilirlik sağlayarak bu soruna yaklaşır. En alt katman çok düşük seviyelidir ve temel derleme sistemine yakındır; en üst katman ise kullanımı kolay ancak daha az esnek olan üst düzey bir soyutlamadır.
+Bunu yaparak basit şeyleri kolay, diğer her şeyi ise mümkün hale getirirler.
 
-Ancak, **[Apple](https://www.apple.com) Xcode ile farklı bir yaklaşım benimsemeyi tercih etti**. Nedeni bilinmiyor, ancak büyük ölçekli projelerin zorluklarına göre optimize etmenin asla hedefleri olmadığı muhtemeldir. Küçük projeler için kolaylığa aşırı yatırım yaptılar, çok az esneklik sağladılar ve araçları temel derleme sistemiyle sıkıca bağladılar. Kolaylığı sağlamak için kolayca değiştirebileceğiniz mantıklı varsayılan değerler sundular ve ölçekte birçok sorunun nedeni olan çok sayıda örtük derleme zamanında çözümlenen davranış eklediler.
+Ancak,
+**[Apple](https://www.apple.com) Xcode ile farklı bir yaklaşım benimsemeyi seçti**.
+Nedeni bilinmiyor, ancak büyük ölçekli projelerin zorluklarına göre optimize etmenin hiçbir zaman hedefleri olmadığı anlaşılıyor.
+Küçük projeler için kullanım kolaylığına aşırı yatırım yaptılar,
+çok az esneklik sağladılar,
+ve araçları temel derleme sistemiyle güçlü bir şekilde bağladılar.
+Bu kolaylığı sağlamak için kolayca değiştirebileceğiniz mantıklı varsayılanlar sunuyorlar,
+ve ölçeklendiğinde birçok sorunun sorumlusu olan, derleme zamanında çözümlenen çok sayıda örtülü davranış eklediler.
 
-## Açıklık ve ölçek {#explicitness-and-scale}
+## Açık tanımlama ve ölçek {#explicitness-and-scale}
 
-Ölçekte çalışırken, **açıklık anahtardır**. Derleme sisteminin proje yapısını ve bağımlılıkları önceden analiz edip anlamasını ve aksi takdirde imkansız olacak optimizasyonları gerçekleştirmesini sağlar. Aynı açıklık, [SwiftUI önizlemeleri](https://developer.apple.com/documentation/swiftui/previews-in-xcode) veya [Swift Makroları](https://docs.swift.org/swift-book/documentation/the-swift-programming-language/macros/) gibi düzenleyici özelliklerinin güvenilir ve öngörülebilir şekilde çalışmasını sağlamada da kilit rol oynar. Xcode ve Xcode projeleri, kolaylık sağlamak için geçerli bir tasarım seçimi olarak örtüklüğü benimsediğinden ve Swift Package Manager'ın miras aldığı bir ilke olduğundan, Xcode kullanmanın zorlukları Swift Package Manager'da da mevcuttur.
+Büyük ölçekte çalışırken, **açık tanımlama esastır**.
+Bu, derleme sisteminin proje yapısını ve bağımlılıkları önceden analiz edip anlamasını
+ve aksi takdirde imkansız olacak optimizasyonlar yapmasını sağlar.
+Aynı açık tanımlama, şu gibi editör özelliklerinin [SwiftUI önizlemelerinin](https://developer.apple.com/documentation/swiftui/previews-in-xcode) veya [Swift Makrolarının](https://docs.swift.org/swift-book/documentation/the-swift-programming-language/macros/) güvenilir ve öngörülebilir bir şekilde çalışmasını sağlamak için de esastır.
+Xcode ve Xcode projeleri, kolaylığı sağlamak için örtüklüğü geçerli bir tasarım seçimi olarak benimsediğinden
+ve Swift Package Manager bu ilkeyi devraldığından
+Xcode kullanmanın zorlukları Swift Package Manager'da da mevcuttur.
 
 > [!NOTE]
 > **Tuist'in rolü**
 >
-> Tuist'in rolünü, örtük olarak tanımlanmış projeleri önleyen ve daha iyi bir geliştirici deneyimi sunmak için açıklamadan yararlanan (örn. doğrulamalar, optimizasyonlar) bir araç olarak özetleyebiliriz. [Bazel](https://bazel.build) gibi araçlar bunu derleme sistemi seviyesine indirerek daha da ileri götürür.
+> Tuist'in rolünü, örtülü tanımlanan projeleri engelleyen ve daha iyi bir geliştirici deneyimi sağlamak için açık tanımlamadan yararlanan (örn. doğrulamalar, optimizasyonlar) bir araç olarak özetleyebiliriz. Şunun gibi araçlar [Bazel](https://bazel.build) bunu derleme sistemi seviyesine indirerek daha da ileri götürür.
 
 
-Bu, toplulukta neredeyse hiç tartışılmayan ancak önemli bir konudur. Tuist üzerinde çalışırken, birçok kuruluşun ve geliştiricinin karşılaştıkları mevcut zorlukların [Swift Package Manager](https://www.swift.org/documentation/package-manager/) tarafından ele alınacağını düşündüğünü fark ettik; ancak aynı ilkeler üzerine inşa edildiği için, iyi bilinen Git çatışmalarını hafifletse bile, geliştirici deneyimini diğer alanlarda kötüleştirdiklerini ve projeleri optimize edilemez hale getirmeye devam ettiklerini kavramıyorlar.
+Bu, toplulukta nadiren tartışılan bir konu olsa da oldukça önemli bir sorundur.
+Tuist üzerinde çalışırken
+karşılaştıkları mevcut zorlukların şu araç tarafından çözüleceğini düşünen pek çok kuruluş ve geliştirici fark ettik [Swift Package Manager](https://www.swift.org/documentation/package-manager/),
+ancak fark etmedikleri şey, aynı ilkeler üzerine inşa edildiği için
+çok bilinen Git çakışmalarını hafifletse de
+diğer alanlarda geliştirici deneyimini olumsuz etkiler ve projelerin optimize edilemez kalmasına neden olmaya devam eder.
 
-Aşağıdaki bölümlerde, örtüklüğün geliştirici deneyimini ve projenin sağlığını nasıl etkilediğine dair bazı gerçek örnekleri tartışacağız. Liste kapsamlı değildir, ancak Xcode projeleri veya Swift Paketleriyle çalışırken karşılaşabileceğiniz zorluklar hakkında size iyi bir fikir verecektir.
+Aşağıdaki bölümlerde, örtüklüğün geliştirici deneyimini ve projenin sağlığını nasıl etkilediğine dair bazı gerçek örnekleri ele alacağız. Liste kapsamlı olmasa da, Xcode projeleri veya Swift Paketleri ile çalışırken karşılaşabileceğiniz zorluklar hakkında iyi bir fikir verecektir.
 
-## Kolaylığın önünüzde engel olması {#convenience-getting-in-your-way}
+## Kolaylıkların yolunuza çıkması {#convenience-getting-in-your-way}
 
-### Paylaşılan derlenmiş ürün dizini {#shared-built-products-directory}
+### Paylaşılan derlenmiş ürünler dizini {#shared-built-products-directory}
 
-Xcode, her ürün için türetilen veriler dizini içinde bir dizin kullanır. İçinde derlenen ikili dosyalar, dSYM dosyaları ve günlükler gibi derleme yapıtlarını saklar. Bir projenin tüm ürünleri aynı dizine gittiğinden ve bu dizin varsayılan olarak diğer hedefler tarafından bağlantı kurulmak üzere görülebildiğinden, **biriketlerin birbirine örtük olarak bağımlı olduğu durumlarla karşılaşabilirsiniz.** Bu, sadece birkaç hedefiniz varsa sorun olmayabilir, ancak proje büyüdükçe hata ayıklaması zor olan başarısız derlemeler olarak ortaya çıkabilir.
+Xcode, her ürün için türetilmiş veri dizininin içinde bir dizin kullanır.
+Bu dizinde, derlenmiş ikili dosyalar, dSYM dosyaları ve günlükler gibi derleme çıktılarını saklar.
+Bir projenin tüm ürünleri aynı dizine yerleştirildiği için,
+ve bu dizin varsayılan olarak diğer hedefler tarafından bağlantı kurmak için görülebildiğinden,
+**birbirine örtük olarak bağımlı hale gelen hedeflerle karşılaşabilirsiniz.**
+Sadece birkaç hedef olduğunda bu bir sorun olmayabilir,
+ancak proje büyüdükçe hata ayıklaması zor derleme hataları olarak ortaya çıkabilir.
 
-Bu tasarım kararının sonucu, birçok projenin iyi tanımlanmamış bir grafikle kazara derlenmesidir.
+Bu tasarım kararının bir sonucu olarak, birçok proje yanlışlıkla iyi tanımlanmamış bir bağımlılık grafiği ile derlenir.
 
 > [!TIP]
-> **Tuist'in örtük bağımlılıkları tespit etmesi**
+> **Tuist ile örtük bağımlılıkların tespiti**
 >
-> Tuist, örtük bağımlılıkları tespit etmek için bir <.localized_link href="/guides/features/projects/inspect/implicit-dependencies">komut</.localized_link> sağlar. Tüm bağımlılıklarınızın açık olduğunu CI'da doğrulamak için bu komutu kullanabilirsiniz.
+> Tuist, örtük bağımlılıkları tespit etmek için bir <.localized_link href="/guides/features/projects/inspect/implicit-dependencies">komut</.localized_link> sağlar. Tüm bağımlılıklarınızın açık olduğunu doğrulamak için bu komutu CI'da kullanabilirsiniz.
 
 
-### Şemalarda örtük bağımlılıkları bulma {#find-implicit-dependencies-in-schemes}
+### Şemalardaki örtük bağımlılıkları bulma {#find-implicit-dependencies-in-schemes}
 
-Xcode'da bir bağımlılık grafiğini tanımlamak ve sürdürmek, proje büyüdükçe zorlaşır. Zordur çünkü bunlar `.pbxproj` dosyalarında derleme aşamaları ve derleme ayarları olarak kodlanır, grafiği görselleştirmek ve üzerinde çalışmak için araç yoktur ve graftaki değişiklikler (örn. yeni bir dinamik önceden derlenmiş çerçeve eklemek), yukarı akışta yapılandırma değişiklikleri gerektirebilir (örn. çerçeveyi pakete kopyalamak için yeni bir derleme aşaması eklemek).
+Xcode'da bir bağımlılık grafiğini tanımlamak ve sürdürmek, proje büyüdükçe zorlaşır.
+Zor olmasının nedeni, `.pbxproj` dosyalarında derleme aşamaları ve derleme ayarları olarak kodlanmış olmaları,
+grafiği görselleştirmek ve üzerinde çalışmak için araçların bulunmaması
+ve grafikteki değişikliklerin (ör. yeni bir dinamik önceden derlenmiş çerçeve eklemek),
+yukarı akışta yapılandırma değişiklikleri gerektirmesidir (ör. çerçeveyi pakete kopyalamak için yeni bir derleme aşaması eklemek).
 
-Apple bir noktada, grafik modelini daha yönetilebilir bir şeye dönüştürmek yerine, derleme zamanında örtük bağımlılıkları çözmek için bir seçenek eklemenin daha mantıklı olacağına karar verdi. Bu, yine sorgulanabilir bir tasarım seçimidir çünkü daha yavaş derleme süreleri veya öngörülemez derlemelerle karşılaşabilirsiniz. Örneğin, bir derleme, türetilen verilerdeki bazı durumlardan dolayı yerel olarak geçebilir; bu durum bir [singleton](https://en.wikipedia.org/wiki/Singleton_pattern) gibi davranır, ancak durum farklı olduğu için CI'da derleme başarısız olabilir.
+Apple bir noktada, grafik modelini daha yönetilebilir bir hale getirmek yerine,
+derleme zamanında örtük bağımlılıkları çözmek için bir seçenek eklemenin daha mantıklı olacağına karar verdi.
+Bu, daha yavaş derleme sürelerine veya öngörülemez derlemelere yol açabileceğinden, bir kez daha tartışmalı bir tasarım seçimidir.
+Örneğin, bir derleme, türetilmiş verilerdeki bazı durumlar nedeniyle yerel olarak başarılı olabilir,
+bu durum bir [singleton](https://en.wikipedia.org/wiki/Singleton_pattern),
+ancak durum farklı olduğu için CI'da derlenemez.
 
 > [!TIP]
 > Bunu proje şemalarınızda devre dışı bırakmanızı ve bağımlılık grafiğinin yönetimini kolaylaştıran Tuist gibi bir araç kullanmanızı öneririz.
@@ -51,13 +86,13 @@ Apple bir noktada, grafik modelini daha yönetilebilir bir şeye dönüştürmek
 
 ### SwiftUI Önizlemeleri ve statik kütüphaneler/çerçeveler {#swiftui-previews-and-static-librariesframeworks}
 
-SwiftUI Önizlemeleri veya Swift Makroları gibi bazı düzenleyici özellikleri, düzenlenmekte olan dosyadan bağımlılık grafiğinin derlenmesini gerektirir. Düzenleyici arasındaki bu entegrasyon, derleme sisteminin herhangi bir örtüklüğü çözmesini ve bu özelliklerin çalışması için gerekli doğru yapıtları çıktısını almasını gerektirir. Tahmin edebileceğiniz gibi, **grafik ne kadar örtük olursa, derleme sistemi için görev o kadar zorlaşır** ve bu nedenle bu özelliklerin çoğunun güvenilir çalışmaması şaşırtıcı değildir. Geliştiricilerden sıkça, SwiftUI önizlemelerini çok güvenilmez oldukları için uzun zaman önce kullanmayı bıraktıklarını duyuyoruz. Bunun yerine, ya örnek uygulamalar kullanıyorlar ya da özelliğin bozulmasına neden oldukları için statik kütüphane kullanımı veya betik derleme aşamaları gibi belirli şeylerden kaçınıyorlar.
+SwiftUI Önizlemeleri veya Swift Makroları gibi bazı düzenleyici özellikleri, düzenlenmekte olan dosyadan bağımlılık grafiğinin derlenmesini gerektirir. Düzenleyici ile bu entegrasyon, derleme sisteminin herhangi bir örtüklüğü çözmesini ve bu özelliklerin çalışması için gerekli olan doğru çıktıları üretmesini gerektirir. Tahmin edebileceğiniz gibi, **grafik ne kadar örtük olursa, derleme sistemi için görev o kadar zorlayıcı olur**, ve bu nedenle bu özelliklerin çoğunun güvenilir bir şekilde çalışmaması şaşırtıcı değildir. Geliştiricilerden sık sık, çok güvenilmez oldukları için uzun zaman önce SwiftUI önizlemelerini kullanmayı bıraktıklarını duyuyoruz. Bunun yerine ya örnek uygulamalar kullanıyorlar ya da özelliğin bozulmasına neden oldukları için statik kütüphaneler veya betik derleme aşamaları gibi belirli yaklaşımlardan kaçınıyorlar.
 
 ### Birleştirilebilir kütüphaneler {#mergeable-libraries}
 
-Dinamik çerçeveler daha esnek ve kullanımı kolay olsa da uygulamaların başlatma süresini olumsuz etkiler. Öte yandan, statik kütüphaneler daha hızlı başlar ancak derleme süresini etkiler ve özellikle karmaşık grafik senaryolarında kullanımı biraz daha zordur. *Konfigürasyona bağlı olarak bunlardan birini seçebilseydiniz harika olmaz mıydı?* Apple, birleştirilebilir kütüphaneler üzerinde çalışmaya karar verirken muhtemelen böyle düşünmüştür. Ancak yine de daha fazla derleme zamanı çıkarımını derleme zamanına taşıdılar. Bir bağımlılık grafiği hakkında akıl yürütmeniz gerektiğini düşünün; hedefin statik mi yoksa dinamik mi olacağının, bazı hedeflerdeki derleme ayarlarına göre derleme zamanında çözüleceği bir durumda bunu yapmak zorunda kaldığınızı hayal edin. SwiftUI önizlemeleri gibi özelliklerin bozulmadığından emin olurken bunun güvenilir çalışmasını sağlamanız pek kolay olmayacaktır.
+Dinamik çerçeveler daha esnek ve kullanımı daha kolay olsa da, uygulamaların açılış süresini olumsuz etkiler. Diğer yandan, statik kütüphaneler açılışı hızlandırır ancak derleme süresini etkiler ve özellikle karmaşık grafik senaryolarında kullanımı biraz daha zordur. *Yapılandırmaya bağlı olarak bunlardan birini veya diğerini seçebilseniz harika olmaz mıydı?* Apple, birleştirilebilir kütüphaneler üzerinde çalışmaya karar verdiğinde muhtemelen tam olarak bunu düşünmüştür. Ancak bir kez daha, daha fazla derleme zamanı çıkarımını derleme zamanına taşıdılar. Bir bağımlılık grafiği hakkında düşünmek zaten zorken, hedefin statik veya dinamik doğasının bazı hedeflerdeki derleme ayarlarına bağlı olarak derleme zamanında çözüleceği bir durumda bunu yapmanız gerektiğini hayal edin. Bu yapıyı güvenilir bir şekilde çalıştırırken SwiftUI önizlemeleri gibi özelliklerin bozulmadığından emin olmaya çalışırken iyi şanslar.
 
-**Birçok kullanıcı birleştirilebilir kütüphaneleri kullanmak isteğiyle Tuist'e geliyor ve cevabımız her zaman aynı: Buna ihtiyacınız yok.** Hedeflerinizin statik veya dinamik doğasını oluşturma zamanında kontrol edebilirsiniz; bu da grafiği derlemeden önce bilinen bir proje yapısına yol açar. Derleme zamanında çözülmesi gereken değişken yoktur.
+**Birçok kullanıcı Tuist'e birleştirilebilir kütüphaneler kullanmak isteğiyle geliyor ve bizim cevabımız her zaman aynı: Buna ihtiyacınız yok.** Hedeflerinizin statik veya dinamik doğasını oluşturma aşamasında kontrol edebilir ve derleme öncesi grafiği bilinen bir proje elde edebilirsiniz. Derleme zamanında hiçbir değişkenin çözümlenmesine gerek yoktur.
 
 ```bash
 # The value of TUIST_DYNAMIC can be read from the project {#the-value-of-tuist_dynamic-can-be-read-from-the-project}
@@ -65,18 +100,36 @@ Dinamik çerçeveler daha esnek ve kullanımı kolay olsa da uygulamaların baş
 TUIST_DYNAMIC=1 tuist generate
 ```
 
-## Açıklık, açıklık ve açıklık {#explicit-explicit-and-explicit}
+## Açık, açık ve açık {#explicit-explicit-and-explicit}
 
-Xcode ile geliştirmeyi ölçeklendirmek isteyen her geliştiriciye veya kuruluşa önerdiğimiz yazılı olmayan önemli bir ilke varsa, o da açıklığı benimsemeleridir. Ve ham Xcode projeleriyle açıklığı yönetmek zorsa, başka bir şeyi, ya [Tuist](https://tuist.dev) ya da [Bazel](https://bazel.build)'i düşünmelidirler. **Ancak o zaman güvenilirlik, öngörülebilirlik ve optimizasyonlar mümkün olacaktır.**
+Xcode ile geliştirme süreçlerini ölçeklendirmek isteyen her geliştiriciye veya kuruluşa önerdiğimiz, yazılı olmayan önemli bir ilke varsa, o da açıklığı benimsemeleridir. Ve eğer açıklık ham Xcode projeleriyle yönetilmesi zorsa, başka bir şey düşünmeliler, ya [Tuist](https://tuist.dev) veya [Bazel](https://bazel.build). **Ancak o zaman güvenilirlik, öngörülebilirlik ve optimizasyonlar mümkün olacaktır.**
 
 ## Gelecek {#future}
 
-Apple'ın yukarıdaki tüm sorunları önlemek için bir şey yapıp yapmayacağı bilinmiyor. Xcode ve Swift Package Manager'a yerleşen sürekli kararları, bunu yapacaklarını göstermiyor. Örtük konfigürasyonu geçerli bir durum olarak kabul ettiğinizde, **kırıcı değişiklikler getirmeden oradan çıkmak zordur.** Temel ilkelerine dönüp araçların tasarımını yeniden düşünmek, yıllardır kazara derlenen birçok Xcode projesinin bozulmasına yol açabilir. Böyle bir şey olsaydı toplulukta çıkacak gürültüyü hayal edin.
+Apple'ın yukarıdaki sorunların tümünü önlemek için bir şey yapıp yapmayacağı bilinmiyor.
+Xcode ve Swift Package Manager'a yerleştirdikleri sürekli kararlar, bunu yapacaklarını göstermiyor.
+Örtük yapılandırmayı geçerli bir durum olarak kabul ettiğinizde,
+**oradan kırılma yaratan değişiklikler yapmadan ilerlemek zordur.**
+İlk ilkelere geri dönmek ve araçların tasarımını yeniden düşünmek, yıllarca yanlışlıkla derlenen birçok Xcode projesini bozabilir. Böyle bir şey olursa topluluktaki infiali hayal edin.
 
-Apple, biraz tavuk-yumurta ikilemiyle karşı karşıya. Kolaylık, geliştiricilerin hızlıca başlamasına ve ekosistemleri için daha fazla uygulama inşa etmesine yardımcı olan şeydir. Ancak deneyimi bu ölçekte kolaylaştırma kararları, Xcode özelliklerinin bazılarının güvenilir çalışmasını sağlamalarını zorlaştırıyor.
+Apple kendini bir nevi tavuk-yumurta probleminin içinde buluyor.
+Kolaylık, geliştiricilerin hızlı bir şekilde başlamasına ve ekosistemleri için daha fazla uygulama oluşturmasına yardımcı olan şeydir.
+Ancak deneyimi bu ölçekte kolay hale getirme kararları,
+bazı Xcode özelliklerinin güvenilir bir şekilde çalışmasını sağlamalarını zorlaştırıyor.
 
-Gelecek belirsiz olduğu için, **endüstri standartlarına ve Xcode projelerine mümkün olduğunca yakın olmaya** çalışıyoruz. Yukarıdaki sorunları önlüyor ve daha iyi bir geliştirici deneyimi sunmak için sahip olduğumuz bilgiden yararlanıyoruz. İdeal olarak bunun için proje oluşturmaya başvurmak zorunda kalmazdık, ancak Xcode ve Swift Package Manager'ın genişletilebilirlik eksikliği bunu tek uygulanabilir seçenek haline getiriyor. Bu ayrıca güvenli bir seçenek çünkü Tuist projelerini bozmak için Xcode projelerini bozmak zorunda kalacaklar.
+Gelecek bilinmediği için,
+mümkün olduğunca **endüstri standartlarına ve Xcode projelerine yakın olmaya çalışıyoruz**.
+Yukarıdaki sorunları önlüyoruz,
+ve daha iyi bir geliştirici deneyimi sunmak için sahip olduğumuz bilgiden yararlanıyoruz.
+İdeal olarak bunun için proje oluşturmaya başvurmak zorunda kalmazdık,
+ancak Xcode ve Swift Package Manager'ın genişletilebilirlik eksikliği bunu tek geçerli seçenek haline getiriyor.
+Ve bu aynı zamanda güvenli bir seçenek çünkü Tuist projelerini bozmak için önce Xcode projelerini bozmaları gerekecek.
 
-İdeal olarak, **derleme sistemi daha genişletilebilir olurdu**, ancak örtüklük dünyasıyla sözleşme yapan eklentilerin/uzantıların olması kötü bir fikir olmaz mıydı? İyi bir fikir gibi görünmüyor. Dolayısıyla daha iyi bir geliştirici deneyimi sunmak için Tuist veya [Bazel](https://bazel.build) gibi harici araçlara ihtiyacımız olacak gibi görünüyor. Ya da belki Apple hepimizi şaşırtır ve Xcode'u daha genişletilebilir ve açık hale getirir...
+İdeal olarak, **derleme sistemi daha genişletilebilir olurdu**,
+ancak örtük bir dünyayla sözleşme yapan eklentilere/uzantılara sahip olmak kötü bir fikir olmaz mıydı?
+İyi bir fikir gibi görünmüyor.
+Bu yüzden Tuist veya [Bazel](https://bazel.build) gibi harici araçlara daha iyi bir geliştirici deneyimi sunmak için ihtiyacımız olacak gibi görünüyor.
+Ya da belki Apple hepimizi şaşırtır ve Xcode'u daha genişletilebilir ve açık hale getirir...
 
-Bu gerçekleşene kadar, Xcode'un kolaylığını benimseyip bununla gelen teknik borcu üstlenmek mi, yoksa daha iyi bir geliştirici deneyimi sunma yolculuğunda bize güvenmek mi istediğinizi seçmelisiniz. Sizi hayal kırıklığına uğratmayacağız.
+O zamana kadar, Xcode'un kolaylığını benimseyip bununla birlikte gelen borcu üstlenmeyi mi yoksa daha iyi bir geliştirici deneyimi sunmak için bu yolculukta bize güvenmeyi mi seçmeniz gerekiyor.
+Sizi hayal kırıklığına uğratmayacağız.

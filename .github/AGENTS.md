@@ -181,19 +181,26 @@ a bake `set:` names, nor a `type=local` cache restored through `actions/cache`,
 so review those by hand.
 
 Jobs that build or publish an image on Tuist's Linux runners use
-`tuist-linux-publish` (2 vCPUs, 8 GB) or `tuist-linux-publish-large` (4 vCPUs,
-16 GB). Every other Linux profile starts dockerd on the repository's `docker`
+`tuist-linux-publish` (2 vCPUs, 8 GB), `tuist-linux-publish-large` (4 vCPUs,
+16 GB) or `tuist-linux-xlarge` (8 vCPUs, 32 GB). Every other Linux profile starts dockerd on the repository's `docker`
 volume, which any main job can save. That job is root over the daemon, so it can
 change the BuildKit image or a base image under an unchanged digest, and pinning
-does not help. The publish profiles must keep **Image cache** off and save no
-volumes. Both are settings of the `tuist` account's runner profiles that no check
+does not help. These three profiles must keep **Image cache** off, and the two
+publish profiles save no volumes. Both are settings of the `tuist` account's runner profiles that no check
 here can read; a job that has the image cache logs `Tuist Docker cache: reused`.
 The same check requires these labels, also for needed jobs that build an image or
-upload an artifact. There and in jobs with `packages: write` it rejects volumes
+upload an artifact, and for jobs with a `container:` that a release needs. There and in jobs with `packages: write` it rejects volumes
 and Actions caches, which any main job can save and whose archives can write
 outside the cached path, including the ones `actions/setup-go` and
 `docker/setup-qemu-action` restore by default. It cannot see Docker commands
 inside scripts a step calls.
+
+The CLI and app releases follow the same rule for compiled files: they mount no
+volume and set `TUIST_ENABLE_CACHING: "false"`, because pull request jobs save to
+the same Tuist compile cache. The check requires both in publishing jobs that
+sign and run `tuist auth login`. It cannot see a script that turns the cache on,
+or Gradle's `--no-build-cache` in `release-android`. `release-cli-linux` compiles
+inside a Swift image, so both of its runners start without the shared Docker data.
 
 Cache names with a `-vN` suffix replaced ones that unpinned jobs could write;
 never import the old names again. A same-repository branch that edits a workflow
@@ -731,7 +738,7 @@ are rejected.
 ## CLI Linux release
 
 `release-cli-linux` in `workflows/cli-build-publish.yml` builds both Linux
-tarballs inside `swift:6.4.1-noble`, x86_64 on `tuist-linux-large` (16 GB) and
+tarballs inside `swift:6.4.1-noble`, x86_64 on `tuist-linux-publish-large` (16 GB) and
 aarch64 on `tuist-linux-xlarge` (32 GB): the aarch64 cross-compile of TuistServer's
 generated OpenAPI code went past 16 GB while x86_64 peaks near 10 GB. Swift Build
 does not report a compiler the kernel kills for memory and links the stale objects
@@ -753,11 +760,8 @@ files instead; SwiftPM rewrites any `-I`/`-L` path containing `.sdk`, which
 corrupts every path inside the static SDK's `musl-*.sdk/<arch>` root.
 Keep one matrix job per architecture: per-architecture compile time is
 dominated by single-threaded release modules, so a shared job serializes them.
-`.build` is a cache volume keyed by architecture and Swift version, and the
-SwiftPM download cache is a second, shared one. A fresh checkout still
-recompiles every first-party module; the volume only spares the pinned
-third-party graph. Mounted cache directories are emptied in place, never
-removed. Keep the registry proxy, the resolve retry and the
+Every release compiles from scratch: do not add a volume for `.build` or the
+SwiftPM downloads. Keep the registry proxy, the resolve retry and the
 `cli-linux-<arch>-artifacts` names that `publish-cli` merges.
 
 ## Cloud simulators probe

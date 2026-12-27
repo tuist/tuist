@@ -1,8 +1,8 @@
 ---
 {
-  "title": "使用 macOS App 執行預覽",
+  "title": "使用 macOS 應用程式執行預覽",
   "titleTemplate": ":title · Previews · Tuist",
-  "description": "使用 Tuist macOS 選單列 App，在裝置與模擬器上執行相容的 Apple 預覽。"
+  "description": "使用 Tuist macOS 選單列應用程式，在裝置和模擬器上執行相容的 Apple 預覽。"
 }
 ---
 # 使用 macOS 應用程式執行預覽
@@ -13,16 +13,16 @@
     <img src="/images/guides/features/menu-bar-app.png" style="width: 300px;" />
 </div>
 
-針對 Apple 預覽，Tuist macOS 選單列應用程式是 CLI 的替代方案，無論建置來自 Xcode、Bazel 或 Struo。發布流程的簽署與資格要求仍然適用。
+對於 Apple 預覽，Tuist macOS 選單列應用程式是 CLI 的替代方案，無論建置來源是 Xcode、Bazel 還是 Struo。發布工作流程的簽名與資格要求仍然適用。
 
 ## 安裝 {#install}
 
-[下載應用程式](https://tuist.dev/download)，或使用 `brew install --cask tuist/tuist/tuist` 進行安裝。
+[下載應用程式](https://tuist.dev/download) 或使用 `brew install --cask tuist/tuist/tuist` 安裝.
 
 ## 執行建置 {#run-a-build}
 
-在選單列應用程式中選擇相容的裝置或模擬器，然後在預覽頁面點擊 **執行**。
+在選單列應用程式中選擇相容的裝置或模擬器，然後點擊 **執行** 在預覽頁面上。
 
-macOS 應用程式會先為每個應用程式請求最新的相容預覽。在較舊的伺服器上（會在套用平台篩選條件前先選取不同的應用程式），它會回退至分頁歷史記錄，且不會施加可能隱藏可用建置的截止限制。
+macOS 應用程式會先針對每個應用程式要求最新的相容預覽。在套用平台篩選器前會先選取不同應用程式的舊版伺服器上，它會退回到分頁歷史記錄，而不會設定可能隱藏可用建置的截斷條件。
 
-如需存取與組織方式，請參閱 <.localized_link href="/guides/features/previews#visibility">可見性與軌跡</.localized_link>。
+如需存取與組織相關資訊，請參閱 <.localized_link href="/guides/features/previews#visibility">能見度與軌道</.localized_link>.

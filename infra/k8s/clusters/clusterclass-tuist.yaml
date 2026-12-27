@@ -511,6 +511,13 @@ spec:
         openAPIV3Schema:
           type: boolean
           default: true
+    # Opt in per Cluster: changing kubeadm flags replaces control-plane machines.
+    - name: etcdLargeQuota
+      required: false
+      schema:
+        openAPIV3Schema:
+          type: boolean
+          default: false
     # Encryption at rest for Secrets in the workload cluster's etcd, with
     # secretbox (XSalsa20-Poly1305, 256-bit key). The key comes from the
     # Secret `<cluster>-etcd-encryption` (key `key`) in org-tuist on the mgmt
@@ -561,6 +568,14 @@ spec:
     # up stays NotReady until a MachineHealthCheck or an operator replaces it.
     # Set it as a MachineDeployment override to roll one pool at a time.
     - name: nodeLockupHardening
+      required: false
+      schema:
+        openAPIV3Schema:
+          type: boolean
+    # Opt-in early image garbage collection for cloud workers; see the
+    # KubeadmConfigTemplateWorkerImageGCHeadroom patch. Set it as a
+    # MachineDeployment override to roll one pool at a time.
+    - name: imageGCHeadroom
       required: false
       schema:
         openAPIV3Schema:
@@ -785,6 +800,20 @@ spec:
               path: "/spec/template/spec/installImage/swraidLevel"
               valueFrom:
                 variable: statefulRaidLevel
+    - name: EtcdBackendQuota
+      enabledIf: '{{ if .etcdLargeQuota }}true{{end}}'
+      definitions:
+        - selector:
+            apiVersion: controlplane.cluster.x-k8s.io/v1beta2
+            kind: KubeadmControlPlaneTemplate
+            matchResources:
+              controlPlane: true
+          jsonPatches:
+            - op: add
+              path: /spec/template/spec/kubeadmConfigSpec/clusterConfiguration/etcd/local/extraArgs
+              value:
+                - name: quota-backend-bytes
+                  value: "4294967296"
     # Rebuilds the apiserver extraArgs array (CAPI ClusterClass patches can't
     # index array elements) with kubelet-preferred-address-types set from the
     # per-cluster variable. No-op while the variable equals the template
@@ -1179,6 +1208,37 @@ spec:
             - op: add
               path: "/spec/template/spec/preKubeadmCommands/-"
               value: systemctl daemon-reexec
+    # The kubelet's default image GC starts at 85% disk use and stops at 80%,
+    # and its default hard eviction is imagefs.available < 15%. On one root
+    # disk the two lines sit about a percent apart, and GC only checks every
+    # five minutes, so a node idles at 80-85% used and one deploy's image
+    # pulls (about 4 GB in two minutes on md-0 on 2026-12-23) put it in
+    # DiskPressure before GC runs. md-0 nodes did that about 50 times in the
+    # 30 days to 2026-12-24.
+    # Collecting from 70% down to 60% keeps about 24 GB between the GC line
+    # and the eviction line on a 160 GB disk. The flags override the same
+    # fields in the config file.
+    - name: KubeadmConfigTemplateWorkerImageGCHeadroom
+      enabledIf: "{{ if .imageGCHeadroom }}true{{end}}"
+      definitions:
+        - selector:
+            apiVersion: bootstrap.cluster.x-k8s.io/v1beta2
+            kind: KubeadmConfigTemplate
+            matchResources:
+              machineDeploymentClass:
+                names:
+                  - hcloud-worker
+          jsonPatches:
+            - op: add
+              path: "/spec/template/spec/joinConfiguration/nodeRegistration/kubeletExtraArgs/-"
+              value:
+                name: image-gc-high-threshold
+                value: "70"
+            - op: add
+              path: "/spec/template/spec/joinConfiguration/nodeRegistration/kubeletExtraArgs/-"
+              value:
+                name: image-gc-low-threshold
+                value: "60"
     # Kubernetes minor upgrades, one Cluster at a time. The templates below
     # pin KUBERNETES_VERSION for apt, and every Cluster shares this class, so
     # changing that pin would roll every cluster at once. Instead, when CAPI

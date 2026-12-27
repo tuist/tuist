@@ -13,6 +13,16 @@ defmodule Tuist.Authorization.Checks do
   alias Tuist.Runners.RemoteBuilds
   alias Tuist.VCS
 
+  @ci_clean_ends_at ~U[2027-01-04 08:00:00Z]
+
+  @doc """
+  Whether tokens that may only write the cache can still clean it. Customers who
+  clean from CI were told it stops on this date. Cache tokens issued just before
+  it keep the permission until they expire, about half an hour later. Delete this
+  check and the two rules that use it once the date has passed.
+  """
+  def ci_may_still_clean(_subject, _object), do: DateTime.before?(Tuist.Time.utc_now(), @ci_clean_ends_at)
+
   @doc """
   Whether the subject is a user whose access to the object's account holds the
   permission `key` (`Tuist.Authorization.Permissions`). Credentials without a

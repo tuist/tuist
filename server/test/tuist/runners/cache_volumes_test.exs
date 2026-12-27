@@ -2,6 +2,7 @@ defmodule Tuist.Runners.CacheVolumesTest do
   use TuistTestSupport.Cases.DataCase, async: true
 
   import Ecto.Query, only: [from: 2]
+  import ExUnit.CaptureLog
   import Mimic
 
   alias Tuist.Environment
@@ -23,6 +24,7 @@ defmodule Tuist.Runners.CacheVolumesTest do
   alias Tuist.Runners.Profile
   alias Tuist.Runners.Profiles
   alias Tuist.Runners.RunnerSession
+  alias Tuist.Runners.Sites
   alias Tuist.Runners.VolumeHeads
   alias Tuist.Runners.VolumePlacement
   alias Tuist.Runners.Workers.ExecutionLookupWorker
@@ -2538,7 +2540,7 @@ defmodule Tuist.Runners.CacheVolumesTest do
         {:ok, %{"id" => 123, "full_name" => job.repository, "default_branch" => "main"}}
       end)
 
-      stub(Tuist.Runners.Sites, :shard_storage_site, fn "linux-node" -> "gra" end)
+      stub(Sites, :shard_storage_site, fn "linux-node" -> "gra" end)
 
       insert_job = fn run_id ->
         id = System.unique_integer([:positive])
@@ -3086,18 +3088,16 @@ defmodule Tuist.Runners.CacheVolumesTest do
       refute queue_use.can_publish
     end
 
-    test "a profile that names the queue saves the repository's own entries and records who wrote them", %{
-      job: job,
-      profile: profile
-    } do
+    test "a fork's queued pull request never saves, even when the profile names the queue", %{job: job, profile: profile} do
       set_policy(profile, %{cache_writer_branches: ["gh-readonly-queue/*"]})
-
       stub_queued_pull_request(456)
       running_job(job, "fork-pod", "merge_group", @queue_ref)
 
       assert {:ok, %{can_publish: false, read_only_reason: "no_writer_branch"}} =
                CacheVolumes.allocate(volume_params("fork-pod"))
+    end
 
+    test "a new profile saves the repository's own entries and records who wrote them", %{job: job} do
       stub_queued_pull_request(123)
       queued = running_job(job, "queue-pod", "merge_group", @queue_ref)
       assert {:ok, %{can_publish: true} = queue_use} = CacheVolumes.allocate(volume_params("queue-pod"))
@@ -3114,16 +3114,15 @@ defmodule Tuist.Runners.CacheVolumesTest do
       refute writer.writer_default_branch
     end
 
-    test "only a pattern that names the queue lets its jobs save, whatever else the profile allows", %{
+    test "a profile limited to specific branches saves the queue's jobs only when a pattern names the queue", %{
       job: job,
       profile: profile
     } do
       for {policy, saves?} <- [
-            {%{cache_writer_all_branches: true, cache_writer_branches: nil}, false},
-            {%{cache_writer_all_branches: true, cache_writer_branches: ["*", "gh-*"]}, false},
-            {%{cache_writer_all_branches: true, cache_writer_branches: ["gh-readonly-queue/release/*"]}, false},
-            {%{cache_writer_all_branches: true, cache_writer_branches: ["gh-readonly-queue/*"]}, true},
-            {%{cache_writer_all_branches: false, cache_writer_branches: ["*"]}, false},
+            {%{cache_writer_all_branches: true, cache_writer_branches: nil}, true},
+            {%{cache_writer_all_branches: false, cache_writer_branches: nil}, false},
+            {%{cache_writer_all_branches: false, cache_writer_branches: ["*", "gh-*"]}, false},
+            {%{cache_writer_all_branches: false, cache_writer_branches: ["gh-readonly-queue/release/*"]}, false},
             {%{cache_writer_all_branches: false, cache_writer_branches: ["gh-readonly-queue/main/*"]}, true}
           ] do
         set_policy(profile, policy)
@@ -3133,20 +3132,19 @@ defmodule Tuist.Runners.CacheVolumesTest do
         assert use.read_only_reason == if(saves?, do: nil, else: "runner_profile")
       end
 
-      set_policy(profile, %{cache_writer_all_branches: true, cache_writer_branches: ["gh-readonly-queue/*"]})
+      set_policy(profile, %{cache_writer_all_branches: true, cache_writer_branches: nil})
       assert {:ok, pending} = CacheVolumes.allocate_for_job(job, branch_identity(@queue_ref), attrs("pending"))
       assert pending.can_publish
-      set_policy(profile, %{cache_writer_branches: nil})
+      set_policy(profile, %{cache_writer_all_branches: false, cache_writer_branches: ["*"]})
       refute Repo.get!(Usage, pending.id).can_publish
 
       unprofiled = %{job | requested_dispatch_label: ""}
 
-      assert {:ok, %{can_publish: false}} =
+      assert {:ok, %{can_publish: true}} =
                CacheVolumes.allocate_for_job(unprofiled, branch_identity(@queue_ref), attrs("unprofiled"))
     end
 
-    test "a fork's queued pull request never starts a checkout master", %{job: job, profile: profile} do
-      set_policy(profile, %{cache_writer_branches: ["gh-readonly-queue/*"]})
+    test "a fork's queued pull request never starts a checkout master", %{job: job} do
       job = Map.put(job, :head_sha, String.duplicate("a", 40))
 
       stub_queued_pull_request(456)
@@ -3160,6 +3158,49 @@ defmodule Tuist.Runners.CacheVolumesTest do
 
       assert {:ok, %{default_branch_job: false, may_start_master: true}} =
                CacheVolumes.allocate_checkout(volume_params("queue-pod"))
+    end
+
+    test "a queue that may hold a fork's pull request never gets the cache-signing grant", %{job: job, profile: profile} do
+      stub(Sites, :shard_storage_site, fn "node" -> nil end)
+      stub(CacheGrant, :mint, fn _account_id, _opts -> "signed-grant" end)
+
+      for {name, head_repository, event, policy, reason} <- [
+            {"a fork's", 456, "merge_group", %{}, "merge_queue_fork"},
+            {"a fork's in a run its push started", 456, "push", %{}, "merge_queue_fork"},
+            {"a fork's in a run that has no writer branch", 456, "create", %{}, "merge_queue_fork"},
+            {"a fork's when the profile doesn't save the queue", 456, "merge_group", %{cache_writer_all_branches: false},
+             "merge_queue_fork"},
+            {"one GitHub can't read", :unavailable, "merge_group", %{}, "merge_queue_unverified"}
+          ] do
+        set_policy(profile, Map.merge(%{cache_writer_all_branches: true}, policy))
+        stub_queued_pull_request(head_repository)
+        pod = Ecto.UUID.generate()
+        queued = running_job(job, pod, event, @queue_ref)
+
+        log =
+          capture_log(fn ->
+            assert {name, CacheVolumes.cache_grant(%{"pod_name" => pod, "node_name" => "node"})} ==
+                     {name, {:error, :untrusted}}
+          end)
+
+        assert log =~ "refused for run #{queued.workflow_run_id} of org/repo: #{reason}"
+      end
+    end
+
+    test "the repository's own queue gets the cache-signing grant, whether or not its profile saves the queue", %{
+      job: job,
+      profile: profile
+    } do
+      stub(Sites, :shard_storage_site, fn "node" -> nil end)
+      stub(CacheGrant, :mint, fn _account_id, _opts -> "signed-grant" end)
+      stub_queued_pull_request(123)
+
+      for saves? <- [true, false] do
+        set_policy(profile, %{cache_writer_all_branches: saves?})
+        pod = Ecto.UUID.generate()
+        running_job(job, pod, "merge_group", @queue_ref)
+        assert {:ok, "signed-grant"} = CacheVolumes.cache_grant(%{"pod_name" => pod, "node_name" => "node"})
+      end
     end
   end
 
@@ -3208,7 +3249,10 @@ defmodule Tuist.Runners.CacheVolumesTest do
   # Pull request 7, alone in the queue: the entry before it is already on main.
   defp stub_queued_pull_request(head_repository_id) do
     stub(GitHubClient, :get_pull_request, fn %{repository_full_handle: "org/repo", pr_number: 7} ->
-      {:ok, %{"head" => %{"repo" => %{"id" => head_repository_id}}}}
+      case head_repository_id do
+        :unavailable -> {:error, :server_error}
+        id -> {:ok, %{"head" => %{"repo" => %{"id" => id}}}}
+      end
     end)
 
     stub(GitHubClient, :compare_commits, fn %{base: @base_sha, head: "main"} -> {:ok, %{"status" => "ahead"}} end)

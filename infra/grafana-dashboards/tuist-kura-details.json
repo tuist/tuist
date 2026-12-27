@@ -11417,7 +11417,7 @@
               "transformations": []
             }
           },
-          "description": "Artifact responses selected by serving implementation\n\nPrometheus name: `kura_artifact_serving_paths_total_total` · labels: path",
+          "description": "Artifact responses selected by serving implementation. `mmap` also counts gRPC reads and each `BatchReadBlobs` item sent from a mapped segment\n\nPrometheus name: `kura_artifact_serving_paths_total_total` · labels: path",
           "id": 28,
           "links": [],
           "title": "artifact_serving_paths_total (rate)",

@@ -4,7 +4,9 @@ defmodule Tuist.Accounts.OrganizationRoleEvent do
   (`member_added`), their role changed (`member_role_changed`), or their
   membership removed (`member_removed`), or what a role allows changed
   (`role_permissions_changed`, with the permission keys added and removed), with
-  the acting user when there is one and the surface it came through.
+  the acting user when there is one and the surface it came through. When a
+  member joins through an invitation, the acting user is its inviter; entries
+  from before inviters were recorded name the member themselves.
   """
   use Ecto.Schema
 

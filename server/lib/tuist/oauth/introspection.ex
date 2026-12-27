@@ -95,7 +95,8 @@ defmodule Tuist.OAuth.Introspection do
   end
 
   defp empty_grants do
-    %{"account" => %{"read" => [], "write" => []}, "project" => %{"read" => [], "write" => []}}
+    bucket = %{"read" => [], "write" => [], "clean" => false}
+    %{"account" => bucket, "project" => bucket}
   end
 
   # A token claiming to be a cache token never resolves to a subject: Guardian
@@ -172,15 +173,20 @@ defmodule Tuist.OAuth.Introspection do
     project_prefix = handle <> "/"
 
     %{
-      "account" => %{
-        "read" => keep_matching(account_bucket["read"], &(String.downcase(&1) == handle)),
-        "write" => keep_matching(account_bucket["write"], &(String.downcase(&1) == handle))
-      },
-      "project" => %{
-        "read" => keep_matching(project_bucket["read"], &String.starts_with?(String.downcase(&1), project_prefix)),
-        "write" => keep_matching(project_bucket["write"], &String.starts_with?(String.downcase(&1), project_prefix))
-      }
+      "account" => keep_matching_bucket(account_bucket, &(String.downcase(&1) == handle)),
+      "project" => keep_matching_bucket(project_bucket, &String.starts_with?(String.downcase(&1), project_prefix))
     }
+  end
+
+  # `clean` is copied only when present: cache tokens minted before it existed
+  # don't carry it, and a node reads a null the same as its absence.
+  defp keep_matching_bucket(bucket, predicate) do
+    bucket
+    |> Map.take(["clean"])
+    |> Map.merge(%{
+      "read" => keep_matching(bucket["read"], predicate),
+      "write" => keep_matching(bucket["write"], predicate)
+    })
   end
 
   defp keep_matching(handles, predicate) when is_list(handles), do: Enum.filter(handles, predicate)

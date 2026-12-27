@@ -58,7 +58,11 @@ Push, schedule and web pipelines of the project save their changes to cache volu
 1. In GitLab, create a project or group access token with the **Reporter** role and the `read_api` scope. A group token covers every project in the group that runs on Tuist runners.
 2. In **Settings → Integrations**, paste it into **API access token** on the GitLab CI card and choose **Save changes**.
 
-Tuist then reads each merge request pipeline's merge request. Pipelines of merge requests opened from a branch of the project itself save their changes under the merge request's source branch, so the runner profile's <.localized_link href="/guides/features/runners/cache-volumes#choose-which-branches-save">branch settings</.localized_link> apply to that branch. Merge requests from forks never save. If Tuist can't read the merge request, the job still runs and uses the cache, but its changes are discarded.
+Tuist then reads each merge request pipeline's merge request. Pipelines of merge requests opened from a branch of the project itself save their changes under the merge request's source branch, so the runner profile's <.localized_link href="/guides/features/runners/cache-volumes#choose-which-branches-save">branch settings</.localized_link> apply to that branch. Merge requests from forks never save.
+
+A merge train pipeline also builds the merge requests ahead of its own, so it saves only when all of them come from the project. It saves nothing when it builds more than 10 merge requests, or on a fast-forward train when a merge request ahead of it or its own adds several commits without squashing them.
+
+If Tuist can't read a merge request, the job still runs and uses the cache, but its changes are discarded.
 
 ## Sandbox prebuilds {#sandbox-prebuilds}
 

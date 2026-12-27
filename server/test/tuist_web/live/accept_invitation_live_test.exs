@@ -378,6 +378,28 @@ defmodule TuistWeb.AcceptInvitationLiveTest do
       refute Accounts.organization_user?(invitee, organization)
     end
 
+    test "does not accept an admin invitation whose inviter is no longer an admin", %{conn: conn} do
+      inviter = AccountsFixtures.user_fixture()
+      organization = AccountsFixtures.organization_fixture()
+      Accounts.add_user_to_organization(inviter, organization, role: :admin)
+      invitee = AccountsFixtures.user_fixture(email: "invitee@example.com")
+
+      {:ok, invitation} =
+        Accounts.invite_user_to_organization(
+          invitee.email,
+          %{inviter: inviter, to: organization, url: fn token -> "/auth/invitations/#{token}" end},
+          role: :admin
+        )
+
+      {:ok, _} = Accounts.update_user_role_in_organization(inviter, organization, :user, may_change_admins: true)
+
+      {:ok, lv, _html} = conn |> log_in_user(invitee) |> live(~p"/auth/invitations/#{invitation.token}")
+      html = lv |> element("button", "Accept invitation") |> render_click()
+
+      assert html =~ "Invitation no longer valid"
+      refute Accounts.belongs_to_organization?(invitee, organization)
+    end
+
     test "does not decline an invitation that was resent after the page loads", %{conn: conn} do
       inviter = AccountsFixtures.user_fixture()
       organization = AccountsFixtures.organization_fixture(creator: inviter)

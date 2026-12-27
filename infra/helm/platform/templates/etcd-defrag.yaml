@@ -1,0 +1,75 @@
+{{- if .Values.etcdDefrag.enabled }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: etcd-defrag
+  namespace: kube-system
+spec:
+  schedule: "17 * * * *"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 600
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 900
+      ttlSecondsAfterFinished: 1800
+      template:
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          hostNetwork: true
+          nodeSelector:
+            node-role.kubernetes.io/control-plane: ""
+          tolerations:
+            - key: node-role.kubernetes.io/control-plane
+              operator: Exists
+              effect: NoSchedule
+          containers:
+            - name: etcd-defrag
+              # ahrtr/etcd-defrag v0.49.0
+              image: ghcr.io/ahrtr/etcd-defrag@sha256:e31496d16be998072e7a4b5b34d50ca4c37e725e4178880a48319fdf8e7b78bf
+              args:
+                - --endpoints=https://127.0.0.1:2379
+                - --cacert=/ca.crt
+                - --cert=/healthcheck-client.crt
+                - --key=/healthcheck-client.key
+                - --insecure-transport=false
+                - --cluster
+                - --compaction=false
+                - --continue-on-error=false
+                - --command-timeout=120s
+                - --wait-between-defrags=15s
+                - --etcd-storage-quota-bytes={{ .Values.etcdDefrag.quotaBytes }}
+                - "--defrag-rule=dbQuotaUsage > 0.6 && dbSizeFree >= 268435456"
+              securityContext:
+                # The kubeadm client key is root-readable only.
+                runAsUser: 0
+                readOnlyRootFilesystem: true
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop: [ALL]
+                seccompProfile:
+                  type: RuntimeDefault
+              resources:
+                requests:
+                  cpu: 10m
+                  memory: 32Mi
+                limits:
+                  memory: 128Mi
+              volumeMounts:
+                {{- range $file := list "ca.crt" "healthcheck-client.crt" "healthcheck-client.key" }}
+                - name: {{ $file | replace "." "-" }}
+                  mountPath: /{{ $file }}
+                  readOnly: true
+                {{- end }}
+          volumes:
+            {{- range $file := list "ca.crt" "healthcheck-client.crt" "healthcheck-client.key" }}
+            - name: {{ $file | replace "." "-" }}
+              hostPath:
+                path: /etc/kubernetes/pki/etcd/{{ $file }}
+                type: File
+            {{- end }}
+{{- end }}

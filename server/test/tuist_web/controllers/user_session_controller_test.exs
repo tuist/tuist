@@ -59,6 +59,22 @@ defmodule TuistWeb.UserSessionControllerTest do
       assert redirected_to(conn) == ~p"/#{user.account.name}/projects"
     end
 
+    test "refuses the eleventh sign-in from an address, but not one from another address", %{conn: conn, user: user} do
+      stub(Auth, :hit, fn conn -> call_original(Auth, :hit, [conn]) end)
+      sign_in = &post(&1, ~p"/users/log_in", %{"user" => %{"email" => user.email, "password" => &2}})
+
+      for _ <- 1..10 do
+        rejected = sign_in.(conn, "wrong password")
+        assert Phoenix.Flash.get(rejected.assigns.flash, :error) == "Invalid email or password"
+      end
+
+      limited = sign_in.(conn, valid_user_password())
+      assert Phoenix.Flash.get(limited.assigns.flash, :error) =~ "exceeded the rate limit"
+      refute get_session(limited, :user_token)
+
+      assert %{conn | remote_ip: {198, 51, 100, 7}} |> sign_in.(valid_user_password()) |> get_session(:user_token)
+    end
+
     test "logs the user in when user params are flattened", %{conn: conn, user: user} do
       conn =
         post(conn, ~p"/users/log_in", %{

@@ -1,19 +1,19 @@
 ---
 {
-  "title": "Gradle プラグインのインストール",
+  "title": "Gradleプラグインをインストールする",
   "titleTemplate": ":title · ガイド · Tuist",
-  "description": "プロジェクトで Tuist の Gradle プラグインをインストールおよび設定する方法を学びます。"
+  "description": "プロジェクトへのTuist Gradleプラグインのインストールと設定方法を解説します。"
 }
 ---
-# Gradle プラグインのインストール {#install-the-gradle-plugin}
+# Gradleプラグインをインストールする {#install-the-gradle-plugin}
 
-Tuist は Gradle プロジェクトに統合され、<.localized_link href="/guides/features/cache/gradle-cache">リモートビルドキャッシュ</.localized_link>や<.localized_link href="/guides/features/build-insights/gradle">ビルドインサイト</.localized_link>などの機能を有効にする Gradle プラグインを提供します。このガイドでは、プラグインのインストールと設定手順を説明します。
+Tuistは、Gradleプロジェクトに統合して<.localized_link href="/guides/features/cache/gradle-cache">リモートビルドキャッシュ</.localized_link>や<.localized_link href="/guides/features/build-insights/gradle">ビルドインサイト</.localized_link>などの機能を有効にするGradleプラグインを提供しています。このガイドでは、プラグインのインストールと設定手順を解説します。
 
-このプラグインには Gradle 8.12.1 以降が必要です。
+このプラグインにはGradle 8.12.1以降が必要です。
 
-## 1. Tuist の初期化 {#initialize-tuist}
+## 1. Tuistを初期化する {#initialize-tuist}
 
-Gradle プロジェクトのルートで次のコマンドを実行してください。
+Gradleプロジェクトのルートで以下のコマンドを実行します。
 
 ::: code-group
 
@@ -27,71 +27,91 @@ tuist init
 <!-- -->
 :::
 
-コマンドに従って認証を行い、Tuist プロジェクトを作成または選択し、Gradle プロジェクト用の設定を生成します。
+このコマンドを実行すると、認証、Tuistプロジェクトの作成または選択、Gradleプロジェクトの設定生成が対話形式で進められます。
 
-## 2. プラグインの適用 {#apply-the-plugin}
+## 2. プラグインを適用する {#apply-the-plugin}
 
-`tuist init` を実行した後、コマンド出力の指示に従って `settings.gradle.kts` に Tuist プラグインを追加する必要があります。
+`tuist init`を実行した後、コマンドの出力に従ってTuistプラグインを`settings.gradle.kts`に追加する必要があります。
 
 <!-- @snippet: ./_gradle-plugin-block -->
 
-## 3. チームと継続的インテグレーションの認証 {#authenticate}
+## 3. チームと継続的インテグレーションを認証する {#authenticate}
 
-`tuist init` はローカル環境であなたを認証しますが、チームメンバーや<.localized_link href="/guides/integrations/continuous-integration">継続的インテグレーション</.localized_link>環境では別途認証が必要です。
+`tuist init`はローカル環境で認証を行いますが、チームメンバーや<.localized_link href="/guides/integrations/continuous-integration">継続的インテグレーション</.localized_link>環境では個別に認証が必要です。
 
-各チームメンバーは、自身のマシンで Tuist の機能にアクセスするために次のコマンドを実行してください。
+各チームメンバーは、自身のマシンでTuistの機能にアクセスするために、以下を実行する必要があります。
 
 ```bash
 tuist auth login
 ```
 
-セルフホスト型またはローカルの Tuist サーバーを使用する場合は、`tuist.toml` で設定した同じベース URL を指定してください。
+セルフホストまたはローカルのTuistサーバーを使用する場合は、`tuist.toml`で設定したものと同じベースURLを渡します。:
 
 ```bash
 tuist auth login --url http://localhost:8080
 tuist auth whoami --url http://localhost:8080
 ```
 
-ホスト名の表記を一貫させてください。たとえば、`localhost` 用に保存されたログイン情報は `127.0.0.1` 用に保存されたものとは別扱いです。
+ホスト名の表記は統一してください。たとえば、`localhost`用に保存されたログイン情報は、`127.0.0.1`用に保存されたものとは別物として扱われます。.
 
-自動化されたランナーについては、<.localized_link href="/guides/server/authentication#continuous-integration">継続的インテグレーション認証ガイド</.localized_link> に従って環境向けの認証を設定してください。
+自動ランナーの場合は、<.localized_link href="/guides/server/authentication#continuous-integration">継続的インテグレーションの認証ガイド</.localized_link>に従って、環境の認証を設定してください。
 
-## 構成キャッシュと分離プロジェクト {#configuration-cache-and-isolated-projects}
+GitHub ActionsおよびCircleCI、ならびに<.localized_link href="/guides/server/authentication#bitrise">信頼ポリシー</.localized_link>と`TUIST_OIDC_ACCOUNT`を設定したBitriseでは、プラグインがCIプロバイダーの<.localized_link href="/guides/server/authentication#oidc-tokens">OpenID Connectトークン</.localized_link>を使用して独自に認証を行うため、CI側に`TUIST_TOKEN`シークレットもTuist CLIも必要ありません。GitHub ActionsとCircleCIでは、リポジトリをTuistプロジェクトに接続し、ジョブにIDトークンを付与します。GitHub Actionsの場合は`permissions: id-token: write`となります。:
 
-このプラグインは Gradle の構成キャッシュと[分離プロジェクト](https://docs.gradle.org/current/userguide/isolated_projects.html)をサポートしています。プラグインは `settings.gradle.kts` に記述したままにし、各サブプロジェクトに個別に適用する必要はありません。
+```yaml
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+      - run: ./gradlew build
+```
 
-Tuist はいずれの機能も自動では有効にしません。有効にするには、`gradle.properties` に以下を追加してください。
+`TUIST_TOKEN`も`tuist auth login`によるログイン情報も存在しない場合、プラグインはTuistへの最初のリクエストでIDトークンを交換し、結果のセッションをビルド中のメモリに保持します。このセッションがディスクに書き込まれることはありません。別のプロバイダーからのワークロードIDは、<.localized_link href="/guides/server/authentication#workload-identity-trust-policies">ワークロードID信頼ポリシー</.localized_link>で説明されているように、`TUIST_OIDC_ACCOUNT`とともに`TUIST_OIDC_TOKEN`を通じて渡すことができます。.
+
+## 設定キャッシュとIsolated Projects {#configuration-cache-and-isolated-projects}
+
+このプラグインはGradleの設定キャッシュおよび [Isolated Projects](https://docs.gradle.org/current/userguide/isolated_projects.html)をサポートしています。プラグインは`settings.gradle.kts`に記述し、各サブプロジェクトに個別に適用する必要はありません。
+
+Tuistはこれらの機能を自動的に有効化しません。オプトインするには、以下を`gradle.properties`に追加します。:
 
 ```properties
 org.gradle.configuration-cache=true
 org.gradle.unsafe.isolated-projects=true
 ```
 
-ビルドスクリプトや他のプラグインもこれらの機能をサポートしている必要があります。構成キャッシュを保存する際、Gradle は互換性の問題を報告します。
+ビルドスクリプトや他のプラグインもこれらの機能をサポートしている必要があります。設定キャッシュの保存時に、Gradleが互換性の問題を報告します。
 
-## プレビューの公開 {#publish-previews}
+## プレビューを公開する {#publish-previews}
 
-Android アプリケーションモジュールの場合、プラグインは `tuistShare<Variant>` タスクを登録します。
+Androidアプリケーションモジュールの場合、プラグインは`tuistShare<Variant>`タスクを登録します。
 
 ```bash
 ./gradlew :app:tuistShareDebug --track nightly
 ```
 
-このタスクは署名付き APK を 1 つビルドして検証し、既存の Tuist 認証を使って公開します。タスクの実行がオプトインとなります。通常の `assemble`、`build`、およびテストタスクはプレビューを公開しません。CLI でのアップロード手順は不要です。対象条件、キャッシュリプレイ、失敗時の動作については <.localized_link href="/guides/features/previews/gradle">Gradle プレビュー</.localized_link> を参照してください。
+このタスクは単一の署名済みAPKをビルドして検証し、既存のTuist認証を使用して公開します。タスクの呼び出しがオプトインとなります。通常の`assemble`, `build`、およびテストタスクではプレビューは公開されません。CLIでのアップロードステップは不要です。対象条件、キャッシュの再生、および失敗時の動作については、<.localized_link href="/guides/features/previews/gradle">Gradleプレビュー</.localized_link>を参照してください。
 
 ## 設定リファレンス {#configuration-reference}
 
-以下のオプションは `settings.gradle.kts` 内の `tuist` 拡張ブロックで利用できます。
+`settings.gradle.kts`の`tuist`拡張ブロックでは、以下のオプションが利用可能です。:
 
 | オプション | 型 | デフォルト | 説明 |
 | --- | --- | --- | --- |
-| `project` | `String?` | `null`（任意） | `account/project` 形式のプロジェクト識別子。設定しない場合、プラグインは `tuist.toml` から読み取ります。 |
-| `url` | `String?` | `null` | Tuist サーバーのベース URL。設定しない場合、デフォルトは `"https://tuist.dev"` または `tuist.toml` で定義された値になります。 |
-| `uploadInBackground` | `Boolean?` | `null` | ビルドおよびテストのインサイトをバックグラウンドでアップロードするかどうか。`null`（デフォルト）の場合、ローカルビルドではバックグラウンドで、継続的インテグレーションのランナー上ではフォアグラウンドでアップロードが行われます。 |
-| `stressNewTests.mode` | `String?` | `null` | `"report"` または `"enforce"`。ビルドによって追加されたテストケースを再実行し、不安定なものをフラグ付けします。<.localized_link href="/guides/features/test-insights/flaky-tests/gradle#stress-testing-new-tests">新しいテストの負荷テスト</.localized_link> を参照してください。未設定の場合は無効です。 |
-| `coverage.enabled` | `Boolean?` | `null` | JaCoCo でテストカバレッジを測定し、各テスト実行時にアップロードします。未設定の場合は無効です。`TUIST_TEST_COVERAGE` 環境変数で上書きできます。<.localized_link href="/guides/features/test-code-coverage/gradle">Gradle コードカバレッジ</.localized_link> を参照してください。 |
+| `project` | `String?` | `null`（任意） | `account/project`形式のプロジェクト識別子。設定されていない場合、プラグインは`tuist.toml`から読み取ります。. |
+| `url` | `String?` | `null` | TuistサーバーのベースURL。設定されていない場合、デフォルトは`"https://tuist.dev"`または`tuist.toml`で定義された値になります。. |
+| `uploadInBackground` | `Boolean?` | `null` | ビルドおよびテストインサイトをバックグラウンドでアップロードするかどうか。`null`（デフォルト）の場合、ローカルビルドではバックグラウンドで、継続的インテグレーションランナーではフォアグラウンドでアップロードが実行されます。 |
+| `stressNewTests.mode` | `String?` | `null` | `"report"`または`"enforce"`。ビルドで追加されたテストケースを再実行し、不安定なテストとしてフラグを立てます。<.localized_link href="/guides/features/test-insights/flaky-tests/gradle#stress-testing-new-tests">新しいテストのストレステスト</.localized_link>を参照してください。未設定の場合は無効になります。 |
+| `coverage.enabled` | `Boolean?` | `null` | JaCoCoでテストカバレッジを測定し、各テスト実行時にアップロードします。未設定の場合は無効になります。`TUIST_TEST_COVERAGE`環境変数でオーバーライドされます。<.localized_link href="/guides/features/test-code-coverage/gradle">Gradleコードカバレッジ</.localized_link>を参照してください。. |
 
-`http://` URL を使用するローカルサーバーの場合、そのローカル設定でのみ安全でないプロトコルを許可してください。
+`http://` URLを使用するローカルサーバーでは、安全でないプロトコルの許可をそのローカル設定内でのみ有効にしてください:
 
 ```kotlin
 tuist {
@@ -101,28 +121,28 @@ tuist {
 }
 ```
 
-ホスト型またはその他の `https://` サーバーでは `allowInsecureProtocol` を有効にしないでください。
+ホスト型のサーバーやその他の `https://` サーバーに対しては、`allowInsecureProtocol` を有効にしないでください。
 
 > [!NOTE]
 > **Tuist.toml**
 >
-> `project`（および任意で `url`）を設定する推奨方法は、プロジェクトルートに `tuist.toml` ファイルを用意することです。これにより、Tuist コマンドラインインターフェースと Gradle プラグインの間で設定が共有されます。必要に応じて `settings.gradle.kts` でこれらの値を上書きすることもできます。
+> `project`（およびオプションで `url`）の設定は、プロジェクトルートに配置する `tuist.toml` ファイルで行うことを推奨します。これにより、Tuist CLIとGradleプラグイン間で設定を共有できます。必要に応じて、`settings.gradle.kts` でこれらの値をオーバーライドすることも可能です。
 
 ```toml
 project = "account/project"
 url = "https://tuist.dev"
 ```
 
-## HTTP プロキシ {#http-proxy}
+## HTTPプロキシ {#http-proxy}
 
-ネットワークが HTTP プロキシ経由で送信トラフィックをルーティングする場合は、<.localized_link href="/guides/integrations/http-proxy">HTTP プロキシガイド</.localized_link> を参照してください。
+ネットワークがHTTPプロキシ経由で送信トラフィックをルーティングする場合は、<.localized_link href="/guides/integrations/http-proxy">HTTPプロキシガイド</.localized_link>を参照してください。.
 
 ## 次のステップ {#next-steps}
 
-プラグインをインストールして設定すると、以下の機能を有効にできます。
+プラグインのインストールと設定が完了したら、以下の機能を有効にできます:
 
-- <.localized_link href="/guides/features/cache/gradle-cache">リモートビルドキャッシュ</.localized_link> を使用して、チームメンバーや継続的インテグレーションのランナー間でビルド成果物を共有します。
-- <.localized_link href="/guides/features/build-insights/gradle">ビルドのインサイト</.localized_link> を使用して、Tuist ダッシュボードでタスクの実行時間とキャッシュの動作を追跡します。
-- <.localized_link href="/guides/features/test-insights/gradle">テストのインサイト</.localized_link> を使用して、テストのパフォーマンスを追跡し、不安定なテストを検出します。
-- <.localized_link href="/guides/features/test-insights/flaky-tests">不安定なテスト</.localized_link> を使用して、不安定なテストを自動的に検出、追跡、および隔離します。
-- <.localized_link href="/guides/features/test-code-coverage/gradle">コードカバレッジ</.localized_link> を使用して、コミット、プロジェクト、ファイルごとのテストカバレッジを確認します。
+- チームやCIランナー間でビルド成果物を共有する<.localized_link href="/guides/features/cache/gradle-cache">リモートビルドキャッシュ</.localized_link>
+- Tuistダッシュボードでタスクの実行時間とキャッシュの動作を追跡する<.localized_link href="/guides/features/build-insights/gradle">ビルドインサイト</.localized_link>
+- テストのパフォーマンスを追跡し、不安定なテストを検出する<.localized_link href="/guides/features/test-insights/gradle">テストインサイト</.localized_link>
+- 不安定なテストを自動的に検出、追跡、隔離する<.localized_link href="/guides/features/test-insights/flaky-tests">不安定なテスト</.localized_link>
+- コミット、プロジェクト、ファイルごとにテストのカバレッジを追跡する<.localized_link href="/guides/features/test-code-coverage/gradle">コードカバレッジ</.localized_link>

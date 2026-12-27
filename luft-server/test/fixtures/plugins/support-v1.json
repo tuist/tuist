@@ -1,0 +1,132 @@
+{
+  "app": {
+    "collections": [
+      {
+        "name": "customers",
+        "title": "Customers",
+        "fields": [
+          {
+            "name": "name",
+            "title": "Name",
+            "type": "string",
+            "required": true
+          }
+        ]
+      },
+      {
+        "name": "tickets",
+        "title": "Tickets",
+        "fields": [
+          {
+            "name": "title",
+            "title": "Title",
+            "type": "string",
+            "required": true
+          },
+          {
+            "name": "body",
+            "title": "Details",
+            "type": "text"
+          },
+          {
+            "name": "status",
+            "title": "Status",
+            "type": "enum",
+            "values": [
+              "open",
+              "closed"
+            ],
+            "default": "open"
+          },
+          {
+            "name": "votes",
+            "title": "Votes",
+            "type": "integer",
+            "default": 0
+          },
+          {
+            "name": "score",
+            "title": "Score",
+            "type": "number"
+          },
+          {
+            "name": "urgent",
+            "title": "Urgent",
+            "type": "boolean"
+          },
+          {
+            "name": "due",
+            "title": "Due",
+            "type": "date"
+          },
+          {
+            "name": "customer",
+            "title": "Customer",
+            "type": "reference",
+            "collection": "customers"
+          }
+        ]
+      }
+    ],
+    "actions": [
+      {
+        "name": "add_customer",
+        "title": "Add customer",
+        "input": [
+          {
+            "name": "name",
+            "title": "Name",
+            "type": "string",
+            "required": true
+          }
+        ]
+      },
+      {
+        "name": "create",
+        "title": "Create ticket",
+        "input": [
+          {
+            "name": "title",
+            "title": "Title",
+            "type": "string",
+            "required": true
+          },
+          {
+            "name": "body",
+            "title": "Details",
+            "type": "text"
+          },
+          {
+            "name": "due",
+            "title": "Due",
+            "type": "date"
+          },
+          {
+            "name": "customer",
+            "title": "Customer",
+            "type": "reference",
+            "collection": "customers"
+          }
+        ]
+      },
+      {
+        "name": "vote",
+        "title": "Vote",
+        "record": "tickets"
+      },
+      {
+        "name": "close",
+        "title": "Close",
+        "record": "tickets"
+      },
+      {
+        "name": "remove_customer",
+        "title": "Delete customer",
+        "record": "customers",
+        "destructive": true
+      }
+    ]
+  },
+  "logic": "function actions.add_customer(input) return luft.create('customers', { name = input.name }) end\nfunction actions.create(input) return luft.create('tickets', input) end\nfunction actions.vote(input)\n  local ticket = luft.get('tickets', input.id)\n  return luft.update('tickets', input.id, { votes = ticket.votes + 1 })\nend\nfunction actions.close(input)\n  local ticket = luft.get('tickets', input.id)\n  if ticket.status == 'closed' then\n    luft.update('tickets', input.id, { title = 'lost' })\n    error('The ticket is already closed.', 0)\n  end\n  return luft.update('tickets', input.id, { status = 'closed' }, { 'due' })\nend\nfunction actions.remove_customer(input) return luft.delete('customers', input.id) end\n",
+  "tests": "function tests.votes_and_closes()\n  local customer = actions.add_customer({ name = 'Ada' })\n  local ticket = actions.create({ title = 'Login', customer = customer.id, due = luft.today })\n  actions.vote({ id = ticket.id })\n  local closed = actions.close({ id = ticket.id })\n  assert(closed.votes == 1 and closed.status == 'closed' and closed.due == nil)\n  assert(#luft.list('tickets', { where = { status = 'closed' }, search = 'log', sort = '-votes', limit = 5, offset = 0 }) == 1)\n  assert(not pcall(actions.close, { id = ticket.id }))\n  assert(not pcall(actions.remove_customer, { id = customer.id }))\n  assert(luft.supports('list') and not luft.supports('fly') and luft.now and luft.user_id)\nend\n"
+}

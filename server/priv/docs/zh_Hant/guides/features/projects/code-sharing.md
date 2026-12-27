@@ -2,31 +2,31 @@
 {
   "title": "程式碼共用",
   "titleTemplate": ":title · 專案 · 功能 · 指南 · Tuist",
-  "description": "了解如何在清單檔案之間共用程式碼，以減少重複並確保一致性"
+  "description": "瞭解如何跨 manifest 檔案共用程式碼，以減少重複並確保一致性"
 }
 ---
 # 程式碼共用 {#code-sharing}
 
-在使用大型專案時，Xcode 的不便之處在於除了透過 `.xcconfig` 檔案重複使用建置設定外，無法重複使用專案的其他元素。能夠重複使用專案定義有以下優點：
+在使用 Xcode 處理大型專案時，其中一個不便之處是它不允許複用專案元素，只能透過 `.xcconfig` 檔案複用建置設定。能夠複用專案定義有以下幾個好處：
 
-- 簡化**維護**作業，因為變更只需在一處套用，所有專案就會自動套用這些變更。
-- 可以定義新專案可遵循的**規範**。
-- 專案更加**一致**，因此因不一致而導致建置失敗的可能性大幅降低。
-- 由於可以重複使用既有邏輯，新增專案變得更容易。
+- 它簡化了 **維護工作** ，因為只需在一處套用變更，所有專案就會自動獲得更新。
+- 它使得定義 **規範** 成為可能，新專案可以遵循這些規範。
+- 專案更加 **一致** ，因此因不一致而導致建置失敗的機率大幅降低。
+- 新增專案變得輕而易舉，因為我們可以複用現有的邏輯。
 
-得益於**專案描述輔助工具**的概念，Tuist 允許在不同清單檔案之間重複使用程式碼。
+在 Tuist 中，得益於 **專案描述輔助工具**.
 
 > [!TIP]
 > **Tuist 的獨特優勢**
 >
-> 許多組織喜歡 Tuist，因為他們將專案描述輔助工具視為平台團隊將自身規範編碼並建立專屬專案描述語言的平台。例如，基於 YAML 的專案產生器必須自行開發專有的 YAML 範本解決方案，或迫使組織在其基礎上建構工具。
+> 許多組織喜歡 Tuist，因為他們認為專案描述輔助工具提供了一個平台，讓平台團隊可以將自己的規範編碼，並創造出專屬的專案描述語言。例如，基於 YAML 的專案產生器必須開發自己專有的 YAML 範本解決方案，或者迫使組織在其基礎上建構自己的工具。
 
 
 ## 專案描述輔助工具 {#project-description-helpers}
 
-專案描述輔助工具是會被編譯為模組 `ProjectDescriptionHelpers` 的 Swift 檔案，清單檔案可以匯入該模組。此模組會收集 `Tuist/ProjectDescriptionHelpers` 目錄中的所有檔案並進行編譯。
+專案描述輔助工具是 Swift 檔案，會被編譯成一個名為 `ProjectDescriptionHelpers` 的模組，manifest 檔案可以匯入該模組。該模組透過收集 `Tuist/ProjectDescriptionHelpers` 目錄中的所有檔案來編譯。
 
-你可以在檔案頂端加入 import 陳述式，將其匯入清單檔案：
+你可以在檔案頂部新增 import 語句，將其匯入到你的 manifest 檔案中：
 
 ```swift
 // Project.swift
@@ -34,14 +34,14 @@ import ProjectDescription
 import ProjectDescriptionHelpers
 ```
 
-`ProjectDescriptionHelpers` 可在下列清單中使用：
+`ProjectDescriptionHelpers` 可在以下 manifest 中使用：
 - `Project.swift`
-- `Package.swift`（僅在 `#TUIST` 編譯器旗標後可用）
+- `Package.swift` (僅在啟用 `#TUIST` 編譯器旗標時可用)
 - `Workspace.swift`
 
 ## 範例 {#example}
 
-以下程式碼片段示範如何擴充 `Project` 模型以新增靜態建構子，以及如何在 `Project.swift` 檔案中使用它們：
+以下程式碼片段包含了一個範例，展示我們如何擴充 `Project` 模型以新增靜態建構子，以及如何從 `Project.swift` 檔案中使用它們：
 
 ::: code-group
 ```swift [Tuist/Project+Templates.swift]
@@ -90,4 +90,5 @@ let project = Project.featureFramework(name: "MyFeature")
 > [!TIP]
 > **建立規範的工具**
 >
-> 請注意，我們透過此函式定義了關於目標名稱、Bundle Identifier 與資料夾結構的規範。
+> 請注意，我們如何透過該函式定義關於 target 名稱、bundle 識別碼和資料夾結構的規範。
+

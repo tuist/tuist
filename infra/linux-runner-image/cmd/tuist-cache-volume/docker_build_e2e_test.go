@@ -90,6 +90,9 @@ COPY --from=build /app /app
 		command("mount", "-o", "loop", image, dataRoot)
 		d := &daemon{root: root, source: dockerTestScope + "/" + dockerImageName, dataRoot: dataRoot, mergeRoot: filepath.Join(root, "merge"), state: "volume", run: run, pipe: pipeDocker,
 			args: []string{"dockerd", "--data-root", dataRoot, "--host", "unix:///var/run/docker.sock", "--pidfile", filepath.Join(root, "docker.pid"), "--storage-driver", "overlay2"}}
+		if err := keepDockerCache(dataRoot); err != nil {
+			t.Fatal(err)
+		}
 		if err := d.start(); err != nil {
 			t.Fatal(err)
 		}

@@ -498,7 +498,7 @@ _viewer_user =
       # whatever role it had. Re-stamp it so re-running the seed is enough to
       # get a working viewer back.
       :ok = Accounts.add_user_to_organization(viewer, organization, role: :viewer)
-      Accounts.update_user_role_in_organization(viewer, organization, :viewer)
+      Accounts.update_user_role_in_organization(viewer, organization, :viewer, may_change_admins: true)
 
       viewer
   end

@@ -1,43 +1,45 @@
 ---
 {
-  "title": "Test İçgörüleri",
+  "title": "Test Insights",
   "titleTemplate": ":title · Özellikler · Kılavuzlar · Tuist",
-  "description": "Tuist Test İçgörüleri ile Xcode, Gradle, Bazel, Elixir, Rust ve Struo projelerindeki kararsız ve yavaş testleri tespit edin."
+  "description": "Tuist Test Insights ile Xcode, Gradle, Bazel, Elixir, Rust ve Struo projelerindeki kararsız ve yavaş testleri belirleyin."
 }
 ---
-# Test İçgörüleri {#test-insights}
+# Test Insights {#test-insights}
 
-Yavaş testleri belirleyerek, kararsız testleri takip ederek ve başarısız CI çalıştırmalarını hızlıca anlayarak test paketinizin sağlığını izlemek için Test İçgörüleri'ni kullanın. Şu anda Xcode, Gradle, Bazel, Elixir, Rust ve Struo'yu destekler. Mevcut sonuçlar ve zamanlamalar runner'ınıza bağlıdır. Desteklenen derleme sistemlerinde testlerinizin hangi kodu yürüttüğünü takip etmek için <.localized_link href="/guides/features/test-code-coverage">Kod Kapsamı</.localized_link> bölümüne bakın. [yavaş testler](https://tuist.dev/solutions/slow-tests) ve [kararsız testler](https://tuist.dev/solutions/flaky-tests) hakkında rehberlik için çözüm kılavuzlarına bakın.
+Test Insights ile test paketinizin sağlığını izleyebilir, yavaş testleri belirleyebilir, kararsız testleri takip edebilir ve başarısız CI çalıştırmalarını hızlıca anlayabilirsiniz. Şu anda Xcode, Gradle, Bazel, Elixir, Rust ve Struo desteklenmektedir. Mevcut sonuçlar ve süreler çalıştırıcınıza bağlıdır. Testlerinizin desteklenen derleme sistemlerinde hangi kodu çalıştırdığını görmek için bkz. <.localized_link href="/guides/features/test-code-coverage">Kod Kapsamı</.localized_link>. Şu konularla ilgili rehberlik için [yavaş testler](https://tuist.dev/solutions/slow-tests) ve [kararsız testler](https://tuist.dev/solutions/flaky-tests), çözüm kılavuzlarına bakın.
+
+Ekibinizi başarısız test çalıştırmaları konusunda bilgilendirmek, yavaş testleri işaretlemek veya kararsız testleri karantinaya almak için <.localized_link href="/guides/features/automations">Otomasyonlar</.localized_link>'ı kullanın.
 
 <.home_cards>
   <.home_card
     title="Xcode"
-    details="Scheme post-action'ları ve Tuist CLI kullanarak Xcode test analizlerini takip edin."
+    details="Track Xcode test analytics using scheme post-actions and the Tuist CLI."
     link="/guides/features/test-insights/xcode"
 />
   <.home_card
     title="Gradle"
-    details="Tuist Gradle eklentisi ile Gradle test analizlerini takip edin."
+    details="Track Gradle test analytics with the Tuist Gradle plugin."
     link="/guides/features/test-insights/gradle"
 />
   <.home_card
     title="Bazel"
-    details="tuist bazel test komutuyla testleri çalıştırarak Bazel test analizlerini takip edin."
+    details="Track Bazel test analytics by running tests through tuist bazel test."
     link="/guides/features/test-insights/bazel"
 />
   <.home_card
     title="Elixir"
-    details="Tuist Hex paketi ile Elixir projenizin testlerini takip edin."
+    details="Track the tests of your Elixir project with the Tuist Hex package."
     link="/guides/features/test-insights/elixir"
 />
   <.home_card
     title="Rust"
-    details="Cargo test sonuçlarını, paket sürelerini ve doctest'leri alıştığınız test komutuyla takip edin."
+    details="Track Cargo test outcomes, suite durations, and doctests with your usual test command."
     link="/guides/features/test-insights/rust"
 />
   <.home_card
     title="Struo"
-    details="Struo'nun yerel entegrasyonu aracılığıyla bildirilen test hedeflerini, paketlerini, durumlarını, hatalarını ve yeniden deneme girişimlerini takip edin."
+    details="Track reported test targets, suites, cases, failures, and retry attempts through Struo's native integration."
     link="/guides/features/test-insights/struo"
 />
 </.home_cards>

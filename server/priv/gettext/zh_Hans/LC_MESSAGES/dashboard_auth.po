@@ -1,43 +1,43 @@
-## This file is a PO Template file.
-##
-## "msgid"s here are often extracted from source code.
-## Add new messages manually only if they're dynamic
-## messages that can't be statically extracted.
-##
-## Run "mix gettext.extract" to bring this file up to
-## date. Leave "msgstr"s empty as changing them here has no
-## effect: edit them in PO (.po) files instead.
+#  This file is a PO Template file.
 #
+#  "msgid"s here are often extracted from source code.
+#  Add new messages manually only if they're dynamic
+#  messages that can't be statically extracted.
+#
+#  Run "mix gettext.extract" to bring this file up to
+#  date. Leave "msgstr"s empty as changing them here has no
+#  effect: edit them in PO (.po) files instead.
 msgid ""
-msgstr "Language: zh_Hans\nMIME-Version: 1.0\nContent-Type: text/plain; charset=UTF-8\nContent-Transfer-Encoding: 8bit\nPlural-Forms: nplurals=1; plural=0;\n"
+msgstr ""
+"Language: zh_Hans\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
 
 #: lib/tuist_web/live/user_confirmation_live.ex:23
 #, elixir-autogen, elixir-format
 msgid "Account confirmed!"
-msgstr "账号已确认！"
+msgstr "账户已确认！"
 
-#: lib/tuist_web/live/user_registration_live.ex:460
+#: lib/tuist_web/live/user_registration_live.ex:492
 #, elixir-autogen, elixir-format
 msgid "Account created successfully! Please log in."
-msgstr "账号创建成功！请登录。"
+msgstr "账户创建成功！请登录。"
 
-#: lib/tuist_web/live/user_registration_live.ex:474
+#: lib/tuist_web/live/user_registration_live.ex:506
 #, elixir-autogen, elixir-format
 msgid "Account name is already taken"
-msgstr "该账号名称已被占用"
+msgstr "账户名已被占用"
 
-#: lib/tuist_web/live/user_registration_live.ex:239
+#: lib/tuist_web/live/user_registration_live.ex:241
 #, elixir-autogen, elixir-format
 msgid "Already have an account?"
-msgstr "已有账号？"
+msgstr "已有账户？"
 
 #: lib/tuist_web/live/connect_live.ex:73
 #, elixir-autogen, elixir-format
 msgid "Already set up your Tuist project? Skip setup and go to the dashboard."
-msgstr "Tuist 项目已配置？跳过设置，直接进入仪表盘。"
+msgstr "已设置好 Tuist 项目？跳过设置并前往控制台。"
 
-#: lib/tuist_web/live/user_confirmation_instructions_live.ex:92
-#: lib/tuist_web/live/user_forgot_password_live.ex:73
+#: lib/tuist_web/live/user_confirmation_instructions_live.ex:92 lib/tuist_web/live/user_forgot_password_live.ex:73
 #, elixir-autogen, elixir-format
 msgid "Back to log in"
 msgstr "返回登录"
@@ -47,18 +47,17 @@ msgstr "返回登录"
 msgid "Change your password"
 msgstr "修改密码"
 
-#: lib/tuist_web/live/user_confirmation_instructions_live.ex:34
-#: lib/tuist_web/live/user_forgot_password_live.ex:41
+#: lib/tuist_web/live/user_confirmation_instructions_live.ex:34 lib/tuist_web/live/user_forgot_password_live.ex:41
 #, elixir-autogen, elixir-format
 msgid "Check your email"
-msgstr "请查看邮箱"
+msgstr "检查邮箱"
 
-#: lib/tuist_web/live/user_registration_live.ex:268
+#: lib/tuist_web/live/user_registration_live.ex:270
 #, elixir-autogen, elixir-format
 msgid "Check your inbox for a confirmation email and click the link to continue."
-msgstr "请查看收件箱中的确认邮件，并点击链接以继续。"
+msgstr "请检查收件箱中的确认邮件，并点击链接继续。"
 
-#: lib/tuist_web/live/choose_username_live.ex:57
+#: lib/tuist_web/live/choose_username_live.ex:64
 #, elixir-autogen, elixir-format
 msgid "Choose a username"
 msgstr "选择用户名"
@@ -68,18 +67,17 @@ msgstr "选择用户名"
 msgid "Confirm password"
 msgstr "确认密码"
 
-#: lib/tuist_web/live/user_registration_live.ex:266
+#: lib/tuist_web/live/user_registration_live.ex:268
 #, elixir-autogen, elixir-format
 msgid "Confirm your account"
-msgstr "确认你的账户"
+msgstr "确认账户"
 
 #: lib/tuist_web/live/user_confirmation_live.ex:42
 #, elixir-autogen, elixir-format
 msgid "Confirmation failed"
 msgstr "确认失败"
 
-#: lib/tuist_web/live/connect_live.ex:16
-#: lib/tuist_web/live/connect_live.ex:20
+#: lib/tuist_web/controllers/github_connect_html/show.html.heex:38 lib/tuist_web/live/connect_live.ex:16 lib/tuist_web/live/connect_live.ex:20
 #, elixir-autogen, elixir-format
 msgid "Connect"
 msgstr "连接"
@@ -89,61 +87,52 @@ msgstr "连接"
 msgid "Connect your project"
 msgstr "连接你的项目"
 
-#: lib/tuist_web/live/connect_live.ex:21
-#: lib/tuist_web/live/connect_live.ex:47
+#: lib/tuist_web/live/connect_live.ex:21 lib/tuist_web/live/connect_live.ex:47
 #, elixir-autogen, elixir-format
 msgid "Connect your project to the dashboard"
-msgstr "将你的项目连接到仪表板"
+msgstr "将你的项目连接到控制台"
 
 #: lib/tuist_web/live/connect_live.ex:43
 #, elixir-autogen, elixir-format
 msgid "Connection successful"
 msgstr "连接成功"
 
-#: lib/tuist_web/live/sso_login_live.ex:116
+#: lib/tuist_web/live/sso_login_live.ex:124
 #, elixir-autogen, elixir-format
 msgid "Contact us"
 msgstr "联系我们"
 
-#: lib/tuist_web/controllers/oauth/authorize_html/consent.html.heex:48
-#: lib/tuist_web/controllers/public_page_challenge_html.ex:119
-#: lib/tuist_web/live/choose_username_live.ex:100
+#: lib/tuist_web/controllers/oauth/authorize_html/consent.html.heex:48 lib/tuist_web/controllers/public_page_challenge_html.ex:119 lib/tuist_web/live/choose_username_live.ex:108
 #, elixir-autogen, elixir-format
 msgid "Continue"
 msgstr "继续"
 
-#: lib/tuist_web/controllers/device_code_html/unavailable.html.heex:14
-#: lib/tuist_web/controllers/sso_link_html/status.html.heex:6
-#: lib/tuist_web/live/device_codes_success_live.ex:51
+#: lib/tuist_web/controllers/device_code_html/unavailable.html.heex:14 lib/tuist_web/controllers/sso_link_html/status.html.heex:6 lib/tuist_web/live/device_codes_success_live.ex:51
 #, elixir-autogen, elixir-format
 msgid "Dashboard"
-msgstr "仪表盘"
+msgstr "控制台"
 
-#: lib/tuist_web/live/user_login_live.ex:260
+#: lib/tuist_web/live/user_login_live.ex:278
 #, elixir-autogen, elixir-format
 msgid "Don't have an account?"
-msgstr "没有账号？"
+msgstr "还没有账号？"
 
-#: lib/tuist_web/live/sso_login_live.ex:99
-#: lib/tuist_web/live/user_confirmation_instructions_live.ex:72
-#: lib/tuist_web/live/user_forgot_password_live.ex:53
-#: lib/tuist_web/live/user_login_live.ex:177
-#: lib/tuist_web/live/user_registration_live.ex:181
+#: lib/tuist_web/live/sso_login_live.ex:107 lib/tuist_web/live/user_confirmation_instructions_live.ex:72 lib/tuist_web/live/user_forgot_password_live.ex:53 lib/tuist_web/live/user_login_live.ex:195 lib/tuist_web/live/user_registration_live.ex:182
 #, elixir-autogen, elixir-format
 msgid "Email address"
 msgstr "邮箱地址"
 
-#: lib/tuist_web/live/user_registration_live.ex:480
+#: lib/tuist_web/live/user_registration_live.ex:512
 #, elixir-autogen, elixir-format
 msgid "Email is already taken"
-msgstr "该邮箱已被注册"
+msgstr "邮箱已被注册"
 
 #: lib/tuist_web/live/connect_live.ex:142
 #, elixir-autogen, elixir-format
 msgid "Explore Tuist features like binary caching and selective testing to speed up your development."
-msgstr "探索 Tuist 的功能，如二进制缓存和选择性测试，以加速开发。"
+msgstr "探索 Tuist 的二进制缓存和选择性测试等功能，加速开发。"
 
-#: lib/tuist_web/live/user_login_live.ex:211
+#: lib/tuist_web/live/user_login_live.ex:229
 #, elixir-autogen, elixir-format
 msgid "Forgot password?"
 msgstr "忘记密码？"
@@ -156,77 +145,69 @@ msgstr "忘记密码？"
 #: lib/tuist_web/live/user_forgot_password_live.ex:43
 #, elixir-autogen, elixir-format
 msgid "If your email exists in our records, you'll receive reset instructions shortly."
-msgstr "如果我们的记录中存在您的邮箱，您将很快收到重置说明。"
+msgstr "若你的邮箱在我们的记录中，你将很快收到重置说明。"
 
-#: lib/tuist_web/live/connect_live.ex:104
-#: lib/tuist_web/live/connect_live.ex:166
+#: lib/tuist_web/live/connect_live.ex:104 lib/tuist_web/live/connect_live.ex:166
 #, elixir-autogen, elixir-format
 msgid "Install Tuist CLI"
 msgstr "安装 Tuist CLI"
 
-#: lib/tuist_web/live/user_registration_live.ex:79
+#: lib/tuist_web/live/user_registration_live.ex:80
 #, elixir-autogen, elixir-format
 msgid "Instantly share your app using a URL."
 msgstr "通过 URL 即时分享你的应用。"
 
-#: lib/tuist_web/live/sso_login_live.ex:111
+#: lib/tuist_web/live/sso_login_live.ex:119
 #, elixir-autogen, elixir-format
 msgid "Interested in SSO?"
 msgstr "对 SSO 感兴趣？"
 
-#: lib/tuist_web/live/user_login_live.ex:204
+#: lib/tuist_web/live/user_login_live.ex:222
 #, elixir-autogen, elixir-format
 msgid "Keep me logged in"
 msgstr "保持登录状态"
 
-#: lib/tuist_web/live/sso_login_live.ex:107
-#: lib/tuist_web/live/user_login_live.ex:21
-#: lib/tuist_web/live/user_login_live.ex:227
-#: lib/tuist_web/live/user_registration_live.ex:244
+#: lib/tuist_web/live/sso_login_live.ex:115 lib/tuist_web/live/user_login_live.ex:22 lib/tuist_web/live/user_login_live.ex:245 lib/tuist_web/live/user_registration_live.ex:246
 #, elixir-autogen, elixir-format
 msgid "Log in"
 msgstr "登录"
 
-#: lib/tuist_web/live/sso_login_live.ex:82
-#: lib/tuist_web/live/user_login_live.ex:54
+#: lib/tuist_web/live/sso_login_live.ex:90 lib/tuist_web/live/user_login_live.ex:56
 #, elixir-autogen, elixir-format
 msgid "Log in to Tuist"
 msgstr "登录 Tuist"
 
-#: lib/tuist_web/live/sso_login_live.ex:84
+#: lib/tuist_web/live/sso_login_live.ex:92
 #, elixir-autogen, elixir-format
 msgid "Log in to your enterprise account via SSO"
-msgstr "通过 SSO 登录企业账户"
+msgstr "通过 SSO 登录你的企业账户"
 
 #: lib/tuist_web/live/user_reset_password_live.ex:57
 #, elixir-autogen, elixir-format
 msgid "New password"
 msgstr "新密码"
 
-#: lib/tuist_web/live/connect_live.ex:140
-#: lib/tuist_web/live/connect_live.ex:243
+#: lib/tuist_web/live/connect_live.ex:140 lib/tuist_web/live/connect_live.ex:251
 #, elixir-autogen, elixir-format
 msgid "Next steps"
-msgstr "下一步"
+msgstr "后续步骤"
 
 #: lib/tuist_web/live/connect_live.ex:67
 #, elixir-autogen, elixir-format
 msgid "OR"
 msgstr "或"
 
-#: lib/tuist_web/live/user_login_live.ex:189
-#: lib/tuist_web/live/user_registration_live.ex:191
+#: lib/tuist_web/controllers/user_mfa_html/reauthenticate.html.heex:62 lib/tuist_web/live/user_login_live.ex:207 lib/tuist_web/live/user_registration_live.ex:192
 #, elixir-autogen, elixir-format
 msgid "Password"
 msgstr "密码"
 
-#: lib/tuist_web/controllers/user_reset_password_controller.ex:18
-#: lib/tuist_web/live/user_reset_password_live.ex:117
+#: lib/tuist_web/controllers/user_reset_password_controller.ex:18 lib/tuist_web/live/user_reset_password_live.ex:117
 #, elixir-autogen, elixir-format
 msgid "Password reset successfully."
 msgstr "密码重置成功。"
 
-#: lib/tuist_web/live/user_registration_live.ex:76
+#: lib/tuist_web/live/user_registration_live.ex:77
 #, elixir-autogen, elixir-format
 msgid "Previews"
 msgstr "Previews"
@@ -234,10 +215,9 @@ msgstr "Previews"
 #: lib/tuist_web/live/connect_live.ex:70
 #, elixir-autogen, elixir-format
 msgid "Project Ready? Proceed to dashboard"
-msgstr "项目已就绪？前往仪表板"
+msgstr "项目已就绪？前往控制台"
 
-#: lib/tuist_web/live/user_forgot_password_live.ex:62
-#: lib/tuist_web/live/user_reset_password_live.ex:74
+#: lib/tuist_web/live/user_forgot_password_live.ex:62 lib/tuist_web/live/user_reset_password_live.ex:74
 #, elixir-autogen, elixir-format
 msgid "Reset password"
 msgstr "重置密码"
@@ -245,54 +225,42 @@ msgstr "重置密码"
 #: lib/tuist_web/live/connect_live.ex:106
 #, elixir-autogen, elixir-format
 msgid "Run the following command to install Tuist CLI."
-msgstr "运行以下命令以安装 Tuist CLI。"
+msgstr "运行以下命令安装 Tuist CLI。"
 
 #: lib/tuist_web/live/connect_live.ex:124
 #, elixir-autogen, elixir-format
 msgid "Run this command to link your project to the dashboard."
-msgstr "运行此命令将你的项目链接到仪表板。"
+msgstr "运行此命令将你的项目链接到控制台。"
 
-#: lib/tuist_web/live/user_registration_live.ex:43
+#: lib/tuist_web/live/user_registration_live.ex:44
 #, elixir-autogen, elixir-format
 msgid "Selective testing"
 msgstr "选择性测试"
 
-#: lib/tuist_web/live/user_login_live.ex:265
-#: lib/tuist_web/live/user_registration_live.ex:233
-#: lib/tuist_web/live/user_registration_live.ex:315
+#: lib/tuist_web/live/user_login_live.ex:283 lib/tuist_web/live/user_registration_live.ex:235 lib/tuist_web/live/user_registration_live.ex:317
 #, elixir-autogen, elixir-format
 msgid "Sign up"
 msgstr "注册"
 
-#: lib/tuist_web/live/user_registration_live.ex:108
+#: lib/tuist_web/live/user_registration_live.ex:109
 #, elixir-autogen, elixir-format
 msgid "Sign up for Tuist"
 msgstr "注册 Tuist"
 
-#: lib/tuist_web/live/choose_username_live.ex:236
+#: lib/tuist_web/live/choose_username_live.ex:267
 #, elixir-autogen, elixir-format
 msgid "This username has already been taken"
-msgstr "该用户名已被占用"
+msgstr "该用户名已被使用"
 
 #: lib/tuist_web/live/device_codes_success_live.ex:31
 #, elixir-autogen, elixir-format
 msgid "Tuist CLI is connected!"
 msgstr "Tuist CLI 已连接！"
 
-#: lib/tuist_web/controllers/integration_installation_html/show.html.heex:4
-#: lib/tuist_web/live/choose_username_live.ex:51
-#: lib/tuist_web/live/device_codes_success_live.ex:20
-#: lib/tuist_web/live/sso_login_live.ex:76
-#: lib/tuist_web/live/user_confirmation_instructions_live.ex:16
-#: lib/tuist_web/live/user_confirmation_live.ex:16
-#: lib/tuist_web/live/user_forgot_password_live.ex:24
-#: lib/tuist_web/live/user_login_live.ex:48
-#: lib/tuist_web/live/user_registration_live.ex:102
-#: lib/tuist_web/live/user_registration_live.ex:260
-#: lib/tuist_web/live/user_reset_password_live.ex:24
+#: lib/tuist_web/controllers/integration_installation_html/show.html.heex:4 lib/tuist_web/live/choose_username_live.ex:58 lib/tuist_web/live/device_codes_success_live.ex:20 lib/tuist_web/live/sso_login_live.ex:84 lib/tuist_web/live/user_confirmation_instructions_live.ex:16 lib/tuist_web/live/user_confirmation_live.ex:16 lib/tuist_web/live/user_forgot_password_live.ex:24 lib/tuist_web/live/user_login_live.ex:50 lib/tuist_web/live/user_registration_live.ex:103 lib/tuist_web/live/user_registration_live.ex:262 lib/tuist_web/live/user_reset_password_live.ex:24
 #, elixir-autogen, elixir-format
 msgid "Tuist Logo"
-msgstr "Tuist 徽标"
+msgstr "Tuist 标志"
 
 #: lib/tuist_web/live/device_codes_success_live.ex:29
 #, elixir-autogen, elixir-format
@@ -302,11 +270,9 @@ msgstr "Tuist 应用已连接！"
 #: lib/tuist_web/live/connect_live.ex:80
 #, elixir-autogen, elixir-format
 msgid "Tuist dashboard"
-msgstr "Tuist 仪表板"
+msgstr "Tuist 控制台"
 
-#: lib/tuist_web/live/connect_live.ex:149
-#: lib/tuist_web/live/connect_live.ex:190
-#: lib/tuist_web/live/connect_live.ex:252
+#: lib/tuist_web/live/connect_live.ex:149 lib/tuist_web/live/connect_live.ex:190 lib/tuist_web/live/connect_live.ex:260
 #, elixir-autogen, elixir-format
 msgid "Tuist documentation"
 msgstr "Tuist 文档"
@@ -321,34 +287,32 @@ msgstr "Tuist 已连接！"
 msgid "User confirmation link is invalid or it has expired."
 msgstr "用户确认链接无效或已过期。"
 
-#: lib/tuist_web/live/choose_username_live.ex:72
-#: lib/tuist_web/live/user_registration_live.ex:203
+#: lib/tuist_web/live/choose_username_live.ex:79 lib/tuist_web/live/user_registration_live.ex:204
 #, elixir-autogen, elixir-format
 msgid "Username"
 msgstr "用户名"
 
-#: lib/tuist_web/live/choose_username_live.ex:73
-#: lib/tuist_web/live/user_registration_live.ex:206
+#: lib/tuist_web/live/choose_username_live.ex:80 lib/tuist_web/live/user_registration_live.ex:207
 #, elixir-autogen, elixir-format
 msgid "Username may only contain alphanumeric characters"
-msgstr "用户名只能包含字母和数字字符"
+msgstr "用户名只能包含字母和数字"
 
 #: lib/tuist_web/live/connect_live.ex:38
 #, elixir-autogen, elixir-format
 msgid "Waiting for connection"
-msgstr "等待连接"
+msgstr "正在等待连接"
 
 #: lib/tuist_web/live/user_forgot_password_live.ex:32
 #, elixir-autogen, elixir-format
 msgid "We'll send a password reset link to your inbox"
-msgstr "我们会将密码重置链接发送到你的邮箱"
+msgstr "我们将向您的邮箱发送密码重置链接"
 
-#: lib/tuist_web/live/user_login_live.ex:56
+#: lib/tuist_web/live/user_login_live.ex:58
 #, elixir-autogen, elixir-format
 msgid "Welcome back! Please log in to continue"
 msgstr "欢迎回来！请登录以继续"
 
-#: lib/tuist_web/live/user_registration_live.ex:110
+#: lib/tuist_web/live/user_registration_live.ex:111
 #, elixir-autogen, elixir-format
 msgid "Welcome! Create an account to continue"
 msgstr "欢迎！请创建账户以继续"
@@ -356,46 +320,44 @@ msgstr "欢迎！请创建账户以继续"
 #: lib/tuist_web/live/device_codes_success_live.ex:43
 #, elixir-autogen, elixir-format
 msgid "You can close the tab and continue"
-msgstr "你可以关闭标签页并继续"
+msgstr "您可以关闭此标签页并继续"
 
 #: lib/tuist_web/live/device_codes_success_live.ex:39
 #, elixir-autogen, elixir-format
 msgid "You can close the tab and continue in the app"
-msgstr "你可以关闭标签页，并在应用中继续"
+msgstr "您可以关闭此标签页并在应用中继续"
 
 #: lib/tuist_web/live/device_codes_success_live.ex:41
 #, elixir-autogen, elixir-format
 msgid "You can close the tab and continue in the terminal"
-msgstr "你可以关闭标签页，并在终端中继续"
+msgstr "您可以关闭此标签页并在终端中继续"
 
 #: lib/tuist_web/live/user_confirmation_live.ex:44
 #, elixir-autogen, elixir-format
 msgid "Your account could not be confirmed."
-msgstr "无法确认你的账户。"
+msgstr "无法确认您的账户。"
 
 #: lib/tuist_web/live/user_confirmation_live.ex:25
 #, elixir-autogen, elixir-format
 msgid "Your account has been confirmed."
-msgstr "你的账户已确认。"
+msgstr "您的账户已确认。"
 
 #: lib/tuist_web/live/user_confirmation_live.ex:34
 #, elixir-autogen, elixir-format
 msgid "Your account has been confirmed. You will be redirected shortly..."
-msgstr "你的账户已确认。即将跳转……"
+msgstr "您的账户已确认。即将为您跳转..."
 
 #: lib/tuist_web/live/user_reset_password_live.ex:32
 #, elixir-autogen, elixir-format
 msgid "Your new password must be different to previously used passwords."
-msgstr "新密码不能与之前使用过的密码相同。"
+msgstr "您的新密码必须与之前使用过的密码不同。"
 
-#: lib/tuist_web/live/connect_live.ex:116
-#: lib/tuist_web/live/connect_live.ex:134
+#: lib/tuist_web/live/connect_live.ex:116 lib/tuist_web/live/connect_live.ex:134
 #, elixir-autogen, elixir-format
 msgid "homebrew"
 msgstr "homebrew"
 
-#: lib/tuist_web/live/connect_live.ex:111
-#: lib/tuist_web/live/connect_live.ex:129
+#: lib/tuist_web/live/connect_live.ex:111 lib/tuist_web/live/connect_live.ex:129
 #, elixir-autogen, elixir-format
 msgid "mise"
 msgstr "mise"
@@ -403,12 +365,12 @@ msgstr "mise"
 #: lib/tuist_web/live/connect_live.ex:96
 #, elixir-autogen, elixir-format
 msgid "using CLI"
-msgstr "通过 CLI 使用"
+msgstr "使用 CLI"
 
 #: lib/tuist_web/components/app_auth_components.ex:13
 #, elixir-autogen, elixir-format
 msgid "By continuing, you agree to Tuist's"
-msgstr "继续即表示你同意 Tuist 的"
+msgstr "继续即表示您同意 Tuist 的"
 
 #: lib/tuist_web/components/app_auth_components.ex:19
 #, elixir-autogen, elixir-format
@@ -423,50 +385,49 @@ msgstr "服务条款"
 #: lib/tuist_web/components/app_auth_components.ex:17
 #, elixir-autogen, elixir-format
 msgid "and"
-msgstr "和"
+msgstr "及"
 
-#: lib/tuist_web/live/user_login_live.ex:255
+#: lib/tuist_web/live/user_login_live.ex:273
 #, elixir-autogen, elixir-format
 msgid "Log in as test user"
 msgstr "以测试用户身份登录"
 
-#: lib/tuist_web/live/choose_username_live.ex:59
+#: lib/tuist_web/live/choose_username_live.ex:66
 #, elixir-autogen, elixir-format
 msgid "Choose a username for your account"
 msgstr "为您的账户选择用户名"
 
-#: lib/tuist_web/live/user_login_live.ex:111
+#: lib/tuist_web/live/user_login_live.ex:129
 #, elixir-autogen, elixir-format
 msgid "Log in with SSO"
 msgstr "使用 SSO 登录"
 
-#: lib/tuist_web/live/sso_login_live.ex:61
+#: lib/tuist_web/live/sso_login_live.ex:69
 #, elixir-autogen, elixir-format
 msgid "No SSO organization is configured for this email. Check the address and ask your organization admin to verify the SSO domain setup."
-msgstr "此邮箱未配置 SSO 组织。请检查地址，并联系您的组织管理员验证 SSO 域名设置。"
+msgstr "此邮箱未配置 SSO 组织。请检查邮箱地址，并联系组织管理员验证 SSO 域名设置。"
 
-#: lib/tuist_web/controllers/auth_controller.ex:782
+#: lib/tuist_web/controllers/auth_controller.ex:861
 #, elixir-autogen, elixir-format
 msgid "An account with this email already exists. Please log in instead."
-msgstr "此邮箱已存在账户，请直接登录。"
+msgstr "此邮箱已注册账户。请直接登录。"
 
 #: lib/tuist_web/live/user_confirmation_instructions_live.ex:22
 #, elixir-autogen, elixir-format
 msgid "Confirm your email"
-msgstr "确认你的邮箱"
+msgstr "确认您的邮箱"
 
 #: lib/tuist_web/live/user_confirmation_instructions_live.ex:24
 #, elixir-autogen, elixir-format
 msgid "Confirm your email address to finish signing in"
-msgstr "确认你的邮箱地址以完成登录"
+msgstr "确认您的邮箱地址以完成登录"
 
 #: lib/tuist_web/live/user_confirmation_instructions_live.ex:36
 #, elixir-autogen, elixir-format
 msgid "If your email is registered and not yet confirmed, you'll receive a confirmation link shortly."
-msgstr "如果你的邮箱已注册但尚未确认，你很快就会收到一封包含确认链接的邮件。"
+msgstr "如果您的邮箱已注册且尚未确认，您很快就会收到确认链接。"
 
-#: lib/tuist_web/live/user_confirmation_instructions_live.ex:60
-#: lib/tuist_web/live/user_confirmation_instructions_live.ex:81
+#: lib/tuist_web/live/user_confirmation_instructions_live.ex:60 lib/tuist_web/live/user_confirmation_instructions_live.ex:81
 #, elixir-autogen, elixir-format
 msgid "Resend confirmation email"
 msgstr "重新发送确认邮件"
@@ -474,56 +435,44 @@ msgstr "重新发送确认邮件"
 #: lib/tuist_web/live/user_confirmation_instructions_live.ex:50
 #, elixir-autogen, elixir-format
 msgid "We'll send a new confirmation link to %{email}."
-msgstr "我们将向 %{email} 发送一个新的确认链接。"
+msgstr "我们将向 %{email} 发送新的确认链接。"
 
 #: lib/tuist_web/live/user_confirmation_instructions_live.ex:48
 #, elixir-autogen, elixir-format
 msgid "Your email isn't confirmed yet"
-msgstr "你的邮箱尚未确认"
+msgstr "您的邮箱尚未确认"
 
-#: lib/tuist_web/controllers/user_session_controller.ex:67
-#: lib/tuist_web/live/choose_username_live.ex:162
-#: lib/tuist_web/live/user_registration_live.ex:391
+#: lib/tuist_web/controllers/user_session_controller.ex:67 lib/tuist_web/live/choose_username_live.ex:191 lib/tuist_web/live/user_registration_live.ex:420
 #, elixir-autogen, elixir-format
 msgid "Please complete the security check and try again."
 msgstr "请完成安全检查并重试。"
 
-#: lib/tuist_web/live/choose_username_live.ex:177
-#: lib/tuist_web/live/user_registration_live.ex:406
+#: lib/tuist_web/live/choose_username_live.ex:206 lib/tuist_web/live/user_registration_live.ex:435
 #, elixir-autogen, elixir-format
 msgid "The security check could not load. Check for a blocker on challenges.cloudflare.com and reload the page."
-msgstr "无法加载安全检查。请检查是否屏蔽了 challenges.cloudflare.com，然后重新加载页面。"
+msgstr "安全检查无法加载。请检查是否拦截了 challenges.cloudflare.com 并重新加载页面。"
 
-#: lib/tuist_web/live/choose_username_live.ex:191
-#: lib/tuist_web/live/user_registration_live.ex:420
+#: lib/tuist_web/live/choose_username_live.ex:220 lib/tuist_web/live/user_registration_live.ex:449
 #, elixir-autogen, elixir-format
 msgid "The security check failed. Please reload the page and try again."
-msgstr "安全检查失败。请刷新页面并重试。"
+msgstr "安全检查失败。请重新加载页面并重试。"
 
-#: lib/tuist_web/live/choose_username_live.ex:147
-#: lib/tuist_web/live/user_registration_live.ex:376
+#: lib/tuist_web/live/choose_username_live.ex:176 lib/tuist_web/live/user_registration_live.ex:405
 #, elixir-autogen, elixir-format
 msgid "Too many sign-up attempts. Please try again later."
 msgstr "注册尝试次数过多。请稍后再试。"
 
-#: lib/tuist_web/live/choose_username_live.ex:155
-#: lib/tuist_web/live/user_registration_live.ex:384
+#: lib/tuist_web/live/choose_username_live.ex:184 lib/tuist_web/live/user_registration_live.ex:413
 #, elixir-autogen, elixir-format
 msgid "Your session has expired. Please reload the page and try again."
-msgstr "你的会话已过期。请刷新页面并重试。"
+msgstr "您的会话已过期。请重新加载页面并重试。"
 
-#: lib/tuist_web/components/user_security.ex:206
-#: lib/tuist_web/components/user_security.ex:253
-#: lib/tuist_web/live/authentication_settings_live.html.heex:154
-#: lib/tuist_web/live/choose_username_live.ex:251
-#: lib/tuist_web/live/choose_username_live.ex:279
-#: lib/tuist_web/live/choose_username_live.ex:290
+#: lib/tuist_web/components/user_security.ex:274 lib/tuist_web/components/user_security.ex:321 lib/tuist_web/live/authentication_settings_live.html.heex:181 lib/tuist_web/live/choose_username_live.ex:293 lib/tuist_web/live/choose_username_live.ex:321 lib/tuist_web/live/choose_username_live.ex:332
 #, elixir-autogen, elixir-format
 msgid "Something went wrong. Please try again."
-msgstr "出现错误，请重试。"
+msgstr "出错了。请重试。"
 
-#: lib/tuist_web/live/choose_username_live.ex:94
-#: lib/tuist_web/live/user_registration_live.ex:228
+#: lib/tuist_web/live/choose_username_live.ex:102 lib/tuist_web/live/user_registration_live.ex:230
 #, elixir-autogen, elixir-format
 msgid "Verifying, one moment..."
 msgstr "正在验证，请稍候..."
@@ -531,12 +480,12 @@ msgstr "正在验证，请稍候..."
 #: lib/tuist_web/controllers/public_page_challenge_html.ex:87
 #, elixir-autogen, elixir-format
 msgid "Just a quick check"
-msgstr "快速验证"
+msgstr "简单验证"
 
 #: lib/tuist_web/controllers/public_page_challenge_html.ex:89
 #, elixir-autogen, elixir-format
 msgid "Public dashboards are protected against automated scraping. Confirm you're human to continue."
-msgstr "公开仪表板受保护以防止自动抓取。请确认你是人类以继续。"
+msgstr "公共仪表盘已受保护，防止自动抓取。请确认您是真人以继续。"
 
 #: lib/tuist_web/controllers/public_page_challenge_controller.ex:137
 #, elixir-autogen, elixir-format
@@ -556,30 +505,19 @@ msgstr "验证失败。请重试。"
 #: lib/tuist_web/controllers/public_page_challenge_html.ex:26
 #, elixir-autogen, elixir-format
 msgid "Verify you're human"
-msgstr "验证您是人类用户"
+msgstr "验证您是真人"
 
-#: lib/tuist_web/controllers/auth_controller.ex:104
+#: lib/tuist_web/controllers/auth_controller.ex:117
 #, elixir-autogen, elixir-format
 msgid "Google sign-in could not be completed. Please try logging in again."
 msgstr "无法完成 Google 登录。请尝试重新登录。"
 
-#: lib/tuist_web/controllers/sso_link_controller.ex:63
+#: lib/tuist_web/controllers/sso_link_controller.ex:65
 #, elixir-autogen, elixir-format
 msgid "Already linked"
 msgstr "已关联"
 
-#: lib/tuist_web/components/user_security.ex:86
-#: lib/tuist_web/components/user_security.ex:144
-#: lib/tuist_web/components/user_security.ex:225
-#: lib/tuist_web/components/user_security.ex:278
-#: lib/tuist_web/controllers/device_code_html/confirm.html.heex:38
-#: lib/tuist_web/controllers/integration_installation_html/show.html.heex:38
-#: lib/tuist_web/controllers/oauth/authorize_html/consent.html.heex:57
-#: lib/tuist_web/controllers/sso_link_html/show.html.heex:46
-#: lib/tuist_web/controllers/user_mfa_html/settings.html.heex:189
-#: lib/tuist_web/controllers/user_passkey_html/confirm_delete.html.heex:58
-#: lib/tuist_web/controllers/user_passkey_html/settings.html.heex:61
-#: lib/tuist_web/live/authentication_settings_live.html.heex:177
+#: lib/tuist_web/components/user_security.ex:86 lib/tuist_web/components/user_security.ex:144 lib/tuist_web/components/user_security.ex:212 lib/tuist_web/components/user_security.ex:293 lib/tuist_web/components/user_security.ex:346 lib/tuist_web/controllers/device_code_html/confirm.html.heex:51 lib/tuist_web/controllers/github_connect_html/show.html.heex:46 lib/tuist_web/controllers/integration_installation_html/show.html.heex:39 lib/tuist_web/controllers/oauth/authorize_html/consent.html.heex:57 lib/tuist_web/controllers/sso_link_html/show.html.heex:46 lib/tuist_web/controllers/user_mfa_html/settings.html.heex:189 lib/tuist_web/controllers/user_passkey_html/confirm_delete.html.heex:58 lib/tuist_web/controllers/user_passkey_html/settings.html.heex:61 lib/tuist_web/live/authentication_settings_live.html.heex:204 lib/tuist_web/live/authentication_settings_live.html.heex:304 lib/tuist_web/live/ssh_key_link_live.ex:173
 #, elixir-autogen, elixir-format
 msgid "Cancel"
 msgstr "取消"
@@ -587,9 +525,9 @@ msgstr "取消"
 #: lib/tuist_web/controllers/sso_link_html/show.html.heex:38
 #, elixir-autogen, elixir-format
 msgid "Link account"
-msgstr "关联账号"
+msgstr "关联账户"
 
-#: lib/tuist_web/controllers/sso_link_controller.ex:121
+#: lib/tuist_web/controllers/sso_link_controller.ex:123
 #, elixir-autogen, elixir-format
 msgid "Link expired"
 msgstr "链接已过期"
@@ -599,7 +537,7 @@ msgstr "链接已过期"
 msgid "Link only if %{organization} is your organization. Anyone who can sign in to this identity provider account can sign in to your whole Tuist account."
 msgstr "仅当 %{organization} 是你的组织时才进行关联。任何能够登录此身份提供商账户的人都可以登录你的整个 Tuist 账户。"
 
-#: lib/tuist_web/controllers/sso_link_controller.ex:129
+#: lib/tuist_web/controllers/sso_link_controller.ex:131
 #, elixir-autogen, elixir-format
 msgid "Link single sign-on · Tuist"
 msgstr "关联单点登录 · Tuist"
@@ -609,35 +547,32 @@ msgstr "关联单点登录 · Tuist"
 msgid "Link single sign-on?"
 msgstr "关联单点登录？"
 
-#: lib/tuist_web/controllers/auth_controller.ex:587
+#: lib/tuist_web/controllers/auth_controller.ex:641
 #, elixir-autogen, elixir-format
 msgid "Log in to your Tuist account to link it to your organization's single sign-on."
-msgstr "登录你的 Tuist 账户，将其与你组织的单点登录关联。"
+msgstr "登录你的 Tuist 账户，将其关联到组织的单点登录。"
 
-#: lib/tuist_web/controllers/sso_link_controller.ex:122
+#: lib/tuist_web/controllers/sso_link_controller.ex:124
 #, elixir-autogen, elixir-format
 msgid "Sign in with single sign-on again to link your account."
-msgstr "再次通过单点登录登录，以关联你的账户。"
+msgstr "请再次使用单点登录以关联你的账户。"
 
-#: lib/tuist_web/controllers/device_code_html/confirm.html.heex:18
-#: lib/tuist_web/controllers/sso_link_html/show.html.heex:15
-#: lib/tuist_web/live/device_authorization_live.ex:37
+#: lib/tuist_web/controllers/device_code_html/confirm.html.heex:18 lib/tuist_web/controllers/sso_link_html/show.html.heex:15 lib/tuist_web/live/device_authorization_live.ex:69 lib/tuist_web/live/ssh_key_link_live.ex:120
 #, elixir-autogen, elixir-format
 msgid "Signed in to Tuist as %{email}"
-msgstr "已以 %{email} 登录 Tuist"
+msgstr "已以 %{email} 身份登录 Tuist"
 
 #: lib/tuist_web/controllers/sso_link_html/show.html.heex:23
 #, elixir-autogen, elixir-format
 msgid "The %{organization} identity provider account that will sign in to your Tuist account."
 msgstr "将用于登录你 Tuist 账户的 %{organization} 身份提供商账户。"
 
-#: lib/tuist_web/controllers/sso_link_controller.ex:65
+#: lib/tuist_web/controllers/sso_link_controller.ex:67
 #, elixir-autogen, elixir-format
 msgid "This identity provider account is already linked to another Tuist account."
 msgstr "此身份提供商账户已关联到另一个 Tuist 账户。"
 
-#: lib/tuist_web/controllers/device_code_html.ex:19
-#: lib/tuist_web/controllers/sso_link_html.ex:35
+#: lib/tuist_web/controllers/device_code_html.ex:26 lib/tuist_web/controllers/sso_link_html.ex:35
 #, elixir-autogen, elixir-format
 msgid "Tuist logo"
 msgstr "Tuist 标志"
@@ -645,44 +580,32 @@ msgstr "Tuist 标志"
 #: lib/tuist_web/controllers/sso_link_html/show.html.heex:4
 #, elixir-autogen, elixir-format
 msgid "Let the %{organization} identity provider sign you in to your Tuist account."
-msgstr "让 %{organization} 身份提供商登录你的 Tuist 账户。"
+msgstr "通过 %{organization} 身份提供商登录你的 Tuist 账户。"
 
 #: lib/tuist_web/live/connect_live.ex:207
 #, elixir-autogen, elixir-format
 msgid "Add it to the dependencies in your mix.exs, then run mix deps.get."
-msgstr "将其添加到 mix.exs 的依赖项中，然后运行 mix deps.get。"
+msgstr "将其添加到 mix.exs 的依赖中，然后运行 mix deps.get。"
 
 #: lib/tuist_web/live/connect_live.ex:205
 #, elixir-autogen, elixir-format
 msgid "Add the Tuist package"
 msgstr "添加 Tuist 包"
 
-#: lib/tuist_web/live/connect_live.ex:223
-#, elixir-autogen, elixir-format
-msgid "Add this to the project options in the same file."
-msgstr "在同一文件中将此内容添加到项目选项中。"
-
 #: lib/tuist_web/live/connect_live.ex:182
-#: lib/tuist_web/live/connect_live.ex:230
 #, elixir-autogen, elixir-format
 msgid "Log in and run your tests"
 msgstr "登录并运行测试"
 
 #: lib/tuist_web/live/connect_live.ex:172
-#: lib/tuist_web/live/connect_live.ex:221
 #, elixir-autogen, elixir-format
 msgid "Point it at this project"
-msgstr "指向此项目"
+msgstr "将其指向此项目"
 
-#: lib/tuist_web/live/connect_live.ex:245
+#: lib/tuist_web/live/connect_live.ex:253
 #, elixir-autogen, elixir-format
 msgid "Report your builds, catch flaky tests, and split your tests across machines."
-msgstr "报告构建结果，捕获不稳定测试，并将测试分布到多台机器上。"
-
-#: lib/tuist_web/live/connect_live.ex:232
-#, elixir-autogen, elixir-format
-msgid "The test run shows up in the dashboard when it finishes."
-msgstr "测试运行完成后会显示在仪表盘中。"
+msgstr "上报构建情况，捕获不稳定测试，并将测试分布到多台机器执行。"
 
 #: lib/tuist_web/live/connect_live.ex:95
 #, elixir-autogen, elixir-format
@@ -704,17 +627,17 @@ msgstr "使用 Cargo"
 msgid "Choose an organization"
 msgstr "选择组织"
 
-#: lib/tuist_web/controllers/integration_installation_controller.ex:93
+#: lib/tuist_web/controllers/integration_installation_controller.ex:104
 #, elixir-autogen, elixir-format
 msgid "Choose an organization · Tuist"
 msgstr "选择组织 · Tuist"
 
-#: lib/tuist_web/live/integration_installation_accounts_live.ex:47
+#: lib/tuist_web/live/integration_installation_accounts_live.ex:48
 #, elixir-autogen, elixir-format
 msgid "Organization"
 msgstr "组织"
 
-#: lib/tuist_web/live/integration_installation_accounts_live.ex:48
+#: lib/tuist_web/live/integration_installation_accounts_live.ex:49
 #, elixir-autogen, elixir-format
 msgid "Personal account"
 msgstr "个人账户"
@@ -724,66 +647,62 @@ msgstr "个人账户"
 msgid "Select the Tuist organization to connect to %{provider}."
 msgstr "选择要连接到 %{provider} 的 Tuist 组织。"
 
-#: lib/tuist_web/live/integration_installation_accounts_live.ex:56
+#: lib/tuist_web/live/integration_installation_accounts_live.ex:57
 #, elixir-autogen, elixir-format
 msgid "You need administrator access to connect an integration."
-msgstr "你需要管理员权限才能连接集成。"
+msgstr "连接集成需要管理员权限。"
 
-#: lib/tuist_web/live/sso_login_live.ex:50
+#: lib/tuist_web/live/sso_login_live.ex:58
 #, elixir-autogen, elixir-format
 msgid "Multiple organizations use this login domain. Use your organization's SSO sign-in link or ask an administrator to verify the domain with DNS."
-msgstr "多个组织使用此登录域。请使用你所在组织的 SSO 登录链接，或联系管理员通过 DNS 验证该域。"
+msgstr "多个组织使用此登录域名。请使用你所在组织的 SSO 登录链接，或请管理员通过 DNS 验证该域名。"
 
-#: lib/tuist_web/live/user_registration_live.ex:55
+#: lib/tuist_web/live/user_registration_live.ex:56
 #, elixir-autogen, elixir-format
 msgid "Analyze builds and test runs to keep CI fast and reliable."
-msgstr "分析构建和测试运行，保持 CI 快速可靠。"
+msgstr "分析构建和测试运行，确保 CI 快速可靠。"
 
-#: lib/tuist_web/live/user_registration_live.ex:52
+#: lib/tuist_web/live/user_registration_live.ex:53
 #, elixir-autogen, elixir-format
 msgid "Build and test insights"
 msgstr "构建与测试洞察"
 
-#: lib/tuist_web/live/user_registration_live.ex:34
+#: lib/tuist_web/live/user_registration_live.ex:35
 #, elixir-autogen, elixir-format
 msgid "Cache"
 msgstr "缓存"
 
-#: lib/tuist_web/live/user_registration_live.ex:37
+#: lib/tuist_web/live/user_registration_live.ex:38
 #, elixir-autogen, elixir-format
 msgid "Cut build times by caching and reusing binaries."
 msgstr "通过缓存和复用二进制文件缩短构建时间。"
 
-#: lib/tuist_web/live/user_registration_live.ex:67
+#: lib/tuist_web/live/user_registration_live.ex:68
 #, elixir-autogen, elixir-format
 msgid "Detect, track, and quarantine flaky tests automatically."
 msgstr "自动检测、跟踪并隔离不稳定测试。"
 
-#: lib/tuist_web/live/user_registration_live.ex:64
+#: lib/tuist_web/live/user_registration_live.ex:65
 #, elixir-autogen, elixir-format
 msgid "Flaky tests"
 msgstr "不稳定测试"
 
-#: lib/tuist_web/live/user_registration_live.ex:46
+#: lib/tuist_web/live/user_registration_live.ex:47
 #, elixir-autogen, elixir-format
 msgid "Speed up CI by testing only what changed."
 msgstr "仅测试变更内容，加速 CI。"
 
-#: lib/tuist_web/controllers/user_mfa_html/settings.html.heex:121
-#: lib/tuist_web/live/authentication_settings_live.html.heex:161
+#: lib/tuist_web/controllers/user_mfa_html/settings.html.heex:121 lib/tuist_web/live/authentication_settings_live.html.heex:188
 #, elixir-autogen, elixir-format
 msgid "Authentication code"
-msgstr "验证码"
+msgstr "身份验证码"
 
-#: lib/tuist_web/components/user_security.ex:213
-#: lib/tuist_web/components/user_security.ex:266
-#: lib/tuist_web/controllers/user_mfa_html/challenge.html.heex:42
-#: lib/tuist_web/controllers/user_mfa_html/settings.html.heex:36
+#: lib/tuist_web/components/user_security.ex:281 lib/tuist_web/components/user_security.ex:334 lib/tuist_web/controllers/user_mfa_html/challenge.html.heex:54 lib/tuist_web/controllers/user_mfa_html/reauthenticate.html.heex:73 lib/tuist_web/controllers/user_mfa_html/settings.html.heex:36
 #, elixir-autogen, elixir-format
 msgid "Authentication or recovery code"
 msgstr "身份验证或恢复代码"
 
-#: lib/tuist_web/controllers/user_mfa_html/challenge.html.heex:59
+#: lib/tuist_web/controllers/user_mfa_html/challenge.html.heex:86
 #, elixir-autogen, elixir-format
 msgid "Back to sign in"
 msgstr "返回登录"
@@ -793,9 +712,7 @@ msgstr "返回登录"
 msgid "Cancel setup"
 msgstr "取消设置"
 
-#: lib/tuist_web/components/user_security.ex:241
-#: lib/tuist_web/components/user_security.ex:286
-#: lib/tuist_web/controllers/user_mfa_html/settings.html.heex:166
+#: lib/tuist_web/components/user_security.ex:309 lib/tuist_web/components/user_security.ex:354 lib/tuist_web/controllers/user_mfa_html/settings.html.heex:166
 #, elixir-autogen, elixir-format
 msgid "Disable two-factor authentication"
 msgstr "禁用双重身份验证"
@@ -805,52 +722,47 @@ msgstr "禁用双重身份验证"
 msgid "Enable two-factor authentication"
 msgstr "启用双重身份验证"
 
-#: lib/tuist_web/controllers/user_mfa_html/challenge.html.heex:4
+#: lib/tuist_web/controllers/user_mfa_html/challenge.html.heex:6
 #, elixir-autogen, elixir-format
 msgid "Enter a code from your authenticator app or an unused recovery code."
-msgstr "输入身份验证器应用中的代码或未使用的恢复代码。"
+msgstr "请输入身份验证器应用中的代码或未使用的恢复代码。"
 
 #: lib/tuist_web/controllers/user_mfa_html/recovery.html.heex:39
 #, elixir-autogen, elixir-format
 msgid "I saved my recovery codes"
 msgstr "我已保存恢复代码"
 
-#: lib/tuist_web/controllers/user_mfa_html/settings.html.heex:4
-#: lib/tuist_web/live/user_security_settings_live.html.heex:7
+#: lib/tuist_web/controllers/user_mfa_html/settings.html.heex:4 lib/tuist_web/live/user_security_settings_live.html.heex:7
 #, elixir-autogen, elixir-format
 msgid "Protect your account with an authenticator app and recovery codes."
 msgstr "使用身份验证器应用和恢复代码保护你的账户。"
 
-#: lib/tuist_web/controllers/user_mfa_html/recovery.html.heex:2
-#: lib/tuist_web/live/authentication_settings_live.html.heex:192
+#: lib/tuist_web/controllers/user_mfa_html/recovery.html.heex:2 lib/tuist_web/live/authentication_settings_live.html.heex:219
 #, elixir-autogen, elixir-format
 msgid "Save your recovery codes"
-msgstr "保存恢复代码"
+msgstr "保存你的恢复代码"
 
-#: lib/tuist_web/controllers/user_mfa_html/settings.html.heex:172
-#: lib/tuist_web/live/user_security_settings_live.html.heex:61
+#: lib/tuist_web/controllers/user_mfa_html/settings.html.heex:172 lib/tuist_web/live/user_security_settings_live.html.heex:61
 #, elixir-autogen, elixir-format
 msgid "Set up authenticator app"
 msgstr "设置身份验证器应用"
 
-#: lib/tuist_web/controllers/user_mfa_controller.ex:201
+#: lib/tuist_web/controllers/user_mfa_controller.ex:231 lib/tuist_web/controllers/user_reauthentication_controller.ex:131
 #, elixir-autogen, elixir-format
 msgid "The code is invalid, already used, or too many attempts were made. Try a new code later."
 msgstr "代码无效、已使用或尝试次数过多。请稍后尝试新代码。"
 
-#: lib/tuist_web/controllers/user_mfa_html/challenge.html.heex:2
-#: lib/tuist_web/controllers/user_mfa_html/settings.html.heex:2
-#: lib/tuist_web/live/user_security_settings_live.ex:21
+#: lib/tuist_web/controllers/user_mfa_html/challenge.html.heex:2 lib/tuist_web/controllers/user_mfa_html/settings.html.heex:2 lib/tuist_web/live/user_security_settings_live.ex:21
 #, elixir-autogen, elixir-format
 msgid "Two-factor authentication"
 msgstr "双重身份验证"
 
-#: lib/tuist_web/controllers/user_mfa_controller.ex:191
+#: lib/tuist_web/controllers/user_mfa_controller.ex:221
 #, elixir-autogen, elixir-format
 msgid "Two-factor authentication · Tuist"
 msgstr "双重身份验证 · Tuist"
 
-#: lib/tuist_web/controllers/user_mfa_html/challenge.html.heex:52
+#: lib/tuist_web/controllers/user_mfa_html/challenge.html.heex:64
 #, elixir-autogen, elixir-format
 msgid "Verify"
 msgstr "验证"
@@ -865,42 +777,37 @@ msgstr "通行密钥已添加。"
 msgid "Passkey removed."
 msgstr "通行密钥已移除。"
 
-#: lib/tuist_web/controllers/user_passkey_controller.ex:180
+#: lib/tuist_web/controllers/user_passkey_controller.ex:179
 #, elixir-autogen, elixir-format
 msgid "Remove a passkey before adding another one."
-msgstr "请先移除现有通行密钥，再添加新的通行密钥。"
+msgstr "添加新通行密钥前，请先移除一个现有的。"
 
-#: lib/tuist_web/controllers/user_mfa_controller.ex:197
-#: lib/tuist_web/controllers/user_passkey_controller.ex:147
-#: lib/tuist_web/controllers/user_passkey_controller.ex:184
+#: lib/tuist_web/controllers/user_mfa_controller.ex:227 lib/tuist_web/controllers/user_passkey_controller.ex:146 lib/tuist_web/controllers/user_passkey_controller.ex:183 lib/tuist_web/controllers/user_reauthentication_controller.ex:127
 #, elixir-autogen, elixir-format
 msgid "The passkey could not be verified. Try again."
-msgstr "无法验证通行密钥。请重试。"
+msgstr "无法验证该通行密钥。请重试。"
 
-#: lib/tuist_web/controllers/user_passkey_controller.ex:182
-#: lib/tuist_web/controllers/user_passkey_html/settings.html.heex:37
-#: lib/tuist_web/live/authentication_settings_live.html.heex:69
+#: lib/tuist_web/controllers/user_passkey_controller.ex:181 lib/tuist_web/controllers/user_passkey_html/settings.html.heex:37 lib/tuist_web/live/authentication_settings_live.html.heex:96
 #, elixir-autogen, elixir-format
 msgid "This passkey is already registered."
-msgstr "此通行密钥已注册。"
+msgstr "该通行密钥已注册。"
 
-#: lib/tuist_web/authentication.ex:904
+#: lib/tuist_web/authentication.ex:934
 #, elixir-autogen, elixir-format
 msgid "Your organizations each require their own single sign-on, so this session can't sign in to the Tuist CLI, app, or MCP clients. Ask an organization admin for help."
-msgstr "你的每个组织都需要各自的单点登录配置，因此当前会话无法登录 Tuist CLI、应用或 MCP 客户端。请联系组织管理员寻求帮助。"
+msgstr "你的各个组织都需要各自的单点登录，因此此会话无法登录 Tuist CLI、应用或 MCP 客户端。请向组织管理员寻求帮助。"
 
 #: lib/tuist_web/live/user_security_settings_live.html.heex:34
 #, elixir-autogen, elixir-format
 msgid "Add a passkey"
 msgstr "添加通行密钥"
 
-#: lib/tuist_web/controllers/user_passkey_html/settings.html.heex:34
-#: lib/tuist_web/live/authentication_settings_live.html.heex:66
+#: lib/tuist_web/controllers/user_passkey_html/settings.html.heex:34 lib/tuist_web/live/authentication_settings_live.html.heex:93
 #, elixir-autogen, elixir-format
 msgid "Adding the passkey was cancelled."
-msgstr "添加通行密钥已取消。"
+msgstr "已取消添加通行密钥。"
 
-#: lib/tuist_web/live/user_login_live.ex:132
+#: lib/tuist_web/live/user_login_live.ex:150
 #, elixir-autogen, elixir-format
 msgid "Log in with a passkey"
 msgstr "使用通行密钥登录"
@@ -910,12 +817,12 @@ msgstr "使用通行密钥登录"
 msgid "Passkey name"
 msgstr "通行密钥名称"
 
-#: lib/tuist_web/live/user_login_live.ex:141
+#: lib/tuist_web/live/user_login_live.ex:159
 #, elixir-autogen, elixir-format
 msgid "Passkey sign-in was cancelled."
 msgstr "通行密钥登录已取消。"
 
-#: lib/tuist_web/controllers/user_mfa_html/challenge.html.heex:31
+#: lib/tuist_web/controllers/user_mfa_html/challenge.html.heex:37 lib/tuist_web/controllers/user_mfa_html/reauthenticate.html.heex:42
 #, elixir-autogen, elixir-format
 msgid "Passkey verification was cancelled."
 msgstr "通行密钥验证已取消。"
@@ -925,68 +832,62 @@ msgstr "通行密钥验证已取消。"
 msgid "Passkeys"
 msgstr "通行密钥"
 
-#: lib/tuist_web/components/user_security.ex:48
+#: lib/tuist_web/components/user_security.ex:48 lib/tuist_web/components/user_security.ex:202
 #, elixir-autogen, elixir-format
 msgid "Remove"
 msgstr "移除"
 
-#: lib/tuist_web/controllers/user_passkey_html/settings.html.heex:35
-#: lib/tuist_web/live/authentication_settings_live.html.heex:67
+#: lib/tuist_web/controllers/user_passkey_html/settings.html.heex:35 lib/tuist_web/live/authentication_settings_live.html.heex:94
 #, elixir-autogen, elixir-format
 msgid "The passkey could not be added. Try again."
 msgstr "无法添加通行密钥。请重试。"
 
-#: lib/tuist_web/controllers/user_mfa_html/challenge.html.heex:32
-#: lib/tuist_web/live/user_login_live.ex:143
+#: lib/tuist_web/controllers/user_mfa_html/challenge.html.heex:38 lib/tuist_web/controllers/user_mfa_html/reauthenticate.html.heex:43 lib/tuist_web/live/user_login_live.ex:161
 #, elixir-autogen, elixir-format
 msgid "The passkey could not be used. Try again."
 msgstr "无法使用通行密钥。请重试。"
 
-#: lib/tuist_web/controllers/user_mfa_html/challenge.html.heex:33
-#: lib/tuist_web/controllers/user_passkey_html/settings.html.heex:39
-#: lib/tuist_web/live/authentication_settings_live.html.heex:71
+#: lib/tuist_web/controllers/user_mfa_html/challenge.html.heex:39 lib/tuist_web/controllers/user_mfa_html/reauthenticate.html.heex:44 lib/tuist_web/controllers/user_passkey_html/settings.html.heex:39 lib/tuist_web/live/authentication_settings_live.html.heex:98
 #, elixir-autogen, elixir-format
 msgid "This browser does not support passkeys."
 msgstr "此浏览器不支持通行密钥。"
 
-#: lib/tuist_web/controllers/user_mfa_html/challenge.html.heex:17
+#: lib/tuist_web/controllers/user_mfa_html/challenge.html.heex:23 lib/tuist_web/controllers/user_mfa_html/reauthenticate.html.heex:28
 #, elixir-autogen, elixir-format
 msgid "Use a passkey"
 msgstr "使用通行密钥"
 
-#: lib/tuist_web/controllers/auth_controller.ex:494
+#: lib/tuist_web/controllers/auth_controller.ex:537
 #, elixir-autogen, elixir-format
 msgid "An account with this email already exists. Log in with its email and password instead."
-msgstr "该邮箱已注册账号。请使用该邮箱和密码登录。"
+msgstr "此邮箱已注册账户。请使用该邮箱和密码登录。"
 
 #: lib/tuist_web/controllers/device_code_html/confirm.html.heex:8
 #, elixir-autogen, elixir-format
 msgid "Continue only if you just started this sign-in from your terminal or app."
-msgstr "仅当你刚刚从终端或应用发起此登录时才继续。"
+msgstr "仅当您刚刚从终端或应用发起此登录时才继续。"
 
-#: lib/tuist_web/live/device_authorization_live.ex:31
+#: lib/tuist_web/live/device_authorization_live.ex:62
 #, elixir-autogen, elixir-format
 msgid "Enter the code shown in your terminal."
-msgstr "输入终端中显示的代码。"
+msgstr "输入终端中显示的验证码。"
 
-#: lib/tuist_web/live/device_authorization_live.ex:72
+#: lib/tuist_web/live/device_authorization_live.ex:139
 #, elixir-autogen, elixir-format
 msgid "Only enter a code from a terminal you are using. Never enter a code someone sent you."
-msgstr "仅输入你正在使用的终端中的代码。切勿输入他人发送给你的代码。"
+msgstr "仅输入您正在使用的终端中的验证码。切勿输入他人发送给您的验证码。"
 
-#: lib/tuist_web/controllers/device_code_html/confirm.html.heex:32
-#: lib/tuist_web/live/device_authorization_live.ex:65
+#: lib/tuist_web/controllers/device_code_html/confirm.html.heex:45 lib/tuist_web/live/device_authorization_live.ex:117
 #, elixir-autogen, elixir-format
 msgid "Sign in"
 msgstr "登录"
 
-#: lib/tuist_web/controllers/auth_controller.ex:674
-#: lib/tuist_web/live/device_authorization_live.ex:19
+#: lib/tuist_web/controllers/auth_controller.ex:728 lib/tuist_web/live/device_authorization_live.ex:47
 #, elixir-autogen, elixir-format
 msgid "Sign in to Tuist"
 msgstr "登录 Tuist"
 
-#: lib/tuist_web/live/device_authorization_live.ex:30
+#: lib/tuist_web/live/device_authorization_live.ex:58
 #, elixir-autogen, elixir-format
 msgid "Sign in to the Tuist CLI"
 msgstr "登录 Tuist CLI"
@@ -994,47 +895,44 @@ msgstr "登录 Tuist CLI"
 #: lib/tuist_web/controllers/device_code_html/confirm.html.heex:5
 #, elixir-autogen, elixir-format
 msgid "Sign in to the Tuist CLI?"
-msgstr "要登录 Tuist CLI 吗？"
+msgstr "登录 Tuist CLI？"
 
 #: lib/tuist_web/controllers/device_code_html/confirm.html.heex:4
 #, elixir-autogen, elixir-format
 msgid "Sign in to the Tuist app?"
-msgstr "要登录 Tuist 应用吗？"
+msgstr "登录 Tuist 应用？"
 
-#: lib/tuist_web/controllers/auth_controller.ex:722
-#: lib/tuist_web/controllers/device_code_html/unavailable.html.heex:2
+#: lib/tuist_web/controllers/auth_controller.ex:804 lib/tuist_web/controllers/device_code_html/unavailable.html.heex:2
 #, elixir-autogen, elixir-format
 msgid "Sign-in link expired"
 msgstr "登录链接已过期"
 
-#: lib/tuist_web/controllers/device_code_html/confirm.html.heex:46
+#: lib/tuist_web/controllers/device_code_html/confirm.html.heex:59
 #, elixir-autogen, elixir-format
 msgid "Signing in gives whoever started it access to your Tuist account. If you did not start it, cancel."
-msgstr "登录操作将授予发起者访问你的 Tuist 账户的权限。如果你未发起此操作，请取消。"
+msgstr "登录将使发起此操作的人获得您的 Tuist 账户访问权限。如果不是您发起的，请取消。"
 
-#: lib/tuist_web/controllers/auth_controller.ex:704
+#: lib/tuist_web/controllers/auth_controller.ex:771
 #, elixir-autogen, elixir-format
 msgid "That code is incorrect or has expired. Check it and try again."
-msgstr "该代码不正确或已过期。请检查后重试。"
+msgstr "该验证码不正确或已过期。请检查后重试。"
 
 #: lib/tuist_web/controllers/device_code_html/unavailable.html.heex:4
 #, elixir-autogen, elixir-format
 msgid "This sign-in link has expired or was already used. Start the sign-in again."
 msgstr "此登录链接已过期或已被使用。请重新开始登录。"
 
-#: lib/tuist_web/controllers/auth_controller.ex:710
+#: lib/tuist_web/controllers/auth_controller.ex:777
 #, elixir-autogen, elixir-format
 msgid "Too many attempts. Wait a few minutes and try again."
 msgstr "尝试次数过多。请等待几分钟后重试。"
 
-#: lib/tuist_web/controllers/user_mfa_html/settings.html.heex:56
-#: lib/tuist_web/live/authentication_settings_live.html.heex:132
+#: lib/tuist_web/controllers/user_mfa_html/settings.html.heex:56 lib/tuist_web/live/authentication_settings_live.html.heex:159
 #, elixir-autogen, elixir-format
 msgid "Authenticator setup QR code"
 msgstr "身份验证器设置二维码"
 
-#: lib/tuist_web/controllers/user_mfa_html/settings.html.heex:59
-#: lib/tuist_web/live/authentication_settings_live.html.heex:135
+#: lib/tuist_web/controllers/user_mfa_html/settings.html.heex:59 lib/tuist_web/live/authentication_settings_live.html.heex:162
 #, elixir-autogen, elixir-format
 msgid "Can't scan the QR code?"
 msgstr "无法扫描二维码？"
@@ -1042,7 +940,7 @@ msgstr "无法扫描二维码？"
 #: lib/tuist_web/controllers/user_reset_password_controller.ex:30
 #, elixir-autogen, elixir-format
 msgid "Check that your passwords match and meet the password requirements."
-msgstr "请确保密码一致并符合密码要求。"
+msgstr "请检查密码是否一致并符合密码要求。"
 
 #: lib/tuist_web/controllers/user_mfa_html/recovery.html.heex:32
 #, elixir-autogen, elixir-format
@@ -1062,7 +960,7 @@ msgstr "无法自动复制。请手动选择并复制设置密钥。"
 #: lib/tuist_web/controllers/user_mfa_html/recovery.html.heex:27
 #, elixir-autogen, elixir-format
 msgid "Could not copy automatically. Select and copy your recovery codes."
-msgstr "无法自动复制。请手动选择并复制你的恢复代码。"
+msgstr "无法自动复制。请手动选择并复制恢复代码。"
 
 #: lib/tuist_web/controllers/user_mfa_html/settings.html.heex:60
 #, elixir-autogen, elixir-format
@@ -1074,13 +972,12 @@ msgstr "在身份验证器应用中输入此设置密钥。"
 msgid "Generate new recovery codes"
 msgstr "生成新的恢复代码"
 
-#: lib/tuist_web/controllers/user_passkey_html/settings.html.heex:41
-#: lib/tuist_web/live/authentication_settings_live.html.heex:73
+#: lib/tuist_web/controllers/user_passkey_html/settings.html.heex:41 lib/tuist_web/live/authentication_settings_live.html.heex:100
 #, elixir-autogen, elixir-format
 msgid "JavaScript is required to use passkeys."
 msgstr "使用通行密钥需要启用 JavaScript。"
 
-#: lib/tuist_web/components/user_security.ex:23
+#: lib/tuist_web/components/user_security.ex:23 lib/tuist_web/components/user_security.ex:181
 #, elixir-autogen, elixir-format
 msgid "Never used"
 msgstr "从未使用"
@@ -1093,21 +990,19 @@ msgstr "通行密钥已重命名。"
 #: lib/tuist_web/controllers/user_mfa_html/recovery.html.heex:25
 #, elixir-autogen, elixir-format
 msgid "Recovery codes copied"
-msgstr "恢复代码已复制"
+msgstr "已复制恢复代码"
 
-#: lib/tuist_web/components/user_security.ex:188
+#: lib/tuist_web/components/user_security.ex:256
 #, elixir-autogen, elixir-format
 msgid "Regenerate recovery codes"
 msgstr "重新生成恢复代码"
 
-#: lib/tuist_web/components/user_security.ex:104
-#: lib/tuist_web/controllers/user_passkey_html/confirm_delete.html.heex:4
+#: lib/tuist_web/components/user_security.ex:104 lib/tuist_web/controllers/user_passkey_html/confirm_delete.html.heex:4
 #, elixir-autogen, elixir-format
 msgid "Remove %{name} from your Tuist account."
 msgstr "从你的 Tuist 账户中移除 %{name}。"
 
-#: lib/tuist_web/components/user_security.ex:152
-#: lib/tuist_web/controllers/user_passkey_html/confirm_delete.html.heex:51
+#: lib/tuist_web/components/user_security.ex:152 lib/tuist_web/controllers/user_passkey_html/confirm_delete.html.heex:51
 #, elixir-autogen, elixir-format
 msgid "Remove passkey"
 msgstr "移除通行密钥"
@@ -1117,11 +1012,10 @@ msgstr "移除通行密钥"
 msgid "Remove passkey · Tuist"
 msgstr "移除通行密钥 · Tuist"
 
-#: lib/tuist_web/components/user_security.ex:102
-#: lib/tuist_web/controllers/user_passkey_html/confirm_delete.html.heex:2
+#: lib/tuist_web/components/user_security.ex:102 lib/tuist_web/controllers/user_passkey_html/confirm_delete.html.heex:2
 #, elixir-autogen, elixir-format
 msgid "Remove passkey?"
-msgstr "确认移除通行密钥？"
+msgstr "移除通行密钥？"
 
 #: lib/tuist_web/components/user_security.ex:40
 #, elixir-autogen, elixir-format
@@ -1133,8 +1027,7 @@ msgstr "重命名"
 msgid "Reset password link is invalid or it has expired."
 msgstr "密码重置链接无效或已过期。"
 
-#: lib/tuist_web/controllers/user_mfa_html/settings.html.heex:65
-#: lib/tuist_web/live/authentication_settings_live.html.heex:140
+#: lib/tuist_web/controllers/user_mfa_html/settings.html.heex:65 lib/tuist_web/live/authentication_settings_live.html.heex:167
 #, elixir-autogen, elixir-format
 msgid "Setup key"
 msgstr "设置密钥"
@@ -1142,18 +1035,17 @@ msgstr "设置密钥"
 #: lib/tuist_web/controllers/user_mfa_html/settings.html.heex:79
 #, elixir-autogen, elixir-format
 msgid "Setup key copied"
-msgstr "设置密钥已复制"
+msgstr "已复制设置密钥"
 
 #: lib/tuist_web/live/user_security_settings_live.html.heex:37
 #, elixir-autogen, elixir-format
 msgid "You haven't added any passkeys yet."
 msgstr "你尚未添加任何通行密钥。"
 
-#: lib/tuist_web/components/user_security.ex:121
-#: lib/tuist_web/controllers/user_passkey_html/confirm_delete.html.heex:11
+#: lib/tuist_web/components/user_security.ex:121 lib/tuist_web/controllers/user_passkey_html/confirm_delete.html.heex:11
 #, elixir-autogen, elixir-format
 msgid "Your other sessions will be signed out"
-msgstr "你的其他会话将被退出登录"
+msgstr "你的其他会话将被注销"
 
 #: lib/tuist_web/controllers/user_passkey_controller.ex:39
 #, elixir-autogen, elixir-format
@@ -1168,12 +1060,12 @@ msgstr "身份验证器应用"
 #: lib/tuist_web/controllers/user_mfa_html/settings.html.heex:16
 #, elixir-autogen, elixir-format
 msgid "Enter an authentication or recovery code to confirm this change."
-msgstr "输入身份验证码或恢复代码以确认此更改。"
+msgstr "请输入身份验证或恢复代码以确认此更改。"
 
-#: lib/tuist_web/components/user_security.ex:18
+#: lib/tuist_web/components/user_security.ex:18 lib/tuist_web/components/user_security.ex:177
 #, elixir-autogen, elixir-format
 msgid "Last used"
-msgstr "最后使用"
+msgstr "上次使用"
 
 #: lib/tuist_web/components/user_security.ex:59
 #, elixir-autogen, elixir-format
@@ -1185,60 +1077,55 @@ msgstr "重命名通行密钥"
 msgid "Save"
 msgstr "保存"
 
-#: lib/tuist_web/components/user_security.ex:257
+#: lib/tuist_web/components/user_security.ex:325
 #, elixir-autogen, elixir-format
 msgid "Your account will no longer require an authenticator code at sign-in."
-msgstr "你的账户在登录时将不再需要身份验证码。"
+msgstr "你的账户在登录时将不再需要身份验证器代码。"
 
 #: lib/tuist_web/controllers/user_mfa_html/recovery.html.heex:14
 #, elixir-autogen, elixir-format
 msgid "Each code can be used once if you lose access to your authenticator."
-msgstr "如果你无法访问身份验证器，每个代码只能使用一次。"
+msgstr "如果你无法访问身份验证器，每个代码仅可使用一次。"
 
 #: lib/tuist_web/controllers/user_mfa_html/settings.html.heex:97
 #, elixir-autogen, elixir-format
 msgid "Open the browser extension, select your Tuist login, then choose Scan 2FA QR code from the three-dot menu. Save it, then enter the generated code."
-msgstr "打开浏览器扩展程序，选择你的 Tuist 登录项，然后从三点菜单中选择“扫描两步验证二维码”。保存后，输入生成的代码。"
+msgstr "打开浏览器扩展程序，选择你的 Tuist 登录信息，然后从三点菜单中选择“扫描 2FA 二维码”。保存后，输入生成的代码。"
 
-#: lib/tuist_web/controllers/user_mfa_html/recovery.html.heex:4
-#: lib/tuist_web/live/authentication_settings_live.html.heex:194
+#: lib/tuist_web/controllers/user_mfa_html/recovery.html.heex:4 lib/tuist_web/live/authentication_settings_live.html.heex:221
 #, elixir-autogen, elixir-format
 msgid "Save these codes somewhere safe. You won't see them again."
-msgstr "请将这些代码保存在安全的地方。你将无法再次查看它们。"
+msgstr "请将这些代码保存在安全的地方，之后将无法再次查看。"
 
-#: lib/tuist_web/controllers/user_mfa_html/settings.html.heex:46
-#: lib/tuist_web/live/authentication_settings_live.html.heex:113
+#: lib/tuist_web/controllers/user_mfa_html/settings.html.heex:46 lib/tuist_web/live/authentication_settings_live.html.heex:140
 #, elixir-autogen, elixir-format
 msgid "Scan the QR code, then enter the six-digit code."
-msgstr "扫描二维码，然后输入六位代码。"
+msgstr "扫描二维码，然后输入六位数验证码。"
 
 #: lib/tuist_web/live/user_security_settings_live.html.heex:5
 #, elixir-autogen, elixir-format
 msgid "Sign in without a password."
 msgstr "无需密码即可登录。"
 
-#: lib/tuist_web/components/user_security.ex:127
-#: lib/tuist_web/controllers/user_passkey_html/confirm_delete.html.heex:21
+#: lib/tuist_web/components/user_security.ex:127 lib/tuist_web/controllers/user_passkey_html/confirm_delete.html.heex:21
 #, elixir-autogen, elixir-format
 msgid "The saved credential will remain in your password manager or on your security key."
-msgstr "保存的凭据将保留在你的密码管理器或安全密钥中。"
+msgstr "已保存的凭证将保留在你的密码管理器或安全密钥中。"
 
-#: lib/tuist_web/components/user_security.ex:121
-#: lib/tuist_web/controllers/user_passkey_html/confirm_delete.html.heex:13
+#: lib/tuist_web/components/user_security.ex:121 lib/tuist_web/controllers/user_passkey_html/confirm_delete.html.heex:13
 #, elixir-autogen, elixir-format
 msgid "This browser stays signed in."
 msgstr "此浏览器将保持登录状态。"
 
-#: lib/tuist_web/components/user_security.ex:133
-#: lib/tuist_web/controllers/user_passkey_html/confirm_delete.html.heex:27
+#: lib/tuist_web/components/user_security.ex:133 lib/tuist_web/controllers/user_passkey_html/confirm_delete.html.heex:27
 #, elixir-autogen, elixir-format
 msgid "This is your last passkey. Make sure you can sign in another way, or set a password using password reset first."
-msgstr "这是你最后一个通行密钥。请确保你可以通过其他方式登录，或者先使用密码重置功能设置密码。"
+msgstr "这是你的最后一个通行密钥。请确保你可以通过其他方式登录，或者先使用密码重置功能设置密码。"
 
 #: lib/tuist_web/controllers/user_mfa_html/settings.html.heex:103
 #, elixir-autogen, elixir-format
 msgid "To use the setup key instead, edit your Tuist login in 1Password, add a One-Time Password field, paste the key, and save."
-msgstr "要改用设置密钥，请在 1Password 中编辑你的 Tuist 登录信息，添加一个一次性密码字段，粘贴密钥并保存。"
+msgstr "若要改用设置密钥，请在 1Password 中编辑你的 Tuist 登录信息，添加一次性密码字段，粘贴该密钥并保存。"
 
 #: lib/tuist_web/controllers/user_passkey_html/settings.html.heex:4
 #, elixir-autogen, elixir-format
@@ -1248,40 +1135,29 @@ msgstr "使用你的密码管理器或安全密钥。"
 #: lib/tuist_web/controllers/user_mfa_html/settings.html.heex:95
 #, elixir-autogen, elixir-format
 msgid "Using 1Password?"
-msgstr "在使用 1Password？"
+msgstr "使用 1Password？"
 
-#: lib/tuist_web/components/user_security.ex:190
+#: lib/tuist_web/components/user_security.ex:258
 #, elixir-autogen, elixir-format
 msgid "Your old codes will stop working and other sessions will be signed out."
-msgstr "你旧的验证码将停止工作，其他会话将被登出。"
+msgstr "你的旧代码将失效，其他会话将被登出。"
 
-#: lib/tuist_web/controllers/sso_link_html.ex:82
-#, elixir-autogen, elixir-format
-msgid "Sign in again"
-msgstr "重新登录"
-
-#: lib/tuist_web/controllers/user_passkey_controller.ex:178
+#: lib/tuist_web/controllers/user_passkey_controller.ex:177
 #, elixir-autogen, elixir-format
 msgid "Sign in again to continue changing passkeys."
-msgstr "重新登录以继续更改通行密钥。"
+msgstr "请重新登录以继续更改通行密钥。"
 
-#: lib/tuist_web/controllers/user_mfa_controller.ex:195
+#: lib/tuist_web/controllers/user_mfa_controller.ex:225
 #, elixir-autogen, elixir-format
 msgid "Sign in again to continue changing two-factor authentication."
-msgstr "重新登录以继续更改双重身份验证。"
-
-#: lib/tuist_web/controllers/sso_link_html.ex:67
-#, elixir-autogen, elixir-format
-msgid "To protect your account, confirm your identity before changing security settings. You'll return here after signing in."
-msgstr "为了保护你的账户，在更改安全设置之前请确认你的身份。登录后你将返回此处。"
+msgstr "请重新登录以继续更改双因素认证。"
 
 #: lib/tuist_web/live/user_security_settings_live.html.heex:71
 #, elixir-autogen, elixir-format
 msgid "Back to authentication settings"
 msgstr "返回身份验证设置"
 
-#: lib/tuist_web/controllers/user_passkey_html/settings.html.heex:2
-#: lib/tuist_web/controllers/user_passkey_html/settings.html.heex:51
+#: lib/tuist_web/controllers/user_passkey_html/settings.html.heex:2 lib/tuist_web/controllers/user_passkey_html/settings.html.heex:51
 #, elixir-autogen, elixir-format
 msgid "Create a passkey"
 msgstr "创建通行密钥"
@@ -1291,68 +1167,65 @@ msgstr "创建通行密钥"
 msgid "Actions"
 msgstr "操作"
 
-#: lib/tuist_web/components/user_security.ex:15
+#: lib/tuist_web/components/user_security.ex:15 lib/tuist_web/components/user_security.ex:174
 #, elixir-autogen, elixir-format
 msgid "Created"
 msgstr "创建时间"
 
-#: lib/tuist_web/components/user_security.ex:12
+#: lib/tuist_web/components/user_security.ex:12 lib/tuist_web/components/user_security.ex:171 lib/tuist_web/live/authentication_settings_live.html.heex:292 lib/tuist_web/live/ssh_key_link_live.ex:156
 #, elixir-autogen, elixir-format
 msgid "Name"
 msgstr "名称"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:48
-#: lib/tuist_web/live/authentication_settings_live.html.heex:56
+#: lib/tuist_web/live/authentication_settings_live.html.heex:75 lib/tuist_web/live/authentication_settings_live.html.heex:83
 #, elixir-autogen, elixir-format
 msgid "Add passkey"
 msgstr "添加通行密钥"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:165
+#: lib/tuist_web/live/authentication_settings_live.html.heex:192
 #, elixir-autogen, elixir-format
 msgid "XXXXXX"
 msgstr "XXXXXX"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:185
+#: lib/tuist_web/live/authentication_settings_live.html.heex:212
 #, elixir-autogen, elixir-format
 msgid "Enable"
 msgstr "启用"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:103
-#: lib/tuist_web/live/authentication_settings_live.html.heex:111
-#: lib/tuist_web/live/authentication_settings_live.html.heex:120
+#: lib/tuist_web/live/authentication_settings_live.html.heex:130 lib/tuist_web/live/authentication_settings_live.html.heex:138 lib/tuist_web/live/authentication_settings_live.html.heex:147
 #, elixir-autogen, elixir-format
 msgid "Enable 2FA"
-msgstr "启用双重身份验证"
+msgstr "启用 2FA"
 
-#: lib/tuist_web/components/user_security.ex:180
+#: lib/tuist_web/components/user_security.ex:248
 #, elixir-autogen, elixir-format
 msgid "Disable"
 msgstr "禁用"
 
-#: lib/tuist_web/components/user_security.ex:233
+#: lib/tuist_web/components/user_security.ex:301
 #, elixir-autogen, elixir-format
 msgid "Generate"
 msgstr "生成"
 
-#: lib/tuist_web/components/user_security.ex:173
+#: lib/tuist_web/components/user_security.ex:241
 #, elixir-autogen, elixir-format
 msgid "Regenerate"
 msgstr "重新生成"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:102
+#: lib/tuist_web/live/authentication_settings_live.html.heex:129
 #, elixir-autogen, elixir-format
 msgid "Manage 2FA"
-msgstr "管理双重身份验证"
+msgstr "管理双重认证"
 
 #: lib/tuist_web/controllers/oauth/authorize_html/consent.html.heex:15
 #, elixir-autogen, elixir-format
 msgid "%{client} will be able to use your Tuist account as you, including your threads and AI subscriptions."
-msgstr "%{client} 将能够以你的身份使用 Tuist 账户，包括访问你的对话线程和 AI 订阅。"
+msgstr "%{client} 将能够以你的身份使用你的 Tuist 账户，包括你的讨论和 AI 订阅。"
 
 #: lib/tuist_web/controllers/oauth/authorize_html/consent.html.heex:75
 #, elixir-autogen, elixir-format
 msgid "Continue only if you just started signing in to %{client} yourself."
-msgstr "仅在你刚刚亲自开始登录 %{client} 时才继续。"
+msgstr "仅当你刚刚亲自发起登录 %{client} 时才继续。"
 
 #: lib/tuist_web/controllers/oauth/authorize_controller.ex:248
 #, elixir-autogen, elixir-format
@@ -1364,22 +1237,22 @@ msgstr "登录 %{client} · Tuist"
 msgid "Sign in to %{client}?"
 msgstr "登录 %{client}？"
 
-#: lib/tuist_web/controllers/integration_installation_html/show.html.heex:56
+#: lib/tuist_web/controllers/integration_installation_html/show.html.heex:57
 #, elixir-autogen, elixir-format
 msgid "Create an organization"
 msgstr "创建组织"
 
-#: lib/tuist_web/controllers/integration_installation_html/show.html.heex:44
+#: lib/tuist_web/controllers/integration_installation_html/show.html.heex:45
 #, elixir-autogen, elixir-format
 msgid "Don't see your organization?"
-msgstr "未找到你的组织？"
+msgstr "找不到你的组织？"
 
 #: lib/tuist_web/controllers/integration_installation_html/show.html.heex:13
 #, elixir-autogen, elixir-format
 msgid "Select the Tuist organization to connect to the %{github_organization} GitHub organization."
 msgstr "选择要连接到 %{github_organization} GitHub 组织的 Tuist 组织。"
 
-#: lib/tuist_web/controllers/integration_installation_html/show.html.heex:47
+#: lib/tuist_web/controllers/integration_installation_html/show.html.heex:48
 #, elixir-autogen, elixir-format
 msgid "Only organizations you administer are listed. Create one, or ask an admin to promote you."
 msgstr "仅列出你管理的组织。请创建一个，或联系管理员提升你的权限。"
@@ -1387,7 +1260,7 @@ msgstr "仅列出你管理的组织。请创建一个，或联系管理员提升
 #: lib/tuist_web/controllers/oauth/authorize_html/consent.html.heex:69
 #, elixir-autogen, elixir-format
 msgid "Anyone can register an application with any name, so check where access goes. The application can read your projects and use Tuist's agent tools as you, including tools that change organizations and projects you can change. If you did not start this, cancel."
-msgstr "任何人都可以使用任意名称注册应用，因此请仔细检查访问权限的授予对象。该应用可以读取你的项目，并以你的身份使用 Tuist 的代理工具，包括能够修改你有权更改的组织与项目的工具。如果你未发起此操作，请取消。"
+msgstr "任何人都可以使用任意名称注册应用，因此请确认访问权限的授予对象。该应用能够读取你的项目，并以你的身份使用 Tuist 的代理工具，包括修改你有权修改的组织与项目的工具。如果你未发起此操作，请取消。"
 
 #: lib/tuist_web/controllers/oauth/authorize_html/consent.html.heex:24
 #, elixir-autogen, elixir-format
@@ -1407,29 +1280,350 @@ msgstr "授权应用 · Tuist"
 #: lib/tuist_web/controllers/oauth/authorize_html/consent.html.heex:4
 #, elixir-autogen, elixir-format
 msgid "Authorize this application?"
-msgstr "是否授权此应用？"
+msgstr "授权此应用？"
 
 #: lib/tuist_web/controllers/oauth/authorize_html/consent.html.heex:10
 #, elixir-autogen, elixir-format
 msgid "Continue only if you just connected this application to Tuist yourself."
-msgstr "仅在你刚刚亲自将此应用连接到 Tuist 时才继续。"
+msgstr "请仅在您刚刚亲自将此应用连接至 Tuist 时继续操作。"
 
 #: lib/tuist_web/controllers/oauth/authorize_html/consent.html.heex:28
 #, elixir-autogen, elixir-format
 msgid "Sends access to"
-msgstr "发送访问权限至"
+msgstr "将访问权限授予"
 
 #: lib/tuist_web/controllers/oauth/authorize_html/consent.html.heex:32
 #, elixir-autogen, elixir-format
 msgid "Signed in as"
-msgstr "已登录为"
+msgstr "当前登录身份："
 
 #: lib/tuist_web/controllers/oauth/authorize_controller.ex:234
 #, elixir-autogen, elixir-format
 msgid "Unnamed application"
 msgstr "未命名应用"
 
-#: lib/tuist_web/authentication.ex:926
+#: lib/tuist_web/live/connect_live.ex:239
 #, elixir-autogen, elixir-format
-msgid "%{organization} requires two-factor authentication. Set up an authenticator app, or sign in again with a passkey, to continue."
-msgstr "%{organization} 要求使用双因素认证。请设置身份验证器应用，或使用通行密钥重新登录以继续。"
+msgid "Keep using your usual commands. Builds and test runs appear in the dashboard when they finish."
+msgstr "继续使用您的常用命令。构建和测试运行完成后会显示在控制台中。"
+
+#: lib/tuist_web/live/connect_live.ex:237
+#, elixir-autogen, elixir-format
+msgid "Log in, build, and test"
+msgstr "登录、构建和测试"
+
+#: lib/tuist_web/live/connect_live.ex:221
+#, elixir-autogen, elixir-format
+msgid "Set up this project"
+msgstr "设置此项目"
+
+#: lib/tuist_web/live/connect_live.ex:223
+#, elixir-autogen, elixir-format
+msgid "Setup configures your project, enables dependency caching, and installs compile and test aliases. Commit the updated mix.exs for your team."
+msgstr "设置过程将配置您的项目、启用依赖缓存，并安装编译与测试别名。请为团队提交更新后的 mix.exs 文件。"
+
+#: lib/tuist_web/components/user_security.ex:191
+#, elixir-autogen, elixir-format
+msgid "%{name} will no longer connect to your sandboxes. Open sessions stay connected until they end."
+msgstr "%{name} 将不再连接到你的沙盒。已打开的会话将保持连接直至结束。"
+
+#: lib/tuist_web/live/authentication_settings_live.html.heex:312
+#, elixir-autogen, elixir-format
+msgid "Add"
+msgstr "添加"
+
+#: lib/tuist_web/live/authentication_settings_live.html.heex:251 lib/tuist_web/live/authentication_settings_live.html.heex:256 lib/tuist_web/live/authentication_settings_live.html.heex:269 lib/tuist_web/live/ssh_key_link_live.ex:33
+#, elixir-autogen, elixir-format
+msgid "Add SSH key"
+msgstr "添加 SSH 密钥"
+
+#: lib/tuist_web/live/authentication_settings_live.html.heex:293
+#, elixir-autogen, elixir-format
+msgid "Defaults to the key's comment"
+msgstr "默认为密钥的注释"
+
+#: lib/tuist_web/live/authentication_settings_live.html.heex:258
+#, elixir-autogen, elixir-format
+msgid "Paste a public key, such as the contents of ~/.ssh/id_ed25519.pub."
+msgstr "粘贴公钥，例如 ~/.ssh/id_ed25519.pub 的内容。"
+
+#: lib/tuist_web/live/authentication_settings_live.html.heex:281 lib/tuist_web/live/authentication_settings_live.html.heex:282
+#, elixir-autogen, elixir-format
+msgid "Public key"
+msgstr "公钥"
+
+#: lib/tuist_web/components/user_security.ex:203
+#, elixir-autogen, elixir-format
+msgid "Remove %{name}"
+msgstr "移除 %{name}"
+
+#: lib/tuist_web/components/user_security.ex:218
+#, elixir-autogen, elixir-format
+msgid "Remove SSH key"
+msgstr "移除 SSH 密钥"
+
+#: lib/tuist_web/components/user_security.ex:189
+#, elixir-autogen, elixir-format
+msgid "Remove SSH key?"
+msgstr "移除 SSH 密钥？"
+
+#: lib/tuist_web/live/authentication_settings_live.ex:156
+#, elixir-autogen, elixir-format
+msgid "SSH key added."
+msgstr "SSH 密钥已添加。"
+
+#: lib/tuist_web/live/authentication_settings_live.ex:198
+#, elixir-autogen, elixir-format
+msgid "SSH key removed."
+msgstr "SSH 密钥已移除。"
+
+#: lib/tuist_web/live/authentication_settings_live.ex:179
+#, elixir-autogen, elixir-format
+msgid "You can add up to %{count} SSH keys."
+msgstr "你最多可以添加 %{count} 个 SSH 密钥。"
+
+#: lib/tuist_web/live/authentication_settings_live.ex:169 lib/tuist_web/live/ssh_key_link_live.ex:51
+#, elixir-autogen, elixir-format
+msgid "Sign in with your organization's single sign-on and two-factor requirements before adding an SSH key."
+msgstr "添加 SSH 密钥前，请先通过组织的单点登录和双因素认证。"
+
+#: lib/tuist_web/live/ssh_key_link_live.ex:105
+#, elixir-autogen, elixir-format
+msgid "Add this SSH key to your profile?"
+msgstr "是否将此 SSH 密钥添加到你的个人资料？"
+
+#: lib/tuist_web/live/ssh_key_link_live.ex:129
+#, elixir-autogen, elixir-format
+msgid "Connected from"
+msgstr "连接来源"
+
+#: lib/tuist_web/live/ssh_key_link_live.ex:88 lib/tuist_web/live/ssh_key_link_live.ex:125
+#, elixir-autogen, elixir-format
+msgid "Key"
+msgstr "密钥"
+
+#: lib/tuist_web/live/ssh_key_link_live.ex:145
+#, elixir-autogen, elixir-format
+msgid "Sign in again to add it"
+msgstr "请重新登录后再添加"
+
+#: lib/tuist_web/live/ssh_key_link_live.ex:157
+#, elixir-autogen, elixir-format
+msgid "Such as MacBook"
+msgstr "例如 MacBook"
+
+#: lib/tuist_web/live/ssh_key_link_live.ex:96
+#, elixir-autogen, elixir-format
+msgid "This link has expired"
+msgstr "此链接已过期"
+
+#: lib/tuist_web/live/ssh_key_link_live.ex:107
+#, elixir-autogen, elixir-format
+msgid "Continue only if you just ran ssh %{host} and it showed this code: %{code}"
+msgstr "仅当你刚运行过 ssh %{host} 且看到此代码时再继续：%{code}"
+
+#: lib/tuist_web/live/ssh_key_link_live.ex:98
+#, elixir-autogen, elixir-format
+msgid "Run ssh %{host} again to get a new one."
+msgstr "请重新运行 ssh %{host} 以获取新代码。"
+
+#: lib/tuist_web/controllers/github_connect_controller.ex:177
+#, elixir-autogen, elixir-format
+msgid "Connect GitHub · Tuist"
+msgstr "连接 GitHub · Tuist"
+
+#: lib/tuist_web/controllers/github_connect_html/show.html.heex:2
+#, elixir-autogen, elixir-format
+msgid "Connect GitHub?"
+msgstr "连接 GitHub？"
+
+#: lib/tuist_web/controllers/github_connect_html/show.html.heex:57
+#, elixir-autogen, elixir-format
+msgid "Connect only if you started this from Luft and %{handle} is your Tuist account. Luft will reach the repositories @%{login} can reach in organizations that installed the Tuist GitHub App."
+msgstr "仅当你从 Luft 发起此操作且 %{handle} 是你的 Tuist 账号时才继续连接。Luft 将能访问 @%{login} 在已安装 Tuist GitHub App 的组织中有权访问的代码库。"
+
+#: lib/tuist_web/controllers/github_connect_controller.ex:169
+#, elixir-autogen, elixir-format
+msgid "Connection expired"
+msgstr "连接已过期"
+
+#: lib/tuist_web/controllers/github_connect_html/show.html.heex:4
+#, elixir-autogen, elixir-format
+msgid "Let Luft check your repository access on GitHub as @%{login} for the Tuist account %{handle}."
+msgstr "让 Luft 以 @%{login} 身份检查 GitHub 上 Tuist 账号 %{handle} 的仓库访问权限。"
+
+#: lib/tuist_web/controllers/github_connect_controller.ex:170
+#, elixir-autogen, elixir-format
+msgid "Start connecting GitHub from Luft again."
+msgstr "请重新从 Luft 发起 GitHub 连接。"
+
+#: lib/tuist_web/controllers/github_connect_html/show.html.heex:28
+#, elixir-autogen, elixir-format
+msgid "The GitHub account that will be connected."
+msgstr "将要连接的 GitHub 账号。"
+
+#: lib/tuist_web/controllers/github_connect_html/show.html.heex:17
+#, elixir-autogen, elixir-format
+msgid "Tuist account %{handle} (%{email})"
+msgstr "Tuist 账号 %{handle} (%{email})"
+
+#: lib/tuist_web/controllers/github_connect_controller.ex:148
+#, elixir-autogen, elixir-format
+msgid "Signed in to another account"
+msgstr "已登录其他账号"
+
+#: lib/tuist_web/controllers/github_connect_controller.ex:150
+#, elixir-autogen, elixir-format
+msgid "This GitHub connection was started for the Tuist account %{handle}. Sign out, then sign in as %{handle} with email, Google or a passkey to connect GitHub."
+msgstr "此 GitHub 连接是为 Tuist 账号 %{handle} 发起的。请先退出登录，然后使用邮箱、Google 或通行密钥以 %{handle} 身份重新登录以连接 GitHub。"
+
+#: lib/tuist_web/authentication.ex:987
+#, elixir-autogen, elixir-format
+msgid "%{organization} requires two-factor authentication. Set up an authenticator app to continue."
+msgstr "%{organization} 要求双重身份验证。请设置身份验证器应用以继续。"
+
+#: lib/tuist_web/authentication.ex:956
+#, elixir-autogen, elixir-format
+msgid "%{organization} requires two-factor authentication. Use your passkey to continue."
+msgstr "%{organization} 要求双重身份验证。请使用你的通行密钥以继续。"
+
+#: lib/tuist_web/controllers/user_mfa_html/reauthenticate.html.heex:82
+#, elixir-autogen, elixir-format
+msgid "Confirm"
+msgstr "确认"
+
+#: lib/tuist_web/controllers/sso_link_html.ex:77 lib/tuist_web/controllers/user_mfa_html/reauthenticate.html.heex:2
+#, elixir-autogen, elixir-format
+msgid "Confirm it's you"
+msgstr "确认是你本人"
+
+#: lib/tuist_web/controllers/user_reauthentication_controller.ex:112
+#, elixir-autogen, elixir-format
+msgid "Confirm it's you · Tuist"
+msgstr "确认是你 · Tuist"
+
+#: lib/tuist_web/controllers/user_mfa_html/challenge.html.heex:79
+#, elixir-autogen, elixir-format
+msgid "I can't use my passkey"
+msgstr "无法使用通行密钥"
+
+#: lib/tuist_web/controllers/user_mfa_html/reauthenticate.html.heex:97
+#, elixir-autogen, elixir-format
+msgid "Sign out and sign in again"
+msgstr "退出并重新登录"
+
+#: lib/tuist_web/controllers/user_reauthentication_controller.ex:119
+#, elixir-autogen, elixir-format
+msgid "The password is incorrect."
+msgstr "密码不正确。"
+
+#: lib/tuist_web/controllers/user_mfa_html/reauthenticate.html.heex:7
+#, elixir-autogen, elixir-format
+msgid "To protect your account, confirm it's you before changing security settings."
+msgstr "为保护你的账户安全，更改安全设置前请先确认是本人操作。"
+
+#: lib/tuist_web/controllers/sso_link_html.ex:67
+#, elixir-autogen, elixir-format
+msgid "To protect your account, confirm it's you before changing security settings. You'll return here afterwards."
+msgstr "为保护你的账户安全，更改安全设置前请先确认是本人操作。完成后将返回此处。"
+
+#: lib/tuist_web/controllers/user_mfa_html/reauthenticate.html.heex:5
+#, elixir-autogen, elixir-format
+msgid "Use your passkey to continue as %{email}."
+msgstr "使用你的通行密钥继续以 %{email} 身份操作。"
+
+#: lib/tuist_web/controllers/user_mfa_html/challenge.html.heex:11
+#, elixir-autogen, elixir-format
+msgid "Use your passkey to finish signing in as %{email}."
+msgstr "使用你的通行密钥完成以 %{email} 身份的登录。"
+
+#: lib/tuist_web/controllers/user_reauthentication_controller.ex:124
+#, elixir-autogen, elixir-format
+msgid "Use your passkey to continue."
+msgstr "使用你的通行密钥继续。"
+
+#: lib/tuist_web/live/device_authorization_live.ex:61
+#, elixir-autogen, elixir-format
+msgid "Check that this code matches the one in your terminal."
+msgstr "请检查此代码是否与终端中的代码一致。"
+
+#: lib/tuist_web/live/device_authorization_live.ex:125
+#, elixir-autogen, elixir-format
+msgid "Enter a different code"
+msgstr "输入其他代码"
+
+#: lib/tuist_web/live/device_authorization_live.ex:116
+#, elixir-autogen, elixir-format
+msgid "The codes match, sign in"
+msgstr "代码匹配，登录"
+
+#: lib/tuist_web/live/device_authorization_live.ex:133
+#, elixir-autogen, elixir-format
+msgid "Signing in gives whoever started it access to your Tuist account. Only continue if you started it from a terminal you are using and the codes match. Never use a code or link someone sent you."
+msgstr "登录将使发起登录的人获得你的 Tuist 账号访问权限。仅当你从正在使用的终端发起且验证码匹配时才继续。切勿使用他人发送给你的验证码或链接。"
+
+#: lib/tuist_web/live/device_authorization_live.ex:168
+#, elixir-autogen, elixir-format
+msgid "%{count} minute ago"
+msgid_plural "%{count} minutes ago"
+msgstr[0] "%{count} 分钟前"
+
+#: lib/tuist_web/live/device_authorization_live.ex:150
+#, elixir-autogen, elixir-format
+msgid "If you started this sign-in, type the code your terminal shows. If someone sent you this link, close this page."
+msgstr "如果是你发起了此次登录，请输入终端显示的验证码。如果是他人发送给你的链接，请关闭此页面。"
+
+#: lib/tuist_web/live/device_authorization_live.ex:92
+#, elixir-autogen, elixir-format
+msgid "Started from %{ip}, %{age}"
+msgstr "发起自 %{ip}，%{age}"
+
+#: lib/tuist_web/live/device_authorization_live.ex:157
+#, elixir-autogen, elixir-format
+msgid "This sign-in was started from another network (%{ip}), %{age}. If you started it, type the code your terminal shows. If someone sent you this link, close this page."
+msgstr "此次登录发起自其他网络 (%{ip})，%{age}。如果是你发起的，请输入终端显示的验证码。如果是他人发送给你的链接，请关闭此页面。"
+
+#: lib/tuist_web/live/device_authorization_live.ex:167
+#, elixir-autogen, elixir-format
+msgid "less than a minute ago"
+msgstr "不到 1 分钟前"
+
+#: lib/tuist_web/controllers/device_code_html/confirm.html.heex:26
+#, elixir-autogen, elixir-format
+msgid "This version of Tuist signs in through a link that stops working on %{date}. Update Tuist to keep signing in through the browser."
+msgstr "此版本的 Tuist 通过链接登录，该链接将于 %{date} 失效。请更新 Tuist 以继续使用浏览器登录。"
+
+#: lib/tuist_web/live/ssh_key_link_live.ex:168
+#, elixir-autogen, elixir-format
+msgid "Approve key"
+msgstr "批准密钥"
+
+#: lib/tuist_web/live/ssh_key_link_live.ex:84
+#, elixir-autogen, elixir-format
+msgid "Code"
+msgstr "验证码"
+
+#: lib/tuist_web/live/ssh_key_link_live.ex:61
+#, elixir-autogen, elixir-format
+msgid "Names can be up to %{count} characters."
+msgstr "名称最多可包含 %{count} 个字符。"
+
+#: lib/tuist_web/live/ssh_key_link_live.ex:75
+#, elixir-autogen, elixir-format
+msgid "The key is added once you type it where you ran ssh %{host}. Never share this code: anyone who has it can add their key to your profile."
+msgstr "在运行 ssh %{host} 的位置输入此密钥后，密钥即会被添加。切勿分享此验证码：任何拥有它的人都可以将其密钥添加到你的个人资料中。"
+
+#: lib/tuist_web/live/ssh_key_link_live.ex:73
+#, elixir-autogen, elixir-format
+msgid "Type this code in your terminal"
+msgstr "在终端中输入此代码"
+
+#: lib/tuist_web/live/choose_username_live.ex:157 lib/tuist_web/live/user_registration_live.ex:386
+#, elixir-autogen, elixir-format
+msgid "We can't accept this email address. Please use a different work or personal email."
+msgstr "我们无法接受该邮箱地址。请使用其他工作或私人邮箱。"
+
+#: lib/tuist_web/live/choose_username_live.ex:169 lib/tuist_web/live/user_registration_live.ex:398
+#, elixir-autogen, elixir-format
+msgid "We couldn't verify your sign-up. Please reload the page and try again."
+msgstr "我们无法验证您的注册信息。请重新加载页面并重试。"

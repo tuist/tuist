@@ -6,15 +6,23 @@
 //! route runs the same handler behind tonic's server with a codec whose
 //! encoder reads an unread file chunk straight into the frame. What reaches
 //! the wire is the encoding of the same `ReadResponse` messages.
+//!
+//! A read whose bytes the handler already holds reaches the wire without the
+//! codec: the handler puts the encoded messages in the response's extensions
+//! and the route makes them the body.
 
 use std::{
+    collections::VecDeque,
     convert::Infallible,
+    pin::Pin,
     task::{Context, Poll},
 };
 
 use axum::http;
 use bazel_remote_apis::google::bytestream;
+use bytes::{BufMut as _, Bytes, BytesMut};
 use futures_util::future::BoxFuture;
+use http_body::Frame;
 use prost::encoding::{WireType, encode_key, encode_varint};
 use tonic::{
     Request, Response, Status,
@@ -65,7 +73,12 @@ impl tower::Service<http::Request<axum::body::Body>> for ReadRoute {
             // too.
             let mut grpc = Grpc::new(ReadCodec)
                 .apply_max_message_size_config(Some(REAPI_MAX_DECODING_MESSAGE_SIZE), None);
-            Ok(grpc.server_streaming(method, request).await)
+            let mut response = grpc.server_streaming(method, request).await;
+            if let Some(EncodedMessage(messages)) = response.extensions_mut().remove() {
+                *response.body_mut() =
+                    tonic::body::Body::new(EncodedMessageBody::Message(messages));
+            }
+            Ok(response)
         })
     }
 }
@@ -100,6 +113,74 @@ impl Codec for ReadCodec {
     fn decoder(&mut self) -> Self::Decoder {
         ProstCodec::<bytestream::ReadResponse, bytestream::ReadRequest>::default().decoder()
     }
+}
+
+/// gRPC's compressed flag and message length, before every message.
+pub(super) const GRPC_HEADER_BYTES: usize = 5;
+
+/// A whole gRPC message, header included, carried from the handler to the
+/// route in the response's extensions.
+#[derive(Clone)]
+pub(super) struct EncodedMessage(pub(super) VecDeque<Bytes>);
+
+pub(super) enum EncodedMessageBody {
+    Message(VecDeque<Bytes>),
+    Trailers,
+    Done,
+}
+
+impl http_body::Body for EncodedMessageBody {
+    type Data = Bytes;
+    type Error = Status;
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        _: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Bytes>, Status>>> {
+        Poll::Ready(match std::mem::replace(&mut *self, Self::Done) {
+            Self::Message(mut message) => {
+                let chunk = message.pop_front().unwrap_or_default();
+                *self = if message.is_empty() {
+                    Self::Trailers
+                } else {
+                    Self::Message(message)
+                };
+                Some(Ok(Frame::data(chunk)))
+            }
+            Self::Trailers => {
+                let mut trailers = http::HeaderMap::with_capacity(1);
+                trailers.insert("grpc-status", http::HeaderValue::from_static("0"));
+                Some(Ok(Frame::trailers(trailers)))
+            }
+            Self::Done => None,
+        })
+    }
+
+    fn is_end_stream(&self) -> bool {
+        matches!(self, Self::Done)
+    }
+}
+
+/// The messages of a response whose bytes are already in memory, each sharing
+/// its part of `data`.
+pub(super) fn encoded_messages(mut data: Bytes, chunk_bytes: usize) -> EncodedMessage {
+    let mut parts = VecDeque::new();
+    while !data.is_empty() {
+        let chunk = data.split_to(chunk_bytes.min(data.len()));
+        let mut head = BytesMut::with_capacity(16);
+        head.put_bytes(0, GRPC_HEADER_BYTES);
+        encode_key(
+            READ_RESPONSE_DATA_FIELD,
+            WireType::LengthDelimited,
+            &mut head,
+        );
+        encode_varint(chunk.len() as u64, &mut head);
+        let length = (head.len() - GRPC_HEADER_BYTES + chunk.len()) as u32;
+        head[1..GRPC_HEADER_BYTES].copy_from_slice(&length.to_be_bytes());
+        parts.push_back(head.freeze());
+        parts.push_back(chunk);
+    }
+    EncodedMessage(parts)
 }
 
 struct ReadChunkEncoder;

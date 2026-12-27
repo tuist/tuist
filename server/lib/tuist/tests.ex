@@ -292,6 +292,10 @@ defmodule Tuist.Tests do
     |> IngestRepo.insert()
   end
 
+  @doc """
+  The test run with the id, or `{:error, :not_found}`. Ids come from clients:
+  pass `:project_id` where only that project's run will do.
+  """
   def get_test(id, opts \\ []) do
     case Ecto.UUID.cast(id) do
       {:ok, uuid} ->
@@ -305,6 +309,15 @@ defmodule Tuist.Tests do
           )
 
         immutable_query = from(t in Test.immutable_query(), where: t.id == ^uuid, limit: 1)
+
+        {query, immutable_query} =
+          case Keyword.get(opts, :project_id) do
+            nil ->
+              {query, immutable_query}
+
+            project_id ->
+              {where(query, [t], t.project_id == ^project_id), where(immutable_query, [t], t.project_id == ^project_id)}
+          end
 
         case ClickHouseRepo.one(query) || ClickHouseRepo.one(immutable_query) do
           nil ->

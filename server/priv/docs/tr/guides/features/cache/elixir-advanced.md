@@ -6,33 +6,58 @@ description: Ek derleme girdilerini, bağımlılık seçimini ve taşınabilir y
 
 # Gelişmiş Elixir önbellek yapılandırması
 
-<.localized_link href="/guides/features/cache/elixir">Elixir önbellek kurulum kılavuzu</.localized_link> ile başlayın. Aşağıdaki seçenekler yalnızca projenizde ek derleme girdileri, bağımlılık istisnaları veya farklı checkout yolları olduğunda gereklidir.
+Şununla başlayın: <.localized_link href="/guides/features/cache/elixir">Elixir önbellek kurulum kılavuzu</.localized_link>.
+Aşağıdaki seçenekler yalnızca projenizde ek derleme
+girdileri, bağımlılık istisnaları veya farklı checkout yolları olduğunda gereklidir.
 
 ## Bağımlılıkları seçin
 
-`cache: true` desteklenen bağımlılıkları otomatik olarak önbelleğe alır. Bir anahtar kelime listesi aynı otomatik seçimi sağlar, isteğe bağlı geçersiz kılmalarla:
+`cache: true` desteklenen bağımlılıkları otomatik olarak önbelleğe alır. Bir anahtar kelime listesi de
+aynı otomatik seçime sahiptir, isteğe bağlı geçersiz kılmalarla:
 
 ```elixir
 cache: [exclude: [:a_dependency_with_compile_time_side_effects]]
 ```
 
-Önbelleğe almayı belirli bağımlılıklarla sınırlamak için:
+Önbelleğe almayı bunun yerine belirli bağımlılıklarla sınırlamak için:
 
 ```elixir
 cache: [dependencies: [:nimble_options, :nimble_parsec]]
 ```
 
-`dependencies: :all` tüm desteklenen bağımlılıkları açıkça seçer; `dependencies: []` hiçbirini seçmez. `exclude:` her iki seçim üzerinde de önceliklidir. `cache` öğesini atlamak veya onu `false` ya da `nil` olarak ayarlamak önbelleğe almayı devre dışı bırakır.
+`dependencies: :all` desteklenen tüm bağımlılıkları açıkça seçer;
+`dependencies: []` hiçbirini seçmez. `exclude:` her iki seçimin de önüne geçer.
+Atlanması `cache`, veya şuna ayarlanması: `false` veya `nil`, önbelleğe almayı devre dışı bırakır.
 
-Desteklenen bağımlılıklar Hex veya Git üzerinden alınır ve Elixir/Erlang kaynaklarıyla standart Mix derleyici ardışık düzenini veya rebar3'ün olağan saf-BEAM derlemesini kullanır. Mix bağımlılıkları, yukarı akış bağımlılıkları rebar3 kullandığında yapıtları yeniden kullanabilir. Rebar yapılandırması, kaynak/başlık dosyaları ve rebar3 çalıştırılabilir dosyasının parmak izi anahtarlara katılır. Paketlenmiş `ebin/*.app` meta verileri ve pasif Makefile dosyaları da desteklenir. Rebar yapılandırma betikleri, aramadan önce Mix tarafından zaten değerlendirilmiştir; bunların kaynağı ve etkin yapılandırması anahtarlara girer. Uygulama kaynak betikleri (`*.app.src.script`) daha sonra rebar3 tarafından değerlendirilir ve denetlenmiş bir derleyici sözleşmesi gerektirir; bu durum derleme eklentileri ve derleme kanca işlevleri için de geçerlidir. Eksik bir rebar3 başlatıcısı, Mix'in normal yükleyicisi kullanılarak parmak izi oluşturulmadan önce kurulur; soğuk çalışanların hâlâ o yükleyiciye erişmesi gerekir.
+Desteklenen bağımlılıklar Hex veya Git üzerinden çekilir ve standart Mix
+derleyici hattını Elixir/Erlang kaynaklarıyla veya rebar3'ün sıradan saf-BEAM
+derlemesiyle kullanır. Mix bağımlılıkları, yukarı akış
+bağımlılıkları rebar3 kullandığında da yapıları yeniden kullanabilir. Rebar yapılandırması, kaynak/üstbilgi dosyaları ve rebar3
+yürütülebilir dosyasının parmak izi anahtarlara katılır. Paketlenmiş `ebin/*.app` üstveri ve
+pasif Makefile'lar da desteklenir. Rebar yapılandırma betikleri zaten
+aramadan önce Mix tarafından değerlendirilmiştir; kaynakları ve etkili yapılandırmaları
+anahtarlara girer. Uygulama kaynak betikleri (`*.app.src.script`) daha sonra
+rebar3 tarafından değerlendirilir ve derleme eklentileri ile
+derleme kancaları gibi denetlenmiş bir derleyici sözleşmesi gerektirir. Eksik bir rebar3 başlatıcısı, parmak izi alınmadan önce
+Mix'in normal yükleyicisi kullanılarak kurulur; soğuk çalışanların hala bu yükleyiciye erişimi olması gerekir.
 
-Özel izleyiciler, kaynak sembolik bağlantıları, şemsiye kökleri ve yerel bağımlılıklar içeren zincirler normal şekilde derlenir. Tuist'in kendi bootstrap bağımlılıkları da soğuk çalışanlarda normal şekilde derlenir. Yapısal uygunluk, keyfi derleme kodunun yalıtılmış olduğunu kanıtlamaz.
+Özel izleyiciler, kaynak sembolik bağlantıları, umbrella kökleri ve yerel
+bağımlılıklar içeren zincirler normal şekilde derlenir. Tuist'in kendi önyükleme bağımlılıkları da
+soğuk çalışanlarda normal şekilde derlenir. Yapısal uygunluk, keyfi
+derleme kodunun yalıtılmış olduğunu kanıtlamaz.
 
-## Ek girdileri bildirin
+## Ek girdileri bildir
 
-Kaynak ağaçları, kilitli bağımlılık kimlikleri, yukarı akış kaynakları, BEAM dosyaları ve kaynaklar, bağımlılık çalışma zamanı/isteğe bağlı/uygulama bayrakları, çözümlenmiş uygulama meta verileri, açık etkin uygulama yapılandırması, derleyici seçenekleri (lexer ve parser seçenekleri dahil), Mix ortamı ve hedefi ile araç zinciri kimliği otomatik olarak dahil edilir. Bağımlılığa özel `env:` ve `system_env:` anahtara girer ve yapılandırma o ortam altında değerlendirilir. Uygulama varsayılanları, VM yükleme durumu yerine kaynak girdileri üzerinden gelir.
+Kaynak ağaçları, kilitli bağımlılık kimlikleri, yukarı akış kaynakları, BEAM'ler ve kaynaklar,
+bağımlılık çalışma zamanı/isteğe bağlı/uygulama bayrakları, çözümlenmiş uygulama üstverisi,
+açık etkili uygulama yapılandırması, derleyici seçenekleri (lexer
+ve parser seçenekleri dahil), Mix ortamı
+ve hedefi ile araç zinciri kimliği otomatik olarak dahil edilir. Bağımlılığa özgü
+`env:` ve `system_env:` anahtarı girin ve yapılandırma bu anahtar altında değerlendirilir
+ortamında. Uygulama varsayılanları VM yükleme durumu aracılığıyla değil, kaynak girdileri aracılığıyla sağlanır.
 
-Kaynak ağacının dışındaki dosyaları okuyan veya derleme sırasında ek ortam değişkenlerine ihtiyaç duyan bağımlılıklar için bu girdileri bildirin:
+Kaynak dizininin dışındaki dosyaları veya ek
+derleme zamanında ortam değişkenlerini okuyan bağımlılıklar için bu girdileri tanımlayın:
 
 ```elixir
 cache: [
@@ -41,19 +66,63 @@ cache: [
 ]
 ```
 
-Elixir makroları ve modül gövdeleri keyfi dosyaları, ortamı, ortamdaki kod yollarını, ağ yanıtlarını ve zamanı okuyabilir. Tuist bu okumaları otomatik olarak keşfetmez. Bildirilmemiş girdilerin değiştirilmesi eski çıktılar üretebilir. Zamana/ağa bağlı derleme yapan veya her derlemede çalışması gereken yan etkilere sahip bağımlılıkları hariç tutun; daha sıkı kontrol gerektiğinde denetlenmiş bir bağımlılık izin listesi için `dependencies:` kullanın.
+Elixir makroları ve modül gövdeleri keyfi dosyaları, ortamı, ortam
+kod yollarını, ağ yanıtlarını ve zamanı okuyabilir. Tuist bu okumaları otomatik olarak algılamaz.
+Bu okumaları. Tanımlanmamış girdileri değiştirmek güncel olmayan çıktılar üretebilir. Hariç tutun
+zamana/ağa bağımlı derlemeye sahip olan veya her derlemede çalışması gereken yan etkileri bulunan bağımlılıkları
+her derlemede yürütün; kullanın `dependencies:` denetlenmiş bir bağımlılık izin listesi olarak
+daha sıkı kontrole ihtiyacınız olduğunda.
 
-Standart derleyici/çalışma zamanı değişkenleri (`ERL_COMPILER_OPTIONS`, `ELIXIR_ERL_OPTIONS`, `ERL_AFLAGS`, `ERL_FLAGS`, `ERL_ZFLAGS`, `SOURCE_DATE_EPOCH`, `ERL_LIBS`, `MIX_PATH` ve `MIX_ARCHIVES`) otomatik olarak yakalanır. Araç zinciri kimliği Elixir yapısını, mevcut olduğunda tam OTP sürümünü, ERTS'yi, derleyici bytecode'unu, işletim sistemi/sürümünü, mimariyi, kelime boyutunu ve bayt sırasını içerir. Etkin bağlam her aramadan önce yakalanır. Bağımlılık başına girdi modelleri, tek bir hazırlık içinde arama planlaması için paylaşılabilir; derleme planı temizler ve geri yükleme yüklü uygulamanın kayıtlarını geçersiz kılar. Aşamalı kurulum ve yayınlama, arama planını yeniden kullanmadan her zaman yeni girdileri kontrol eder. Bir arama isabetsizliği de derlemeden önce yeni bir anahtar yakalar. Değişen girdiler, daha önceki girdiler için derlenmiş kodu kurmak yerine aşamalı bir isabeti reddeder.
+Standart derleyici/çalışma zamanı değişkenleri (`ERL_COMPILER_OPTIONS`, `ELIXIR_ERL_OPTIONS`,
+`ERL_AFLAGS`, `ERL_FLAGS`, `ERL_ZFLAGS`, `SOURCE_DATE_EPOCH`, `ERL_LIBS`, `MIX_PATH`
+ve `MIX_ARCHIVES`) otomatik olarak yakalanır. Araç zinciri kimliği şunları içerir
+Elixir derlemesi, mevcut olduğunda tam OTP sürümü, ERTS, derleyici bayt kodu, işletim sistemi/sürüm, 
+mimari, sözcük boyutu ve bayt sırası. Etkin bağlam her aramadan önce yakalanır.
+her arama. Bağımlılık başına girdi modelleri, tek bir hazırlık aşamasında arama planlaması için paylaşılabilir;
+derleme planı temizler ve geri yükleme
+yüklü uygulamanın kayıtlarını geçersiz kılar. Aşamalı kurulum ve yayınlama her zaman
+arama planını yeniden kullanmadan yeni girdileri kontrol eder. Bir arama ıskalaması da yeni bir
+anahtarı derlemeden önce yakalar. Değişen girdiler, kurmak yerine aşamalı bir isabeti reddeder
+daha önceki girdiler için derlenmiş kod.
 
-Anahtarlar deterministik terim kodlaması ve sıralı dosya sistemi taraması kullanır. Sırasız derleyici bildirimleri ve bildirilen girdi kümeleri sıralanır ve yinelenenler kaldırılır; sıralı derleyici seçenekleri sırasını korur. Dosya içeriği, adları, çalıştırılabilir bitleri ve eksik yollar önemlidir; dosya sistemi zaman damgaları değil. Dosya bildirimleri sahiplik, zaman damgaları veya diğer dosya sistemi meta verilerini modellemez; çıktıları bu değerlerden türeten derleyicileri hariç tutun. Yukarı akış derleyici manifestoları artımlı defter tutumu olarak hariç tutulur; içeriklerini bilinçli olarak okuyan kod bunları ek girdiler olarak bildirmelidir. Regex yapılandırması kaynağını ve seçeneklerini kullanır, asla VM yerel derlenmiş başvuruları kullanmaz. Diğer opak çalışma zamanı değerleri önbelleğe almayı atlar. Güncellenen anahtar modelleri, bir migrasyon olmadan eski girdileri geçersiz kılar.
+Anahtarlar deterministik terim kodlaması ve sıralı dosya sistemi geçişi kullanır. Sırasız
+oluşturucu tanımlamaları ve tanımlanan girdi kümeleri sıralanır ve yinelenenler temizlenir; sıralı
+derleyici seçenekleri sırasını korur. Dosya içerikleri, adları, çalıştırılabilir bitleri ve
+eksik yollar önemlidir, dosya sistemi zaman damgaları değil. Dosya tanımlamaları
+sahiplik, zaman damgaları veya diğer dosya sistemi meta verilerini modellemez; şunlardan türeten oluşturucuları
+bu değerlerden çıktı türetenleri hariç tutun. Yukarı akış derleyici manifestleri
+artımlı defter tutumu olarak hariç tutulur; içeriklerini kasıtlı olarak okuyan kod
+onları ek girdiler olarak tanımlamalıdır. Regex yapılandırması kaynağını ve
+seçeneklerini kullanır; VM yerelinde derlenmiş referansları asla kullanmaz. Diğer saydam olmayan çalışma zamanı değerleri
+önbelleklemeyi atlar. Güncellenmiş anahtar modelleri, bir geçiş işlemi olmadan eski girdileri geçersiz kılar.
 
-Deterministik anahtar kodlama, deterministik derleyici çıktısından ayrıdır. Son Elixir sürümlerinde aksi takdirde özdeş derlemeler arasında yukarı akış BEAM meta verileri değişiyorsa, SDK bootstrap, tohumlama ve önbellek tüketiminden önce `ERL_COMPILER_OPTIONS='[deterministic]'` ayarlamayı düşünün. Bunu mevcut derleyici seçenekleriyle birleştirin ve ayarı değiştirdiğinizde bağımlılık çıktılarını bir kez yeniden derleyin. SDK bunu otomatik olarak ayarlamaz; tam değeri anahtarın bir parçası olarak kalır. Tam yukarı akış baytlar hâlâ hash'lenir, normalize edilmez veya çıkarılmaz. Bu, cross-checkout veya keyfi derleyici çoğaltılabilirlik garantisi değildir. Derleyici seçeneği ayrıca `module_info(:compile)` içinden kaynak/seçenekleri dışlar, bu nedenle benimsemeden önce kapsam, hata ayıklama ve kaynak keşif araçlarını doğrulayın. Derleyici bayrakları sırasız derleme zamanı üreticilerini düzeltmez. SDK, güvenlik yamalarını da içeren Mint 1.10.2 veya sonraki bir sürümü gerektirir. Bu sürüm, HTTP/2 çerçeve işlevlerini oluşturmak için kullanılan haritaları sıralar; SDK'yı yükseltirken eski Mint kilit girdilerini güncelleyin. Diğer bağımlılıklar ve derleyici geçişleri, `deterministic` etkin olsa bile değişken bootstrap BEAM dosyaları üretebilir.
+Deterministik anahtar kodlaması, deterministik derleyici çıktısından ayrıdır. Eğer
+yakın Elixir sürümlerinde aksi takdirde özdeş olan derlemeler arasında yukarı akış BEAM meta verileri değişirse,
+şunu ayarlamayı düşünün `ERL_COMPILER_OPTIONS='[deterministic]'` şundan önce
+SDK önyüklemesi, tohumlama ve önbellek tüketiminden önce. Bunu mevcut tüm derleyici
+seçenekleriyle birleştirin ve ayarı değiştirirken bağımlılık çıktılarını bir kez yeniden derleyin. SDK
+onu otomatik olarak ayarlamaz; tam değeri anahtarın bir parçası olarak kalır. Tamamla
+yukarı akış baytları hala hashlenir, normalleştirilmez veya sıyrılmaz. Bu bir
+çapraz çekme veya keyfi derleyici yeniden üretilebilirlik garantisi değildir. Derleyici seçeneği
+kaynak/seçenekleri şuradan da atlar: `module_info(:compile)`, bu nedenle kapsamı,
+hata ayıklama ve kaynak keşif araçlarını benimsemeden önce doğrulayın. Derleyici bayrakları
+Sırasız derleme zamanı üreteçleri düzeltildi. SDK, Mint 1.12.0 veya daha yeni sürümleri gerektirir,
+güvenlik düzeltmeleri için. Mint 1.10 ve sonraki sürümler, HTTP/2 çerçeve işlevlerini oluşturmak için kullanılan haritaları sıralar; daha eski
+Mint kilit girdilerini SDK'yı yükseltirken güncelleyin. Diğer bağımlılıklar ve derleyici geçişleri
+şu etkin olsa bile hâlâ değişken bootstrap BEAM'leri üretebilir: `deterministic` etkin.
 
-Lexer ve parser çıktıları, yalnızca kilitli Git ağacında veya Hex paket dosya manifestosunda bulunmadıklarında türetilmiş dosyalar olarak ele alınır. Dağıtılan `.erl` dosyaları ve opak dizin/alt modül içerikleri olağan girdiler olarak kalır; yeniden oluşturulan dağıtılan dosyalar aynı sahne sonrası girdi uzlaştırmasından geçmelidir. OTP'nin `parsetools` içindeki üretici şablonları da araç zinciri kimliğine girer. Eşzamanlı derlemeler arasında bağımlılık kaynak checkout'larını yalıtılmış tutun: üreticiler ve yerel derleyiciler `deps/` içine yazabilir. İç içe/özel rebar üretici düzenleri hâlâ denetlenmiş bir `generated` bildirimi gerektirebilir.
+Lexer ve ayrıştırıcı çıktıları, ancak olmadıklarında türetilmiş dosyalar olarak değerlendirilir
+kilitli Git ağacında veya Hex paket dosya manifestinde. Gönderilen `.erl` dosyaları ve
+şeffaf olmayan dizin/alt modül içerikleri sıradan girdiler olarak kalır; yeniden oluşturulan gönderilen
+dosyalar aynı sahneleme sonrası girdi uzlaştırmasından geçmelidir. Oluşturucu şablonları
+OTP'nin `parsetools` araç zinciri kimliğine de girer. Bağımlılık kaynak
+çekimlerini eşzamanlı derlemeler arasında yalıtılmış tutun: oluşturucular ve yerel derleyiciler
+şuraya yazabilir `deps/`. İç içe geçmiş/özel rebar oluşturucu düzenleri hâlâ bir
+denetlenmiş `generated` bildirimine ihtiyaç duyabilir.
 
 ## Yerel ve özel derleyiciler
 
-Denetlenmiş bir Mix, rebar3 veya Make derleyicisi için bağımlılık başına bir sözleşme bildirin:
+Denetlenmiş bir Mix, rebar3 veya Make derleyicisi için, bağımlılık başına bir sözleşme bildirin:
 
 ```elixir
 cache: [
@@ -68,19 +137,64 @@ cache: [
 ]
 ```
 
-`platform`, uyumlu yerel derleme ortamını tanımlar. Derleyicileri, SDK'ları, sistem başlık dosyalarını ve paylaşılan kütüphaneleri kapsayan, `linux` gibi yeniden kullanılabilir bir etiket yerine değişmez bir imaj/araç zinciri kimliği kullanın. Elixir/OTP ve olağan platform kontrolleri hâlâ geçerlidir. Bu, derleyicinin açık bir denetimidir; yerel girdilerin veya gerekli yan etkilerin otomatik olarak keşfedilmesi değildir. Geçersiz açık derleyici sözleşmeleri, önbelleğe almayı sessizce devre dışı bırakmak yerine düzeltilebilir bir yapılandırma hatası oluşturur.
+`platform` uyumlu yerel derleme ortamını tanımlar. Değiştirilemez bir
+görüntü/araç zinciri kimliği kullanın; derleyicileri, SDK'ları, sistem başlıklarını ve paylaşılan
+kütüphaneleri kapsayan, şu gibi yeniden kullanılabilir bir etiket değil `linux`. Elixir/OTP ve olağan
+platform kontrolleri hâlâ geçerlidir. Bu, derleyicinin açık bir denetimidir, yerel girdilerin veya gerekli yan etkilerin
+otomatik keşfi değildir. Geçersiz açık
+derleyici sözleşmeleri, sessizce önbelleğe almayı devre dışı bırakmak yerine harekete geçirilebilir bir yapılandırma hatası
+oluşturur.
 
-`outputs`, bağımlılığın uygulama derleme dizinine göreli gereken yolları listeler. Çalışma zamanında ihtiyaç duyulan gerçek kütüphaneleri/yürütülebilir dosyaları listeleyin. Eksik çıktılar, Mix BEAM dosyalarını güncel kabul etse bile geri yüklemeyi veya derlemeyi tetikler; eksik anlık görüntüler reddedilir. Ek ortam değişkenlerini derleyicinin `env` ile ve harici dosyaları/dizinleri `inputs` ile, tüketen projeye göreli olarak bildirin. Yerel anahtarlar, bağımlılığın etkili `system_env` geçersiz kılmalarını kullanarak `PATH`, `CC`, `CXX`, `CFLAGS`, `LDFLAGS`, `SDKROOT` ve `RUSTFLAGS` gibi standart derleme ortamı değişkenlerini otomatik olarak içerir. Çözümlenmiş Mix proje yapılandırması da derleyici anahtarlarına girer. Bağımlılığın kendi `mix.exs` dosyasında tanımlanan işlevler, yakalanan bir derleme takma adı gibi, isme göre girer çünkü bu dosyanın baytları zaten bir girdidir; diğer işlev değerli yapılandırmalar önbelleğe alınamaz.
+`outputs` bağımlılığın uygulama derleme
+dizinine göreli olarak gerekli yolları listeler. Çalışma zamanında gereken gerçek kütüphaneleri/yürütülebilir dosyaları listele. Eksik
+çıktılar, Mix BEAM'leri
+güncel olarak değerlendirirse bile geri yüklemeyi veya derlemeyi tetikler; eksik anlık görüntüler reddedilir. Ek ortam
+değişkenlerini derleyicinin `env` ve harici dosyaları/dizinleri onun
+`inputs`, tüketen projeye göreli olarak bildirin. Yerel anahtarlar otomatik olarak
+şunlar gibi standart derleme ortamı değişkenlerini içerir: `PATH`, `CC`, `CXX`, `CFLAGS`,
+`LDFLAGS`, `SDKROOT` ve `RUSTFLAGS`, bağımlılığın etkin `system_env`
+geçersiz kılmalarını kullanır. Çözümlenmiş Mix proje yapılandırması da oluşturucu anahtarlarına dahil olur.
+Bağımlılığın kendi `mix.exs`, yakalanmış bir derleme
+takma adları, o dosyanın baytları zaten bir girdi olduğu için isimleriyle dahil olur; diğer
+fonksiyon değerli yapılandırmalar önbelleğe alınamaz.
 
-İsteğe bağlı `tools` isimleri o etkili `PATH` üzerinde çözülür; göreli araç yolları bağımlılık kaynak dizinine göredir. Yürütülebilir baytlar ve çözümlenen yollar anahtara girer ve mevcut olmayan bildirilen araçlar önbelleğe almayı atlar. Bir başlatıcı veya derleyici sarmalayıcı parmak izi, SDK'larını, alt süreçlerini veya sistem kütüphanelerini kapsamaz: değişmez `platform` ve ek `inputs` bunları kapsamalıdır. `MAKEFLAGS` olduğu gibi korunur çünkü özel derleyiciler bunu okuyabilir. Devralınan GNU make jobserver tanımlayıcıları bu nedenle çalıştırmalar arasında güvenli önbellek isabet eksikliklerine neden olabilir; bu değerlerin anahtardan kaldırıldığını varsaymak yerine yalıtılmış bir önbellek işinde kararlı derleme bayrakları kullanın.
+İsteğe bağlı `tools` adları, o etkin `PATH`; göreli araç yolları
+bağımlılık kaynak dizinine göredir. Çalıştırılabilir dosya baytları ve çözümlenmiş
+yolları anahtara dahil olur ve kullanılamayan bildirilmiş araçlar önbelleği atlar. Bir başlatıcı veya
+derleyici sarmalayıcı parmak izi SDK'larını, alt süreçlerini veya sistem
+kütüphanelerini kapsamaz: değişmez `platform` ve ek `inputs` bunları kapsamalıdır.
+`MAKEFLAGS` birebir korunur çünkü özel oluşturucular onu okuyabilir. Devralınan
+GNU make iş sunucusu tanımlayıcıları bu nedenle
+çalıştırmalar arasında güvenli önbellek ıskalamalarına neden olabilir; bu değerlerin anahtardan kaldırıldığını varsaymak yerine yalıtılmış bir önbellek işinde kararlı derleme bayrakları kullanın.
+değerler anahtardan kaldırılır.
 
-Bazı derleyiciler yalnızca `_build/` yerine `deps/` altında dosyalar oluşturur. Bu yolları, o bağımlılığın kaynak dizinine göreli olarak `generated` içinde listeleyin, örneğin `generated: ["priv/native"]`. Yalnızca bu oluşturulan yollar kaynak girdilerinden hariç tutulur. Orijinal kaynakları veya kaynak dosyalarını hariç tutmayın: bunlar girdi olarak kalmalıdır. Yollar harfi harfine alınır, glob desenleri veya gezinme yoktur. Sözleşme, platform, ek girdiler, ortam değerleri ve herhangi bir özel bağımlılık derleme komutu anahtarlara katılır. `compile: false`, derlemeden çıkmak için bir tercih olarak kalır; bu tür bağımlılıklar ne önbelleğe alınır ne de raporlanır.
+Bazı oluşturucular `deps/` yerine yalnızca `_build/`altında dosyalar oluşturur. Bu
+yollarını, o bağımlılığın kaynak dizinine göre `generated`içinde listeleyin, örneğin
+`generated: ["priv/native"]`. Yalnızca bu oluşturulan yollar kaynak
+girdilerinden hariç tutulur. Orijinal kaynakları veya kaynak dosyaları hariç tutmayın: bunlar
+girdi olarak kalmalıdır. Yollar gerçek değerlerdir, glob veya dizin geçişi içermez. Sözleşme, platform,
+ek girdiler, ortam değerleri ve herhangi bir özel bağımlılık derleme komutu
+hepsi anahtarlara dahil olur. `compile: false` derlemeden muaf tutma seçeneği olarak kalır;
+bu tür bağımlılıklar ne önbelleğe alınır ne de raporlanır.
 
-Denetlenmiş anlık görüntüler, kaynak destekli `ebin`, `priv`, `include` ve `src` kaynaklarını geri yüklenen uygulamaya somutlaştırır. Yerel kütüphaneler, port yürütülebilirleri, başlık dosyaları ve oluşturulan kaynaklar bu nedenle bağımlılık kaynaklarını değiştirmeden soğuk bir checkout'ta hayatta kalır. Yürütülebilir modları ve içerdikleri göreli kaynak sembolik bağlantıları korunur; kaçan, mutlak ve döngüsel bağlantılar reddedilir. Tüm yukarı akış uygulama kaynakları aşağı akış anahtarlara girer; yalnızca yerel kütüphaneler veya BEAM'lar değil, sıradan `priv` kaynakları ve özel çıktı dizinleri de dahildir. Üretici kaynak yollarını doğrudan okuyan kod taşınmaz; uygulama yapısının dışında zorunlu yan etkileri olan derleyiciler hâlâ bu adımlara ihtiyaç duyar.
+Denetlenen anlık görüntüler, kaynak destekli `ebin`, `priv`, `include` ve `src`
+kaynaklarını geri yüklenen uygulamaya dahil eder. Yerel kütüphaneler, port çalıştırılabilir dosyaları,
+üst bilgiler ve oluşturulan kaynaklar bu nedenle bağımlılık kaynaklarını
+değiştirmeden soğuk bir checkout'tan sağ çıkar. Çalıştırılabilir dosya modları ve içerilen göreli
+kaynak sembolik bağlantıları korunur; kaçan, mutlak ve döngüsel bağlantılar reddedilir.
+Tüm yukarı akış uygulama kaynakları, sıradan
+`priv` kaynakları ve özel çıktı dizinleri dahil olmak üzere aşağı akış anahtarlarına dahil olur; bu yalnızca yerel kütüphaneler veya BEAM'ler için değil, tümünü kapsar.
+Üretici kaynak yollarını doğrudan okuyan kodlar yeniden konumlandırılmaz; şunlara sahip yapı oluşturucular
+uygulama artefaktı dışındaki zorunlu yan etkiler hâlâ bu adımlara ihtiyaç duyar.
 
-### Yerel olmayan derleyiciler
+### Yerel olmayan yapı oluşturucular
 
-Bazı özel derleme adımları yerel araç zinciri çalıştırmaz: paketin zaten dağıttığı bir dosyayı kopyalayan, biçimlendirilmiş kaynaklarda `mix format` çalıştıran veya boş bir dizin oluşturan bir takma ad, bir uygulama kaynak betiği, yalnızca bir belge sağlayıcı ekleyen bir rebar3 eklentisi veya paketteki bir sağlama toplamı dosyasına karşı doğrulanan önceden derlenmiş bir NIF indirmesi. Bunları bir `platform` yerine `native: false` ile denetleyin:
+Bazı özel derleme adımları yerel bir araç zinciri çalıştırmaz: bir dosyayı kopyalayan bir takma ad
+paketin zaten sunduğu, çalıştıran `mix format` biçimlendirilmiş kaynaklar üzerinde veya bir
+boş dizin, bir uygulama kaynak betiği, yalnızca bir
+belge sağlayıcı ekleyen veya bir
+paket içindeki sağlama toplamı dosyasına göre doğrulanan önceden derlenmiş NIF indirmesi. Bunları `native: false` yerine
+`platform`:
 
 ```elixir
 cache: [
@@ -96,57 +210,125 @@ cache: [
 ]
 ```
 
-Bu anahtarlar `PATH` ve diğer yerel derleme değişkenlerini dışarıda bırakır, böylece farklı imajlara ve araç zinciri konumlarına sahip makineler yapıtları paylaşır. `tools` ve `platform` kabul edilmez. Diğer her şey hâlâ geçerlidir: kaynaklar, bağımlılığın çözümlenmiş yapılandırması ve derleme takma adları, Elixir/OTP ve işletim sistemi ailesi anahtarda kalır ve `outputs`, `generated`, `env` ve `inputs` yukarıdakiyle aynı anlamdadır. Adımın okuduğu her değişkeni bildirin, örneğin önceden derlenmiş bir NIF varyantını seçen veya kaynak derlemesini zorlayanlar. `deps/` içine yazan bir adım bu yolları `generated` içinde listelemelidir. Değişen kaynaklar derlemeden sonra hâlâ yakalanır. `native: false` yalnızca çıktısı yerel bir araç zincirine bağlı olmayan bir adım için kullanın; bir derleyici çalıştığında bir `platform` sözleşmesi kullanın.
+Bu anahtarlar `PATH` ve diğer yerel derleme değişkenlerini hariç tutar, böylece
+farklı imajlara ve araç zinciri konumlarına sahip makineler artefaktları paylaşır. `tools` ve
+`platform` kabul edilmez. Geri kalan her şey hâlâ geçerlidir: kaynaklar,
+bağımlılığın çözümlenmiş yapılandırması ve derleme takma adları, Elixir/OTP ve
+işletim sistemi ailesi anahtarda kalır ve `outputs`, `generated`, `env` ve
+`inputs` yukarıdakiyle aynı anlama gelir. Adımın okuduğu her değişkeni tanımlayın, örneğin
+önceden derlenmiş bir NIF varyantını seçen veya kaynak derlemesini zorlayanlar.
+Şuraya yazan bir adım `deps/` bu yolları `generated`içinde listelemelidir. Değişen
+kaynaklar hâlâ derlemeden sonra yakalanır. Kullan `native: false` yalnızca
+çıktısı yerel bir araç zincirine bağlı olmayan bir adım için; bir derleyici çalıştığında bir
+`platform` sözleşmesi kullanın.
 
-Girdileri ve çıktıları denetlenene kadar özel derleyicileri hariç tutun. Bir sözleşme, soğuk SDK bootstrap derlemesini, 64 MiB yapıt sınırını veya uyumlu bir derleme ortamı ihtiyacını kaldırmaz.
+Girdileri ve çıktıları denetlenene kadar özel yapı oluşturucuları hariç tutun. Bir
+sözleşmesi soğuk SDK önyükleme derlemesini, 64 MiB artefakt
+sınırını veya uyumlu bir derleme ortamı ihtiyacını ortadan kaldırmaz.
 
 ## Checkout yolları arasında yeniden kullanım
 
-Checkout yolları varsayılan olarak anahtarlara katılır. Bağımlılıklarınız üretici yollarına güvenmiyorsa, farklı checkout konumları arasında yeniden kullanımı etkinleştirin:
+Checkout yolları varsayılan olarak anahtarlara dahil edilir. Bağımlılıklarınız
+üretici yollarına bağlı değilse, farklı checkout konumları arasında yeniden kullanımı etkinleştirin:
 
 ```elixir
 cache: [portable: true]
 ```
 
-Checkout yolunu gömülü yapılandırılmış değerler, örneğin `config/config.exs` içinde `__DIR__` üzerinden oluşturulan yollar, taşınabilir anahtarları değiştirmez. Elixir araç zincirinizin kurulu olduğu yer de bunu değiştirmez: arşivler ve rebar3 içeriklerine göre sayılır. Derleyici anahtarları `PATH` dışarıda bırakır, bildirilen `tools` isimlerini ve baytlarını nerede bulunduklarına göre değil isme ve baytlara göre adlandırır ve diğer yerel derleme değişkenlerinin içindeki checkout yolunu değiştirir. Aynı `platform` üzerinde aynı araçlarla derlenen yerel bir bağımlılık bu nedenle başka bir makinede anahtarını korur. Aşağı akış bağımlılıkları da yerel çıktılar bayt bazında özdeş olduğunda anahtarları paylaşır; mutlak yolları kaydeden derleyici hata ayıklama bilgileri bunu engeller.
+Checkout yolunu içeren yapılandırılmış değerler, örneğin
+`__DIR__` içinde `config/config.exs`, taşınabilir anahtarları değiştirmez. Şurası da
+Elixir araç zincirinizin kurulu olduğu yer de değiştirmez: arşivler ve rebar3 içeriklerine göre sayılır.
+Yapı oluşturucu anahtarları `PATH`, adı bildirilen `tools` adına ve baytına göre
+bulundukları konumdan ziyade, ve diğerinin içindeki checkout yolunu değiştirir
+yerel derleme değişkenleri. Aynı araçlarla derlenen yerel bir bağımlılık
+aynı `platform` bu nedenle başka bir makinede anahtarını korur. Aşağı yöndeki
+bağımlılıklar da yerel çıktılar bayt düzeyinde aynı olduğunda anahtarları paylaşır, bu da
+mutlak yolları kaydeden derleyici hata ayıklama bilgileri tarafından engellenir.
 
-Önbelleğe alınmış BEAM'lar üretici hata ayıklama/kaynak yollarını ve derleme zamanı `__DIR__`, `__ENV__.file` ve `File.cwd!()` değerlerini korur. Taşınabilir yeniden kullanım bunları yeniden yazmaz. Kaynak bağlantıları mevcut kaynak checkout'una işaret eder. Yukarı akış BEAM baytları da anahtarlara girer ve yollar gömebilir, bu nedenle yeniden kullanım yukarı akış kapanışının bağımsız olarak yeniden derlenmesi yerine aynı önbellekten geri yüklenmesini gerektirebilir.
+Önbelleğe alınan BEAM'ler, üretici hata ayıklama/kaynak yollarını ve derleme zamanı `__DIR__`,
+`__ENV__.file` ve `File.cwd!()` değerlerini korur. Taşınabilir yeniden kullanım bunları yeniden yazmaz.
+Kaynak bağlantıları mevcut kaynak checkout'una işaret eder. Yukarı yöndeki BEAM baytları da
+anahtarları etkiler ve yollar gömebilir, bu nedenle yeniden kullanım yukarı yöndeki
+kapanışını bağımsız olarak yeniden derlemek yerine aynı önbellekten geri yüklemeyi gerektirebilir.
 
 ## Depolama ve erişim
 
 | Seçenek | Varsayılan | Amaç |
 | --- | --- | --- |
-| `remote` | `true` | Yerel bir isabet eksikliğinden sonra paylaşılan uzak önbelleği kullanın. |
-| `upload` | `true` | Yeni paketleri uzakta yayınlayın. `false` okumalara ve yerel anlık görüntülere izin vermeye devam eder. |
-| `path` | Tuist'in önbellek dizini, `mix/dependencies/v1` altında | Farklı bir yerel depo seçin. |
-| `endpoint` | Otomatik olarak keşfedilir | Hesabın HTTPS REAPI uç noktasını geçersiz kılın. |
+| `remote` | `true` | Yerel bir ıskalamadan sonra paylaşılan uzak önbelleği kullan. |
+| `upload` | `true` | Yeni paketleri uzaktan yayımla. `false` hala okumalara ve yerel anlık görüntülere izin verir. |
+| `path` | Tuist'nin önbellek dizini, şunun altında `mix/dependencies/v1` | Farklı bir yerel depo seç. |
+| `endpoint` | Otomatik olarak keşfedilir | Hesabın HTTPS REAPI uç noktasını geçersiz kıl. |
 
-`upload: false` istemci davranışını kontrol eder, yetkilendirmeyi değil. Proje önbelleği izinleri sunucu tarafından uygulanır. Yalnızca projenin önbelleğini okuyabilen kimlik bilgileri yüklemeleri otomatik olarak atlar. Proje `endpoint:` seçenekleri ve keşfedilen uç noktalar, geri döngü (`localhost`, `127.0.0.1`, `::1`) geliştirme uç noktaları hariç HTTPS gerektirir.
+`upload: false` istemci davranışını kontrol eder, yetkilendirmeyi değil. Proje önbelleği
+izinleri sunucu tarafından zorlanır. Yalnızca
+proje önbelleğini okuyabilen kimlik bilgileri yüklemeleri otomatik olarak atlar. Proje `endpoint:` seçenekleri ve keşfedilen
+uç noktalar HTTPS gerektirir, loopback hariç (`localhost`, `127.0.0.1`, `::1`)
+geliştirme uç noktaları.
 
-Boş olmayan bir `TUIST_CACHE_ENDPOINT`, hem `endpoint:` hem de keşfi geçersiz kılar. Barındırılan çalıştırıcılar, küme içindeki özel önbelleklerine erişmek için bunu kullanır. Operatör tarafından kontrol edilen bu ortam geçersiz kılması, geri döngü olmayan ana bilgisayarlarda HTTP'ye de izin verir. HTTP, proje kapsamındaki önbellek belirtecini ve yapıtları şifrelenmemiş olarak gönderir, bu nedenle yalnızca güvenilir bir ağda kullanın. Geçersiz bir geçersiz kılma, keşfi denemeden yerel anlık görüntülere geri döner.
+Boş olmayan bir `TUIST_CACHE_ENDPOINT` her ikisini de geçersiz kılar `endpoint:` ve keşif. Barındırılan
+çalıştırıcılar bunu küme içi özel önbelleklerine erişmek için kullanır. Bu operatör kontrollü
+ortam geçersiz kılma ayrıca loopback olmayan ana makinelerde HTTP'ye de izin verir. HTTP,
+proje kapsamındaki önbellek belirtecini ve yapıları şifrelemeden gönderir, bu nedenle yalnızca güvenilir
+ağda kullanın. Geçersiz bir geçersiz kılma, keşif denemeden yerel anlık görüntülere geri döner.
 
-Yerel anlık görüntüler ve uzak paketler 64 MiB ile sınırlıdır; daha büyük yapıtlar önbelleğe alınmadan derlenir. Yerel depoda otomatik tahliye yoktur; gerektiğinde içeriğini kaldırın. Uzak yapıtlar Kura'nın mevcut saklama, tahliye ve proje temizleme kurallarını kullanır.
+Yerel anlık görüntüler ve uzak paketler 64 MiB ile sınırlıdır; daha büyük
+yapılar önbelleğe alınmadan derlenir. Yerel depoda otomatik bir tahliye yoktur;
+gerektiğinde içeriğini kaldırın. Uzak yapılar Kura'nın mevcut saklama,
+tahliye ve proje temizleme kurallarını kullanır.
 
 > [!IMPORTANT]
-> Derleyici manifestoları ve BEAM'lar, gizli bilgiler dahil olmak üzere üretici yollarını ve derleme zamanı değerlerini gömebilir. Proje önbelleği okuyucuları bu yapıtlara erişebilir. Önbellek yazıcıları güvenilir kod üreticileridir: özet kontrolleri bozulmayı algılar, kötü amaçlı yürütülebilir BEAM'ları değil. Önbellek yazma kimlik bilgilerini güvenilmeyen PR işlerine açmayın veya bu kimlik bilgileri mevcutken güvenilmeyen bağımlılıkları derlemeyin.
+> Derleyici bildirimleri ve BEAM'ler üretici yollarını ve derleme zamanı değerlerini gömebilir,
+> gizli anahtarlar dahil. Proje önbelleği okuyucuları bu yapılara erişebilir. Önbellek
+> yazarları güvenilir kod üreticileridir: sağlama kontrolleri bozulmayı algılar, kötü niyetli
+> çalıştırılabilir BEAM'leri algılamaz. Önbellek yazma kimlik bilgilerini güvenilmeyen
+> PR işlerine açmayın veya bu kimlik bilgileri erişilebilir durumdayken güvenilmeyen bağımlılıkları derlemeyin.
 
-## Eksik isabetleri giderme
+## Eksik isabetlerin sorununu giderme
 
-- Paketi yükledikten sonra `mix tuist.setup` komutunu çalıştırın ve oluşturulan Mix yapılandırmasını commit edin. Kurulum diğer takma adları ve Tuist seçeneklerini korur; özelleştirilmiş derleme eylemlerini sessizce kaldırmak yerine reddeder.
-- Oluşturulan derleme takma adını koruyun. Doğrudan `mix tuist.compile` görev keşfi, önbellekleme onları inceleyemeden önce bağımlılıkları derleyebilir.
-- Seçilen, desteklenen bağımlılıklar için zaten güncel ve geçerli çıktılar, `up_to_date` nedeniyle yerel isabet olarak sayılır. Bunlar geriye dönük olarak yayınlanmaz ve herhangi bir yapıt anahtarı, aktarım baytı, geri yükleme gecikmesi veya tahmini tasarruf edilen süre taşımaz. Bir anlık görüntü geri yüklemesini test etmek için, önbelleği doldurduktan sonra yalnızca desteklenen bir bağımlılığın derlemesini `mix deps.clean NAME --build` ile temizleyin, ardından tekrar derleyin.
-- Mevcut çıktılar yayınlanmadığından, çalıştırmalar arasında `_build` tutan bir CI işi yalnızca yeniden derlediği bağımlılıkları yükler. Diğer makinelere her şey için isabet sağlamak için, kullandıkları her `MIX_ENV` için yazma erişimiyle boş bir `_build` üzerinden derleme yapın.
-- Her bağımlılığın sonucunu (`local_hit`, `remote_hit`, `miss` veya nedeni ile birlikte `bypass`) ve yapıt anahtarını yazdırmak için `TUIST_DEBUG=1` ayarlayın. Bu, derleme raporu gönderilemediğinde bile çalışır, örneğin salt okunur bir önbellek belirteci ile. Farklı bir girişi bulmak için makineler arasındaki anahtarları karşılaştırın.
-- `MIX_ENV`, `MIX_TARGET`, derleyici ayarlarını ve bildirilen girişleri eşleştirin. Taşınabilir yeniden kullanım etkinleştirilmedikçe yol değişiklikleri de anahtarları değiştirir.
-- Desteklenmeyen bağımlılıklar eksik isabet olarak değil, **Önbelleğe alınmamış** olarak görünür. İsabet oranından hariç tutulurlar. Ne aramalar ne de güncel yerel isabetler içeren bir derlemenin oranı kullanılamaz durumdadır, %0 değildir.
-- Eksik kimlik bilgileri, kullanılamayan uç noktalar ve bozuk anlık görüntüler derlemeye geri döner. Derleyici hataları derlemeyi yine de başarısız kılar.
-- CAS kayıtları derleme raporundan sonra gelebilir. Yeni alınan aktarımları görmek için yenileyin. Yerel isabetlerin ve eski derlemelerin uzak CAS çıktıları yoktur.
+- Çalıştır `mix tuist.setup` paketini kurduktan sonra ve oluşturulan
+  Mix yapılandırmasını commit'leyin. Kurulum diğer takma adları ve Tuist seçeneklerini korur; özelleştirilmiş
+  derleme eylemlerini sessizce kaldırmak yerine reddeder.
+- Oluşturulan derleme takma adını koruyun. Doğrudan `mix tuist.compile` görev
+  keşfi, önbellek onları inceleyemeden bağımlılıkları derleyebilir.
+- Seçilen, desteklenen bağımlılıklar için zaten güncel ve geçerli çıktılar
+  nedeniyle yerel isabet olarak sayılır `up_to_date`. Geriye dönük olarak yayınlanmazlar ve
+  yapı anahtarı, aktarılan bayt, geri yükleme gecikmesi veya tahmini kaydedilen süre içermezler. Bir
+  anlık görüntü geri yüklemesini test etmek için, önbelleği doldurduktan sonra yalnızca desteklenen bir bağımlılığın derlemesini
+  `mix deps.clean NAME --build` ile temizleyin, ardından tekrar derleyin.
+- Güncel çıktılar yayınlanmadığından, kendi `_build`
+  değerlerini çalıştırmalar arasında saklayan bir CI işi, yalnızca yeniden derlediği bağımlılıkları yükler. Diğer
+  makinelerin her şey için isabet almasını sağlamak için, boş bir `_build` içinden yazma
+  erişimiyle her `MIX_ENV` kullandıkları ortamda derleyin.
+- Ayarla `TUIST_DEBUG=1` her bağımlılığın sonucunu yazdırmak için (`local_hit`,
+  `remote_hit`, `miss` veya `bypass` nedeniyle birlikte) ve yapı anahtarını. Bu
+  derleme raporu gönderilemediğinde, örneğin salt okunur
+  bir önbellek belirteciyle bile çalışır. Farklı bir girdiyi bulmak için makineler arasındaki anahtarları karşılaştırın.
+- Eşleştir `MIX_ENV`, `MIX_TARGET`, derleyici ayarlarını ve bildirilen girdileri. Yol değişiklikleri
+  taşınabilir yeniden kullanım etkinleştirilmediği sürece anahtarları da değiştirir.
+- Desteklenmeyen bağımlılıklar **Önbelleğe alınmadı**, olarak görünür, ıskalama olarak değil. İsabet oranından
+  hariç tutulurlar. Ne arama ne de güncel yerel isabet içeren bir derlemenin
+  kullanılamayan bir oranı vardır, 0% değil.
+- Eksik kimlik bilgileri, kullanılamayan uç noktalar ve bozuk anlık görüntüler derlemeye
+  geri döner. Derleyici hataları yine de derlemeyi başarısız kılar.
+- CAS kayıtları derleme raporundan sonra gelebilir. Yeni içe aktarılan
+  aktarımları görmek için yenileyin. Yerel isabetler ve eski derlemelerin uzak CAS çıktıları yoktur.
 
-Sunucuların, `up_to_date` yerel isabetleri kaydetmek için derleme-raporu sözleşmesi `0.2` desteğine ihtiyacı vardır. Daha eski bir sunucu önbellek verilerini veya bir şema numaralandırma değerini açıkça reddederse, paket bu yeni yeniden kullanım gözlemleri olmadan raporu bir kez yeniden dener. Derleme ayrıntıları ve diğer önbellek sonuçları korunur; sunucu yükseltilene kadar yeni yerel yeniden kullanım kullanılamaz durumda kalır. Sunucuyu önce dağıtmak bu ek isteği önler. Sözleşme sürümü desteği pazarlık etmez ve kimlik doğrulama hataları, taşıma hataları ve diğer doğrulama mesajları yeniden denenmez. Numaralandırma hataları daha eski sunucularda alanlarını tanımlamaz; saklanan geçersiz bir alan tek yeniden denemede yine de başarısız olur.
+Sunucuların derleme raporu sözleşmesi için destek sağlaması gerekir `0.2` kaydetmek `up_to_date`
+için yerel isabetler. Daha eski bir sunucu önbellek verilerini veya bir şemayı
+numaralandırma değerini açıkça reddederse paket, bu yeni yeniden kullanım
+gözlemleri olmadan raporu bir kez yeniden dener. Derleme ayrıntıları ve diğer önbellek sonuçları korunur;
+yeni yerel yeniden kullanım sunucu yükseltilene kadar kullanılamaz. Sunucuyu
+önce dağıtmak bu ek isteği önler. Sözleşme sürümü
+desteğini müzakere etmez ve kimlik doğrulama hataları, taşıma hataları ile diğer doğrulama
+iletileri yeniden denenmez. Numaralandırma hataları eski
+sunucularda alanlarını tanımlamaz; tutulan geçersiz bir alan tek yeniden denemede yine de başarısız olur.
 
 ## Manuel derleme entegrasyonu
 
-Kurulum projenizin yapılandırmasını güvenli bir şekilde düzenleyemiyorsa, özel derleme eylemlerini koruyarak bu takma adı ve bu işlevleri Mix proje modülünüze manuel olarak ekleyin:
+Kurulum projenizin yapılandırmasını güvenle düzenleyemiyorsa bu takma adı ve
+bu işlevleri Mix proje modülünüze özel
+derleme eylemlerini koruyarak manuel olarak ekleyin:
 
 ```elixir
 # In aliases/0:
@@ -173,26 +355,64 @@ defp compile_tuist_ex do
 end
 ```
 
-Bu işlevler, soğuk paralel derlemeler dahil olmak üzere Tuist'i diğer bağımlılıklardan önce derler ve yükler; Tuist ve bağımlılıkları zaten derlendiğinde veya komut `--no-compile` ile çalıştırıldığında bu işi atlar. Aynı işlevler Hex, Git ve yol kurulumlarıyla çalışır; betik yolu gerekmez.
+Bu işlevler diğer bağımlılıklardan önce, ayrıca
+soğuk paralel derlemelerde Tuist'i derler ve yükler; Tuist ve bağımlılıkları
+zaten derlenmişse veya komut `--no-compile`ile çalışıyorsa bu işi atlar. Aynı işlevler
+Hex, Git ve yol kurulumlarıyla çalışır; betik yoluna gerek yoktur.
 
-Takma adınız `deps.compile tuist_ex --include-children` ile başlarsa, her `mix compile` Tuist'in bağımlılıklarını yeniden derler ve tüm projenizi yeniden derleyebilir. Değiştirmek için `mix tuist.setup` komutunu tekrar çalıştırın.
+Takma adınız `deps.compile tuist_ex --include-children`ile başlıyorsa her
+`mix compile` işlemde Tuist'in bağımlılıklarını yeniden derler ve tüm
+projenizi yeniden derleyebilir. Değiştirmek için `mix tuist.setup` tekrar çalıştırın.
 
 ## Nasıl çalışır
 
-Elixir önbellekleme, ayrı bir Mix depolama hizmeti yerine Bazel tarafından kullanılan paylaşılan REAPI ActionCache/CAS hattını, kimlik doğrulamayı ve Kura imzalı analitiği kullanır. Modellenen bir giriş anahtarı, tam bir derleme paketinin ham bayt SHA-256 özetini içeren bir ActionResult'a referans verir. Tuist, aşamalı kurulumdan önce dosyalarını, uygulama meta verilerini, bildirilen BEAM'ları ve SCM manifestosunu doğrular. Bozuk girdiler başarılı derlemeden sonra onarılır.
+Elixir önbelleğe alma, ayrı bir Mix depolama hizmeti yerine Bazel tarafından kullanılan paylaşımlı REAPI ActionCache/CAS hattını, kimlik doğrulamayı ve
+Kura ile imzalanmış analitikleri kullanır. Modellenmiş
+bir girdi anahtarı, eksiksiz bir derleme paketinin ham bayt SHA-256 özetini içeren bir ActionResult'a
+başvurur. Tuist; dosyalarını, uygulama meta verilerini,
+bildirilen BEAM'leri ve SCM manifestosunu aşamalı kurulumdan önce doğrular. Bozuk girdiler
+başarılı bir derlemeden sonra onarılır.
 
-OTP 28 ve sonrasında, uzak oturumlar en az 1 KiB'lik ByteStream aktarımları için zstd sıkıştırmasını müzakere eder. Sıkıştırılamayan yüklemeler, daha eski OTP çalışma zamanları ve sıkıştırma olmayan sunucular kimlik taşımasını kullanır. Özetler, yapıt sınırları ve bildirilen baytlar sıkıştırılmamış içeriği ifade eder. Kodu çözülmüş baytlar kurulmadan önce sınırlandırılır ve doğrulanır. Her bağımlılık tek bir CAS paketi olarak kalır, küçük yapıtlar için dosya başına veya parça isteklerinden kaçınır.
+OTP 28 ve sonraki sürümlerde uzak oturumlar, en az 1 KiB'lık ByteStream
+aktarımları için zstd sıkıştırmasını müzakere eder. Sıkıştırılamayan yüklemeler, eski OTP çalışma zamanları ve
+sıkıştırma desteği olmayan sunucular kimlik taşıması kullanır. Özetler, yapıt sınırları ve bildirilen
+baytlar sıkıştırılmamış içeriği ifade eder. Kodu çözülmüş baytlar sınırlanır ve kurulumdan önce
+doğrulanır. Her bağımlılık tek bir CAS paketi olarak kalır ve dosya başına veya
+Küçük yapı çıktıları için istekleri parçalara ayırın.
 
-Uzak kimlik bilgileri/bağlantıları tembel olarak çözülür; boşta kalan derlemeler ve yerel isabetler (zaten güncel çıktılar dahil) uzak uç noktalarla iletişim kurmaz. Her çıkışta, derleyici hatası dahil, bir oturum kapatılır. İstemci RPC'lerinin 30 saniyelik bir zaman aşımı vardır. Mix, kilit kontrolleri, yerel bağımlılık derlemesi ve desteklenmeyen işlerden sorumlu olmaya devam eder.
+Uzak kimlik bilgileri/bağlantılar tembel olarak çözümlenir; boşta bekleyen derlemeler ve yerel isabetler
+(halihazırda güncel olan çıktılar dahil) uzak uç noktalarla iletişime geçmez. Her çıkışta, şunlar da dahil olmak üzere bir oturum kapatılır:
+derleyici hatası. İstemci RPC'lerinin 30 saniyelik bir zaman aşımı vardır. Mix sorumluluğu üstlenmeye devam eder
+kilit kontrolleri, yerel bağımlılık derlemesi ve desteklenmeyen işlemler için.
 
-Panel gecikmesi/bayt verileri, yerel ve uzak kaynak ayrımını korur ve kullanılamayan değerleri ölçülen sıfırdan ayırır. Uzak zamanlama, istemci CAS aktarımlarını ölçer; yerel zamanlama ise doğrulama ve kurulumu içerir; hiçbiri derlemeyi kapsamaz. CAS Çıktıları, yerel kopyalar veya eylem-giriş anahtarları yerine başarılı Kura imzalı aktarımları kullanır. Aktarım hızı, baytların ölçülen süreye bölünmesiyle hesaplanır; sıkıştırılmış boyutlar mevcut değildir. Tahmini kazanılan derleme süresi, üreticinin orijinal derleme süresidir, uçtan uca ölçülen derleme tasarrufu değildir.
+Pano gecikme süresi/baytları yerel ve uzak kökeni korur ve
+ölçülen sıfır ile kullanılamayan değerleri ayırt eder. Uzak zamanlama, istemci CAS aktarımlarını ölçer,
+yerel zamanlama ise doğrulama ve kurulumu içerir; hiçbirinde
+derleme bulunmaz. CAS Çıktıları, yerel kopyaları veya
+eylem girdisi anahtarlarını değil, başarılı Kura imzalı aktarımları kullanır. Verim, ölçülen zamana bölünen bayt miktarıdır; sıkıştırılmış
+boyutlar kullanılamaz. Tahmini kaçınılan derleme süresi, üreticinin
+orijinal derleme süresidir, ölçülen uçtan uca derleme tasarrufu değil.
 
-Bağımsız ve hazır bağımlılıklar, aynı HTTP/2 bağlantısı üzerinden en fazla dört eşzamanlı isteklik pencereler halinde getirilir. Bu, kodu çözülmüş paket arabelleğini yapıt başına 64 MiB sınırına tabi olan dört yapıtla sınırlar. Anahtar planlama, Mix durumu ve kurulum seri olarak gerçekleşir. Alt akış anahtarları, üst akış yapıtlarını bekler; önceden getirilen baytlar yalnızca tam giriş anahtarı altında tüketilir ve uzak kurulumdan önce girdiler yeniden kontrol edilir. Zaten güncel çıktılar ve yerel anlık görüntüler spekülatif uzak isteklere neden olmaz. Seçili önbellek isabetsizliklerinde derleme ve yüklemeler seri kalır; eşzamanlılık her derlemenin daha hızlı olacağının garantisi değildir.
+Bağımsız, hazır bağımlılıklar, aynı HTTP/2 bağlantısı üzerinden dört eşzamanlı
+istek kadar olan pencerelerde getirilir. Bu, kodu çözülmüş paket arabelleğe almayı
+her biri 64 MiB sınırına tabi olan dört yapı çıktısıyla sınırlar. Anahtar planlama, Mix durumu ve
+kurulum serileştirilmiş kalır. Aşağı akış anahtarları yukarı akış yapı çıktılarını bekler;
+önceden getirilen baytlar yalnızca tam girdi anahtarları altında tüketilir ve girdiler
+uzak kurulumdan önce yeniden kontrol edilir. Halihazırda güncel olan çıktılar ve yerel anlık görüntüler
+spekülatif uzak isteklere neden olmaz. Derleme ve yüklemeler, seçilen önbellek
+ıskalamaları için serileştirilmiş kalır; eşzamanlılılık, her derlemenin daha hızlı olacağının bir garantisi değildir.
 
 ## Her bağımlılık derlemeyi atlayabilir mi?
 
-Uyumlu bir isabet, desteklenen bir bağımlılığın derlemesini atlayabilir ancak `cache: true` açık başarısızdır, sıfır derleme garantisi vermez. Eksik/temizlenmiş girdiler, desteklenmeyen derleyiciler ve soğuk SDK başlatma yine de derleme yapabilir. Yüksek isabet oranı tek başına duvar saati hızlanması sağlamaz.
+Uyumlu bir isabet, desteklenen bir bağımlılığın derlemesini atlayabilir, ancak `cache: true`
+hataya açık bir yaklaşımdır, sıfır derleme garantisi değildir. Eksik/çıkarılan girdiler,
+desteklenmeyen oluşturucular ve soğuk SDK önyüklemesi yine de derlenebilir. Yüksek bir isabet
+oranı tek başına duvar saati hızlanmasını garanti etmez.
 
-Bir kez derle/çok kez test et CI senaryoları için
-<.localized_link href="/guides/features/test-sharding/elixir">Elixir test sharding</.localized_link>
-hazırlanmış derlemeyi dağıtmak için kullanın; bunun yerine her işçinin bağımlılık başına önbellek isabetlerinden derlemeyi yeniden oluşturmasını beklemeyin. Tam bir derlemeyi, özellikle yerel kütüphaneler içerenleri yeniden kullanmak yine de uyumlu bir platform, araç zinciri ve yapılandırma gerektirir. Keyfi özel derlemeler, harici girdilerini, çıktılarını ve gerekli yan etkilerini modellemeden derleme adımlarını güvenli bir şekilde atlayamaz.
+Bir kez derle/çok kez test et CI için
+<.localized_link href="/guides/features/test-sharding/elixir">Elixir test parçalama</.localized_link>
+tam hazırlanmış derlemeyi dağıtmak için kullanın, her çalışanın
+onu bağımlılık başına önbellek isabetlerinden yeniden oluşturmasını beklemek yerine. Tam bir derlemeyi, özellikle de
+yerel kitaplıklar içeren birini yeniden kullanmak, yine de uyumlu bir platform, araç zinciri
+ve yapılandırma gerektirir. Rastgele özel derlemeler, derleme adımlarını güvenli bir şekilde atlayamaz
+dış girdilerini, çıktılarını ve gerekli yan etkilerini modellemeden.

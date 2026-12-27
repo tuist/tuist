@@ -2,17 +2,17 @@
 {
   "title": "Oluşturulan Xcode projesi",
   "titleTemplate": ":title · Derleme içgörüleri · Özellikler · Kılavuzlar · Tuist",
-  "description": "Tuist kontrol panelinde, Tuist tarafından oluşturulan bir Xcode projesinin derleme analizlerini takip edin."
+  "description": "Tuist dashboard'ında Tuist tarafından oluşturulan bir Xcode projesi için derleme içgörülerini takip edin."
 }
 ---
 # Oluşturulan Xcode projesi {#generated-xcode-project-build-insights}
 
 > [!NOTE]
-> Otomatik oluşturulan şemalar, `tuist inspect build` post-action'ını otomatik olarak içerir.
+> Otomatik oluşturulan şemalar otomatik olarak `tuist inspect build` post-action'ı içerir.
 >
-> Oluşturulan şemalarda derleme içgörülerini izlemek istemiyorsanız, bunu [buildInsightsDisabled](https://projectdescription.tuist.dev/documentation/projectdescription/tuist) kullanarak devre dışı bırakın.
+> Oluşturulan şemalarda derleme içgörülerini takip etmek istemiyorsanız, şunu kullanarak devre dışı bırakın: [buildInsightsDisabled](https://projectdescription.tuist.dev/documentation/projectdescription/tuist).
 
-Özel şemalara sahip oluşturulmuş projeler kullanıyorsanız, post-action'ı kendiniz eklemeniz gerekir. [Mise](https://mise.jdx.dev/) için:
+Özel şemalara sahip oluşturulan projeler kullanıyorsanız, post-action'ı kendiniz eklemeniz gerekir. Şunun için:  [Mise](https://mise.jdx.dev/):
 
 ```swift
 let project = Project(
@@ -43,7 +43,7 @@ let project = Project(
 )
 ```
 
-Mise kullanmıyorsanız, Xcode post-action'ları kabuğunuzun `PATH` değerini miras almadığından `tuist` öğesinin şema ortamında mevcut olduğundan emin olmanız gerekir. [Homebrew](https://brew.sh/) kurulumları için:
+Mise kullanmıyorsanız, şunun `tuist` kullanılabilir olduğundan emin olun, çünkü Xcode post-action'ları shell'inizin `PATH`. Şunun için:  [Homebrew](https://brew.sh/) kurulumları için:
 
 ```swift
 buildAction: .buildAction(

@@ -254,8 +254,8 @@ defmodule Tuist.CacheTest do
                accounts: [],
                projects: [],
                cache_grants: %{
-                 "account" => %{"read" => [], "write" => []},
-                 "project" => %{"read" => [], "write" => []}
+                 "account" => %{"read" => [], "write" => [], "clean" => false},
+                 "project" => %{"read" => [], "write" => [], "clean" => false}
                },
                payment_required: [user.account.name],
                payment_failed: []
@@ -288,8 +288,8 @@ defmodule Tuist.CacheTest do
         assert claims["cache_origin"] == "SG"
         assert claims["cache_payment_required"] == [user.account.name]
         assert claims["cache_payment_failed"] == [user.account.name]
-        assert claims["cache_grants"]["account"] == %{"read" => [], "write" => []}
-        assert claims["cache_grants"]["project"] == %{"read" => [], "write" => []}
+        assert claims["cache_grants"]["account"] == %{"read" => [], "write" => [], "clean" => false}
+        assert claims["cache_grants"]["project"] == %{"read" => [], "write" => [], "clean" => false}
       end
     end
 
@@ -316,8 +316,8 @@ defmodule Tuist.CacheTest do
                accounts: [user.account.name],
                projects: [handle],
                cache_grants: %{
-                 "account" => %{"read" => [user.account.name], "write" => [user.account.name]},
-                 "project" => %{"read" => [handle], "write" => [handle]}
+                 "account" => %{"read" => [user.account.name], "write" => [user.account.name], "clean" => true},
+                 "project" => %{"read" => [handle], "write" => [handle], "clean" => true}
                },
                payment_required: [],
                payment_failed: []
@@ -423,7 +423,7 @@ defmodule Tuist.CacheTest do
       {:ok, claims} = Tuist.CacheGuardian.decode_and_verify(token)
       assert claims["cache_grants"]["project"]["read"] == [handle]
       assert claims["cache_grants"]["project"]["write"] == [handle]
-      assert claims["cache_grants"]["account"] == %{"read" => [], "write" => []}
+      assert claims["cache_grants"]["account"] == %{"read" => [], "write" => [], "clean" => false}
     end
 
     # Installing the key is the first of two rollout steps and must be inert on

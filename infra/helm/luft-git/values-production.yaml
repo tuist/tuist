@@ -8,6 +8,12 @@ externalSecret:
   storeRef:
     kind: SecretStore
 
+backup:
+  # Off until the known gaps in README.md "Backup and restore" are fixed.
+  enabled: false
+  bucket: luft-git-production-backups
+  existingSecret: luft-git-backup-s3
+
 storage:
   className: hcloud-volumes
 

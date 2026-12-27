@@ -8,11 +8,11 @@
 
 # Grafana entegrasyonu {#grafana}
 
-Tuist veri kaynağı, süreler, hata sayıları ve önbellekleme sayesinde bildirilen zaman tasarrufu dahil olmak üzere derleme, test ve önbellek metriklerini Grafana’da kullanmanızı sağlar. Ekibinizin önem verdiği projeler ve metrikler etrafında panolar oluşturun veya Tuist metriklerini şirketinizin mevcut panolarındaki diğer veri kaynaklarıyla birleştirin. Derlemeler yavaşladığında veya hatalar arttığında ekibinizi bilgilendirmek için Grafana’nın uyarı kurallarını ve bildirim kanallarını kullanın.
+Tuist veri kaynağı, süreler, hata sayıları ve önbelleğe alma yoluyla bildirilen tasarruf edilen süreler dahil olmak üzere Grafana'da derleme, test ve önbellek ölçümlerini kullanmanıza olanak tanır. Ekibinizin önem verdiği projeler ve ölçümler etrafında panolar oluşturun veya Tuist ölçümlerini şirketinizin mevcut panolarındaki diğer veri kaynaklarıyla birleştirin. Ekibinizin derlemeler yavaşladığında veya hatalar arttığında haberdar olması için Grafana'nın uyarı kurallarını ve bildirim kanallarını kullanın.
 
-## Kullanılabilir metrikler {#metric-definitions}
+## Kullanılabilir ölçümler {#metric-definitions}
 
-Tablolar, okunabilir etiketleri ve bunların sorgu tanımlayıcılarını listeler. Derleme sağlığı sorguları `metric` alanındaki tanımlayıcıyı kullanır; derleme ve test süresi sorguları ise `series` alanında `average`, `p50`, `p90` veya `p99` seçeneğini belirler.
+Tablolar okunabilir etiketleri ve sorgu tanımlayıcılarını listeler. Derleme sağlığı sorguları `metric` alanındaki tanımlayıcıyı kullanır; derleme ve test süresi sorguları `average`, `p50`, `p90` veya `series` alanındaki `p99`.
 
 ### Derleme sayıları ve güvenilirlik
 
@@ -21,38 +21,38 @@ Tablolar, okunabilir etiketleri ve bunların sorgu tanımlayıcılarını listel
 | Derleme sayısı | `builds` | Kaydedilen derleme sayısı. |
 | Başarılı derlemeler | `successful_builds` | Başarıyla tamamlanan derlemeler. |
 | Başarısız derlemeler | `failed_builds` | Başarısız olan derlemeler. |
-| İptal edilen derlemeler | `cancelled_builds` | İptal edildi olarak kaydedilen derlemeler. Bkz. [derleme sistemi farkları](#build-systems). |
+| İptal edilen derlemeler | `cancelled_builds` | İptal edildi olarak kaydedilen derlemeler. Bakınız [derleme sistemi farklılıkları](#build-systems). |
 | Derleme başarı oranı | `success_rate` | Başarılı ÷ (başarılı + başarısız), yüzde olarak. |
-| Başarısız veya yavaş derlemeler | `builds_needing_attention` | Başarısız veya yavaş derlemeler, her derleme için bir kez sayılır. |
+| Başarısız veya yavaş derlemeler | `builds_needing_attention` | Derleme başına bir kez sayılan başarısız veya yavaş derlemeler. |
 
 ### Derleme ve test süreleri
 
 | Metrik | Tanımlayıcı | Ne ölçer |
 | --- | --- | --- |
 | Ortalama süre | `average` | Seçilen çalıştırmaların ortalama süresi. |
-| Medyan süre | `p50` | Çalıştırma sürelerinin 50. yüzdelik değeri. |
-| 90. yüzdelik süre | `p90` | Çalıştırmaların %90’ının altında veya bu değerde kaldığı süre. |
-| 99. yüzdelik süre | `p99` | Çalıştırmaların %99’unun altında veya bu değerde kaldığı süre. |
-| Yavaş derleme eşiği | `slow_build_threshold` | 90. yüzdelik süre veya milisaniye cinsinden sabit sınırınız. |
+| Medyan süre | `p50` | Çalıştırma sürelerinin 50. yüzdelik dilimi. |
+| 90. persentil süresi | `p90` | Çalıştırmaların %90'ının bu değerde veya altında kaldığı süre. |
+| 99. yüzdelik dilim süresi | `p99` | Çalıştırmaların %99'unun bu değerde veya altında kaldığı süre. |
+| Yavaş derleme eşiği | `slow_build_threshold` | 90. yüzdelik dilim süresi veya milisaniye cinsinden sabit sınırınız. |
 
-Test süresi metrikleri, Tuist’te kaydedilen test çalıştırmalarını kullanır. Yavaş derleme eşiği yalnızca derlemeler için geçerlidir: bir derlemenin süresi bu eşiği aştığında yavaş kabul edilir. İptal edilen derlemeler ayrı sayılır ve derleme başarı oranına dahil edilmez.
+Test süresi ölçümleri, Tuist'te kaydedilen test çalıştırmalarını kullanır. Yavaş derleme eşiği yalnızca derlemeler için geçerlidir: bir derleme, süresi bu eşiği aştığında yavaş kabul edilir. İptal edilen derlemeler ayrı olarak sayılır ve derleme başarı oranından hariç tutulur.
 
 ### Önbellek tasarrufları
 
 | Metrik | Tanımlayıcı | Ne ölçer |
 | --- | --- | --- |
-| Kümülatif görev zamanı tasarrufu (Gradle) | `cache_work_avoided` | Önbellek isabetleriyle kaçınılan tahmini görev yürütme süresinin toplamı. |
-| Kümülatif görev zamanı bildiren derlemeler | `cache_work_avoided_samples` | Tam bir tahmine sahip derlemeler. |
-| Bildirilen önbellek zamanı tasarrufu | `cache_time_saved` | Bildirilen geçen süre tasarruflarının toplamı. |
-| Önbellek zamanı tasarrufu bildiren derlemeler | `cache_time_saved_samples` | Geçerli bir tasarruf değerine sahip derlemeler. |
+| Kümülatif görev süresi tasarrufu (Gradle) | `cache_work_avoided` | Önbellek isabetleri sayesinde kaçınılan tahmini görev yürütme süresinin toplamı. |
+| Kümülatif görev süresini raporlayan derlemeler | `cache_work_avoided_samples` | Tam bir tahmine sahip derlemeler. |
+| Raporlanan önbellek süresi tasarrufu | `cache_time_saved` | Raporlanan geçen süre tasarruflarının toplamı. |
+| Önbellek süresi tasarrufunu raporlayan derlemeler | `cache_time_saved_samples` | Geçerli bir tasarruf değerine sahip derlemeler. |
 
-Gradle eklentisi, yerel ve uzak görev önbellek isabetleri için otomatik olarak kaçınılan tahmini işi bildirir. Her önbelleğe alınmış görev için, Gradle tarafından saklanan orijinal yürütme süresinden görevin geri yükleme süresini çıkarır; minimum değer sıfırdır. Derleme tahmini bu değerleri toplar. Paralel görevler örtüşebileceğinden bu, kümülatif görev zamanıdır, geçen derleme zamanı tasarrufu değildir. Güncel ve atlanan görevler hariç tutulur.
+Gradle eklentisi, yerel ve uzak görev önbellek isabetleri için kaçınılan tahmini işi otomatik olarak raporlar. Önbelleğe alınan her görev için, görevin geri yükleme süresini Gradle tarafından saklanan orijinal yürütme süresinden çıkarır (minimum sıfır olacak şekilde). Derleme tahmini bu değerleri toplar. Paralel görevler çakışabilir, bu nedenle bu kümülatif görev süresidir, geçen derleme süresi tasarrufu değil. Güncel ve atlanan görevler hariç tutulur.
 
-Görev önbellek isabeti olmayan bir derleme sıfır bildirir. Herhangi bir önbelleğe alınmış görevin orijinal zamanlaması eksikse, telemetri eksikse veya özel meta veri haritasında yer yoksa eklenti tahmini atlar. Daha eski eklenti sürümleri ve diğer derleme sistemleri bunu bildirmez. Kapsamı kontrol etmek için bildirim sayısını toplam derleme sayısı ile karşılaştırın.
+Görev önbellek isabeti olmayan bir derleme sıfır raporlar. Önbelleğe alınan herhangi bir görev orijinal zamanlamasına sahip değilse, telemetri eksikse veya özel meta veri haritasında yer yoksa, eklenti tahmini atlar. Eski eklenti sürümleri ve diğer derleme sistemleri bunu raporlamaz. Kapsamı kontrol etmek için raporlama sayısını toplam derleme sayısı ile karşılaştırın.
 
-Bildirilen geçen süre tasarrufları `tuist.cache_time_saved_ms` meta verilerinden gelir. Bu metrik, otomatik tahminden ayrı kalır.
+Raporlanan geçen süre tasarrufları `tuist.cache_time_saved_ms` meta verilerinden gelir. Bu metrik, otomatik tahminden ayrı kalır.
 
-Hiçbir derleme bunları bildirmedikten sonra önbellek tasarruflarının değeri yoktur. Struo şu anda bu ölçümü kaydetmemektedir. Önbellek isabet ve ıskalama oranları bu veri kaynağı üzerinden kullanılamaz.
+Hiçbir derleme bunları raporlamadığında önbellek tasarruflarının bir değeri yoktur. Struo şu anda bu ölçümü kaydetmemektedir. Önbellek isabet ve ıskalama oranları bu veri kaynağı üzerinden kullanılamaz.
 
 ### Tablolar
 
@@ -60,51 +60,51 @@ Bu tanımlayıcılar, sorgunun `queryType` alanının değerleridir.
 
 | Tablo | Sorgu türü | İçerik |
 | --- | --- | --- |
-| İş yüküne göre sağlık | `buildWorkloads` | Derleme sayısı, başarı oranı, medyan ve 90. yüzdelik süre. |
-| Başarısızlık kategorileri | `buildFailureReasons` | Tüm başarısızlıklar ve başarısızlık kategorisine göre sayılar. |
-| Son başarısız derlemeler | `buildRecentFailures` | En son 100 başarısızlık, Tuist bağlantılarıyla birlikte. |
+| İş yüküne göre sağlık | `buildWorkloads` | Derleme sayısı, başarı oranı, medyan ve 90. yüzdelik dilim süresi. |
+| Hata kategorileri | `buildFailureReasons` | Hata kategorisine göre tüm hatalar ve sayıları. |
+| Son başarısız derlemeler | `buildRecentFailures` | Tuist bağlantılarıyla birlikte son 100 hata. |
 
-Son başarısızlıklar başlangıç zamanı, süre, kullanıcı, dal ve istenen görevleri içerir. Başarısızlık kategorileri `verification`, `infrastructure_tooling` ve `unknown` şeklindedir.
+Son hatalar başlangıç zamanını, süreyi, kullanıcıyı, dalı ve istenen görevleri içerir. Hata kategorileri şunlardır: `verification`, `infrastructure_tooling` ve `unknown`.
 
-İş yükü özetleri ve dal/iş yükü değer listeleri en fazla 1000 değer döndürür. Derleme sağlığı değişken sorguları son 90 günü kullanır; eski Gradle değişken sorguları mevcut geçmiş penceresini korur. Bazel, araç tarafından bildirilen derleme kullanıcısını gösterir. Diğer entegrasyonlar, raporlama kimlik bilgisiyle ilişkili hesabı gösterir. Kaydedilmiş bir kullanıcı olmadığında, geçmiş Bazel ve Struo çalıştırmaları ile proje kimlik bilgileriyle bildirilen Struo çalıştırmaları Bilinmeyen olarak görünür.
+İş yükü özetleri ve dal/iş yükü değer listeleri en fazla 1000 değer döndürür. Derleme sağlığı değişken sorguları son 90 günü kullanır; eski Gradle değişken sorguları mevcut geçmiş pencerelerini korur. Bazel, araç tarafından raporlanan derleme kullanıcısını gösterir. Diğer entegrasyonlar, raporlama kimlik bilgisiyle ilişkili hesabı gösterir. Kayıtlı bir kullanıcı olmadığında, geçmiş Bazel ve Struo çalıştırmaları ile proje kimlik bilgileriyle raporlanan Struo çalıştırmaları Bilinmiyor olarak görünür.
 
-Eşleşen başarısızlıkları bulmak için Derleme Çalıştırmaları'nda Başarısızlık kategorisi filtresini kullanın. Kategori, anlamını açıklayan bir bilgi ipucuyla birlikte derleme ayrıntılarında görünür; varsayılan genel bakış ve Derleme Çalıştırmaları tabloları mevcut sütunlarını korur. Başarılı, iptal edilen ve tamamlanmamış derlemelerin başarısızlık kategorisi yoktur. Gradle’ın Önbellek Analitiği kartı ve derleme ayrıntıları Kümülatif görev zamanı tasarrufunu gösterir; araç ipucu tahmini ve paralel görevlerin etkisini açıklar. Önbellek widget'ı, seçilen aralığı aynı filtreleri kullanarak hemen önceki eşit uzunluktaki dönemle karşılaştırır. Karşılaştırmalar nötrdür: daha büyük bir toplam daha fazla derlemeyi yansıtabilir. Eksik önceki tahminler karşılaştırma göstermez; kaydedilmiş sıfır taban çizgisi yüzde yerine mutlak artışı gösterir.
+Eşleşen hataları bulmak için Derleme Çalıştırmalarındaki Hata kategorisi filtresini kullanın. Kategori, derleme ayrıntılarında anlamını açıklayan bir bilgi ipucuyla birlikte görünür; varsayılan genel bakış ve Derleme Çalıştırmaları tabloları mevcut sütunlarını korur. Başarılı, iptal edilmiş ve tamamlanmamış derlemelerin hata kategorisi yoktur. Gradle'ın Önbellek Analizi kartı ve derleme ayrıntıları Kümülatif görev süresi tasarrufunu gösterir; araç ipucu tahmini ve paralel görevlerin etkisini açıklar. Önbellek widget'ı, seçilen aralığı aynı filtreleri kullanarak hemen önceki aynı uzunluktaki dönemle karşılaştırır. Karşılaştırmalar nötrdür: daha büyük bir toplam daha fazla derlemeyi yansıtabilir. Eksik önceki tahminler karşılaştırma göstermez; kayıtlı bir sıfır taban çizgisi, yüzde yerine mutlak artışı gösterir.
 
 ## Standart pano {#what-you-can-query}
 
-[Derleme sağlığı panosunu](https://github.com/tuist/tuist/blob/main/grafana-datasource/src/dashboards/build-health.json) içe aktarın, ardından veri kaynağınızı ve projenizi seçin. Derleme sayısı, başarı oranı, medyan ve 90. yüzdelik süreler, yavaş derleme eşiği, nötr başarısız veya yavaş derleme sayısı, gruplandırılmış önbellek tasarrufları ve raporlama kapsamı ile üç başarısızlık ve iş yükü tablosunu içerir. Gerektiğinde diğer kullanılabilir metrikler için paneller ekleyin. Otomatik yavaş eşik, seçilen dönemin kendi 90. yüzdelik değeridir; bunun üzerindeki derlemeler mutlaka bir gerilemeyi göstermez. Süre hedefi uyarıları için sabit bir eşik ayarlayın. Önbellek panelleri, kapsamının yanında Gradle’ın otomatik kümülatif görev zamanı tahminine öncelik verir, ardından kendi kapsamlarının yanında açıkça bildirilen geçen süre tasarruflarını sunar.
+İçe aktar [derleme sağlığı panosu](https://github.com/tuist/tuist/blob/main/grafana-datasource/src/dashboards/build-health.json), ardından veri kaynağınızı ve projenizi seçin. Derleme sayısını, başarı oranını, medyan ve 90. yüzdelik dilim sürelerini, yavaş derleme eşiğini, nötr bir başarısız veya yavaş derleme sayısını, gruplandırılmış önbellek tasarruflarını ve raporlama kapsamını ve üç hata ile iş yükü tablosunu içerir. Gerekirse diğer kullanılabilir metrikler için paneller ekleyin. Otomatik yavaş eşiği, seçilen dönemin kendi 90. yüzdelik dilimidir; bunun üzerindeki derlemeler mutlaka bir gerilemeyi göstermez. Süre hedefi uyarıları için sabit bir eşik belirleyin. Önbellek panelleri, Gradle'ın otomatik kümülatif görev süresi tahminini kapsamının yanında önceliklendirir, ardından kendi kapsamlarının yanında açıkça raporlanan geçen süre tasarrufları gelir.
 
 ## Derleme sistemleri {#build-systems}
 
-Derleme sağlığı sorguları ve standart pano Bazel, Cargo, Struo, Gradle ve Xcode'u destekler. Tuist, derleme sistemini projenizden seçer. Karışık projeler şu anda derleme sağlığı sorguları veya standart pano tarafından desteklenmemektedir.
+Derleme sağlığı sorguları ve standart pano Bazel, Cargo, Struo, Gradle ve Xcode'u destekler. Tuist, derleme sistemini projenizden seçer. Karma projeler şu anda derleme sağlığı sorguları veya standart pano tarafından desteklenmemektedir.
 
-| Derleme sistemi | İş yükü | İptal bildirme | Önbellek tasarrufları |
+| Derleme sistemi | İş yükü | İptal raporlama | Önbellek tasarrufları |
 | --- | --- | --- | --- |
-| Bazel | Komut | Çıkış kodu 8, `run` hariç | Özel meta veri gerektirir |
-| Cargo | Komut | Ayrılmaz; sayı sıfırdır | Geçen süre tasarrufları özel meta veri gerektirir; derleyici işinden kaçınılması geçen süre tasarrufu değildir |
-| Struo | Komut türü | Kaydedilen iptal nedeni | Kaydedilmedi |
-| Gradle | Görev grubu | Bildirilen iptaller | Otomatik işten kaçınma tahmini; geçen süre tasarrufları özel meta veri gerektirir |
-| Xcode | Şema | Ayrılmaz; sayı sıfırdır | Özel meta veri gerektirir |
+| Bazel | Komut | Çıkış kodu 8, `run` hariç | Özel üst veri gerektirir |
+| Cargo | Komut | Ayırt edilmez; sayı sıfırdır | Geçen süre tasarrufları özel üst veri gerektirir; önlenen derleyici işi geçen süre tasarrufu değildir |
+| Struo | Komut türü | Kaydedilmiş iptal nedeni | Kaydedilmedi |
+| Gradle | Görev grubu | Bildirilen iptaller | Otomatik önlenen iş tahmini; geçen süre tasarrufları özel üst veri gerektirir |
+| Xcode | Şema | Ayırt edilmez; sayı sıfırdır | Özel üst veri gerektirir |
 
-İşleme kayıtları ve tamamlanmamış çalıştırmalar hariç tutulur. Bazel; derleme, test, çalıştırma ve kapsam komutlarını içerir. Struo; sonlandırılmış derleme, test ve genel çalıştırmaları içerir. Cargo; `build`, `check` ve `test-build` gibi derleme komutlarını içerir; eski test yürütme raporları derleme sağlığına dahil edilmez. Cargo'daki son başarısızlıklar, varsa kaydedilen başlangıç zamanını kullanır, yoksa ekleme zamanına düşer; eksik süreler sıfır yerine mevcut değil olarak kalır.
+İşlem kayıtları ve tamamlanmamış çalıştırmalar hariçtir. Bazel; build, test, run ve coverage komutlarını içerir. Struo; sonlandırılmış build, test ve genel çalıştırmaları içerir. Cargo; `build` gibi build komutlarını içerir, `check` ve `test-build`; eski test çalıştırma raporları build sağlığından hariçtir. Cargo'daki son hatalar, varsa kayıtlı başlangıç zamanını kullanır, yoksa ekleme zamanına döner; eksik süreler sıfır yerine kullanılamaz olarak kalır.
 
-Gradle, görevleri öncelik sırasına göre enstrümante testler, birim testler, lint/kontroller, birleştirme/paketleme veya Diğer olarak gruplar. Her derleme tek bir iş yüküne aittir. Özel meta veriler, Xcode, Bazel, Cargo ve Gradle için iş yüklerini geçersiz kılabilir.
+Gradle görevleri; enstrümanlı testler, birim testleri, lint/checks, assemble/package veya Diğer şeklinde, bu öncelik sırasına göre gruplandırır. Her build bir iş yüküne aittir. Özel üst veriler Xcode, Bazel, Cargo ve Gradle için iş yüklerini geçersiz kılabilir.
 
-### Başarısızlık kategorileri
+### Hata kategorileri
 
-| Kategori | Anlamı | Kaydedilen kanıt |
+| Kategori | Anlam | Kaydedilmiş kanıt |
 | --- | --- | --- |
-| `verification` | Kod derleme, bağlama, testler veya kontrollerde başarısız oldu. | Gradle doğrulama veya derleme istisnaları ve bilinen başarısız görev türleri; Xcode derleyici ve bağlayıcı sorunları; Bazel yapılandırılmış sıfır dışı derleyici/test eylem sonuçları; Cargo kaydedilen başarısız rustc derlemeleri; Struo test başarısızlıkları veya derleme, bağlama, test, lint veya kontrol olarak açıkça belirtilen başarısız eylemler. |
-| `infrastructure_tooling` | Derleme, araçları, bağımlılıkları veya ortamı başarısız olduğu için normal şekilde çalıştırılamadı. | Gradle yapılandırma, bağımlılık çözümleme, giriş/çıkış veya bellek hataları; Bazel yapılandırılmış altyapı hataları ve [belgelenmiş çıkış kodları](https://bazel.build/run/scripts); Struo altyapı eylem hataları. |
-| `unknown` | Rapor, başarısızlığı sınıflandırmak için yeterli kanıt içermiyor. | Keyfi komutlar, eksik tanılar ve yapılandırılmış kanıt içermeyen eski raporlar. |
+| `verification` | Kod derleme, bağlama, testler veya kontrollerde başarısız oldu. | Gradle doğrulama veya derleme istisnaları ve bilinen başarısız görev türleri; Xcode derleyici ve bağlayıcı sorunları; Bazel yapılandırılmış sıfır olmayan derleyici/test işlemi sonuçları; Cargo kayıtlı başarısız rustc derlemeleri; Struo test hataları veya derleme, bağlama, test, lint veya check olarak açıkça bildirilen başarısız işlemler. |
+| `infrastructure_tooling` | Araçları, bağımlılıkları veya ortamı başarısız olduğu için build normal şekilde çalıştırılamadı. | Gradle yapılandırma, bağımlılık çözümleme, giriş/çıkış veya bellek hataları; Bazel yapılandırılmış altyapı hataları ve [belgelenmiş çıkış kodları](https://bazel.build/run/scripts); Struo altyapı işlem hataları. |
+| `unknown` | Rapor, hatayı sınıflandırmak için yeterli kanıt içermiyor. | Keyfi komutlar, eksik tanılar ve yapılandırılmış kanıtı olmayan eski raporlar. |
 
-Derleme betiklerindeki hatalar dahil olmak üzere Gradle yapılandırma aşaması hataları, görev yürütmesi devam edemediği için altyapı/araçlar altında gruplanır.
+Build betiklerindeki hatalar dahil olmak üzere Gradle yapılandırma aşaması hataları, görev yürütmesi devam edemediği için altyapı/araçlar altında gruplandırılır.
 
-Açık kategori meta verisi veya kaydedilmiş başarısız bir rustc derlemesi olmayan Cargo hataları `unknown` olarak kalır; başarısız bir `check` veya `test-build` komutu tek başına bir doğrulama hatası oluşturmaz. Cargo görev yeniden kullanım sayaçları ve tahmini derleyici işinden kaçınma, hiçbir zaman geçen süre önbellek tasarruflarını veya Gradle'ın kümülatif görev zamanı metriğini sağlamaz.
+Açık kategori üst verisi veya kaydedilmiş başarısız bir rustc derlemesi olmayan Cargo hataları `unknown` olarak kalır; yalnızca başarısız bir `check` veya `test-build` komutu bir doğrulama hatası olduğunu kanıtlamaz. Cargo görev yeniden kullanım sayaçları ve tahmini önlenen derleyici işi, hiçbir zaman geçen süre önbellek tasarrufu veya Gradle'ın kümülatif görev süresi ölçütünü sağlamaz.
 
-Açık `tuist.failure_category` meta verisi otomatik sınıflandırmayı geçersiz kılar. Aksi takdirde, bir derlemede her ikisi de meydana geldiğinde altyapı kanıtı doğrulamaya göre önceliklidir. Başarısız olan keyfi bir betiğin derleyici veya test hatası olduğu varsayılmaz. Tarihsel raporlar Tuist'in zaten sakladığı kanıtları kullanabilir, ancak yeni muhabir alanları eksik bilgileri geriye dönük olarak doldurmaz. Otomatik muhabir meta verileri, mevcut 20 girişlik özel meta veri sınırı içindeki kullanılabilir alanı kullanır.
+Açık `tuist.failure_category` üst verisi otomatik sınıflandırmayı geçersiz kılar. Aksi takdirde, bir build'de her ikisi de oluştuğunda altyapı kanıtı doğrulamaya göre önceliklidir. Başarısız bir keyfi betik, bir derleyici veya test hatası olarak varsayılmaz. Geçmiş raporlar Tuist'in zaten depoladığı kanıtları kullanabilir, ancak yeni raporlayıcı alanları eksik bilgileri geri doldurmaz. Otomatik raporlayıcı üst verisi, mevcut 20 girişlik özel üst veri sınırı içindeki kullanılabilir alanı kullanır.
 
-`buildFailureReasons` yanıtı, uyumluluk için `all` satırını korur. Standart pano, bu toplamı Başarısızlık kategorileri grafiğinden filtreler ve toplam başarısızlıkları ayrı olarak gösterir. Eski `gradleFailureReasons` sorgusu, orijinal üç kategori satırını korur.
+`buildFailureReasons` yanıtı uyumluluk için `all` satırını korur. Standart gösterge panosu bu toplamı Hata kategorileri grafiğinden filtreler ve toplam hataları ayrı gösterir. Eski `gradleFailureReasons` sorgusu orijinal üç kategori satırını korur.
 
 ## Sorgu seçenekleri {#query-options}
 
@@ -121,34 +121,34 @@ Sayısal sorgular şu `queryType` değerlerini kullanır:
 | Sonuç | Değer | Davranış |
 | --- | --- | --- |
 | Zaman serisi | `series` | Her aralık için bir değer. |
-| Tüm dönem | `total` | Aralıktaki tüm çalıştırmalardan hesaplanan tek bir değer. |
+| değerlendirme penceresi boyunca tek bir değer için veya bir zaman serisini tek bir değere indirgemek için. Tüm dönem modunda süre sorguları için bir seri seçin. | `total` | Aralıktaki tüm çalıştırmalardan hesaplanan tek bir değer. |
 
-Filtre etiketleri şu sorgu alanlarına eşlenir:
+Filtre etiketleri şu sorgu alanlarıyla eşleşir:
 
-| Filtre | Sorgu alanı | Kullanılabilir olduğu yerler |
+| Filtre | Sorgu alanı | Geçerli olduğu yer |
 | --- | --- | --- |
 | Ortam | `environment` | Tüm sorgular |
 | Dal | `gitBranch` | Derleme sağlığı sorguları ve tabloları |
 | İş yükü | `workload` | Derleme sağlığı sorguları ve tabloları |
 | Durum | `status` | Derleme sağlığı sorguları, tabloları ve Xcode süreleri |
 | Şema | `scheme` | Xcode derleme ve test süreleri |
-| Yapılandırma | `configuration` | Xcode derleme süreleri |
+| Veri kaynağını ekleyin ve şunları ayarlayın: | `configuration` | Xcode derleme süreleri |
 | Derleme türü | `category` | Xcode derleme süreleri |
 
-Ortam değerleri `any`, `ci` (otomatik derlemeler) ve `local` şeklindedir. Durum değerleri `success`, `failure` ve derleme sağlığı sorguları için `cancelled` şeklindedir; tüm durumları dahil etmek için değeri belirtmeyin. Derleme türü değerleri `clean` ve `incremental` şeklindedir; her ikisini de dahil etmek için değeri belirtmeyin.
+Ortam değerleri `any`, `ci` (otomatik derlemeler) ve `local` olabilir. Durum değerleri `success`, `failure` ve derleme sağlığı sorguları için `cancelled` olabilir; tüm durumları dahil etmek için değeri boş bırakın. Derleme türü değerleri `clean` ve `incremental` olabilir; her ikisini de dahil etmek için değeri boş bırakın.
 
-Boş derleme sağlığı aralıklarında sıfır sayım vardır ve ortalama süre, süre yüzdelik dilimi veya başarı oranı değeri bulunmaz. Yavaş derleme eşiği yine de seçilen tam aralığı kullanır. Ayrı test süresi sorgusu, boş zaman serisi aralıkları için sıfır döndürür. Tüm dönem yüzdelik dilimleri, aralık yüzdelik dilimlerinden değil, çalıştırmalardan hesaplanır. Derleme sağlığı yüzdelik dilimleri kesin toplamayı kullanır; ayrı Xcode ve test süresi sorguları yaklaşık yüzdelik dilimler kullanır.
+Boş derleme sağlığı aralıkları sıfır sayıma sahiptir ve ortalama süre, süre yüzdelik dilimi veya başarı oranı değeri içermez. Yavaş derleme eşiği yine de seçilen tam aralığı kullanır. Ayrı test süresi sorgusu, boş zaman serisi aralıkları için sıfır döndürür. Tüm dönem yüzdelik dilimleri, aralık yüzdelik dilimlerinden ziyade çalıştırmalardan hesaplanır. Derleme sağlığı yüzdelik dilimleri tam toplama kullanır; ayrı Xcode ve test süresi sorguları ise yaklaşık yüzdelik dilimler kullanır.
 
-Derleme sağlığı zaman serileri, görünür kalması için seçilen aralığın başlangıcına kısmi ilk kovayı yerleştirir. Eski Gradle sorguları orijinal kova zaman damgalarını korur.
+Derleme sağlığı zaman serileri, görünür kalması için seçilen aralığın başlangıcına kısmi bir ilk kova yerleştirir. Eski Gradle sorguları orijinal kova zaman damgalarını korur.
 
 Tüm sorgular 366 güne kadar olan tarih aralıklarını kabul eder. Sınırları ve zaman damgaları farklıdır:
 
 | Sorgu | Kullanılan zaman damgası | Aralık sınırları |
 | --- | --- | --- |
-| Derleme sağlığı: Xcode, Bazel, Cargo, Gradle | Kayıt ekleme zamanı | Başlangıcı içerir, bitişi hariç tutar |
-| Derleme sağlığı: Struo | Çalıştırma başlangıç zamanı | Başlangıcı içerir, bitişi hariç tutar |
-| Xcode derleme süreleri | Kayıt ekleme zamanı | Başlangıcı ve bitişi hariç tutar |
-| Test süreleri | Kaydedilen çalışma zamanı | Başlangıcı ve bitişi içerir |
+| Derleme sağlığı: Xcode, Bazel, Cargo, Gradle | Kayıt ekleme zamanı | Başlangıcı içerir, bitişi içermez |
+| Derleme sağlığı: Struo | Çalıştırma başlangıç zamanı | Başlangıcı içerir, bitişi içermez |
+| Xcode derleme süreleri | Kayıt ekleme zamanı | Başlangıcı ve bitişi içermez |
+| Test süreleri | Kaydedilen çalışma süresi | Başlangıcı ve bitişi içerir |
 
 ### Pano değişkenleri
 
@@ -159,7 +159,7 @@ Projeler ve desteklenen filtreler için pano değişkenlerini kullanın. Dal ve 
 | Dal | `buildBranches account/project` |
 | İş yükü | `buildWorkloads account/project` |
 
-Filtreler tek bir kesin değeri kabul eder. Dal ve iş yükü değişkenleri için Tümü seçeneğinin özel değerini `__tuist_all__` olarak ayarlayın. Diğer filtreler yerleşik Herhangi biri seçeneğini veya boş bir değeri kullanır. Çoklu seçimler ve düzenli ifadeler desteklenmez.
+Filtreler tam olarak bir değer kabul eder. Dal ve iş yükü değişkenleri için Tüm seçeneğinin özel değerini `__tuist_all__` olarak ayarlayın. Diğer filtreler yerleşik Herhangi biri seçeneğini veya boş bir değeri kullanır. Çoklu seçimler ve düzenli ifadeler desteklenmez.
 
 ## Özel meta verileri raporlama {#custom-metadata}
 
@@ -169,8 +169,8 @@ Xcode, Bazel, Cargo ve Gradle derlemeleri şu isteğe bağlı meta veri değerle
 | --- | --- |
 | `tuist.workload` | Varsayılan gruplandırmayı değiştiren bir iş yükü adı. |
 | `tuist.failure_category` | `verification` veya `infrastructure_tooling`. |
-| `tuist.cache_work_avoided_ms` | Yalnızca Gradle. Otomatik olarak raporlanan, 365 güne kadar tamsayı milisaniye cinsinden işten kaçınılan tahmini. |
-| `tuist.cache_time_saved_ms` | 0'dan 31.536.000.000'e (365 gün) kadar tamsayı milisaniye. |
+| `tuist.cache_work_avoided_ms` | Yalnızca Gradle. 365 güne kadar tam sayı milisaniye cinsinden otomatik olarak raporlanan işten kaçınma tahmini. |
+| `tuist.cache_time_saved_ms` | 0 ile 31.536.000.000 (365 gün) arasında tam sayı milisaniye. |
 
 Bunları derleme entegrasyonunuzun özel meta veri yapılandırması aracılığıyla sağlayın:
 
@@ -186,65 +186,65 @@ Bunları derleme entegrasyonunuzun özel meta veri yapılandırması aracılığ
 }
 ```
 
-Önbellek tasarruflarını yalnızca o derleme için geçen süre ölçümünüz veya belgelenmiş bir tahmininiz varsa bildirin. Görevler eşzamanlı çalıştığında, önbellek isabetleri ve kümülatif görev süreleri tek başına geçen süredeki tasarrufu belirleyemez. Eksik önbellek tasarrufları bilinmiyor olarak kalır. Eksik hata kategorisi meta verileri, [Derleme sistemleri](#build-systems) altında açıklandığı gibi kaydedilmiş kanıtlara geri döner. Veri saklama süresi değişmemiştir.
+Önbellek tasarruflarını yalnızca o derleme için geçen süre ölçümünüz veya belgelenmiş bir tahmininiz varsa raporlayın. Görevler eşzamanlı çalışırken yalnızca önbellek isabetleri ve kümülatif görev süreleri geçen tasarrufları belirleyemez. Eksik önbellek tasarrufları bilinmez kalır. Eksik hata kategorisi meta verileri, aşağıda açıklandığı gibi kayıtlı kanıtlara geri döner [Derleme sistemleri](#build-systems). Veri saklama süresi değişmemiştir.
 
 ## Uyarılar ve Slack {#alerts-and-slack}
 
-Sayısal bir metrikle Grafana tarafından yönetilen bir uyarı kuralı oluşturun. Örneğin:
+Sayısal bir metrik içeren Grafana tarafından yönetilen bir uyarı kuralı oluşturun. Örneğin:
 
 | Metrik | Tanımlayıcı | Örnek koşul |
 | --- | --- | --- |
 | Derleme başarı oranı | `success_rate` | %99'un altında |
 | Başarısız derlemeler | `failed_builds` | Sıfırın üzerinde |
-| 90. yüzdelik dilim süresi | `p90` | Ekibinizin süre sınırının üzerinde |
+| 90. persentil süresi | `p90` | Ekibinizin süre sınırının üzerinde |
 
-Değerlendirme penceresi boyunca tek bir değer elde etmek için **Tüm dönem** modunu kullanın veya bir zaman serisini tek bir değere indirin. Tüm dönem modundaki süre sorguları için tek bir seri seçin.
+Kullanın **değerlendirme penceresi boyunca tek bir değer için veya bir zaman serisini tek bir değere indirgemek için. Tüm dönem modunda süre sorguları için bir seri seçin.** Sabit proje ve filtre değerleri kullanın. Arka plan uyarı değerlendirmesi sırasında pano değişkenleri kullanılamaz.
 
-- Sabit proje ve filtre değerleri kullanın. Arka plan uyarı değerlendirmesi sırasında pano değişkenleri kullanılamaz.
-- Uyarılar için sayısal sorgular kullanın. Bir iş yükünü izlemek için derleme sağlığı sorgusunu o iş yüküne göre filtreleyin.
-- Derleme veya bildirilen önbellek tasarrufu olmayan aralıklar için kuralın veri yok davranışını ayarlayın.
+- Uyarılar için sayısal sorgular kullanın. Bir iş yükünü izlemek için bir derleme sağlığı sorgusunu o iş yüküne göre filtreleyin.
+- Derleme olmayan veya raporlanan önbellek tasarrufu bulunmayan aralıklar için kuralın veri yok davranışını ayarlayın.
+- Şunu yapılandırın:
 
-Bir [Slack iletişim noktası](https://grafana.com/docs/grafana/latest/alerting/configure-notifications/manage-contact-points/integrations/configure-slack/) yapılandırın ve kuralı Grafana'nın bildirim politikası aracılığıyla bu noktaya yönlendirin. Grafana bildirimleri gönderir ve Slack kimlik bilgilerini saklar.
+Slack iletişim noktası [ve kuralı Grafana'nın bildirim politikası aracılığıyla ona yönlendirin. Grafana bildirimleri gönderir ve Slack kimlik bilgilerini saklar.](https://grafana.com/docs/grafana/latest/alerting/configure-notifications/manage-contact-points/integrations/configure-slack/) Mevcut panoları yükseltme
 
-## Mevcut panoları yükseltme {#upgrading}
-
-Mevcut süre panelleri sorgularını, filtrelerini, seri adlarını ve birimlerini korur. Kaydedilen Gradle sağlık panelleri ve değişkenleri de çalışmaya devam eder.
+## Mevcut süre panelleri sorgularını, filtrelerini, seri adlarını ve birimlerini korur. Kaydedilen Gradle sağlık panelleri ve değişkenleri de çalışmaya devam eder. {#upgrading}
 
 Paylaşılan derleme sağlığı sorgularını kullanmak için standart panoyu ayrı olarak içe aktarın. Mevcut panolar otomatik olarak geçirilmez. Paylaşılan sorgular, derleme sağlığı uç noktalarını sağlayan bir Tuist sunucusu gerektirir; mevcut süre sorguları eski sunucularla da çalışmaya devam eder.
 
-## Gereksinimler {#requirements}
+Gereksinimler
 
-- Grafana 10.4 veya daha yenisi.
-- Grafiklerini oluşturmak istediğiniz projeleri ve metrikleri okuma iznine sahip bir Tuist jetonu. Aşağıdaki [Kimlik Doğrulama](#authentication) bölümüne bakın.
+## Grafana 10.4 veya daha yenisi. {#requirements}
+
+- Grafiklerini oluşturmak istediğiniz projeleri ve metrikleri okuma iznine sahip bir Tuist belirteci. Bakınız
+- Kimlik doğrulama [Kimlik Doğrulama](#authentication) Kimlik doğrulama
 
 ## Kimlik Doğrulama {#authentication}
 
-Panolar ve arka plan uyarı değerlendirmesi için bir <.localized_link href="/guides/server/authentication#account-tokens">hesap jetonu</.localized_link> kullanın. Derleme metrikleri için `project:builds:read`, test süreleri için `project:tests:read` izni verin ve grafiklerini oluşturmak istediğiniz projelere erişimi kısıtlayın. Yalnızca kullandığınız metrikler için gereken kapsamlar gereklidir. Bir tane oluşturmak için <.localized_link href="/guides/server/authentication#creating-an-account-token">jeton oluşturma talimatlarını</.localized_link> izleyin.
+Panolar ve arka plan uyarı değerlendirmesi için bir <.localized_link href="/guides/server/authentication#account-tokens">hesap belirteci</.localized_link> kullanın. Derleme ölçümleri için `project:builds:read` ve test süreleri için `project:tests:read` yetkisi verin ve grafiklerini oluşturmak istediğiniz projelere erişimi kısıtlayın. Yalnızca kullandığınız ölçümlerin kapsamları gereklidir. Bir tane oluşturmak için <.localized_link href="/guides/server/authentication#creating-an-account-token">belirteç oluşturma talimatlarını</.localized_link> izleyin.
 
-Entegrasyon, kendi projesi için mevcut proje jetonlarını ve kullanıcının okuma izinlerine sahip <.localized_link href="/guides/server/authentication#as-a-user">kullanıcı erişim jetonlarını</.localized_link> da kabul eder. Kullanıcı erişim jetonları kısa ömürlüdür. Grafana, sağladığınız jetonu saklar ve onu yenilemez veya yerel Tuist oturum açma bilgilerinizi yeniden kullanmaz; süresi dolduğunda değiştirin. Hesap jetonları, bir kullanıcının oturum açma oturumundan bağımsız olarak proje erişimini, izinleri ve sona erme süresini kontrol etmenize olanak tanır.
+Entegrasyon ayrıca kendi projesi için mevcut proje belirteçlerini ve kullanıcının okuma izinlerine sahip <.localized_link href="/guides/server/authentication#as-a-user">kullanıcı erişim belirteçlerini</.localized_link> de kabul eder. Kullanıcı erişim belirteçleri kısa ömürlüdür. Grafana, sağladığınız belirteci saklar ve onu yenilemez veya yerel Tuist oturum açma bilgilerinizi yeniden kullanmaz; süresi dolduğunda onu değiştirin. Hesap belirteçleri, bir kullanıcının oturum açma oturumundan bağımsız olarak proje erişimini, izinleri ve son kullanma tarihini kontrol etmenize olanak tanır.
 
-## Yapılandırma {#configuration}
+## Veri kaynağını ekleyin ve şunları ayarlayın: {#configuration}
 
-Veri kaynağını ekleyin ve şunları ayarlayın:
+Alan
 
-| Alan | Kaydedilen ayar | Notlar |
+| Kaydedilen ayar | Notlar | Sunucu URL'si |
 | --- | --- | --- |
-| Sunucu URL'si | `jsonData.url` | Varsayılan olarak `https://tuist.dev` değerine ayarlanır. |
-| Jeton | `secureJsonData.apiToken` | Şifrelenmiş olarak saklanan Tuist bearer jetonu. |
+| Sunucu URL'si | `jsonData.url` | Varsayılan değer `https://tuist.dev`. |
+| Tuist bearer belirteci, şifrelenmiş olarak saklanır. | `secureJsonData.apiToken` | Seçin |
 
-Bağlantıyı kontrol etmek için **Kaydet ve test et** seçeneğini belirleyin. Grafana erişilebilir projeleri listeler, ardından derleme ve test okuma izinlerini ilk projeye göre kontrol eder.
+Kaydet ve test et **bağlantıyı kontrol etmek için. Grafana erişilebilir projeleri listeler, ardından ilk projeye karşı derleme ve test okuma izinlerini kontrol eder.** Kurulum
 
-## Kurulum {#installation}
+## Grafana kataloğundan {#installation}
 
-### Grafana kataloğundan {#from-the-grafana-catalog}
+### Yayınlandıktan sonra, diğer tüm veri kaynakları gibi şuradan kurun: {#from-the-grafana-catalog}
 
-Yayınlandıktan sonra, herhangi bir diğer veri kaynağı gibi **Bağlantılar → Yeni bağlantı ekle → Tuist** yoluyla veya `grafana-cli plugins install tuist-metrics-datasource` komutuyla kurun.
+Bağlantılar → Yeni bağlantı ekle → Tuist **Bağlantılar → Yeni bağlantı ekle → Tuist**, veya `grafana-cli plugins install tuist-metrics-datasource` ile.
 
-### Yayınlanmadan önce (kendiniz barındırdığınız Grafana) {#before-it-is-published-self-hosted-grafana}
+### 90. persentil süresi {#before-it-is-published-self-hosted-grafana}
 
-Eklenti, katalog için onaylanana kadar imzasızdır. Kendi kendine barındırılan bir örnekte şunlardan birini yapabilirsiniz:
+Eklenti, katalogda onaylanana kadar imzasızdır. Kendi barındırdığınız bir örnekte şunlardan birini yapabilirsiniz:
 
-- **İmzasız olarak izin ver** — `allow_loading_unsigned_plugins` içine `tuist-metrics-datasource` ekleyin (veya `GF_PLUGINS_ALLOW_LOADING_UNSIGNED_PLUGINS=tuist-metrics-datasource`) ve derlenen eklentiyi eklentiler dizininize bırakın.
-- Örnekleriniz için **Özel olarak imzalayın** — `npm run sign -- --rootUrls https://grafana.example.com` (URL, örnek `root_url` ile eşleşmelidir), ardından zip dosyasını dağıtın.
+- **İmzasız kullanıma izin ver** — `tuist-metrics-datasource` eklentisini `allow_loading_unsigned_plugins` listesine ekleyin (veya `GF_PLUGINS_ALLOW_LOADING_UNSIGNED_PLUGINS=tuist-metrics-datasource` yapın) ve derlenen eklentiyi eklentiler dizinine kopyalayın.
+- **Özel olarak imzalayın** örnekleriniz için — `npm run sign -- --rootUrls https://grafana.example.com` (URL, örneğin `root_url` değeriyle eşleşmelidir), ardından zip dosyasını dağıtın.
 
-[Grafana Cloud, katalogdaki eklentileri zorunlu kılar](https://grafana.com/docs/grafana-cloud/learn-and-build/get-started/learn/find-and-use-plugins/) ve imzasız veya manuel olarak yüklenen eklentileri desteklemez.
+[Grafana Cloud, katalogdaki eklentileri gerektirir](https://grafana.com/docs/grafana-cloud/learn-and-build/get-started/learn/find-and-use-plugins/) ve imzasız veya manuel olarak yüklenen eklentileri desteklemez.

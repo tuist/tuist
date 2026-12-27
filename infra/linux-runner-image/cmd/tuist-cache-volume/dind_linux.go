@@ -586,41 +586,78 @@ func (d *daemon) switchRoot(source string) error {
 	defer cancel()
 	d.stop()
 	if out, err := d.run(ctx, "umount", d.dataRoot); err != nil {
-		return d.fallback(ctx, fmt.Errorf("unmount ephemeral data root: %s", strings.TrimSpace(string(out))), false)
+		return d.fallback(fmt.Errorf("unmount ephemeral data root: %s", strings.TrimSpace(string(out))), false)
 	}
 	if _, err := d.run(ctx, "mount", "-o", "loop", image, d.dataRoot); err != nil {
 		// The saved data root is one this kernel refuses. The job starts its own
 		// branch empty instead, and its teardown replaces the saved one.
 		if out, err := d.run(ctx, "mkfs.ext4", append(slices.Clone(dockerFormatArgs), image)...); err != nil {
-			return d.fallback(ctx, fmt.Errorf("format docker volume: %s", strings.TrimSpace(string(out))), false)
+			return d.fallback(fmt.Errorf("format docker volume: %s", strings.TrimSpace(string(out))), false)
 		}
 		if out, err := d.run(ctx, "mount", "-o", "loop", image, d.dataRoot); err != nil {
-			return d.fallback(ctx, fmt.Errorf("mount docker volume: %s", strings.TrimSpace(string(out))), false)
+			return d.fallback(fmt.Errorf("mount docker volume: %s", strings.TrimSpace(string(out))), false)
 		}
 		d.reset = true
 	}
+	if err := keepDockerCache(d.dataRoot); err != nil {
+		return d.fallback(err, true)
+	}
 	if err := d.start(); err != nil {
-		return d.fallback(ctx, err, true)
+		return d.fallback(err, true)
 	}
 	if err := d.ready(ctx); err != nil {
-		return d.fallback(ctx, err, true)
+		return d.fallback(err, true)
 	}
 	d.state, d.source = "volume", source
 	var snapshotErr error
 	d.base, snapshotErr = d.snapshot(ctx, "")
 	if snapshotErr != nil {
-		return d.fallback(ctx, snapshotErr, true)
+		return d.fallback(snapshotErr, true)
 	}
 	d.ledger = readDockerLedger(dockerLedgerFile(d.dataRoot))
 	return nil
 }
 
-// fallback restores the ephemeral data root and reports cause.
-func (d *daemon) fallback(ctx context.Context, cause error, mounted bool) error {
+// dockerCacheDirectories are the parts of a saved data root a job may reuse:
+// images, their layers, build cache, BuildKit volumes and the ledger.
+var dockerCacheDirectories = []string{"buildkit", "image", "overlay2", "tuist", "volumes"}
+
+// keepDockerCache removes everything else from the saved data root mounted at
+// root, before dockerd starts on it. Teardown removes only what dockerd lists,
+// and a job is root over its data root, so it could save a container, plugin or
+// swarm service there that dockerd would start, privileged, in a later job.
+func keepDockerCache(root string) error {
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return fmt.Errorf("read docker volume: %w", err)
+	}
+	for _, entry := range entries {
+		if entry.IsDir() && slices.Contains(dockerCacheDirectories, entry.Name()) {
+			continue
+		}
+		// BuildKit's worker ID: under another one it drops the whole build cache.
+		if entry.Type().IsRegular() && entry.Name() == "engine-id" {
+			continue
+		}
+		if err := os.RemoveAll(filepath.Join(root, entry.Name())); err != nil {
+			return fmt.Errorf("clear docker volume: %w", err)
+		}
+	}
+	return nil
+}
+
+// fallback restores the ephemeral data root and reports cause. It has its own
+// deadline, as the switch may have used up its own, and leaves dockerd stopped
+// rather than start it on a saved data root it could not unmount.
+func (d *daemon) fallback(cause error, mounted bool) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
 	d.stop()
 	d.state, d.source = "ephemeral", ""
 	if mounted {
-		_, _ = d.run(ctx, "umount", d.dataRoot)
+		if out, err := d.run(ctx, "umount", d.dataRoot); err != nil {
+			return errors.Join(cause, fmt.Errorf("unmount docker volume: %s", strings.TrimSpace(string(out))))
+		}
 	}
 	_, _ = d.run(ctx, "mount", "-o", "loop", d.ephemeral, d.dataRoot)
 	if err := d.start(); err != nil {
@@ -787,6 +824,9 @@ func (d *daemon) merge(ctx context.Context, source string, report *dockerTeardow
 // startMergeDaemon runs a dockerd on the saved head's clone beside the job's,
 // with its own socket and state and no networking, and returns how to stop it.
 func (d *daemon) startMergeDaemon(ctx context.Context) (func(), error) {
+	if err := keepDockerCache(d.mergeRoot); err != nil {
+		return nil, err
+	}
 	config := d.mergeRoot + ".json"
 	if err := os.WriteFile(config, []byte("{}"), 0600); err != nil {
 		return nil, err

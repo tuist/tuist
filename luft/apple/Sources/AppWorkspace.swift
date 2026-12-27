@@ -422,21 +422,6 @@ struct AppWorkspace: View {
         openPlugin.flatMap { id in client.plugins.first { $0.id == id } }
     }
 
-    /// Plugins have no screen of their own yet, so say how to change one.
-    private func pluginPage(_ plugin: AppPlugin) -> some View {
-        ContentUnavailableView {
-            Label("Nothing Here Yet", systemImage: plugin.symbol)
-        } description: {
-            Text("This plugin only has a name and an icon. Ask in a thread to change or delete it.")
-        } actions: {
-            Button("New Thread") { client.startConversation() }
-        }
-        .navigationTitle(Text(verbatim: plugin.name))
-        #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-        #endif
-    }
-
     private var updateButton: some View {
         Button { Task { await updater.install() } } label: {
             Label(updater.installing ? "Updating…" : "Update Available", systemImage: "arrow.down.circle")
@@ -452,7 +437,7 @@ struct AppWorkspace: View {
         Group {
             if let plugin {
                 if compact {
-                    pluginPage(plugin)
+                    PluginView(client: client, plugin: plugin).id(plugin.id)
                 } else {
                     emptyContentColumn
                 }
@@ -518,7 +503,7 @@ struct AppWorkspace: View {
 
     @ViewBuilder private var detailColumn: some View {
         if let plugin, !compact {
-            NavigationStack { pluginPage(plugin) }.id(plugin.id)
+            NavigationStack { PluginView(client: client, plugin: plugin) }.id(plugin.id)
         } else {
             sectionDetail
         }

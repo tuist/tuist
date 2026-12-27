@@ -155,6 +155,23 @@ defmodule TuistWeb.UserPasskeyControllerTest do
     assert conn |> recycle() |> post(~p"/users/log_in/passkey", assertion) |> get_session(:user_token)
   end
 
+  test "passkey sign-in is refused once its address used up its sign-ins", %{user: user} do
+    authenticator = authenticator()
+    register(login(user), authenticator, "MacBook")
+    {conn, options} = authentication_options(build_conn(), ~p"/users/log_in/passkey/options")
+    assertion = sign_assertion(authenticator, options, user_handle(user))
+
+    stub(Auth, :hit, fn conn -> call_original(Auth, :hit, [conn]) end)
+    for _ <- 1..10, do: assert({:allow, _} = Auth.hit(conn))
+
+    refute conn |> recycle() |> post(~p"/users/log_in/passkey", assertion) |> get_session(:user_token)
+
+    # The same assertion from another address shows that only the limit refused it.
+    assert %{recycle(conn) | remote_ip: {198, 51, 100, 7}}
+           |> post(~p"/users/log_in/passkey", assertion)
+           |> get_session(:user_token)
+  end
+
   test "a passkey completes the MFA challenge only for the challenged user", %{user: user, now: now} do
     authenticator = authenticator()
     register(login(user), authenticator, "MacBook")

@@ -49,7 +49,9 @@ concurrency:
 env:
   MISE_GITHUB_TOKEN: ${{ github.token }}
   GITHUB_TOKEN: ${{ github.token }}
-  TUIST_ENABLE_CACHING: "true"
+  # Off, because any CI job can save to that cache: releases compile everything
+  # themselves (.github/AGENTS.md, "Deploy sources, credentials and action pins").
+  TUIST_ENABLE_CACHING: "false"
   MISE_GITHUB_ATTESTATIONS: 0
 
 jobs:
@@ -109,8 +111,6 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ needs.check-releases.outputs.source-sha }}
-      - uses: tuist/xcode-cache@v1
-      - uses: tuist/module-cache@v1
       - uses: ./.github/actions/mise
         with:
           install_args: "--locked tuist jq yq"
@@ -208,11 +208,9 @@ jobs:
     needs: check-releases
     if: github.event_name == 'push' && needs.check-releases.outputs.app-should-release == 'true'
     runs-on: tuist-macos
-    # Matches release-app. `app:upload-ios` archives before it uploads,
-    # and `tuist generate` runs with --no-binary-cache, so a cold
-    # compilation cache (any runner image roll invalidates it) makes
-    # this a full build of the app. 30 minutes fit only while the
-    # cache was warm; it cancelled mid-`xcodebuild` on run 31618151811.
+    # Matches release-app. `app:upload-ios` archives before it uploads, and
+    # releases compile without a cache, so this is a full build of the app.
+    # 30 minutes was too short for one: run 31618151811 hit it mid-`xcodebuild`.
     timeout-minutes: 50
     # Main-only environment whose 1Password token reads only tuist-apple-signing.
     environment: apple-signing
@@ -224,8 +222,6 @@ jobs:
       packages: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: tuist/xcode-cache@v1
-      - uses: tuist/module-cache@v1
       - name: Skip Xcode Macro Fingerprint Validation
         run: defaults write com.apple.dt.Xcode IDESkipMacroFingerprintValidation -bool YES
       - name: Skip Xcode Package Validation
@@ -320,7 +316,8 @@ jobs:
           export ANDROID_KEYSTORE_PASSWORD=$(op read "op://tuist-google-play/Google Play release.keystore/password")
           export ANDROID_KEY_ALIAS=tuist
           export ANDROID_KEY_PASSWORD=$(op read "op://tuist-google-play/Google Play release.keystore/password")
-          ./gradlew publishReleaseBundle
+          # Any CI job can save to the remote build cache.
+          ./gradlew --no-build-cache publishReleaseBundle
 
   publish-app:
     name: Publish App release

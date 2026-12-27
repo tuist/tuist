@@ -115,14 +115,15 @@ jobs:
   publish:
     needs: [plan, validate]
     runs-on: tuist-linux
+    # Main-only environment: the only place the Tuist Automation App key exists.
+    environment: github-automation
     timeout-minutes: 10
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.12"
@@ -131,8 +132,20 @@ jobs:
           pattern: rules-tuist-*
           path: ${{ runner.temp }}/assets
           merge-multiple: true
+      # A promotion tags the soaked release-branch commit, whose workflow files
+      # can differ from main's. Pushing that tag needs the workflows permission,
+      # which GITHUB_TOKEN never has.
+      - id: release-token
+        uses: ./.github/actions/github-app-token
+        with:
+          private-key: ${{ secrets.TUIST_AUTOMATION_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-workflows: write
       - name: Recheck refs, publish promotion first, then the next RC
         env:
           PLANS: ${{ needs.plan.outputs.plans }}
-          GH_TOKEN: ${{ github.token }}
-        run: python3 bazel/release/release.py publish "$PLANS" "$RUNNER_TEMP/assets"
+          GH_TOKEN: ${{ steps.release-token.outputs.token }}
+        run: |
+          set -euo pipefail
+          git remote set-url --push origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          python3 bazel/release/release.py publish "$PLANS" "$RUNNER_TEMP/assets"

@@ -285,6 +285,24 @@ defmodule TuistWeb.API.InvitationsControllerTest do
       assert response["organization_id"] == organization.id
     end
 
+    test "an account token invites an admin only while its creator is one", %{conn: conn, user: user} do
+      organization = AccountsFixtures.organization_fixture()
+      Accounts.add_user_to_organization(user, organization, role: :admin)
+      token = account_token_value(organization.account, user.account, ["account:members:write"])
+      path = ~p"/api/organizations/#{organization.account.name}/invitations"
+
+      conn =
+        conn |> put_req_header("authorization", "Bearer #{token}") |> put_req_header("content-type", "application/json")
+
+      assert %{"role" => "admin"} =
+               conn |> post(path, invitee_email: "first@tuist.io", role: "admin") |> json_response(:ok)
+
+      {:ok, _} = Accounts.update_user_role_in_organization(user, organization, :user, may_change_admins: true)
+
+      assert conn |> post(path, invitee_email: "second@tuist.io", role: "admin") |> json_response(:forbidden)
+      assert conn |> post(path, invitee_email: "second@tuist.io") |> json_response(:ok)
+    end
+
     test "returns :forbidden when an account token only has members read scope", %{conn: conn, user: user} do
       # Given
       organization = AccountsFixtures.organization_fixture(name: "tuist-org", creator: user)

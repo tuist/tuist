@@ -38,10 +38,11 @@ read them:
   jobs in SHARED_POOL_SIGNING_JOBS predate the rule: never add one, and
   remove each once it moves.
 - A job that builds or publishes an image on Tuist's Linux runners uses a
-  tuist-linux-publish* label. Other profiles start with the repository's shared
+  tuist-linux-publish* or tuist-linux-xlarge label. Other profiles start with the repository's shared
   Docker data, which any main job can save and so change the builder or a base
   image under unchanged digests. The rule covers the jobs a publishing job needs
-  that build an image or upload an artifact.
+  that build an image or upload an artifact, and the jobs a release needs that
+  build inside a `container:` image.
 - Those jobs, and any job that can write packages, restore no volume or Actions
   cache: any job of the repository can save any volume by name, including from a
   pull request, and any job of a main run can save an Actions cache. setup-go,
@@ -68,6 +69,8 @@ MAIN_ONLY_SECRETS = {
     "AMP_CI_WEBHOOK_SECRET": {"amp-listeners"},
     "AMP_SUPPORT_WEBHOOK_URL": {"amp-listeners"},
     "AMP_SUPPORT_WEBHOOK_SECRET": {"amp-listeners"},
+    # The Tuist Translations App's key; the App may push to main.
+    "L10N_APP_PRIVATE_KEY": {"l10n-publish"},
 }
 SIGNING_ENVIRONMENTS = re.compile(r"(?<![\w-])(?:apple-signing(?:-renewal)?|app-release|desktop-release|google-play|gradle-plugin-portal)(?![\w-])")
 SIGNING_SECRETS = re.compile(r"secrets\.RELEASE_OP_SERVICE_ACCOUNT_TOKEN\b")
@@ -106,20 +109,12 @@ TOOL_DIRS = re.compile(
 )
 MAIN_GATED = re.compile(r"^\$\{\{\s*github\.ref == 'refs/heads/main' && '([A-Za-z0-9_-]+)' \|\| ''\s*\}\}$")
 OP_TOKEN = re.compile(r"secrets\.(?:\w+_)?OP_SERVICE_ACCOUNT_TOKEN\b")
-# Runner profiles whose image cache is off and that save no volume.
-PUBLISHING_RUNNER = re.compile(r"tuist-linux-publish(?:-large)?", re.IGNORECASE)
+# Runner profiles whose image cache is off.
+PUBLISHING_RUNNER = re.compile(r"tuist-linux-(?:publish(?:-large)?|xlarge)", re.IGNORECASE)
 LINUX_RUNNER = re.compile(r"\btuist-linux\b[\w-]*", re.IGNORECASE)
 DOCKER_ACTIONS = ("docker/build-push-action@", "docker/bake-action@", "docker/setup-buildx-action@")
 # Commands that run on the daemon; login, manifest and imagetools only reach the registry.
 DOCKER_COMMAND = re.compile(r"\bdocker(?:\s|\\\n)+(?!login\b|logout\b|manifest\b|buildx\s+imagetools\b)[a-z-]")
-# Publish the CLI and the apps, not an image, and still reuse compiled files from
-# volumes. Remove each once it builds without them.
-VOLUME_EXCEPTIONS = {
-    ("cli-build-publish.yml", "release-cli-linux"),
-    ("cli-build-publish.yml", "release-cli"),
-    ("app-release.yml", "release-app"),
-    ("app-release.yml", "release-ios"),
-}
 # Actions that restore a volume or an Actions cache, and those that do unless an
 # input turns it off. An archive's paths are absolute when it says so, so
 # restoring one can write anywhere, not only to the cache's own path.
@@ -156,8 +151,11 @@ def environment_name(job):
 
 def privileged(job, workflow):
     """Whether a job holds an environment's secrets or can publish."""
-    if job.get("environment"):
-        return True
+    return bool(job.get("environment")) or can_publish(job, workflow)
+
+
+def can_publish(job, workflow):
+    """Whether a job's token can write releases or packages."""
     permissions = job.get("permissions", workflow.get("permissions"))
     # A called workflow that sets no permissions inherits its caller's.
     if permissions is None and "workflow_call" in events(workflow):
@@ -358,14 +356,17 @@ def needed_jobs(job_id, jobs):
     return found
 
 
-def shared_state_errors(name, workflow, github):
+def shared_state_errors(workflow, github):
     """Yields (job, reason) for jobs that publish from state other jobs save."""
     jobs = workflow.get("jobs") or {}
     publishers = {job_id for job_id, job in jobs.items() if isinstance(job, dict) and "uses" not in job and writes_packages(job, workflow)}
     image_publishers = {job_id for job_id in publishers if builds_images(jobs[job_id], github)}
     needed = set().union(*(needed_jobs(publisher, jobs) for publisher in image_publishers))
     shipping = {job_id for job_id in needed if "uses" not in jobs[job_id] and (builds_images(jobs[job_id], github) or uploads_artifact(jobs[job_id], github))}
-    for job_id in sorted(shipping):
+    releasing = {job_id for job_id, job in jobs.items() if isinstance(job, dict) and "uses" not in job and can_publish(job, workflow)}
+    needed = set().union(*(needed_jobs(releaser, jobs) for releaser in releasing))
+    containers = {job_id for job_id in needed if jobs[job_id].get("container")}
+    for job_id in sorted(shipping | containers):
         job = jobs[job_id]
         runner = text(job.get("runs-on"))
         if re.search(r"\bmatrix\b", runner):
@@ -373,14 +374,21 @@ def shared_state_errors(name, workflow, github):
         shared = {label for label in LINUX_RUNNER.findall(runner) if not PUBLISHING_RUNNER.fullmatch(label)}
         if shared:
             yield job_id, (
-                f"builds published images, or an artifact of one, on {sorted(shared)}, which start with Docker data "
-                "any main job can save; use tuist-linux-publish or tuist-linux-publish-large"
+                f"builds published images, or an artifact of a release, on {sorted(shared)}, which start with Docker data "
+                "any main job can save; use tuist-linux-publish, tuist-linux-publish-large or tuist-linux-xlarge"
             )
-    for job_id in sorted(publishers | shipping):
+    releasers = {job_id for job_id, job in jobs.items() if isinstance(job, dict) and "uses" not in job and signs(job) and can_publish(job, workflow)}
+    for job_id in sorted(publishers | shipping | releasers):
+        if job_id in releasers and "tuist auth login" in text(jobs[job_id]):
+            scopes = [workflow, jobs[job_id], *(step for _, step in job_steps(jobs[job_id].get("steps"), github))]
+            workflow_env, job_env, *step_envs = (scope["env"] if isinstance(scope.get("env"), dict) else {} for scope in scopes)
+            # The CLI's build tasks turn it on when nothing sets it.
+            values = [{**workflow_env, **job_env}.get("TUIST_ENABLE_CACHING")]
+            values += [env["TUIST_ENABLE_CACHING"] for env in step_envs if "TUIST_ENABLE_CACHING" in env]
+            if any(str(value).lower() != "false" for value in values):
+                yield job_id, 'signs a release and compiles with Tuist\'s remote cache any job can save; set TUIST_ENABLE_CACHING: "false"'
         for label, step in job_steps(jobs[job_id].get("steps"), github):
             uses, inputs = label.rpartition("> ")[2].lower(), step.get("with") or {}
-            if (name, job_id) in VOLUME_EXCEPTIONS and uses.startswith(VOLUME_ACTIONS):
-                continue
             if uses.startswith(CACHE_ACTIONS):
                 yield job_id, f"publishes and restores a cache any job can save; build without it ({label})"
             for action, (setting, off) in DEFAULT_CACHES.items():
@@ -388,10 +396,15 @@ def shared_state_errors(name, workflow, github):
                     yield job_id, f"publishes and restores a cache any job can save; set {setting}: {off} ({label})"
 
 
+def signs(job):
+    """Whether a job holds a credential that signs a release."""
+    return bool(SIGNING_ENVIRONMENTS.search(str(environment_name(job))) or SIGNING_SECRETS.search(text(job)))
+
+
 def signs_on_shared_pool(job):
     """Whether a job holds a signing credential on a runner that is not known to
     be GitHub's. An expression or a runner group counts as unknown."""
-    if not (SIGNING_ENVIRONMENTS.search(str(environment_name(job))) or SIGNING_SECRETS.search(text(job))):
+    if not signs(job):
         return False
     runner = job.get("runs-on")
     return not isinstance(runner, str) or runner not in GITHUB_HOSTED_RUNNERS
@@ -420,7 +433,7 @@ def check(root):
         if op_token:
             errors.append(f"{name}: {op_token.group(0)} in workflow-level env")
         exempt = {job_id for workflow_name, job_id in SHARED_POOL_SIGNING_JOBS if workflow_name == path.name}
-        for job_id, reason in shared_state_errors(path.name, workflow, github):
+        for job_id, reason in shared_state_errors(workflow, github):
             errors.append(f"{name}: job {job_id} {reason}")
         for job_id, job in (workflow.get("jobs") or {}).items():
             if not isinstance(job, dict):

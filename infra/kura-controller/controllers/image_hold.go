@@ -2,6 +2,7 @@ package controllers
 
 import (
 	kurav1alpha1 "github.com/tuist/tuist/infra/kura-controller/api/v1alpha1"
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	k8slabels "k8s.io/apimachinery/pkg/labels"
 )
@@ -11,7 +12,18 @@ import (
 const (
 	imageHoldSpreadUnplaceable = "SpreadUnplaceable"
 	imageHoldReplicaMoveHeld   = "ReplicaMoveHeld"
+	imageHoldOperator          = "OperatorHold"
 )
+
+// operatorImageHoldAnnotation, set by an operator on a StatefulSet whose
+// rollout they paused, publishes that pause as an image hold, so the fleet
+// rollout continues without the instance. A pause without it still stops the
+// rollout, and it means nothing on a StatefulSet that is not paused.
+const operatorImageHoldAnnotation = "kura.tuist.dev/operator-image-hold"
+
+func operatorImageHeld(sts *appsv1.StatefulSet) bool {
+	return sts.Annotations[operatorImageHoldAnnotation] == "true" && rolloutPausedByOperator(sts)
+}
 
 // spreadUnplaceable reports whether the instance requires more distinct values
 // of spec.replicaSpreadTopologyKey than its pool offers: fewer Ready,

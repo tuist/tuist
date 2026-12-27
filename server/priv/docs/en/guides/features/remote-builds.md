@@ -36,6 +36,7 @@ Each remote build is a job on a fresh runner of your account:
 
 - **Your source, not a clone.** The CLI uploads the commit you're on and a patch of your uncommitted changes, untracked files included. The runner never clones the repository, so builds work for private repositories and for commits that exist only on your machine. The uploaded source is deleted about a day after the build.
 - **CI's caches, read-only.** The job attaches the caches your CI keeps on Tuist Runners, so it starts warm. It reads them and never saves them, because your changes haven't been reviewed.
+- **Previews for members only.** The Preview a build makes holds uncommitted work, so only members with access to the project can open it, even when the project is public.
 - **Your setup.** A script in the repository prepares the runner, and the account's [build secrets](#secrets) give it access to private dependencies.
 
 A job can run for up to 60 minutes, and appears with your CI jobs in the account's Runners dashboard.

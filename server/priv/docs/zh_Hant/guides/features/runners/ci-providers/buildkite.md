@@ -2,15 +2,15 @@
 {
   "title": "Buildkite",
   "titleTemplate": ":title · CI 供應商 · Runners · 功能 · 指南 · Tuist",
-  "description": "在 Tuist Runners 上執行你的第一個 Buildkite 工作：連接你的叢集，以 Tuist 設定檔命名佇列，並從步驟中指定該佇列。"
+  "description": "在 Tuist Runners 上執行你的第一個 Buildkite 作業：連接你的叢集，以 Tuist 設定檔命名佇列，並從步驟中指定它。"
 }
 ---
 # Buildkite {#buildkite}
 
-Tuist 會監控你 Buildkite 叢集中的自建佇列，並在執行器機群上執行這些工作。你的流水線仍會在 Buildkite 上運作；只有運算資源改變。要在機群上執行工作，需要三個步驟：連接你的叢集、將佇列命名為對應 Tuist <.localized_link href="/guides/features/runners/profiles">設定檔</.localized_link> 的名稱，並從步驟中指向該佇列。
+Tuist 會監控 Buildkite 叢集中的自建佇列，並在執行個體群上執行找到的作業。你的管線仍繼續在 Buildkite 上執行，只有運算資源會改變。在執行個體群上執行作業需要進行三項變更：連接你的叢集、以 Tuist <.localized_link href="/guides/features/runners/profiles">設定檔</.localized_link>命名佇列，並從步驟中指定它。
 
-1. **連接你的叢集。** 在 Buildkite 中，開啟你的叢集，前往 **Agent Tokens** 並建立一個權杖；其開頭為 `bkct_`。在你的 Tuist 儀表板中，前往 **Settings → Integrations**，在 Buildkite 卡片上選擇 **Connect**，並輸入你的組織 slug 與權杖。該權杖會以加密方式儲存，且不會再次顯示。若日後要變更組織或輪換權杖，請編輯卡片上的欄位並選擇 **Save changes**。Tuist 會在一分鐘內開始監控該叢集。
-2. **將佇列命名為對應 Tuist 設定檔的名稱。** 每個已啟用的帳戶都會預設提供兩個可直接使用的 <.localized_link href="/guides/features/runners/profiles">設定檔</.localized_link>：`linux` 與 `macos`。當工作的佇列金鑰與某個設定檔的標籤相符時，該工作就會被接收。在你的叢集中建立金鑰為 `tuist-linux` 與 `tuist-macos` 的自建佇列，然後從步驟中指向其中一個：
+1. **連接你的叢集** 在 Buildkite 中，開啟你的叢集，前往 **Agent Tokens**, 並建立權杖，它會以 `bkct_` 開頭。在 Tuist 儀表板中，前往 **設定 → 整合**, 選擇 **連接** Buildkite 卡片上的選項，並輸入你的組織代稱與權杖。權杖會加密儲存且不會再次顯示。若日後需要變更組織或輪換權杖，請編輯卡片上的欄位並選擇 **儲存變更**. Tuist 會在一分鐘內開始監控該叢集。
+2. **以 Tuist 設定檔命名佇列** 每個啟用的帳號一開始都有兩個準備好的 <.localized_link href="/guides/features/runners/profiles">設定檔</.localized_link>, `linux` 和 `macos`，當作業的佇列金鑰符合設定檔的標籤時，就會被接取執行。在你的叢集中建立以 `tuist-linux` 和 `tuist-macos` 為金鑰的自建佇列，然後從步驟中指定其中一個：
 
    ```yaml
    # .buildkite/pipeline.yml
@@ -21,14 +21,14 @@ Tuist 會監控你 Buildkite 叢集中的自建佇列，並在執行器機群上
          queue: tuist-macos # or tuist-linux
    ```
 
-3. **推送並觀察。** 工作會被放入佇列、由執行器領取，並將串流資料回傳至 Tuist 儀表板的 **Runners** 區段，你可以在這裡追蹤其日誌、步驟與機器指標。執行器會使用僅限該單一工作的憑證，從工作內部傳送日誌，因此不需要 Buildkite API 權杖。
+3. **推送並監控** 作業會進入佇列、由執行器接取，並將串流傳回 **Runners** Tuist 儀表板的區段，你可以在此追蹤其日誌、步驟和機器指標。執行器會從作業內部使用僅限於該作業的憑證來傳送日誌，因此不需要 Buildkite API 權杖。
 
-## 暫停與斷開連線 {#pausing-and-disconnecting}
+## 暫停與中斷連接 {#pausing-and-disconnecting}
 
-暫停 Buildkite 佇列的分派功能會阻止 Tuist 從該佇列接收新工作。已在執行的工作不受影響。
+暫停 Buildkite 佇列的派發，可阻止 Tuist 從中接取新作業。已在執行的作業不受影響。
 
-在 **Settings → Integrations** 下的 Buildkite 卡片上斷開叢集連線，會讓 Tuist 完全停止監控該叢集。
+在 **設定 → 整合** 下的 Buildkite 卡片上中斷叢集連接，可讓 Tuist 完全停止監控。
 
 ## 快取磁碟區 {#cache-volumes}
 
-使用 <.localized_link href="/guides/features/runners/cache-volumes">快取磁碟區</.localized_link> 在工作之間保留 Xcode、模組與 Gradle 快取以及其他目錄。在检出程式碼之後、在使用這些目錄的命令之前加入它們。
+使用<.localized_link href="/guides/features/runners/cache-volumes">快取磁碟區</.localized_link>在作業之間保留 Xcode、模組和 Gradle 快取及其他目錄。請在 checkout 之後、使用這些目錄的指令之前新增它們。

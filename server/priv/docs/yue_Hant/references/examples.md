@@ -2,9 +2,9 @@
 {
   "title": "範例",
   "titleTemplate": ":title · 參考資料 · Tuist",
-  "description": "瀏覽示範 Tuist 功能與模式的範例專案。"
+  "description": "瀏覽展示 Tuist 功能同模式嘅範例專案。"
 }
 ---
 # 範例
 
-本節提供 <.localized_link href="/guides/features/projects">生成項目</.localized_link> 的範例，我們將其用作 [範例](https://github.com/tuist/tuist/tree/main/examples/xcode) 來執行驗收測試。當建立新的生成項目，或將現有的 Xcode 項目遷移至由 Tuist 生成時，你可能會發現這些範例很有用。
+喺呢個部分，你會搵到一啲<.localized_link href="/guides/features/projects">生成專案</.localized_link>嘅範例，我哋用佢哋嚟 [範例](https://github.com/tuist/tuist/tree/main/examples/xcode) 執行驗收測試。當你建立新嘅生成專案，或者將現有嘅 Xcode 專案遷移為由 Tuist 生成時，可能會覺得佢哋好有用。

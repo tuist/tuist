@@ -1,13 +1,13 @@
 ---
 {
-  "title": "建立產生的專案",
-  "titleTemplate": ":title · Xcode · 教學課程 · Tuist",
-  "description": "了解如何建立第一個由 Tuist 產生的 Xcode 專案，並為其新增相依性"
+  "title": "建立生成的專案",
+  "titleTemplate": ":title · Xcode · 教學 · Tuist",
+  "description": "學習如何建立你的第一個 Tuist 生成的 Xcode 專案並為其新增相依性"
 }
 ---
-# 建立產生的專案 {#create-a-generated-project}
+# 建立生成的專案 {#create-a-generated-project}
 
-在空白目錄或現有專案的目錄中執行 `tuist init`：
+在空目錄或現有專案的目錄中執行 `tuist init`：
 
 ::: code-group
 
@@ -21,23 +21,23 @@ tuist init
 <!-- -->
 :::
 
-此指令將引導你完成<.localized_link href="/guides/features/projects">建立產生的專案</.localized_link>，或整合現有 Xcode 專案或工作區的步驟。它能協助你將環境連線至遠端伺服器，讓你使用<.localized_link href="/guides/features/selective-testing">選擇性測試</.localized_link>、<.localized_link href="/guides/features/previews">previews</.localized_link>與<.localized_link href="/guides/features/package-registries/swift">registry</.localized_link>等功能。
+該命令將引導你完成<.localized_link href="/guides/features/projects">建立生成的專案</.localized_link>或整合現有 Xcode 專案或工作區的步驟。它能協助你將設定連線到遠端伺服器，讓你使用<.localized_link href="/guides/features/selective-testing">選擇性測試</.localized_link>, <.localized_link href="/guides/features/previews">Previews</.localized_link>以及<.localized_link href="/guides/features/package-registries/swift">Registry</.localized_link>.
 
 > [!NOTE]
 > **遷移現有專案**
 >
-> 若想將現有專案遷移至產生的專案，以改善開發者體驗並善用我們的<.localized_link href="/guides/features/cache">快取</.localized_link>，請參閱我們的<.localized_link href="/guides/features/projects/adoption/migrate/xcode-project">遷移指南</.localized_link>。
+> 如果你想將現有專案遷移至生成的專案以改善開發者體驗並利用我們的<.localized_link href="/guides/features/cache">快取</.localized_link>功能，請參閱我們的<.localized_link href="/guides/features/projects/adoption/migrate/xcode-project">遷移指南</.localized_link>.
 
 
-## 新增相依套件 {#add-dependencies}
+## 新增相依性 {#add-dependencies}
 
-專案常依賴第三方程式庫來提供額外功能。為此，請執行以下指令，以獲得最佳的專案編輯體驗：
+專案通常會相依於第三方函式庫以提供額外功能。為此，請執行以下命令以獲得編輯專案的最佳體驗：
 
 ```bash
 tuist edit
 ```
 
-系統會開啟包含你專案檔案的 Xcode 專案。編輯 `Tuist/Package.swift` 並加入 Kingfisher：
+將開啟一個包含你專案檔案的 Xcode 專案。編輯 `Tuist/Package.swift` 並新增 Kingfisher：
 
 ```swift
 // swift-tools-version: 5.9
@@ -65,7 +65,7 @@ let package = Package(
 )
 ```
 
-接著編輯專案中的應用程式目標，將 `Kingfisher` 宣告為相依套件：
+接著編輯專案中的應用程式 target，將 `Kingfisher` 宣告為相依性：
 
 ```swift
 import ProjectDescription
@@ -105,29 +105,29 @@ let project = Project(
 )
 ```
 
-然後執行 `tuist install`，透過 [Swift Package Manager](https://www.swift.org/documentation/package-manager/) 解析並拉取相依套件。
+然後執行 `tuist install` 以使用 [Swift Package Manager](https://www.swift.org/documentation/package-manager/).
 
 > [!NOTE]
-> **以 SwiftPM 作為相依套件解析器**
+> **SwiftPM 作為相依性解析器**
 >
-> Tuist 建議的相依套件做法僅使用 Swift Package Manager（SPM）來解析相依套件。隨後 Tuist 會將其轉換為 Xcode 專案與目標，以提供最大的可設定性與控制能力。
+> Tuist 建議的相依性處理方法僅使用 Swift Package Manager (SPM) 來解析相依性。接著，Tuist 會將它們轉換為 Xcode 專案和 targets，以實現最大的可設定性和控制力。
 
 
-## 視覺化專案結構 {#visualize-the-project}
+## 視覺化專案 {#visualize-the-project}
 
-你可以執行以下指令來視覺化專案結構：
+你可以透過執行以下命令來視覺化專案結構：
 
 ```bash
 tuist graph
 ```
 
-此指令會在專案目錄中輸出並開啟 `graph.png` 檔案：
+該命令將輸出並在專案目錄中開啟一個 `graph.png` 檔案：
 
 ![專案圖表](/images/guides/quick-start/graph.png)
 
-## 使用相依套件 {#use-the-dependency}
+## 使用相依性 {#use-the-dependency}
 
-執行 `tuist generate` 以在 Xcode 中開啟專案，並對 `ContentView.swift` 檔案進行以下變更：
+執行 `tuist generate` 在 Xcode 中開啟專案，並對 `ContentView.swift` 檔案進行以下變更：
 
 ```swift
 import SwiftUI
@@ -149,4 +149,4 @@ struct ContentView_Previews: PreviewProvider {
 }
 ```
 
-從 Xcode 執行應用程式，你應該會看到從該 URL 載入的圖片。
+從 Xcode 執行應用程式，你應該會看到從 URL 載入的圖片。

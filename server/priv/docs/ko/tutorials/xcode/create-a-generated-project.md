@@ -2,12 +2,12 @@
 {
   "title": "생성된 프로젝트 만들기",
   "titleTemplate": ":title · Xcode · 튜토리얼 · Tuist",
-  "description": "첫 번째 Tuist 생성 Xcode 프로젝트를 만들고 의존성을 추가하는 방법을 알아보세요"
+  "description": "첫 Tuist 생성 Xcode 프로젝트를 만들고 의존성을 추가하는 방법 알아보기"
 }
 ---
 # 생성된 프로젝트 만들기 {#create-a-generated-project}
 
-빈 디렉터리나 기존 프로젝트의 디렉터리에서 `tuist init`를 실행하세요:
+빈 디렉터리나 기존 프로젝트 디렉터리에서 `tuist init`을 실행하세요:
 
 ::: code-group
 
@@ -21,17 +21,17 @@ tuist init
 <!-- -->
 :::
 
-이 명령어는 <.localized_link href="/guides/features/projects">생성된 프로젝트 만들기</.localized_link> 또는 기존 Xcode 프로젝트나 워크스페이스 통합 단계를 안내합니다. 설정을 원격 서버에 연결해 <.localized_link href="/guides/features/selective-testing">선택적 테스팅</.localized_link>, <.localized_link href="/guides/features/previews">previews</.localized_link>, <.localized_link href="/guides/features/package-registries/swift">registry</.localized_link>와 같은 기능에 접근할 수 있도록 도와줍니다.
+명령을 실행하면 <.localized_link href="/guides/features/projects">생성된 프로젝트를 만들고</.localized_link> 기존 Xcode 프로젝트 또는 워크스페이스를 통합하는 단계를 안내합니다. 원격 서버에 설정을 연결하여 <.localized_link href="/guides/features/selective-testing">선택적 테스팅</.localized_link>, , <.localized_link href="/guides/features/previews">미리보기</.localized_link>, <.localized_link href="/guides/features/package-registries/swift">레지스트리</.localized_link>과 같은 기능에 액세스할 수 있습니다..
 
 > [!NOTE]
 > **기존 프로젝트 마이그레이션**
 >
-> 개발자 경험을 개선하고 <.localized_link href="/guides/features/cache">캐시</.localized_link>의 이점을 활용하기 위해 기존 프로젝트를 생성된 프로젝트로 마이그레이션하려면 <.localized_link href="/guides/features/projects/adoption/migrate/xcode-project">마이그레이션 가이드</.localized_link>를 확인하세요.
+> 개발자 경험을 개선하고 <.localized_link href="/guides/features/cache">캐시</.localized_link>를 활용하기 위해 기존 프로젝트를 생성된 프로젝트로 마이그레이션하려면 <.localized_link href="/guides/features/projects/adoption/migrate/xcode-project">마이그레이션 가이드</.localized_link>를 확인하세요..
 
 
 ## 의존성 추가 {#add-dependencies}
 
-프로젝트가 추가 기능을 제공하기 위해 서드파티 라이브러리에 의존하는 것은 일반적입니다. 이렇게 하려면 다음 명령어를 실행하여 프로젝트를 편집할 때 최상의 경험을 얻으세요:
+프로젝트는 추가 기능을 제공하기 위해 서드파티 라이브러리에 의존하는 경우가 많습니다. 프로젝트 편집 시 최적의 경험을 위해 다음 명령을 실행하세요:
 
 ```bash
 tuist edit
@@ -105,29 +105,29 @@ let project = Project(
 )
 ```
 
-그런 다음 `tuist install`를 실행하여 [Swift Package Manager](https://www.swift.org/documentation/package-manager/)를 사용해 의존성을 해결하고 가져오세요.
+그런 다음 `tuist install`을 실행하여 [Swift Package Manager를 통해 의존성을 해결하고 가져옵니다.](https://www.swift.org/documentation/package-manager/).
 
 > [!NOTE]
-> **의존성 해결기로 SwiftPM 사용**
+> **의존성 해결 도구로서의 SwiftPM**
 >
-> Tuist가 권장하는 의존성 관리 방식은 Swift Package Manager(SPM)를 의존성 해결에만 사용합니다. Tuist는 이후 이를 최대 구성 가능성과 제어를 위해 Xcode 프로젝트와 타겟으로 변환합니다.
+> Tuist의 권장 의존성 관리 방식은 Swift Package Manager(SPM)를 의존성 해결에만 사용합니다. 그런 다음 Tuist는 이를 Xcode 프로젝트와 타겟으로 변환하여 최대한의 구성 가능성과 제어권을 제공합니다.
 
 
 ## 프로젝트 시각화 {#visualize-the-project}
 
-다음 명령어를 실행하여 프로젝트 구조를 시각화할 수 있습니다:
+다음 명령을 실행하여 프로젝트 구조를 시각화할 수 있습니다:
 
 ```bash
 tuist graph
 ```
 
-이 명령어는 프로젝트 디렉터리에 `graph.png` 파일을 출력하고 엽니다:
+명령을 실행하면 프로젝트 디렉터리에 `graph.png` 파일이 생성되고 열립니다:
 
 ![프로젝트 그래프](/images/guides/quick-start/graph.png)
 
-## 의존성 사용하기 {#use-the-dependency}
+## 의존성 사용 {#use-the-dependency}
 
-`tuist generate`를 실행하여 Xcode에서 프로젝트를 열고, `ContentView.swift` 파일에 다음 변경 사항을 적용하세요:
+Xcode에서 프로젝트를 열려면 `tuist generate`를 실행하고, `ContentView.swift` 파일에 다음 변경 사항을 적용하세요:
 
 ```swift
 import SwiftUI
@@ -149,4 +149,4 @@ struct ContentView_Previews: PreviewProvider {
 }
 ```
 
-Xcode에서 앱을 실행하면 URL에서 로드된 이미지를 볼 수 있습니다.
+Xcode에서 앱을 실행하면 URL에서 로드된 이미지가 표시됩니다.

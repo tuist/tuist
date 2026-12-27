@@ -2,7 +2,9 @@ defmodule LuftServerWeb.PluginsControllerTest do
   use LuftServerWeb.ConnCase, async: false
 
   alias LuftServer.Agents.Lease
+  alias LuftServer.FakeGit
   alias LuftServer.Git
+  alias LuftServer.Git.OpsRepository
   alias LuftServer.Plugins
   alias LuftServer.Repo
   alias LuftServer.Sessions
@@ -65,6 +67,60 @@ defmodule LuftServerWeb.PluginsControllerTest do
     assert [%{"id" => "crm"}] = index(ctx.token)
   end
 
+  test "opening an organization creates its repository once", ctx do
+    stub_scope(can_create_threads: false)
+    assert index(ctx.token) == []
+    assert index(ctx.token) == []
+
+    assert [%{id: key, organization_id: 10, provisioned_at: %DateTime{}}] =
+             Repo.all(OpsRepository)
+
+    assert Map.keys(Agent.get(FakeGit, & &1)) == [key]
+  end
+
+  test "opening finishes a creation that was interrupted before it was recorded", ctx do
+    valid = %{"id" => "sales", "name" => "Sales", "icon" => "chart"}
+    assert {:ok, _} = tools(ctx).("save_plugin", valid)
+    Repo.update_all(OpsRepository, set: [provisioned_at: nil])
+
+    assert [%{"id" => "sales"}] = index(ctx.token)
+    assert [%{provisioned_at: %DateTime{}}] = Repo.all(OpsRepository)
+  end
+
+  test "opening creates the repository of a row that has none yet", ctx do
+    %{id: key} = Repo.insert!(%OpsRepository{organization_id: 10})
+
+    assert index(ctx.token) == []
+    assert Map.keys(Agent.get(FakeGit, & &1)) == [key]
+    assert [%{id: ^key, provisioned_at: %DateTime{}}] = Repo.all(OpsRepository)
+  end
+
+  @tag :capture_log
+  test "a lost repository is an error until it is restored, never a new empty one", ctx do
+    invoke = tools(ctx)
+    valid = %{"id" => "sales", "name" => "Sales", "icon" => "chart"}
+    assert {:ok, _} = invoke.("save_plugin", valid)
+    stored = Agent.get_and_update(FakeGit, &{&1, %{}})
+
+    assert %{"code" => "repository_missing"} = json_response(get_plugins(ctx.token), 503)
+
+    for {tool, args} <- [
+          {"list_plugins", %{}},
+          {"save_plugin", valid},
+          {"delete_plugin", %{"id" => "sales"}}
+        ] do
+      assert {:error, "This organization's plugin storage is missing" <> _} = invoke.(tool, args)
+    end
+
+    scope = %{organization_id: 10, user_id: 1}
+    assert {:error, :repository_missing} = Git.commit(scope, "Save", "areas/sales.md", "# Sales")
+    assert {:error, :repository_missing} = Git.main(scope)
+    assert Agent.get(FakeGit, & &1) == %{}
+
+    Agent.update(FakeGit, fn _ -> stored end)
+    assert [%{"id" => "sales"}] = index(ctx.token)
+  end
+
   test "rejects invalid plugins without storing them", ctx do
     invoke = tools(ctx)
     valid = %{"id" => "sales", "name" => "Sales", "icon" => "chart"}
@@ -116,7 +172,9 @@ defmodule LuftServerWeb.PluginsControllerTest do
              tools(ctx).("save_plugin", %{"id" => "sales", "name" => "Sales", "icon" => "chart"})
 
     assert {:ok, []} = Plugins.list(%{organization_id: 11})
+    organizations = Repo.aggregate(OpsRepository, :count)
     assert {:ok, []} = Plugins.list(%{organization_id: nil})
+    assert Repo.aggregate(OpsRepository, :count) == organizations
   end
 
   test "someone who loses thread creation can see plugins but not change them", ctx do
@@ -138,7 +196,8 @@ defmodule LuftServerWeb.PluginsControllerTest do
   test "reports Git failures, and offers no tools without Git", ctx do
     run = claimed_run(ctx.session)
     Application.put_env(:luft_server, :git_endpoint, "127.0.0.1:1")
-    assert get_plugins(ctx.token).status == 503
+    assert json_response(get_plugins(ctx.token), 503)["code"] == "unavailable"
+    assert Repo.all(OpsRepository) == []
 
     Application.delete_env(:luft_server, :git_endpoint)
     assert PluginTools.tools(run) == []

@@ -16,6 +16,7 @@ pub(crate) mod home;
 mod live;
 mod lounges;
 mod mcp_servers;
+mod plugin_page;
 mod plugins;
 mod preview;
 mod prompts;
@@ -133,6 +134,8 @@ pub struct Workspace {
     lounges: Entity<LoungesPanel>,
     dms: Entity<LoungesPanel>,
     plugins: Entity<plugins::Plugins>,
+    /// The navigation an open plugin covers; any later one closes the plugin.
+    navigated: u64,
     scope: Entity<Scope>,
     organization_scroll: ScrollHandle,
     switcher_open: bool,
@@ -218,7 +221,13 @@ impl Workspace {
             panel.bind_scope(scope.clone(), cx);
             panel
         });
-        let observer = cx.observe(&navigation, |this: &mut Self, _, cx| {
+        let observer = cx.observe(&navigation, |this: &mut Self, navigation, cx| {
+            let navigation = navigation.read(cx);
+            let (revision, preview) = (navigation.luft.revision, navigation.preview.is_some());
+            if this.navigated != revision || preview {
+                this.navigated = revision;
+                this.plugins.update(cx, |plugins, cx| plugins.close(cx));
+            }
             this.sync_subscriptions(cx);
             cx.notify();
         });
@@ -227,6 +236,7 @@ impl Workspace {
             cx.observe(&lounges, |_, _, cx| cx.notify()),
             cx.observe(&dms, |_, _, cx| cx.notify()),
         ];
+        let navigated = navigation.read(cx).luft.revision;
         let mut workspace = Self {
             navigation,
             account,
@@ -242,6 +252,7 @@ impl Workspace {
             lounges,
             dms,
             plugins: plugins.clone(),
+            navigated,
             scope: scope.clone(),
             organization_scroll: ScrollHandle::new(),
             switcher_open: false,
@@ -343,6 +354,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let current = self.navigation.read(cx).tab;
+        let plugin = self.plugins.read(cx).page().is_some();
         div()
             .id("primary-navigation")
             .debug_selector(|| "primary-navigation".into())
@@ -386,7 +398,7 @@ impl Workspace {
                             Destination::Dms => navigation.luft.dm_id.is_some(),
                             _ => false,
                         };
-                        let selected = destination == current && !conversation;
+                        let selected = destination == current && !conversation && !plugin;
                         let section = matches!(
                             destination,
                             Destination::Threads | Destination::Lounges | Destination::Dms
@@ -528,7 +540,9 @@ impl Workspace {
                             )
                             .child(children)
                     }))
-                    .children(self.plugins.read(cx).sidebar(theme)),
+                    .children(self.plugins.update(cx, |plugins, cx| {
+                        plugins.sidebar(&self.sidebar_scroll, theme, window, cx)
+                    })),
             )
             .child(gpui::deferred(
                 div()
@@ -1257,6 +1271,9 @@ impl Workspace {
         let navigation = self.navigation.read(cx);
         let selected = navigation.tab;
         let preview = navigation.preview.clone();
+        if let Some(page) = self.plugins.read(cx).page() {
+            return div().flex_1().h_full().min_w_0().child(page);
+        }
         div()
             .flex()
             .flex_col()

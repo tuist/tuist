@@ -1,7 +1,7 @@
 ---
 {
   "editLink": false,
-  "titleTemplate": ":title · Примеры · Справочники · Tuist"
+  "titleTemplate": ":title · Примеры · Справочник · Tuist"
 }
 ---
 <script setup>

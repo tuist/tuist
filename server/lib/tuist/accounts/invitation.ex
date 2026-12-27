@@ -38,8 +38,8 @@ defmodule Tuist.Accounts.Invitation do
 
   def resend_changeset(invitation, attrs \\ %{}) do
     invitation
-    |> cast(attrs, [:token])
-    |> validate_required([:token])
+    |> cast(attrs, [:token, :inviter_id])
+    |> validate_required([:token, :inviter_id])
     |> unique_constraint(:token, name: "index_invitations_on_token")
   end
 

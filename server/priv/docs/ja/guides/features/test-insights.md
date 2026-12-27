@@ -1,43 +1,45 @@
 ---
 {
-  "title": "テストインサイト",
+  "title": "Test Insights",
   "titleTemplate": ":title · 機能 · ガイド · Tuist",
-  "description": "Tuist Test Insights を使用して、Xcode、Gradle、Bazel、Elixir、Rust、Struo プロジェクトの不安定なテストや低速なテストを特定します。"
+  "description": "Tuist Test Insightsで、Xcode、Gradle、Bazel、Elixir、Rust、Struoプロジェクトの不安定なテストと遅いテストを特定します。"
 }
 ---
-# テストインサイト {#test-insights}
+# Test Insights {#test-insights}
 
-Test Insights を使用して、遅いテストの特定、不安定なテストの追跡、失敗した CI 実行の迅速な理解により、テストスイートの健全性を監視します。現在、Xcode、Gradle、Bazel、Elixir、Rust、および Struo をサポートしています。利用可能な結果とタイミングはランナーによって異なります。サポートされているビルドシステムでテストがどのコードを実行しているかを追跡するには、<.localized_link href="/guides/features/test-code-coverage">コードカバレッジ</.localized_link>を参照してください。[遅いテスト](https://tuist.dev/solutions/slow-tests)と[不安定なテスト](https://tuist.dev/solutions/flaky-tests)に関するガイダンスについては、ソリューションガイドを参照してください。
+Test Insightsを使うと、遅いテストの特定、不安定なテストの追跡、失敗したCI実行の迅速な把握を通じて、テストスイートの健全性を監視できます。現在はXcode、Gradle、Bazel、Elixir、Rust、Struoに対応しています。利用可能な結果と計測時間はランナーによって異なります。対応ビルドシステムでテストが実行するコードを追跡するには、<.localized_link href="/guides/features/test-code-coverage">コードカバレッジ</.localized_link>を参照してください。ガイダンスについては [遅いテスト](https://tuist.dev/solutions/slow-tests) と [不安定なテスト](https://tuist.dev/solutions/flaky-tests)については、ソリューションガイドを参照してください。
+
+<.localized_link href="/guides/features/automations">Automations</.localized_link> を使用すると、失敗したテスト実行をチームに通知したり、遅いテストをマークしたり、不安定なテストを隔離したりできます。
 
 <.home_cards>
   <.home_card
     title="Xcode"
-    details="スキームのポストアクションと Tuist CLI を使用して、Xcode テストの分析を追跡します。"
+    details="Track Xcode test analytics using scheme post-actions and the Tuist CLI."
     link="/guides/features/test-insights/xcode"
 />
   <.home_card
     title="Gradle"
-    details="Tuist Gradle プラグインを使用して、Gradle テストの分析を追跡します。"
+    details="Track Gradle test analytics with the Tuist Gradle plugin."
     link="/guides/features/test-insights/gradle"
 />
   <.home_card
     title="Bazel"
-    details="tuist bazel test を介してテストを実行することで、Bazel テストの分析を追跡します。"
+    details="Track Bazel test analytics by running tests through tuist bazel test."
     link="/guides/features/test-insights/bazel"
 />
   <.home_card
     title="Elixir"
-    details="Tuist Hex パッケージを使用して、Elixir プロジェクトのテストを追跡します。"
+    details="Track the tests of your Elixir project with the Tuist Hex package."
     link="/guides/features/test-insights/elixir"
 />
   <.home_card
     title="Rust"
-    details="通常のテストコマンドを使用して、Cargo テストの結果、スイートの所要時間、および doctest を追跡します。"
+    details="Track Cargo test outcomes, suite durations, and doctests with your usual test command."
     link="/guides/features/test-insights/rust"
 />
   <.home_card
     title="Struo"
-    details="Struo のネイティブ統合を通じて、報告されたテストターゲット、スイート、ケース、失敗、および再試行回数を追跡します。"
+    details="Track reported test targets, suites, cases, failures, and retry attempts through Struo's native integration."
     link="/guides/features/test-insights/struo"
 />
 </.home_cards>

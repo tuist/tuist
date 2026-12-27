@@ -337,6 +337,48 @@ The same aggregation is why the value is a fleet-wide count of leaderless
 members and the rule cannot name the cluster or the member. Identify those by
 hand from the management cluster.
 
+### etcd backend quota and maintenance
+
+Provision [these Grafana rules](etcd-maintenance-alert-rules.json) separately
+from Helm, one environment at a time, in `Alerts` / `etcd maintenance`
+at a one-minute interval. After the [first scheduled check](../platform/README.md#workload-etcd-maintenance),
+run the queries against that environment's Pulse. Expect one quota result per
+member and one last-success result per cluster. Missing data on these rules
+alerts. The failed Job query can be empty when Kubernetes has cleaned up Jobs.
+
+Evaluate `etcd alarms` every 30 seconds with no pending period. etcd emits
+`etcd_debugging_server_alarms{alarm_type="NOSPACE"}` only after the first
+alarm. Absence is normal. In etcd 3.6.8 repeated activations increment the
+gauge but disarming decrements it only once. Alert on a rise over the value
+two minutes ago, looking back an hour for that baseline across scrape gaps.
+Without a baseline, treat a positive first sample as an activation. After a
+longer outage, confirm the alarm with `etcdctl alarm list` before intervening.
+The maximum across members sends one alert per cluster. This detects onset,
+not continued failure: the signal can clear after two minutes without recovery.
+
+Before enabling production, add the [IRM route](etcd-nospace-incident-route.json)
+ahead of the default in the Alerts integration, then merge the [Grafana route](etcd-nospace-notification-route.json)
+into the existing policy tree after staging exceptions. Never replace the tree.
+Only the critical production NOSPACE alert goes to `Incidents` with zero group
+wait. The Production HTTP availability chain declares a Critical incident and
+pages Engineering. Confirm the declaration step and preview the route with
+production and non-production labels before activation. An alert clearing does
+not verify recovery or close the incident.
+
+- At 70% (warning) or 85% (critical), compare `etcd_mvcc_db_total_size_in_bytes`
+  with `etcd_mvcc_db_total_size_in_use_in_bytes` on that instance. The rules use
+  each member's reported quota, including during replacement. If both sizes are
+  high, investigate live object growth and revision retention. Defrag only
+  reclaims the difference.
+- On failure (critical) or no success for over 90 minutes (warning), inspect
+  `kube-system/etcd-defrag` scheduling, Job events and logs, and check
+  kube-state-metrics. Jobs expire after 30 minutes. Check quorum and free disk
+  before retrying. A manual Job bypasses the CronJob's concurrency guard.
+- If NOSPACE has blocked writes, escalate for approved recovery. Check all
+  voters, reclaim space one member at a time with the leader last, verify all
+  members are below quota before disarming, then verify writes and schedule a
+  sandbox. Do not wait for the hourly Job: Kubernetes may be unable to create it.
+
 ### etcd scrape unavailable
 
 ```promql
@@ -2434,8 +2476,12 @@ for StatefulSets that cannot roll:
 
 ```sh
 kubectl -n kura get sts -o json \
-  | jq -r '.items[] | select(.spec.updateStrategy.type == "OnDelete" or (.spec.updateStrategy.rollingUpdate.partition // 0) > 0) | .metadata.name'
+  | jq -r '.items[] | select(.spec.updateStrategy.type == "OnDelete" or (.spec.updateStrategy.rollingUpdate.partition // 0) > 0) | select(.metadata.annotations["kura.tuist.dev/operator-image-hold"] != "true") | .metadata.name'
 ```
+
+The query leaves out sets annotated `kura.tuist.dev/operator-image-hold=true`.
+An operator paused those on purpose, and restoring `RollingUpdate` on one
+restarts the replica the pause protects.
 
 Check `infra/kura-controller/incidents/` for a recovery that left them that
 way, and restore `RollingUpdate` one StatefulSet at a time
@@ -2443,11 +2489,12 @@ way, and restore `RollingUpdate` one StatefulSet at a time
 
 Instances that keep `OnDelete` by design do not cause this pause. The
 controller publishes `status.imageHold` for a required spread the pool cannot
-place (`SpreadUnplaceable`) and for a storage move no host has room for
-(`ReplicaMoveHeld`), and the rollout leaves those servers out of convergence,
+place (`SpreadUnplaceable`), for a storage move no host has room for
+(`ReplicaMoveHeld`) and for a pause annotated
+`kura.tuist.dev/operator-image-hold=true` (`OperatorHold`), and the rollout leaves those servers out of convergence,
 recording `server_held` in the rollout's trail and counting them in the waves
-table's Held column. They wait on an operator to add a host or drop the
-spread. The canary wave pauses here when every canary server is held, because
+table's Held column. They wait on an operator to add a host, drop the
+spread or lift the pause. The canary wave pauses here when every canary server is held, because
 it then has no evidence about the target.
 
 **Why 15 minutes, and why warning.** The orchestrator itself decides when to

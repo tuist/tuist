@@ -1,4 +1,4 @@
-Kayıt defteri tanımlayıcısı her zaman `{organization}.{repository}` biçimindedir. Örneğin, `swift-composable-architecture` paketinin kayıt defterini kullanmak için aşağıdakileri yapın:
+Registry tanımlayıcısı her zaman şu biçimdedir: `{organization}.{repository}`. Örneğin, Registry'yi kullanmak üzere `swift-composable-architecture` paketi için şunları yapın:
 
 ```diff
 dependencies: [

@@ -22,6 +22,28 @@ storage:
   size: 20Gi
   className: ""
 
+# Uploads every repository as a Git bundle to a bucket of its own. Never the
+# bucket above: losing that one must not lose the backups. See README.md.
+backup:
+  enabled: false
+  intervalSeconds: 3600
+  endpoint: https://t3.storage.dev
+  region: auto
+  bucket: ""
+  existingSecret: ""
+  item: LUFT_GIT_BACKUP_S3
+  # Official image with git and curl.
+  image:
+    repository: public.ecr.aws/docker/library/buildpack-deps
+    digest: sha256:89616a31658cb4824ce7265ae639c9240d91662ac28a88538e644b5ae277e02f
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: "1"
+      memory: 512Mi
+
 # The only API caller; both selectors apply in this release's namespace.
 clientPodLabels:
   app.kubernetes.io/name: luft-server

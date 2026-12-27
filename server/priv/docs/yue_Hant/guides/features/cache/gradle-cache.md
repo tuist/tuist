@@ -1,25 +1,25 @@
 ---
 {
-  "title": "Gradle 建構快取：為 CI 同團隊設定遠端快取",
+  "title": "Gradle 構建快取：為 CI 同團隊設置遠端快取",
   "titleTemplate": ":title · Tuist",
-  "description": "使用 Tuist 外掛程式同 org.gradle.caching=true 設定 Gradle 遠端建構快取，讓 CI 同開發人員重用任務輸出，而唔係重新執行任務。"
+  "description": "使用 Tuist 插件同 org.gradle.caching=true 設置 Gradle 遠端構建快取，等 CI 同開發者可以重用任務輸出，而唔係重新執行任務。"
 }
 ---
-# Gradle 建構快取 {#gradle-cache}
+# Gradle 構建快取 {#gradle-cache}
 
-Tuist 係 Gradle 遙端建構快取：佢嘅 Gradle 外掛程式將 [Gradle 內置嘅建構快取](https://docs.gradle.org/current/userguide/build_cache.html) 連接到共用伺服器，令 CI 同每台開發者機器都可以重用任務輸出，而唔使重新執行任務。當任務輸出已經被快取時，Gradle 會跳過執行並從 Tuist 拉取結果，為你嘅團隊同 CI 環境節省建構時間。如想了解 Tuist 為 Gradle 建構帶來嘅其他功能（例如建構洞察同測試洞察），請參閱 [Gradle with Tuist](https://tuist.dev/build-systems/gradle)；如果你正將其與 Develocity 比較，請參閱 [Develocity vs Tuist](https://tuist.dev/compare/develocity)。如想了解 Gradle 本地同遙端建構快取與最新狀態檢查及配置快取有何不同，請參閱 <.localized_link href="/references/concepts/build-cache#gradle">What is a build cache?</.localized_link>。如想找出快取消除咗慢速建構中嘅哪一部分，以及應該優先修復項目中嘅什麼問題，請參閱 [Slow builds](https://tuist.dev/solutions/slow-builds)。
+Tuist 係一個 Gradle 遠端構建快取：佢嘅 Gradle 插件連接 [Gradle 內置嘅構建快取](https://docs.gradle.org/current/userguide/build_cache.html) 到共享伺服器，等 CI 同每部開發者機器都可以重用任務輸出，而唔係重新執行任務。當任務嘅輸出已經快取咗，Gradle 會跳過執行並從 Tuist 提取結果，為團隊同 CI 環境節省構建時間。想了解 Tuist 為 Gradle 構建增加嘅其他功能，例如構建洞察同測試洞察，請參閱 [Gradle 配合 Tuist](https://tuist.dev/build-systems/gradle)；如果你將佢同 Develocity 比較，請參閱 [Develocity vs Tuist](https://tuist.dev/compare/develocity)。想了解 Gradle 嘅本地同遠端構建快取同 up-to-date 檢查同配置快取有咩分別，請參閱 <.localized_link href="/references/concepts/build-cache#gradle">咩係構建快取？</.localized_link>。想了解快取消除咗慢構建嘅邊部分，同埋項目中首先要修復嘅問題，請參閱 [慢構建](https://tuist.dev/solutions/slow-builds).
 
-安裝 <.localized_link href="/guides/install-gradle-plugin">Tuist Gradle plugin</.localized_link> 之後，你亦需要喺你嘅 `gradle.properties` 檔案中啟用 Gradle 嘅建構快取：
+安裝 <.localized_link href="/guides/install-gradle-plugin">Tuist Gradle 插件</.localized_link> 後，你仲需要喺你嘅 `gradle.properties` 檔案中啟用 Gradle 嘅構建快取：
 
 ```properties
 org.gradle.caching=true
 ```
 
-如果冇呢個設定，Gradle 唔會啟動其建構快取子系統——即使已配置遙端快取——所有任務都會執行，而唔會命中或填充快取。一旦啟用，Gradle 就會使用 Tuist 作為遙端建構快取，喺快取命中時下載已快取嘅任務輸出，並喺任務執行後上傳佢哋。
+如果冇啟用，Gradle 就唔會啟動佢嘅構建快取子系統——即使配置咗遠端快取——所有任務都會執行而唔會命中或填充快取。啟用後，Gradle 會使用 Tuist 作為遠端構建快取，喺快取命中時下載快取嘅任務輸出，並喺任務執行後上傳佢哋。
 
-## 快取上傳政策 {#cache-upload-policy}
+## 快取上傳策略 {#cache-upload-policy}
 
-預設情況下，外掛程式會同時從遙端快取下載同上傳構件。你可以透過 `buildCache` 區塊中嘅 `push` 選項嚟控制上傳：
+預設情況下，插件會同時下載同上傳構建產物到遠端快取。你可以使用 `push` 選項嚟控制上傳，該選項位於 `buildCache` 區塊中：
 
 ```kotlin
 tuist {
@@ -29,7 +29,7 @@ tuist {
 }
 ```
 
-一個常見嘅模式係只從 CI 推送構件，因為那裡嘅建構係可重現嘅，同時保持本地環境為唯讀：
+一個常見嘅模式係只從 CI 推送構建產物，因為 CI 嘅構建係可重現嘅，同時保持本地環境為唯讀：
 
 ```kotlin
 tuist {
@@ -39,19 +39,20 @@ tuist {
 }
 ```
 
-透過呢個設定，本地建構可以受益於已快取嘅構件而無需上傳，而 CI 建構則會為團隊其他成員填充快取。
+透過呢個設置，本地構建可以受益於快取嘅構建產物而唔使上傳，而 CI 構建則為團隊其他成員填充快取。
 
 ## 持續整合 {#continuous-integration}
 
-對於 CI 環境，請使用 <.localized_link href="/guides/server/authentication#continuous-integration">Authentication guide</.localized_link> 中嘅其中一種方法進行身份驗證。請參閱 <.localized_link href="/guides/integrations/continuous-integration">Continuous Integration guide</.localized_link> 以獲取針對特定供應商嘅 CI 示例。
+對於 CI 環境，請使用<.localized_link href="/guides/server/authentication#continuous-integration">驗證指南</.localized_link>中嘅其中一種方法進行驗證。喺 GitHub Actions 同 CircleCI，以及設有<.localized_link href="/guides/server/authentication#bitrise">信任政策</.localized_link>嘅 Bitrise 上，插件會自行交換 CI 提供者嘅 OIDC token，因此喺 GitHub Actions 上只需設定 `permissions: id-token: write` 即可，無需 `TUIST_TOKEN` 密鑰或 Tuist CLI。請參閱<.localized_link href="/guides/install-gradle-plugin#authenticate">為你的團隊和持續整合進行驗證</.localized_link>以了解工作流程範例。
+入面嘅其中一種方法進行認證。請參閱 <.localized_link href="/guides/integrations/continuous-integration">持續整合指南</.localized_link> 以獲取特定供應商嘅 CI 示例。
 
-### 停用本地建構快取 {#disabling-the-local-build-cache}
+### 停用本地構建快取 {#disabling-the-local-build-cache}
 
-Gradle 同時維護本地同遙端建構快取。本地建構快取將任務輸出存儲喺磁盤上嘅 `~/.gradle/caches/build-cache-1` 目錄下。
+Gradle 同時維護本地同遠端構建快取。本地構建快取將任務輸出儲存喺磁碟嘅 `~/.gradle/caches/build-cache-1`.
 
-當 Tuist 被配置為遙端建構快取時，建議喺 CI 上停用本地建構快取。這可以避免喺 CI 運行器上存儲冗餘構件，並確保建構始終用新條目填充遙端快取，供團隊其他成員使用。
+目錄下。當 Tuist 配置為遠端構建快取時，建議喺 CI 上停用本地構建快取。呢樣可以避免喺 CI runner 上儲存冗餘嘅構建產物，並確保構建始終為團隊其他成員以新條目填充遠端快取。
 
-喺你嘅 `settings.gradle.kts` 中停用 CI 上嘅 Gradle 本地建構快取：
+喺你嘅 `settings.gradle.kts`:
 
 ```kotlin
 buildCache {
@@ -61,14 +62,14 @@ buildCache {
 }
 ```
 
-這樣做可以保持本地建構快取可用於本地開發，同時喺 CI 上停用佢，由 Tuist 嘅遙端快取處理構件共享。
+中停用 Gradle 嘅本地構建快取。
 
-## 配置參考 {#configuration-reference}
+## 咁樣可以保持本地構建快取可用於本地開發，同時喺 CI 上停用佢，由 Tuist 嘅遠端快取處理構建產物共享。 {#configuration-reference}
 
-`buildCache` 區塊支持：
+配置參考 `buildCache` 區塊支援：
 
-| 選項 | 類型 | 預設值 | 描述 |
+| 區塊支援： | 選項 | 類型 | 描述 |
 | --- | --- | --- | --- |
-| `enabled` | `Boolean` | `true` | 是否啟用遙端建構快取。 |
-| `push` | `Boolean` | `true` | 是否將任務輸出上傳到遙端快取。 |
-| `allowInsecureProtocol` | `Boolean` | `false` | 是否允許不安全嘅 HTTP 連接。 |
+| `enabled` | `Boolean` | `true` | 是否啟用遠端建置快取。 |
+| `push` | `Boolean` | `true` | 是否將任務輸出上傳至遠端快取。 |
+| `allowInsecureProtocol` | `Boolean` | `false` | 是否允許不安全的 HTTP 連線。 |

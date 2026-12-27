@@ -2,55 +2,57 @@
 {
   "title": "Önbellek",
   "titleTemplate": ":title · Özellikler · Kılavuzlar · Tuist",
-  "description": "Xcode, Gradle, Bazel, Elixir, Rust ve Struo için Tuist Önbelleği ile derleme sürelerini optimize edin."
+  "description": "Xcode, Gradle, Bazel, Elixir, Rust ve Struo için Tuist Önbellek ile derleme sürelerini optimize edin."
 }
 ---
 # Önbellek {#cache}
 
-Derleme yapıtları ortamlar arasında paylaşılmaz, bu da aynı kodu defalarca yeniden derlemenizi gerektirir. Tuist'in önbellekleme özelliği, yapıtları uzaktan paylaşarak ekibinizin ve CI sistemlerinizin zaten derlenmiş olanları tekrar derlemeden daha hızlı derlemeler elde etmesini sağlar. Yerel ve uzak derleme önbelleklerinin farklı derleme sistemlerinde nasıl çalıştığını ve Xcode'un kendi önbelleklerinin ne olduğunu öğrenmek için <.localized_link href="/references/concepts/build-cache">Derleme önbelleği nedir?</.localized_link> sayfasına bakın. Bir önbellek seçmeden önce derlemelerin neden yavaş olduğunu anlamak için [Yavaş derlemeler](https://tuist.dev/solutions/slow-builds) sayfasına bakın.
+Derleme çıktıları ortamlar arasında paylaşılmadığı için aynı kodu defalarca yeniden derlemek zorunda kalırsınız. Tuist'in önbelleğe alma özelliği, çıktıları uzak sunucularda paylaşarak ekibinizin ve CI'ın halihazırda derlenmiş olanları yeniden derlemesine gerek kalmadan daha hızlı derlemeler yapmasını sağlar. Yerel ve uzak derleme önbelleklerinin derleme sistemleri arasında nasıl çalıştığı ve Xcode'un kendi önbelleklerinin ne olduğu hakkında bilgi için bkz. <.localized_link href="/references/concepts/build-cache">Derleme önbelleği nedir?</.localized_link>. Bir önbellek seçmeden önce derlemelerin neden yavaş olduğunu anlamak için bkz. [Yavaş derlemeler](https://tuist.dev/solutions/slow-builds).
+
+Önbellek isabet oranı düştüğünde bildirim almak için bir <.localized_link href="/guides/features/automations#project-regressions">önbellek isabet oranı otomasyonu</.localized_link> ayarlayın..
 
 Projenize veya dağıtım modelinize uygun önbellek iş akışını öğrenin:
 
 <.home_cards>
   <.home_card
-    title="Modül önbelleği"
-    details="Tuist tarafından oluşturulan projeleri kullanan projelerde tekil modülleri ikili dosya olarak önbelleğe alın. Tuist proje oluşturma gerektirir."
+    title="Module cache"
+    details="Cache individual modules as binaries for projects using Tuist's generated projects. Requires Tuist project generation."
     link="/guides/features/cache/module-cache"
 />
   <.home_card
-    title="Xcode önbelleği"
-    details="Xcode derleme yapıtlarını ortamlar arasında paylaşın. Herhangi bir Xcode projesiyle çalışır, proje oluşturma gerekmez."
+    title="Xcode cache"
+    details="Share Xcode compilation artifacts across environments. Works with any Xcode project, no project generation required."
     link="/guides/features/cache/xcode-cache"
 />
   <.home_card
-    title="Gradle önbelleği"
-    details="Gradle derleme önbelleği yapıtlarını uzaktan paylaşın. Performans görünürlüğü için derleme içgörülerini içerir."
+    title="Gradle cache"
+    details="Share Gradle build cache artifacts remotely. Includes build insights for performance visibility."
     link="/guides/features/cache/gradle-cache"
 />
   <.home_card
-    title="Bazel önbelleği"
-    details="Eylem çıktılarını ekibiniz ve CI arasında paylaşmak için Bazel'i Tuist'in Uzak Yürütme API önbelleğine yönlendirin."
+    title="Bazel cache"
+    details="Point Bazel at Tuist's Remote Execution API cache to share action outputs across your team and CI."
     link="/guides/features/cache/bazel-cache"
 />
   <.home_card
-    title="Elixir önbelleği"
-    details="Desteklenen Elixir bağımlılıkları için önbelleklemeyi etkinleştirin ve Mix kullanmaya devam edin. Panoda önbellek isabetlerini ve aktarımları inceleyin."
+    title="Elixir cache"
+    details="Enable caching for supported Elixir dependencies and keep using Mix. Inspect cache hits and transfers in the dashboard."
     link="/guides/features/cache/elixir"
 />
   <.home_card
-    title="Rust önbelleği (deneysel)"
-    details="Desteklenen Rust derleme çıktılarını ve betik çalıştırmalarını yerel olarak ve Kura üzerinden yeniden kullanın. Önbelleklemeyi nasıl etkinleştireceğinizi ve önbellek etkinliğini nasıl inceleyeceğinizi öğrenin."
+    title="Rust cache (experimental)"
+    details="Reuse supported Rust compilation outputs and build-script runs locally and through Kura. Learn how to enable caching and inspect cache activity."
     supported_for="rust"
     link="/guides/features/cache/rust"
 />
   <.home_card
-    title="Struo önbelleği"
-    details="Struo'nun yerel Tuist sağlayıcısı ile önbelleğe alınmış betik ve grafik eylemi sonuçlarını geliştirici makineleri ve CI arasında paylaşın."
+    title="Struo cache"
+    details="Share cached script and graph action results across developer machines and CI with Struo's native Tuist provider."
     link="/guides/features/cache/struo"
 />
   <.home_card
-    title="Kendi sunucunuzda barındırma"
-    details="Önbellek düğümlerini CI'ya, ofislere veya bölgesel işlem kaynaklarına yakın çalıştırın ve bunları barındırılan veya kendi sunucunuzda barındırdığınız Tuist'e bağlayın."
+    title="Self-hosting"
+    details="Run cache nodes close to CI, offices, or regional compute and connect them to hosted or self-hosted Tuist."
     link="/guides/features/cache/self-hosting"
 />
 </.home_cards>
@@ -58,11 +60,11 @@ Projenize veya dağıtım modelinize uygun önbellek iş akışını öğrenin:
 > [!TIP]
 > **Tuist Runners üzerinde en hızlı**
 >
-> <.localized_link href="/guides/features/runners">Tuist Runners</.localized_link> üzerinde önbellek, çalıştırıcının özel ağında birlikte konumlandırılır ve geliştirici makinelerinizin kullandığı aynı önbellekle paylaşılır; böylece CI işleri, ayrıca ısınması gereken ayrı bir CI önbelleği olmadan kutudan çıkar çıkmaz sıcak isabetler alır.
+> Üzerinde <.localized_link href="/guides/features/runners">Tuist Runners</.localized_link>, önbellek runner'ın özel ağında barındırılır ve geliştirici makinelerinizin kullandığı önbellekle paylaşılır; böylece CI işleri, ayrı bir CI önbelleğini hazırlamaya gerek kalmadan doğrudan sıcak isabetler alır.
 
 
 ## Yüklemeleri CI ile sınırla {#restrict-uploads-to-ci}
 
-Hesap yöneticileri, geliştiricileri salt okunur yaparken CI'nin önbellek yapıtlarını yüklemesine izin verebilir. Tuist'te hesabın **Önbellek** ayarlarını açın ve **Önbellek yükleme erişimi** seçeneğini **Yalnızca CI ve hesap jetonları** olarak ayarlayın. Bundan sonra, oturum açma kimlik doğrulamasıyla giriş yapan üyeler hâlâ önbellekten indirebilir, ancak yüklemeler için CI OIDC kimlik doğrulaması veya `project:cache:write` ya da `ci` gibi önbellek yazma kapsamlarına sahip bir hesap jetonu gerekir.
+Hesap yöneticileri, geliştiricileri salt okunur yaparken CI'ın önbellek çıktılarını yüklemesine izin verebilir. Hesabın **Önbellek** ayarlarını Tuist'te açın ve **Önbellek yükleme erişimi** olarak **Yalnızca CI ve hesap belirteçleri**. Bundan sonra, oturum açma ile kimliği doğrulanan üyeler hala önbellekten indirme yapabilir, ancak yüklemeler için CI OIDC kimlik doğrulaması veya şu gibi önbellek yazma kapsamlarına sahip bir hesap belirteci gerekir: `project:cache:write` veya `ci`.
 
-CI güvenilir önbellek üreticisi olduğunda ve yerel makinelerin yalnızca önbelleği tüketmesi gerektiğinde bunu kullanın. Ayar yalnızca önbellek yükleme yetkilendirmesini etkiler.
+Bunu, CI güvenilir önbellek üreticisi olduğunda ve yerel makinelerin yalnızca önbelleği tüketmesi gerektiğinde kullanın. Bu ayar yalnızca önbellek yükleme yetkilendirmesini etkiler.

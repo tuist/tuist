@@ -9,13 +9,13 @@
 
 წყარო: [github.com/tuist/tuist/tree/main/handbook](https://github.com/tuist/tuist/tree/main/handbook)
 
-## რისთვისაა განკუთვნილი {#what-it-is-for}
+## რისთვის გამოიყენება {#what-it-is-for}
 
-სახელმძღვანელო აღწერს, თუ როგორ მუშაობს Tuist, როგორც კომპანია: ღირებულებები, პოლიტიკა და ინჟინერიული პრაქტიკები. ეს არის VitePress საიტი.
+სახელმძღვანელო აღწერს, თუ როგორ მუშაობს Tuist როგორც კომპანია: ღირებულებები, პოლიტიკები და საინჟინრო პრაქტიკები. ის VitePress საიტს წარმოადგენს.
 
-## როგორ შევიტანოთ წვლილი {#how-to-contribute}
+## როგორ შეიტანოთ წვლილი {#how-to-contribute}
 
-### ლოკალურად გაშვება {#set-up-locally}
+### ლოკალურად მოწყობა {#set-up-locally}
 
 ```bash
 cd handbook

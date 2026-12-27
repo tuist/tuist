@@ -176,6 +176,11 @@ lockup panics and systemd watchdog from `cluster-api-provider-tuist` to cloud
 workers. Changing it rolls the pool, so set it as a MachineDeployment override
 one pool at a time.
 
+`imageGCHeadroom` is another opt-in worker variable. It moves the kubelet's
+image garbage collection from 85-80% disk use to 70-60%, away from the 15%
+free imagefs eviction line, which leaves about 24 GB on a 160 GB disk for a
+deploy's image pulls between two GC runs. It rolls the pool the same way.
+
 These nodes get `net.mptcp.enabled = 0` (Multipath TCP off) from the platform
 chart's `disableMultipathTCP` DaemonSet, not from the templates here: changing a
 ClusterClass template rolls every pool that uses it. A node that joins later gets

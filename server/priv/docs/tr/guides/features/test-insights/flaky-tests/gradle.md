@@ -1,8 +1,8 @@
 ---
 {
-  "title": "Gradle Kararsız Testler",
+  "title": "Gradle Kararsız Testleri",
   "titleTemplate": ":title · Kararsız Testler · Test İçgörüleri · Özellikler · Kılavuzlar · Tuist",
-  "description": "Tuist ile Gradle projelerindeki kararsız testleri tespit edin, yönetin ve karantinaya alın."
+  "description": "Tuist ile Gradle projelerindeki kararsız testleri algılayın, yönetin ve karantinaya alın."
 }
 ---
 # Gradle kararsız testleri {#gradle-flaky-tests}
@@ -10,21 +10,21 @@
 > [!IMPORTANT]
 > **Gereksinimler**
 >
-> - <.localized_link href="/guides/features/test-insights/gradle">Gradle test içgörülerinin</.localized_link> yapılandırılmış olması.
+> - <.localized_link href="/guides/features/test-insights/gradle">Gradle test içgörüleri</.localized_link> yapılandırıldı.
 
 <!-- @snippet: ./_intro -->
 
 ![Kararsız Testler sayfası](/images/guides/features/test-insights/flaky-tests-page.png)
 
-## Kararsızlık algılama nasıl çalışır {#how-it-works}
+## Kararsız test algılama nasıl çalışır {#how-it-works}
 
 Tuist, kararsız testleri iki şekilde algılar:
 
 ### Test yeniden denemeleri {#test-retries}
 
-Yeniden deneme işleviyle testleri çalıştırdığınızda Tuist, her denemenin sonuçlarını analiz eder. Bir test bazı denemelerde başarısız olurken diğerlerinde başarılı oluyorsa kararsız olarak işaretlenir.
+Yeniden deneme özelliğiyle testleri çalıştırdığınızda, Tuist her denemenin sonuçlarını analiz eder. Bir test bazı denemelerde başarısız olup diğerlerinde geçerse, kararsız olarak işaretlenir.
 
-Başarısız testleri yeniden çalıştırmak için [Test Retry eklentisini](https://github.com/gradle/test-retry-gradle-plugin) veya benzer bir mekanizmayı kullanabilirsiniz. Tuist, bazı denemelerde başarılı olan ancak diğerlerinde başarısız olan testleri algılar.
+Şunu kullanabilirsiniz: [Test Retry eklentisi](https://github.com/gradle/test-retry-gradle-plugin) veya başarısız testleri yeniden çalıştırmak için benzer bir mekanizma kullanabilirsiniz. Tuist, bazı denemelerde geçen ancak diğerlerinde başarısız olan testleri algılar.
 
 Eklentiyi `build.gradle.kts` dosyanıza ekleyin:
 
@@ -44,13 +44,13 @@ tasks.test {
 
 ![Kararsız test senaryosu ayrıntısı](/images/guides/features/test-insights/flaky-test-case-detail.png)
 
-### Çalışmalar arası algılama {#cross-run-detection}
+### Çapraz çalıştırma algılama {#cross-run-detection}
 
-Test yeniden denemeleri olmadan bile Tuist, aynı commit ve aynı Gradle projesindeki farklı CI çalıştırmalarındaki sonuçları karşılaştırarak kararsız testleri algılayabilir. Bir test aynı commit ve proje için bir CI çalıştırmasında başarılı olurken başka bir çalıştırmada başarısız olursa başarısız yürütme kararsız olarak işaretlenir.
+Test yeniden denemeleri olmadan bile, Tuist aynı commit ve aynı Gradle projesi üzerindeki farklı CI çalıştırmaları arasındaki sonuçları karşılaştırarak kararsız testleri algılayabilir. Bir test aynı commit ve proje için bir CI çalıştırmasında geçip diğerinde başarısız olursa, başarısız olan yürütme kararsız olarak işaretlenir.
 
-Aynı test projeler arasında deterministik olarak farklı davranabileceği için Gradle projesi karşılaştırma anahtarının bir parçasıdır; örneğin farklı bağımlılıklarla derlenen paylaşılan bir test sınıfı veya farklı bir modül sabitinde çalışan bir test. Aynı commit’in farklı Gradle projelerindeki iki çalıştırması ayrı yürütme varyantları olarak ele alınır ve birbirini kararsız olarak işaretlemeyeceklerdir.
+Gradle projesi karşılaştırma anahtarının bir parçasıdır çünkü aynı test projeler arasında deterministik olarak farklı davranabilir; örneğin, farklı bağımlılıklarla derlenmiş veya farklı bir modül fikstüründe çalıştırılmış paylaşımlı bir test sınıfı. Farklı Gradle projelerindeki aynı commit'in iki çalıştırması, ayrı yürütme varyantları olarak kabul edilir ve birbirini kararsız olarak işaretlemez.
 
-Bu, yeniden denemelerle yakalanacak kadar tutarlı başarısız olmayan ancak yine de aralıklı CI hatalarına neden olan kararsız testleri yakalamak için özellikle faydalıdır.
+Bu, özellikle yeniden denemelerle yakalanamayacak kadar tutarlı bir şekilde başarısız olmayan ancak yine de aralıklı CI hatalarına neden olan kararsız testleri yakalamak için kullanışlıdır.
 
 <!-- @snippet: ./_managing -->
 
@@ -60,16 +60,16 @@ Bu, yeniden denemelerle yakalanacak kadar tutarlı başarısız olmayan ancak yi
 
 Karantinaya alınmış bir test iki moddan birindedir:
 
-- **Susturulmuş**: test yine de çalışır, ancak eklenti `ignoreFailures = true` ayarlar ve yalnızca karantina dışı hatalarda derlemeyi tekrar başarısız kılar. Hatalar hâlâ kararsız-test algılayıcısına beslenir, böylece derlemeyi bozmadan testi izlemeye devam edebilirsiniz. Aktif olarak incelediğiniz bir test için bunu seçin.
-- **Atlanan**: eklenti testi Gradle’ın `excludeTestsMatching` yoluyla filtreler, bu nedenle test hiç başlamaz. Yeni sonuç üretmez ve siz yeniden etkinleştirene kadar kararsız-testler panosundan çıkar. Test bozuk, yavaş veya o kadar sürekli kararsızsa ki çalıştırmak sadece CI dakikalarını boşa harcıyorsa bunu seçin.
+- **Sessize alınmış**: test çalışmaya devam eder, ancak eklenti `ignoreFailures = true` ayarını yapar ve derlemeyi yalnızca karantinada olmayan hatalarda yeniden başarısız kılar. Hatalar yine de kararsız test algılayıcısını besler, böylece derlemeyi bozmadan testi izlemeye devam edebilirsiniz. Aktif olarak incelediğiniz bir test için bunu seçin.
+- **Atlanmış**: eklenti, testi Gradle'ın `excludeTestsMatching` özelliğiyle filtreler, böylece hiçbir zaman başlamaz. Yeni bir sonuç üretmez ve siz yeniden etkinleştirene kadar kararsız testler panosundan düşer. Test bozuksa, yavaşsa veya çalıştırılması yalnızca boşa harcanan CI dakikaları olacak kadar kalıcı olarak kararsızsa bunu seçin.
 
 <!-- @snippet: ./_quarantined-passing -->
 
 ### Karantinayı etkinleştirme {#enabling-quarantine}
 
-Karantina **CI’da otomatik olarak etkindir** (`CI` ortam değişkeni ayarlandığında) ve yerel derlemeler için devre dışı bırakılır. Eklenti, her test görevinden önce karantinaya alınmış testlerin listesini Tuist sunucusundan alır; susturulmuş testler normal şekilde çalışır ve hataları maskelenir, atlanan testler filtrelenir.
+Karantina,  **CI'da otomatik olarak etkinleştirilir** (`CI` ortam değişkeni ayarlandığında) ve yerel derlemeler için devre dışı bırakılır. Eklenti, her test görevinden önce Tuist sunucusundan karantinaya alınmış testlerin listesini getirir; sessize alınmış testler normal şekilde çalışır ve hataları maskelenir, atlanmış testler filtrelenir.
 
-Bunu `settings.gradle.kts` içinde açıkça kontrol edebilirsiniz:
+Bunu `settings.gradle.kts` dosyanızda açıkça kontrol edebilirsiniz:
 
 ```kotlin
 tuist {
@@ -79,17 +79,17 @@ tuist {
 }
 ```
 
-`enabled` ayarlanmadığında varsayılan olarak otomatik algılama kullanılır: CI’da etkin, yerelde devre dışı.
+`enabled` ayarlanmadığında, otomatik algılamaya varsayar: CI'da etkin, yerel olarak devre dışı.
 
-## Yeni testleri stres testiyle değerlendirme {#stress-testing-new-tests}
+## Yeni testleri stres testine tabi tutma {#stress-testing-new-tests}
 
 <!-- @snippet: ./_stress-intro -->
 
-Bir test senaryosu, projenin varsayılan dalında son 90 gün içinde CI’da çalışmamışsa veya o dala daha sonra entegre edilmiş bir commit üzerinde çalışmamışsa yeni olarak sayılır. Bir birleştirme kuyruğu varsa kuyruğun çalıştırdığı bir test senaryosu, kuyruğun commit’i dala entegre edildiğinde bilinir hale gelir ve kuyruk onu düşürürse yeni olarak kalır. Commit eşleştirmeleri, Tuist’in CI’da topladığı <.localized_link href="/guides/features/test-insights/gradle#git-history">Git geçmişi</.localized_link> üzerinden yapılır.
+Bir test senaryosu, projenin varsayılan dalında veya o zamandan beri üzerine gelmiş bir commit'te son 90 gündür CI'da çalıştırılmamışsa yeni olarak sayılır. Birleştirme kuyruğu ile, kuyruğun çalıştırdığı bir test senaryosu, kuyruğun commit'i geldiğinde bilinir ve kuyruk onu düşürürse yeni kalır. Commit'ler, Tuist'in CI'da topladığı <.localized_link href="/guides/features/test-insights/gradle#git-history">Git geçmişi</.localized_link> üzerinden eşleştirilir.
 
 <!-- @snippet: ./_stress-modes -->
 
-Bunu `settings.gradle.kts` içinde bildirin veya CI hattına göre modu değiştirmek için `TUIST_TEST_STRESS_NEW_TESTS` ayarlayın:
+Bunu `settings.gradle.kts` içinde tanımlayın veya CI hattı başına modu değiştirmek için `TUIST_TEST_STRESS_NEW_TESTS` değişkenini ayarlayın:
 
 ```kotlin
 tuist {
@@ -99,11 +99,11 @@ tuist {
 }
 ```
 
-Karantinadan farklı olarak, bu geçidin CI farkındalığına sahip bir varsayılanı yoktur. `mode` ayarlanmadığında hiçbir yerde çalışmaz.
+Karantinadan farklı olarak, bu kontrol noktasının CI farkında bir varsayılanı yoktur. `mode` ayarlanmadığında hiçbir yerde çalışmaz.
 
 <!-- @snippet: ./_stress-reruns -->
 
-Her yeniden deneme, yalnızca o test senaryosuna filtrelenmiş iç içe geçmiş bir Gradle derlemesidir; bu nedenle her yeniden deneme temiz bir test JVM’si alır.
+Her yeniden çalıştırma, yalnızca o test senaryosuna filtrelenmiş iç içe bir Gradle derlemesidir, bu nedenle her yeniden çalıştırma yeni bir test JVM'i alır.
 
 <!-- @snippet: ./_stress-skipped -->
 

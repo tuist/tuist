@@ -874,9 +874,13 @@ defmodule TuistWeb.API.TestsController do
         {:error, :id_conflict}
 
       {:error, :not_found} ->
-        :new
+        with :ok <- reserve_id(params), do: :new
     end
   end
+
+  # The lookup by id misses a run another project just reported, until its
+  # buffer flushes or its job writes it.
+  defp reserve_id(params), do: IdempotentRequests.reserve("test_run", params.project.id, Map.get(params, :id))
 
   defp validate_shard_plan(params) do
     case Map.get(params, :shard_plan_id) do
@@ -1296,7 +1300,7 @@ defmodule TuistWeb.API.TestsController do
         {:error, :id_conflict}
 
       {:error, :not_found} ->
-        create_test_from_params(params, test_id)
+        with :ok <- reserve_id(params), do: create_test_from_params(params, test_id)
     end
   end
 

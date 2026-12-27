@@ -1,23 +1,23 @@
 ---
 {
-  "title": "Server",
-  "titleTemplate": ":title · Code · Contributors · Tuist",
-  "description": "Tuist Server に貢献する。"
+  "title": "サーバー",
+  "titleTemplate": ":title · コード · コントリビューター · Tuist",
+  "description": "Tuist Serverに貢献する。"
 }
 ---
 # サーバー {#server}
 
 ソース: [github.com/tuist/tuist/tree/main/server](https://github.com/tuist/tuist/tree/main/server)
 
-## 用途 {#what-it-is-for}
+## 目的 {#what-it-is-for}
 
-このサーバーは、認証、アカウントとプロジェクト、キャッシュストレージ、インサイト、プレビュー、レジストリ、統合（GitHub、Slack、SSO）など、Tuist のサーバーサイド機能を提供します。Postgres と ClickHouse を使用する Phoenix/Elixir アプリケーションです。
+このサーバーは、認証、アカウントとプロジェクト、キャッシュストレージ、インサイト、プレビュー、レジストリ、統合（GitHub、Slack、SSO）など、Tuistのサーバー側機能を支えています。PostgresとClickHouseを使用するPhoenix/Elixirアプリケーションです。
 
 ## 貢献方法 {#how-to-contribute}
 
-サーバーへの貢献には、CLA（`server/CLA.md`）への署名が必要です。
+サーバーへの貢献には、CLA（`server/CLA.md`).
 
-### ローカルでのセットアップ {#set-up-locally}
+### ローカルセットアップ {#set-up-locally}
 
 ```bash
 cd server
@@ -34,14 +34,14 @@ mise run install
 mise run dev
 ```
 
-ブラウザで `http://localhost:8080` を開いてください。開発環境では、ログインページに **テストユーザーとしてログイン** ボタンがあり、事前作成されたアカウント（`tuistrocks@tuist.dev` / `tuistrocks`）でサインインできます。
+開く `http://localhost:8080` ブラウザで開きます。開発環境では、ログインページに **テストユーザーとしてログイン** ボタンがあり、事前に作成されたアカウント（`tuistrocks@tuist.dev` / `tuistrocks`).
 
 > [!NOTE]
-> 社内開発者は fnox を介して 1Password から開発用シークレットを読み込みます。`mise run dev` はサーバーを `fnox exec` でラップします（`server/fnox.toml` を参照）。外部の貢献者は 1Password へのアクセス権限が不要で、サーバーはそれなしでもローカルで動作します。OAuth、Stripe、その他のサードパーティ統合は無効になりますが、コア機能は動作します。
+> ファーストパーティの開発者は、fnox経由で1Passwordから開発用シークレットを読み込みます - `mise run dev` はサーバーを `fnox exec` ( `server/fnox.toml`）。外部のコントリビューターは1Passwordへのアクセスを必要としません。サーバーはそれなしでローカルで実行されます。OAuth、Stripe、その他のサードパーティ統合は無効になりますが、コア機能は動作します。
 
-### ローカルでの Helm テスト {#local-helm-testing}
+### ローカルHelmテスト {#local-helm-testing}
 
-[kind](https://kind.sigs.k8s.io/) と付属の mise タスクを使用して、マシン上でフルスタックを起動できます。これにより、Docker イメージをローカルでビルドし、kind クラスターを作成し、チャートをインストールし、すべてのサービスのポートフォワーディングを自動的に行います。
+ローカルマシンでフルスタックを起動するには、次のものを使用します。 [kind](https://kind.sigs.k8s.io/) および同梱のmiseタスクを使用します。これにより、Dockerイメージがローカルにビルドされ、kindクラスターが作成され、チャートがインストールされ、すべてのサービスが自動的にポートフォワードされます:
 
 ```bash
 # Deploy everything (builds images from source)
@@ -57,7 +57,7 @@ mise run helm:status
 mise run helm:down
 ```
 
-**前提条件:** `docker`、`kind`、`helm`、および `kubectl`。
+**前提条件:** `docker`, `kind`, `helm`、および `kubectl`.
 
 ### テストとフォーマット {#tests-and-formatting}
 

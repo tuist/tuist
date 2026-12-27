@@ -2,17 +2,17 @@
 {
   "title": "생성된 Xcode 프로젝트",
   "titleTemplate": ":title · 빌드 인사이트 · 기능 · 가이드 · Tuist",
-  "description": "Tuist 대시보드에서 Tuist가 생성한 Xcode 프로젝트의 빌드 분석 정보를 추적합니다."
+  "description": "Tuist 대시보드에서 Tuist로 생성된 Xcode 프로젝트의 빌드 분석을 추적하세요."
 }
 ---
 # 생성된 Xcode 프로젝트 {#generated-xcode-project-build-insights}
 
 > [!NOTE]
-> 자동 생성된 스킴에는 `tuist inspect build` 포스트 액션이 자동으로 포함됩니다.
+> 자동 생성된 스킴에는 자동으로  `tuist inspect build` post-action이 포함되어 있습니다.
 >
-> 생성된 스킴에서 빌드 인사이트를 추적하지 않으려면 [buildInsightsDisabled](https://projectdescription.tuist.dev/documentation/projectdescription/tuist)을 사용하여 비활성화하세요.
+> 생성된 스킴에서 빌드 인사이트를 추적하지 않으려면 다음을 사용하여 비활성화하세요: [buildInsightsDisabled](https://projectdescription.tuist.dev/documentation/projectdescription/tuist).
 
-커스텀 스킴이 있는 생성된 프로젝트를 사용하는 경우, 포스트 액션을 직접 추가해야 합니다. [Mise](https://mise.jdx.dev/) 사용 시:
+사용자 정의 스킴을 사용하는 생성된 프로젝트의 경우 post-action을 직접 추가해야 합니다.  [Mise](https://mise.jdx.dev/):
 
 ```swift
 let project = Project(
@@ -43,7 +43,7 @@ let project = Project(
 )
 ```
 
-Mise를 사용하지 않는 경우, Xcode 포스트 액션이 셸의 `PATH`을 상속하지 않기 때문에 스킴 환경에서 `tuist`가 사용 가능하도록 해야 합니다. [Homebrew](https://brew.sh/) 설치 시:
+Mise를 사용하지 않는다면  `tuist` 이(가) 스킴 환경에서 사용 가능한지 확인해야 합니다. Xcode post-action은 셸의  `PATH`환경을 상속하지 않습니다.  [Homebrew](https://brew.sh/)  설치의 경우:
 
 ```swift
 buildAction: .buildAction(

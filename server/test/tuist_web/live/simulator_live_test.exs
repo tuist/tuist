@@ -852,7 +852,7 @@ defmodule TuistWeb.SimulatorLiveTest do
       assert_received {:network, "list"}
 
       {:ok, organization} = Accounts.get_organization_by_id(account.organization_id)
-      Accounts.remove_user_from_organization(user, organization, enforce_last_admin: false)
+      Accounts.remove_user_from_organization(user, organization, enforce_last_admin: false, may_change_admins: true)
 
       send(view.pid, :poll_network)
       render_async(view, 1_000)

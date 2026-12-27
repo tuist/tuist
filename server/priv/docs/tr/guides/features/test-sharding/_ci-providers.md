@@ -1,4 +1,4 @@
-Tuist aşağıdaki CI sağlayıcılarını otomatik olarak algılar:
+Tuist, aşağıdaki CI sağlayıcılarını otomatik olarak algılar:
 
 - [GitHub Actions](#github-actions)
 - [GitLab CI](#gitlab-ci)
@@ -7,4 +7,4 @@ Tuist aşağıdaki CI sağlayıcılarını otomatik olarak algılar:
 - [Codemagic](#codemagic)
 - [Bitrise](#bitrise)
 
-Diğer sağlayıcılar için paralel işleri yapılandırmak üzere `.tuist-shard-matrix.json` dosyasına bakın.
+Diğer sağlayıcılar için paralel işleri yapılandırmak üzere `.tuist-shard-matrix.json` dosyasına başvurun.
