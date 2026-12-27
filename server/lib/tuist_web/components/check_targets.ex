@@ -10,6 +10,7 @@ defmodule TuistWeb.CheckTargets do
   use Gettext, backend: TuistWeb.Gettext
   use Noora
 
+  alias Noora.Filter
   alias Phoenix.LiveView.JS
   alias Tuist.Checks.Target
   alias TuistWeb.CheckGraph
@@ -17,20 +18,58 @@ defmodule TuistWeb.CheckTargets do
   @page_size 20
   @statuses [:failed, :running, :passed, :cached, :queued, :not_run]
 
-  def statuses, do: @statuses
+  @doc """
+  The filters of the table, for `Noora.Filter`. `nodes` are what the graph
+  draws. A target it doesn't draw is only an option while `focus` names it.
+  """
+  def available_filters(nodes, focus) do
+    ids = Enum.uniq(Enum.map(nodes, & &1.target_id) ++ if(focus in [nil, ""], do: [], else: [focus]))
+
+    [
+      %Filter.Filter{
+        id: "status",
+        field: :status,
+        display_name: dgettext("dashboard_checks", "Status"),
+        searchable: false,
+        type: :option,
+        options: @statuses,
+        options_display_names: Map.new(@statuses, &{&1, CheckGraph.status_label(&1)}),
+        operator: :==
+      },
+      %Filter.Filter{
+        id: "target",
+        field: :target,
+        display_name: dgettext("dashboard_checks", "Related to"),
+        type: :option,
+        options: ids,
+        options_display_names: Map.new(ids, &{&1, target_label(&1)}),
+        operator: :==
+      }
+    ]
+  end
+
+  # Targets of different directories often share a name.
+  defp target_label("generated:" <> _ = id), do: CheckGraph.name(id)
+  defp target_label("folder:" <> _ = id), do: CheckGraph.name(id)
+  defp target_label(id), do: id
 
   @doc """
   The rows of one page, `%{target:, relation:}`, how many there are in all and
   the node of the graph `focus` names, or nil when it names nothing.
   """
   def list(targets, nodes, node_ids, opts) do
+    filters = Map.new(opts[:filters] || [], &{&1.field, {&1.operator, &1.value}})
     {node_id, rows} = scope(targets, nodes, node_ids, opts[:focus])
+
+    rows =
+      if match?({:!=, _}, filters[:target]) and node_id, do: rows(targets -- Enum.map(rows, & &1.target), nil), else: rows
+
     search = String.downcase(opts[:search] || "")
 
     rows =
       rows
       |> Enum.filter(fn %{target: target} ->
-        (is_nil(opts[:status]) or target.status == opts[:status]) and
+        status?(target.status, filters[:status]) and
           String.contains?(String.downcase(target.target_id), search)
       end)
       |> Enum.sort_by(&{relation_rank(&1.relation), rank(&1.target), &1.target.target_id})
@@ -45,6 +84,10 @@ defmodule TuistWeb.CheckTargets do
       last_page?: page * @page_size >= length(rows)
     }
   end
+
+  defp status?(status, {:==, value}) when value != nil, do: status == value
+  defp status?(status, {:!=, value}) when value != nil, do: status != value
+  defp status?(_status, _filter), do: true
 
   defp scope(targets, nodes, node_ids, focus) do
     group = Enum.find(nodes, &(&1.target_id == focus and &1.members != nil))
@@ -75,15 +118,13 @@ defmodule TuistWeb.CheckTargets do
 
   attr :id, :string, required: true
   attr :list, :map, required: true, doc: "What `list/4` returns."
-  attr :focus, :string, default: nil
   attr :search, :string, required: true
-  attr :status, :atom, default: nil
+  attr :available_filters, :list, required: true, doc: "What `available_filters/2` returns."
+  attr :active_filters, :list, required: true
   attr :now, DateTime, required: true
   attr :path, :any, required: true, doc: "The page's path with these params changed; nil removes one."
 
   def check_targets(assigns) do
-    assigns = assign(assigns, :statuses, @statuses)
-
     ~H"""
     <div id={@id} class="check-targets">
       <div data-part="filters">
@@ -104,39 +145,20 @@ defmodule TuistWeb.CheckTargets do
             phx-debounce="200"
           />
         </.form>
-        <.dropdown
-          id={"#{@id}-status"}
-          label={
-            if @status,
-              do: CheckGraph.status_label(@status),
-              else: dgettext("dashboard_checks", "Any")
-          }
-          secondary_text={dgettext("dashboard_checks", "Status:")}
-        >
-          <.menu_item
-            value="any"
-            label={dgettext("dashboard_checks", "Any")}
-            patch={@path.(%{"status" => nil, "page" => nil})}
-            selected={is_nil(@status)}
-          />
-          <.menu_item
-            :for={status <- @statuses}
-            value={to_string(status)}
-            label={CheckGraph.status_label(status)}
-            patch={@path.(%{"status" => status, "page" => nil})}
-            selected={@status == status}
-          />
-        </.dropdown>
-        <.button
-          :if={@list.node_id}
-          id={"#{@id}-clear"}
-          variant="secondary"
-          label={CheckGraph.name(@focus)}
-          patch={@path.(%{"target" => "", "page" => nil})}
-          title={dgettext("dashboard_checks", "Show all targets")}
-        >
-          <:icon_right><.close /></:icon_right>
-        </.button>
+        <.filter_dropdown
+          id={"#{@id}-filter-dropdown"}
+          label={dgettext("dashboard_checks", "Filter")}
+          all_used_label={dgettext("dashboard_checks", "All filters in use")}
+          available_filters={@available_filters}
+          active_filters={@active_filters}
+        />
+      </div>
+      <div :if={@active_filters != []} data-part="active-filters">
+        <.active_filter :for={filter <- @active_filters} filter={filter} />
+        <.clear_filters
+          active_filters={@active_filters}
+          label={dgettext("dashboard_checks", "Clear filters")}
+        />
       </div>
       <.table
         :if={@list.rows != []}
@@ -151,7 +173,8 @@ defmodule TuistWeb.CheckTargets do
                   "target" => &1.target.target_id,
                   "page" => nil,
                   "search" => nil,
-                  "status" => nil
+                  "filter_status_op" => nil,
+                  "filter_status_val" => nil
                 })
               )
           ]

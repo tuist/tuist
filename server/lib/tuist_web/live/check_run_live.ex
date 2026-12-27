@@ -18,6 +18,7 @@ defmodule TuistWeb.CheckRunLive do
   import TuistWeb.CheckTargets, only: [check_targets: 1]
   import TuistWeb.CheckTimeline, only: [check_timeline: 1]
 
+  alias Noora.Filter
   alias Phoenix.Flash
   alias Tuist.Authorization
   alias Tuist.Checks
@@ -33,6 +34,8 @@ defmodule TuistWeb.CheckRunLive do
   alias TuistWeb.CheckTargets
   alias TuistWeb.Errors.NotFoundError
   alias TuistWeb.Utilities.SHA
+
+  @params ["job", "target", "view", "search", "page", "filter_status_op", "filter_status_val", "filter_target_op"]
 
   # Struo reports a batch of events every 150 ms or so, and a job of a large
   # repository thousands of targets.
@@ -66,7 +69,7 @@ defmodule TuistWeb.CheckRunLive do
   end
 
   def handle_params(params, _uri, socket) do
-    params = Map.take(params, ["job", "target", "view", "search", "status", "page"])
+    params = Map.take(params, @params)
     job = socket.assigns.graph_job
     socket = assign(socket, :params, params)
 
@@ -79,6 +82,20 @@ defmodule TuistWeb.CheckRunLive do
   def handle_event("search_targets", %{"search" => search}, socket) do
     search = if search != "", do: String.slice(search, 0, 200)
     {:noreply, push_patch(socket, to: run_path(socket.assigns, %{"search" => search, "page" => nil}))}
+  end
+
+  def handle_event("add_filter", %{"value" => filter_id}, socket) do
+    query = Filter.Operations.add_filter_to_query(filter_id, socket, filter_query(socket.assigns.params))
+
+    {:noreply,
+     socket
+     |> push_filters(query)
+     |> push_event("open-dropdown", %{id: "filter-#{filter_id}-value-dropdown"})}
+  end
+
+  def handle_event("update_filter", params, socket) do
+    query = Filter.Operations.update_filters_in_query(params, socket, filter_query(socket.assigns.params))
+    {:noreply, socket |> push_filters(query) |> push_event("close-dropdown", %{id: "all", all: true})}
   end
 
   def handle_event("search_log", %{"search" => search}, %{assigns: %{log_target: %{}}} = socket),
@@ -157,17 +174,33 @@ defmodule TuistWeb.CheckRunLive do
   end
 
   defp list_targets(%{assigns: %{params: params} = assigns} = socket) do
-    status = Enum.find(CheckTargets.statuses(), &(to_string(&1) == params["status"]))
+    available = CheckTargets.available_filters(assigns.graph_nodes, params["target"])
+    active = params |> filter_query() |> Filter.Operations.decode_filters_from_query(available)
 
     list =
       CheckTargets.list(assigns.targets, assigns.graph_nodes, assigns.graph_node_ids,
         focus: params["target"],
         search: params["search"],
-        status: status,
+        filters: active,
         page: parse_page(params["page"])
       )
 
-    socket |> assign(target_status: status, target_list: list) |> open_log()
+    socket |> assign(available_filters: available, active_filters: active, target_list: list) |> open_log()
+  end
+
+  # The chosen target is one of the table's filters, but `target` names it,
+  # since it also opens its log.
+  defp filter_query(%{"target" => target} = params) when target != "",
+    do: params |> Map.put("filter_target_val", target) |> Map.put_new("filter_target_op", "==")
+
+  defp filter_query(params), do: params
+
+  defp push_filters(%{assigns: %{params: params} = assigns} = socket, query) do
+    {target, query} = Map.pop(query, "filter_target_val")
+    # Without a target, an empty one keeps a log closed that the reader closed.
+    target = if target in [nil, ""], do: params["target"] && "", else: target
+    query = Map.delete(Map.put(query, "target", target), "page")
+    push_patch(socket, to: run_path(%{assigns | params: %{}}, query))
   end
 
   # The target the reader chose. Until they choose or close one, it is the one
@@ -234,7 +267,9 @@ defmodule TuistWeb.CheckRunLive do
   end
 
   # The page's path with some of its params changed. nil removes one.
+  # Choosing another target lists what is around it, whatever the filter said.
   defp run_path(%{selected_account: account, run: run, params: params}, changes) do
+    changes = if Map.has_key?(changes, "target"), do: Map.put_new(changes, "filter_target_op", nil), else: changes
     params = for {name, value} <- Map.merge(params, changes), value != nil, do: {name, to_string(value)}
     ~p"/#{account.name}/checks/run/#{run.id}?#{params}"
   end
@@ -534,9 +569,9 @@ defmodule TuistWeb.CheckRunLive do
           <.check_targets
             id="check-targets"
             list={@target_list}
-            focus={@params["target"]}
             search={@params["search"] || ""}
-            status={@target_status}
+            available_filters={@available_filters}
+            active_filters={@active_filters}
             now={@now}
             path={&run_path(assigns, &1)}
           />

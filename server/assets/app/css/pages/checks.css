@@ -223,6 +223,20 @@
         & > .check-graph > [data-part="viewport"] {
           flex: 1;
         }
+
+        /* A short timeline doesn't leave half the section empty. */
+        &:has(> .check-timeline) {
+          grid-template-rows: minmax(400px, auto);
+
+          & > * {
+            height: auto;
+            max-height: min(560px, 80vh);
+          }
+
+          & > .check-log {
+            contain: size;
+          }
+        }
       }
     }
   }

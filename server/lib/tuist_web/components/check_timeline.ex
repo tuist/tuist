@@ -16,6 +16,10 @@ defmodule TuistWeb.CheckTimeline do
   alias Tuist.Utilities.DateFormatter
   alias TuistWeb.CheckGraph
 
+  @hour 3_600_000
+  @tick_steps [1, 2, 5, 10, 20, 50, 100, 200, 500] ++
+                Enum.map([1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1_800, 3_600], &(&1 * 1_000))
+
   attr :id, :string, required: true
   attr :targets, :list, required: true, doc: "Every target, as `TuistWeb.CheckGraph.resolve/2` returns them."
   attr :selected, :string, default: nil, doc: "The ID of the target whose log is open."
@@ -34,13 +38,13 @@ defmodule TuistWeb.CheckTimeline do
       tabindex="0"
       role="region"
       aria-label={dgettext("dashboard_checks", "Target timeline")}
-      style={"--total: #{@total}"}
+      style={"--total: #{@total}; --label-length: #{@label_length}"}
     >
       <div data-part="axis" aria-hidden="true">
         <span></span>
         <div data-part="ticks">
-          <span :for={quarter <- 0..4} style={"left: #{quarter * 25}%"}>
-            {format(div(@total * quarter, 4))}
+          <span :for={tick <- @ticks} style={"left: calc(#{tick} / var(--total) * 100%)"}>
+            {format(tick)}
           </span>
         </div>
       </div>
@@ -52,7 +56,6 @@ defmodule TuistWeb.CheckTimeline do
           data-target={row.target.target_id}
           data-status={row.target.status}
           data-selected={row.target.target_id == @selected}
-          title={row.target.target_id}
           style={"--start: #{row.from}; --end: #{row.to || "var(--total)"}"}
         >
           <.link
@@ -111,12 +114,26 @@ defmodule TuistWeb.CheckTimeline do
     # Whole seconds, since it's drawn again each second.
     elapsed = if running, do: div(since.(now), 1_000) * 1_000, else: 0
 
-    %{rows: rows, total: Enum.max([last, elapsed, 1]), waiting: length(targets) - length(started)}
+    total = Enum.max([last, elapsed, 1])
+
+    %{
+      rows: rows,
+      total: total,
+      ticks: ticks(total),
+      label_length: started |> Enum.map(&String.length(&1.target_id)) |> Enum.max(fn -> 0 end),
+      waiting: length(targets) - length(started)
+    }
+  end
+
+  # Round times, five or fewer after the first.
+  defp ticks(total) do
+    step = Enum.find(@tick_steps, &(&1 * 5 >= total)) || ceil(total / 5 / @hour) * @hour
+    Enum.to_list(0..total//step)
   end
 
   # A target found in the cache can finish without having started anything.
   defp from(target), do: target.started_at || target.finished_at
 
   defp format(0), do: "0s"
-  defp format(ms), do: DateFormatter.format_duration_from_milliseconds(ms)
+  defp format(ms), do: DateFormatter.format_duration_from_milliseconds(ms, fractional_seconds: rem(ms, 1_000) != 0)
 end

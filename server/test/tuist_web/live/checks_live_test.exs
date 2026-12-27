@@ -235,8 +235,23 @@ defmodule TuistWeb.ChecksLiveTest do
 
     assert has_element?(view, "#{group}[data-selected]")
 
-    view |> element("#check-targets-clear") |> render_click()
+    # The table's filters are Noora's, and the chosen target is one of them.
+    render_click(view, "add_filter", %{"value" => "status"})
+    change = &%{"type" => &1, "payload_filter_id" => &2, "value" => &3}
+    render_click(view, "update_filter", change.("change_value", "status", "failed"))
+    refute has_element?(view, "#check-targets-table")
+    render_click(view, "update_filter", change.("change_operator", "target", "!="))
+    assert has_element?(view, "#check-targets-table tbody tr", "crate33")
+    refute has_element?(view, "#check-targets-table tbody tr", "crate34")
+    assert has_element?(view, "#check-log h3", "crate40")
+
+    view |> element("#target [data-part=delete-icon]") |> render_click()
     refute has_element?(view, "[data-part=node][data-selected]")
+    refute has_element?(view, "#check-log")
+    assert has_element?(view, "#status", "Failed")
+
+    view |> element("#status [data-part=delete-icon]") |> render_click()
+    assert has_element?(view, "#check-targets-table tbody tr", "app")
   end
 
   test "a failed run opens the log of the target that broke, next to the graph or the timeline", %{
@@ -314,6 +329,12 @@ defmodule TuistWeb.ChecksLiveTest do
     # Says why there is nothing to read.
     {:ok, view, _html} = live(conn, "#{url}/run/#{run.id}?target=app")
     assert has_element?(view, "#check-log", "It didn't run, because core failed.")
+
+    # Struo 4.5.0 reports what a dependency prints as the requested target's.
+    log(reporter, 3, "app", "printed by ui\n")
+    report(view, reporter, [{4_000, completed.("ui", 1)}])
+    {:ok, view, _html} = live(conn, "#{url}/run/#{run.id}?target=ui")
+    assert has_element?(view, "#check-log", "It may be in the log of app.")
   end
 
   test "an open log grows as its target prints", %{conn: conn, url: url, account: account} do
@@ -336,7 +357,7 @@ defmodule TuistWeb.ChecksLiveTest do
     Targets.ingest(reporter, [%RunEvent{epoch_ms: 1_789_405_000_000, payload: started}])
 
     {:ok, view, _html} = live(conn, "#{url}/run/#{run.id}?target=app")
-    assert has_element?(view, "#check-log", "It hasn't printed anything yet.")
+    assert has_element?(view, "#check-log", "No output yet.")
 
     log(reporter, 1, "app", "first\n")
     send(view.pid, :refresh_graph)

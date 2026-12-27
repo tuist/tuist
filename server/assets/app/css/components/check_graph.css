@@ -385,17 +385,12 @@
       }
     }
 
-    /* The chosen target, whose name can be long. */
-    & > .noora-button {
-      box-sizing: border-box;
-      max-width: min(100%, 480px);
+  }
 
-      & > span {
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-      }
-    }
+  & [data-part="active-filters"] {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--noora-spacing-4);
   }
 
   & [data-part="no-targets"] {
@@ -412,6 +407,12 @@
 }
 
 .check-timeline {
+  /* Set by `TuistWeb.CheckTimeline`, in milliseconds and characters. */
+  --total: 1;
+  --start: 0;
+  --end: 0;
+  --label-length: 0;
+
   position: relative;
   border-radius: var(--noora-radius-4);
   box-shadow: var(--noora-border-section);
@@ -423,7 +424,8 @@
   & [data-part="axis"],
   & [data-part="row"] {
     display: grid;
-    grid-template-columns: minmax(140px, 260px) minmax(200px, 1fr);
+    /* As wide as the longest name needs, so the bars start next to the names. */
+    grid-template-columns: minmax(140px, clamp(140px, var(--label-length) * 7px + 28px, 260px)) minmax(200px, 1fr);
     align-items: center;
     gap: var(--noora-spacing-6);
     padding-inline: var(--noora-spacing-6);
@@ -473,12 +475,13 @@
     height: 32px;
     contain-intrinsic-height: 32px;
 
+    /* Noora's tertiary background is fainter than its secondary one. */
     &:hover {
-      background: var(--noora-surface-background-secondary);
+      background: var(--noora-surface-background-tertiary);
     }
 
     &[data-selected] {
-      background: var(--noora-surface-background-tertiary);
+      background: var(--noora-surface-background-secondary);
     }
 
     &[data-status="running"] [data-part="status-icon"] svg {

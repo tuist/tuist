@@ -1,7 +1,16 @@
 // Brings the target whose log is open into view, unless it already is: the one
-// that broke can be hundreds of rows down.
+// that broke can be hundreds of rows down. A name that is cut short shows in
+// full on hover.
 export default {
   mounted() {
+    this.el.addEventListener("mouseover", ({ target }) => {
+      const row = target.closest("[data-part='row']");
+      if (!row) return;
+      const cut = [...row.querySelectorAll("[data-part='name'], [data-part='directory']")].some(
+        (part) => part.scrollWidth > part.clientWidth,
+      );
+      row.title = cut ? row.dataset.target : "";
+    });
     this.reveal();
   },
 

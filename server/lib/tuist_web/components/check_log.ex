@@ -164,7 +164,7 @@ defmodule TuistWeb.CheckLog do
           </div>
         <% else %>
           <p :if={@log != :loading or @target.log_bytes == 0} data-part="empty">
-            {empty_message(@log, @search, @target, @targets)}
+            {empty_message(@log, @search, @target, @targets, List.first(@route))}
           </p>
         <% end %>
       </div>
@@ -222,19 +222,19 @@ defmodule TuistWeb.CheckLog do
     |> Phoenix.HTML.raw()
   end
 
-  defp empty_message(:failed, _search, _target, _targets),
+  defp empty_message(:failed, _search, _target, _targets, _requested),
     do: dgettext("dashboard_checks", "The log couldn't be loaded. Close it and open it again to retry.")
 
-  defp empty_message(:members_only, _search, %{log_bytes: bytes}, _targets) when bytes > 0,
+  defp empty_message(:members_only, _search, %{log_bytes: bytes}, _targets, _requested) when bytes > 0,
     do: dgettext("dashboard_checks", "Only members of the organization can read logs.")
 
-  defp empty_message(%{total: total}, search, _target, _targets) when total > 0 and search != "",
+  defp empty_message(%{total: total}, search, _target, _targets, _requested) when total > 0 and search != "",
     do: dgettext("dashboard_checks", "No lines match.")
 
-  defp empty_message(_log, _search, %{status: :cached}, _targets),
+  defp empty_message(_log, _search, %{status: :cached}, _targets, _requested),
     do: dgettext("dashboard_checks", "Its result came from the cache, so it didn't run this time.")
 
-  defp empty_message(_log, _search, %{status: :queued} = target, targets) do
+  defp empty_message(_log, _search, %{status: :queued} = target, targets, _requested) do
     statuses = Map.new(targets, &{&1.target_id, &1.status})
 
     case Enum.reject(target.deps, &(statuses[&1] in [nil | @done])) do
@@ -255,7 +255,7 @@ defmodule TuistWeb.CheckLog do
     end
   end
 
-  defp empty_message(_log, _search, %{status: :not_run, started_at: nil}, targets) do
+  defp empty_message(_log, _search, %{status: :not_run, started_at: nil}, targets, _requested) do
     case Enum.find(targets, &(&1.status == :failed)) do
       nil ->
         dgettext("dashboard_checks", "It didn't run, because the job ended first.")
@@ -265,11 +265,19 @@ defmodule TuistWeb.CheckLog do
     end
   end
 
-  defp empty_message(_log, _search, %{status: :running}, _targets),
-    do: dgettext("dashboard_checks", "It hasn't printed anything yet.")
+  defp empty_message(_log, _search, %{status: :running}, _targets, _requested),
+    do: dgettext("dashboard_checks", "No output yet.")
 
-  defp empty_message(%{stored?: false}, _search, _target, _targets),
+  defp empty_message(%{stored?: false}, _search, _target, _targets, _requested),
     do: dgettext("dashboard_checks", "The log is gone. Tuist keeps logs for 90 days.")
 
-  defp empty_message(_log, _search, _target, _targets), do: dgettext("dashboard_checks", "It didn't print anything.")
+  # Struo up to 4.7.0 reports what a dependency prints as the requested target's.
+  defp empty_message(_log, _search, %{target_id: id}, targets, requested) do
+    if requested != id and Enum.any?(targets, &(&1.target_id == requested and &1.log_bytes > 0)),
+      do:
+        dgettext("dashboard_checks", "No output was recorded for this target. It may be in the log of %{target}.",
+          target: requested
+        ),
+      else: dgettext("dashboard_checks", "No output was recorded for this target.")
+  end
 end
