@@ -257,21 +257,21 @@ defmodule Tuist.AuthorizationTest do
              {:error, :forbidden}
   end
 
-  test "can.update.project.cache when the subject is the same project being read" do
+  test "can.clean.project.cache when the subject is the same project being read" do
     # Given
     project = ProjectsFixtures.project_fixture()
 
     # When
-    assert Authorization.authorize(:project_cache_update, project, project) == :ok
+    assert Authorization.authorize(:project_cache_clean, project, project) == :ok
   end
 
-  test "can.update.project.cache when the subject is not the same project being read" do
+  test "can.clean.project.cache when the subject is not the same project being read" do
     # Given
     project = ProjectsFixtures.project_fixture()
     another_project = ProjectsFixtures.project_fixture()
 
     # When
-    assert Authorization.authorize(:project_cache_update, another_project, project) ==
+    assert Authorization.authorize(:project_cache_clean, another_project, project) ==
              {:error, :forbidden}
   end
 
@@ -437,7 +437,7 @@ defmodule Tuist.AuthorizationTest do
              {:error, :forbidden}
   end
 
-  test "can.update.project.cache when the subject is a user that belongs to the project organization" do
+  test "can.clean.project.cache when the subject is a user that belongs to the project organization" do
     # Given
     organization = AccountsFixtures.organization_fixture()
     account = Accounts.get_account_from_organization(organization)
@@ -446,10 +446,10 @@ defmodule Tuist.AuthorizationTest do
     Accounts.add_user_to_organization(user, organization, role: :user)
 
     # When
-    assert Authorization.authorize(:project_cache_update, user, project) == :ok
+    assert Authorization.authorize(:project_cache_clean, user, project) == :ok
   end
 
-  test "can.update.project.cache when the subject is a user that doesn't belong to the project organization" do
+  test "can.clean.project.cache when the subject is a user that doesn't belong to the project organization" do
     # Given
     organization = AccountsFixtures.organization_fixture()
     account = Accounts.get_account_from_organization(organization)
@@ -457,7 +457,7 @@ defmodule Tuist.AuthorizationTest do
     user = AccountsFixtures.user_fixture()
 
     # When
-    assert Authorization.authorize(:project_cache_update, user, project) ==
+    assert Authorization.authorize(:project_cache_clean, user, project) ==
              {:error, :forbidden}
   end
 
@@ -1777,7 +1777,7 @@ defmodule Tuist.AuthorizationTest do
             {"project:bundles:write", "project:bundles:write", bundle_create: project},
             {"project:previews:write", "project:previews:write", preview_create: project, artifact_create: project},
             {"project:previews:delete", "project:previews:write", preview_delete: project},
-            {"project:cache:write", "project:cache:write", project_cache_create: project, project_cache_update: project},
+            {"project:cache:write", "project:cache:write", project_cache_create: project, project_cache_clean: project},
             {"account:cache:write", "account:cache:write", account_cache_create: account},
             {"account:sandboxes:write", "account:sandboxes:write", sandboxes_write: account},
             {"account:members:write", "account:members:write", member_update: account, member_delete: account},
@@ -2007,7 +2007,7 @@ defmodule Tuist.AuthorizationTest do
     } do
       assert Authorization.authorize(:project_cache_read, viewer, project) == :ok
       assert Authorization.authorize(:project_cache_create, viewer, project) == {:error, :forbidden}
-      assert Authorization.authorize(:project_cache_update, viewer, project) == {:error, :forbidden}
+      assert Authorization.authorize(:project_cache_clean, viewer, project) == {:error, :forbidden}
       assert Authorization.authorize(:account_cache_read, viewer, account) == :ok
       assert Authorization.authorize(:account_cache_create, viewer, account) == {:error, :forbidden}
     end

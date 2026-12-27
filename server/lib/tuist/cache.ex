@@ -93,6 +93,15 @@ defmodule Tuist.Cache do
     cache_grants_for(resource, accessible_accounts(resource), accessible_projects(resource, opts))
   end
 
+  # `clean` says whether the subject may clean the caches it may write to. It is
+  # a flag rather than a third list of handles because the answer depends on the
+  # credential and never differs between those caches, and because a list would
+  # grow a token that travels in a request header.
+  #
+  # Cache nodes read its absence as permission, since servers older than the
+  # flag let every writer clean. Every place that builds or narrows grants has to
+  # carry it.
+  #
   # The accessible account and project lists are resolved by the caller and
   # shared across all four buckets. Resolving them per bucket used to run the
   # project query (and, under `:recent`, the last-interaction lookup) once per
@@ -101,13 +110,28 @@ defmodule Tuist.Cache do
     %{
       "account" => %{
         "read" => account_cache_handles(resource, accounts, :read),
-        "write" => account_cache_handles(resource, accounts, :write)
+        "write" => account_cache_handles(resource, accounts, :write),
+        "clean" => cleans?(:account, resource, accounts)
       },
-      "project" => %{
-        "read" => project_cache_handles(resource, projects, :read),
-        "write" => project_cache_handles(resource, projects, :write)
-      }
+      "project" => project_cache_grants(resource, projects)
     }
+  end
+
+  defp project_cache_grants(resource, projects) do
+    %{
+      "read" => project_cache_handles(resource, projects, :read),
+      "write" => project_cache_handles(resource, projects, :write),
+      "clean" => cleans?(:project, resource, projects)
+    }
+  end
+
+  # One writable cache answers for all of them, which keeps the token lookup
+  # behind the check from running once per project.
+  defp cleans?(category, resource, caches) do
+    case Enum.find(caches, &authorized?(category, cache_action(:write), resource, &1)) do
+      nil -> false
+      cache -> authorized?(category, :cache_clean, resource, cache)
+    end
   end
 
   @doc """
@@ -186,10 +210,11 @@ defmodule Tuist.Cache do
     # token minted for one project holding its account's cache too, which is
     # the access scoping exists to drop.
     %{
-      "account" => %{"read" => [], "write" => []},
+      "account" => %{"read" => [], "write" => [], "clean" => false},
       "project" => %{
         "read" => only(grants["project"]["read"], project),
-        "write" => only(grants["project"]["write"], project)
+        "write" => only(grants["project"]["write"], project),
+        "clean" => grants["project"]["clean"]
       }
     }
   end
@@ -382,11 +407,8 @@ defmodule Tuist.Cache do
       %{
         "projects" => project_handles(projects),
         "cache_grants" => %{
-          "account" => %{"read" => [], "write" => []},
-          "project" => %{
-            "read" => project_cache_handles(resource, projects, :read),
-            "write" => project_cache_handles(resource, projects, :write)
-          }
+          "account" => %{"read" => [], "write" => [], "clean" => false},
+          "project" => project_cache_grants(resource, projects)
         }
       },
       billing_refusal_claims(resource)
