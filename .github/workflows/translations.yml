@@ -89,9 +89,9 @@ jobs:
 
       - name: Translate and publish
         id: translate
-        uses: tuist/l10n@0.3.0
+        uses: tuist/l10n@0.4.0
         with:
-          version: 0.3.0
+          version: 0.4.0
           jobs: '6'
           # The Tuist Translations App may push to main past its rules. l10n mints
           # a fresh token before each push, since runs outlast the App's one-hour
@@ -99,7 +99,8 @@ jobs:
           # next one. Pushing is off unless the L10N_PUSH_TO_MAIN repository
           # variable is 'true'; the release coordinator flips it, for example
           # around release freezes.
-          # When it is off, l10n opens a translation PR instead.
+          # When it is off, l10n opens a translation PR instead; the App pushes its
+          # branch, which the `l10n checkpoints` ruleset limits to the App.
           push: ${{ vars.L10N_PUSH_TO_MAIN == 'true' && vars.L10N_APP_CLIENT_ID != '' }}
           github-app-client-id: ${{ vars.L10N_APP_CLIENT_ID }}
           github-app-private-key: ${{ secrets.L10N_APP_PRIVATE_KEY }}
