@@ -20,8 +20,6 @@ defmodule TuistWeb.API.RunnersAndWebhooksControllerTest do
   alias TuistTestSupport.Fixtures.ProjectsFixtures
   alias TuistWeb.Authentication
 
-  require Logger
-
   setup do
     user = AccountsFixtures.user_fixture(preload: [:account])
     %{user: user, account: user.account}

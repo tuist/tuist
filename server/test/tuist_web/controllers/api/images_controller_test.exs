@@ -7,8 +7,6 @@ defmodule TuistWeb.API.ImagesControllerTest do
   alias Tuist.Images.Image
   alias TuistTestSupport.Fixtures.AccountsFixtures
 
-  require Logger
-
   @attrs %{name: "ubuntu", source: "docker.io/library/ubuntu@sha256:#{String.duplicate("ab", 32)}"}
 
   setup %{conn: conn} do
