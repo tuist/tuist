@@ -4,15 +4,9 @@ on:
     branches: [windows-cli]
 permissions:
   contents: read
+  actions: read
 jobs:
-  seed:
-    uses: ./.github/workflows/cli-windows.yml
-    with:
-      ref: ${{ github.sha }}
-      version: 0.0.0-windows.2
-      benchmark: seed
   benchmark:
-    needs: seed
     strategy:
       fail-fast: false
       matrix:

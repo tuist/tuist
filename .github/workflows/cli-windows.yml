@@ -18,6 +18,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 env:
   CLI_VERSION: ${{ inputs.version || '0.0.0-windows.1' }}
@@ -74,7 +75,7 @@ jobs:
           swift-build: 6.4.1-RELEASE
       - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         id: swift-cache
-        if: inputs.version == '' || inputs.benchmark == 'seed'
+        if: inputs.version == ''
         with:
           path: D:\b
           key: windows-cli-swift-6.4.1-${{ hashFiles('Package.resolved') }}-${{ github.sha }}
@@ -83,11 +84,16 @@ jobs:
         if: startsWith(inputs.benchmark, 'cache-')
         with:
           name: windows-build-state
+          run-id: 52077529202
+          github-token: ${{ github.token }}
           path: ${{ runner.temp }}
       - name: Restore Swift build state
         if: startsWith(inputs.benchmark, 'cache-')
         shell: bash
-        run: tar --zstd -xf "$(cygpath -u "$RUNNER_TEMP")/build.tar.zst" -C /d
+        run: |
+          tar --zstd -xf "$(cygpath -u "$RUNNER_TEMP")/build.tar.zst" -C /d \
+            --exclude='b/artifacts/sparkle-project.Sparkle' --exclude='b/debug' \
+            --exclude='b/registry/downloads/facebook/zstd/*/tests/cli-tests/bin/unzstd'
       - name: Match unchanged input timestamps
         if: inputs.benchmark == 'cache-mtimes'
         run: python .github/scripts/cli-windows-inputs.py D:\b\inputs.json restore
@@ -125,20 +131,6 @@ jobs:
           Write-Host "Release flags: $flags"
           swift build -c release --product tuist --replace-scm-with-registry --force-resolved-versions --scratch-path D:\b @flags `
             -Xcc "-I$env:VCPKG_PREFIX\include" -Xlinker "/LIBPATH:$env:VCPKG_PREFIX\lib"
-      - name: Snapshot Swift build state
-        if: inputs.benchmark == 'seed'
-        shell: bash
-        run: |
-          python .github/scripts/cli-windows-inputs.py /d/b/inputs.json save
-          tar --format=posix --zstd -cf "$(cygpath -u "$RUNNER_TEMP")/build.tar.zst" -C /d b
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        if: inputs.benchmark == 'seed'
-        with:
-          name: windows-build-state
-          path: ${{ runner.temp }}/build.tar.zst
-          compression-level: 0
-          retention-days: 1
-          if-no-files-found: error
       - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         if: ${{ !cancelled() && inputs.version == '' && steps.build.outcome != 'skipped' && steps.swift-cache.outputs.cache-hit != 'true' }}
         with:
