@@ -275,6 +275,7 @@ jobs:
   release-cli-windows:
     uses: ./.github/workflows/cli-windows.yml
     permissions:
+      actions: read
       contents: read
     with:
       ref: ${{ inputs.ref }}
