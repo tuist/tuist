@@ -1,8 +1,8 @@
 {
-  "hash": "6baeefebc147693df109ddb1eb5e3eb68736eb3d4b9084aaf0c49bda9925275a",
+  "hash": "2f0181d87d964a7c46484b6c22286cbac4c366292cd7e3b664dd69a25a0770b8",
   "source_path": "server/priv/docs/en/guides/features/previews.md",
   "output_path": "server/priv/docs/yue_Hant/guides/features/previews.md",
-  "output_hash": "8fa25217f6aeb7bd782af1313c384f646aa3f8eb5e3b7989d9bff791c4d5750e",
+  "output_hash": "ee99f236d1534b62f0aa984f7424b46b427e906659c6b3a4fbe081731783e9d3",
   "hash_tree": {
     "root": {
       "kind": "translation_input",
@@ -13,10 +13,10 @@
           "kind": "source",
           "label": "server/priv/docs/en/guides/features/previews.md",
           "metadata": {
-            "content_hash": "d4fedce4a14503f4fda590d2730226ccc2f8ce4a2c2b36357d9893b446e6c26c"
+            "content_hash": "aa9c3131833e09eb79ec50b45320040ea8f3a6c9958cd009ace07d3e469675fa"
           },
           "children": [],
-          "hash": "c076c797902c2e04e15f7a5d7dbccd1b5ad1cbef3a1a5ea8fe7771082ee09f12"
+          "hash": "bb7582e7be0c70ec17a35e1aea49f109138802675b57a61e59d2582c678386f4"
         },
         {
           "kind": "translation_config",
@@ -48,7 +48,7 @@
           "hash": "eb75b29e524115fb504e5516154358862e80c22088a6a92a418633cb6906a48e"
         }
       ],
-      "hash": "6baeefebc147693df109ddb1eb5e3eb68736eb3d4b9084aaf0c49bda9925275a"
+      "hash": "2f0181d87d964a7c46484b6c22286cbac4c366292cd7e3b664dd69a25a0770b8"
     }
   },
   "baseline_schema_version": 1,
@@ -56,7 +56,7 @@
   "protection_state": "recorded",
   "provider": "openai-compatible",
   "server_context": null,
-  "source_commit_sha": "6ed6a4b19504c545c9a78c1004c8ba4940de9c21",
-  "translated_at": "2026-12-26T18:39:43Z",
+  "source_commit_sha": "fa90ffd552af205d37f55b83df4c533523ce79c5",
+  "translated_at": "2026-12-26T22:37:35Z",
   "translation_session_id": null
 }

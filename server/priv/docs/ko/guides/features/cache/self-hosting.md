@@ -27,20 +27,68 @@ export TUIST_CACHE_ENDPOINT=https://cache.example.com
 
 이 재정의는 두 서버 유형 모두에서 우선 적용되며, 자체 호스팅 Tuist 서버에서는 선택 사항입니다. Xcode 캐시 데몬의 경우 설정 후 `tuist setup cache` 을(를) 다시 실행하여 LaunchAgent가 업데이트된 환경을 수신하도록 하세요.
 
-자체 호스팅 Tuist 서버는 정적 구성에서 엔드포인트를 가져옵니다. Tuist 호스팅 서버에서는 노드가 자격 증명으로 인증하고 스스로 등록합니다. 먼저 아래 두 섹션 중 하나를 사용하여 노드를 배포한 다음, [노드를 Tuist에 연결](#connect-nodes-to-tuist).
+자체 호스팅 Tuist 서버는 정적 구성에서 엔드포인트를 가져옵니다. Tuist 호스팅 서버의 노드는 자격 증명으로 인증하고 자체 등록합니다. 노드가 [요청을 인증할지](#authorize-requests)결정한 후, 아래 두 섹션 중 하나로 배포한 다음 [노드를 Tuist에 연결](#connect-nodes-to-tuist).
+
+## 요청 인증 {#authorize-requests}
+
+`KURA_AUTH_TUIST_URL`은 노드에 토큰을 확인할 Tuist 서버를 알려줍니다. 아래 배포 예시에서는 이를 설정하므로, 공용 포트의 캐시 요청에는 계정에 대한 유효한 Tuist 토큰이 필요합니다.
+
+> [!WARNING]
+> **`KURA_AUTH_TUIST_URL`이 없는 노드는 개방 상태입니다.** 포트에 접근할 수 있는 모든 사람이 빌드 결과물을 읽고 덮어쓸 수 있으며, 이를 통해 개발자와 CI 빌드에 자신의 코드를 삽입할 수 있습니다. 자체 호스팅 서버에서는 <.localized_link href="/guides/server/self-host/server#network-trusted-access">네트워크 신뢰 기반 접근</.localized_link>을 통해 네트워크의 모든 사람이 로그인 없이 캐시를 읽고 덮어쓸 수도 있지만, 노드는 여전히 유효하지 않은 토큰과 다른 계정의 요청은 거부합니다. 두 방식 모두 신뢰하는 네트워크에서만 사용하세요.
+
+다음 세 가지 값이 필요합니다.
+
+- **Tuist 서버 URL:** `https://tuist.dev` 또는 자체 호스팅 서버의 URL입니다.
+- **클라이언트 ID 및 시크릿**, 은 노드가 해당 서버에서 토큰을 확인할 때 사용합니다. Tuist 호스팅 서버에서는 [노드 자격 증명을 생성합니다](#generate-a-node-credential). 자체 호스팅 서버에서는 <.localized_link href="/guides/cache/self-host#control-plane-client">쌍을 직접 생성</.localized_link>하여 서버에도 설정합니다.
+- **계정의 [영구 테넌트 식별자](#match-the-tenant-identifier).** 노드는 다른 계정의 요청을 거부하므로, 인증이 켜져 있을 때는 기본값인 `default`가 작동하지 않습니다.
+
+> [!WARNING]
+> **계정 이름을 변경하면 인증이 사용 중인 노드에서 모든 사용자의 접근이 차단될 수 있습니다.** 노드가 새 이름을 학습할 때까지 이전 이름과 새 이름 모두에 대한 요청을 거부합니다. `KURA_TENANT_ID`는 원래 값으로 유지하세요. [등록한](#enroll-the-node-on-boot) 노드는 자체적으로 새 이름을 학습하지만, 등록하려면 대시보드에서 생성한 자격 증명과 Tuist 관리 캐시 리전이 필요합니다. 대다수 자체 호스팅 서버를 포함해 이러한 조건이 충족되지 않는 경우, [contact@tuist.dev](mailto:contact@tuist.dev) 로 계정을 변경하기 전에, 또는 이미 변경된 계정에 대해 인증을 켜기 전에 문의해 주세요.
+
+> [!중요]
+> `KURA_AUTH_TUIST_URL`은 공용 포트만 보호합니다. 피어 포트(이 예시에서는 7443)는 토큰을 확인하지 않으며, 여기에 접근할 수 있는 모든 사람이 캐시를 읽고, 쓰고, 삭제할 수 있습니다. 다른 노드만 접근하도록 허용하거나, [mTLS로 보호하세요](#build-a-cache-mesh).
+
+이미 `default` 테넌트로 실행 중인 노드의 인증을 켜려면 테넌트도 변경해야 합니다. 아티팩트는 테넌트별로 저장되므로 노드는 기존 아티팩트를 더 이상 사용하지 않습니다. 메시 환경에서는 모든 노드를 변경해야 합니다. 노드는 서로 아티팩트를 복사하므로, 개방된 노드에 누군가 기록한 아티팩트가 다른 노드로 전달될 수 있습니다.
+
+신뢰할 수 없는 사람이 캐시가 개방된 동안 접근할 수 있었다면, 모든 노드를 중지하고 데이터 볼륨을 모두 비운 다음 다시 시작해야 합니다. 다른 노드가 실행 중인 상태에서 비우면 오래된 아티팩트가 다시 복사됩니다. 노드를 등록했다면 Tuist 관리 노드에도 해당 아티팩트가 남아 있을 수 있으므로, [contact@tuist.dev](mailto:contact@tuist.dev) 로 먼저 문의해 주세요.
+
+네트워크에서 이미 노드 접근을 제어하고 있거나 로컬 테스트를 실행 중인 경우, 노드를 개방 상태로 유지할 수 있습니다. `KURA_AUTH_ENABLED=false`로 설정하고 `KURA_AUTH_TUIST_URL`은 설정하지 마세요. 노드에 접근할 수 있는 모든 사람이 캐시를 읽고, 덮어쓰고, 정리할 수 있습니다.
+
+Helm 차트에서는 `auth.enabled`를 기본값으로 두고 values 파일에서 변수를 설정하세요. `auth.enabled: false`만으로는 설정되지 않습니다.
+
+```yaml
+extraEnv:
+  - name: KURA_AUTH_ENABLED
+    value: "false"
+```
+
+> [!중요]
+> **모든 노드에 두 변수 중 하나를 설정하세요.** 둘 다 설정하지 않은 노드도 캐시를 제공하지만, 누가 요청하는지 확인할 수 없어 시작할 때마다 경고를 기록하고 `tuist clean --remote`를 거부합니다. 이후 버전에서는 둘 중 하나 없이는 시작되지 않습니다.
 
 ## Kubernetes에 배포 {#deploy-on-kubernetes}
 
 Kura는 GitHub Container Registry를 통해 Helm 차트로 배포됩니다. Kura를 `StatefulSet`  영구 볼륨, 피어 검색을 위한 헤드리스 서비스, HTTP 및 gRPC 트래픽을 위한 일반 서비스와 함께 배포합니다.
 
+노드의 자격 증명을 Secret에 저장한 다음, 인증을 켜고 차트를 설치하세요.
+
 ```bash
+kubectl create namespace kura
+kubectl --namespace kura create secret generic kura-credentials \
+  --from-literal=KURA_CONTROL_PLANE_CLIENT_ID=<client ID> \
+  --from-literal=KURA_CONTROL_PLANE_CLIENT_SECRET=<client secret>
+
 helm upgrade --install kura oci://ghcr.io/tuist/charts/kura \
   --namespace kura \
-  --create-namespace \
   --version <version> \
   --set image.tag=<tag> \
-  --set config.region=local
+  --set config.region=local \
+  --set config.tenantId=<permanent-kura-tenant> \
+  --set auth.enabled=true \
+  --set auth.tuistUrl=https://tuist.dev \
+  --set 'extraEnvFrom[0].secretRef.name=kura-credentials'
 ```
+
+`auth.enabled`와 `auth.tuistUrl`을 함께 설정하세요. URL만 설정하면 차트가 인증을 끄고, `auth.enabled`만 설정하면 노드가 시작되지 않습니다.
 
 동일한 클러스터 내의 자체 호스팅 Tuist 서버에 대해 기본 캐시 엔드포인트를 구성하세요:
 
@@ -67,12 +115,17 @@ docker run -d --name kura \
   -v /var/lib/kura:/var/cache/kura \
   -e KURA_PORT=4000 \
   -e KURA_INTERNAL_PORT=7443 \
-  -e KURA_TENANT_ID=default \
+  -e KURA_TENANT_ID=<permanent-kura-tenant> \
   -e KURA_REGION=local \
   -e KURA_TMP_DIR=/var/cache/kura/tmp \
   -e KURA_DATA_DIR=/var/cache/kura \
   -e KURA_NODE_URL=http://kura-1.internal:7443 \
   -e KURA_PEERS=http://kura-1.internal:7443,http://kura-2.internal:7443 \
+  -e KURA_OTEL_SERVICE_NAME=kura-1 \
+  -e KURA_OTEL_DEPLOYMENT_ENVIRONMENT=production \
+  -e KURA_AUTH_TUIST_URL=https://tuist.dev \
+  -e KURA_CONTROL_PLANE_CLIENT_ID=<client ID> \
+  -e KURA_CONTROL_PLANE_CLIENT_SECRET=<client secret> \
   ghcr.io/tuist/kura:<tag>
 ```
 
@@ -205,13 +258,18 @@ Cloudflare는 오리진이 약 2분 동안 응답을 시작하지 않으면 요�
 
 ```bash
 KURA_ENROLL_ON_BOOT=true
+KURA_AUTH_TUIST_URL=https://tuist.dev
 KURA_CONTROL_PLANE_URL=https://tuist.dev
 KURA_CONTROL_PLANE_CLIENT_ID=<client ID>
 KURA_CONTROL_PLANE_CLIENT_SECRET=<client secret>
 KURA_NODE_URL=https://kura-1.internal:7443
 ```
 
-노드는 로컬에서 키 쌍을 생성하므로 개인 키가 외부로 유출되지 않으며, 서명된 피어 인증서, 계정 CA, 테넌트 식별자, 피어 목록을 수신합니다. 이는 수동으로 구성해야 하는 모든 항목입니다. 등록된 노드는 다음이 필요 없습니다 `KURA_TENANT_ID`, 없으며 `KURA_PEERS`, 피어 TLS 설정도 필요 없습니다.
+노드의 다른 필수 설정인 포트, 리전, 데이터 및 임시 디렉터리, `KURA_OTEL_*` 변수에 이를 추가하세요. `http://` 피어 URL은 등록된 노드의 시작을 막으므로 `KURA_PEERS`는 설정하지 마세요. `KURA_TENANT_ID`도 설정하지 않거나 영구 테넌트로 설정하세요. 등록은 사용자가 설정한 값을 덮어쓰지 않습니다.
+
+노드를 등록하려면 컨테이너로 실행하세요. Helm 차트에는 등록을 위한 설정이 없으며, 기본 `http://` 피어 URL은 등록된 노드의 시작을 막습니다.
+
+노드는 로컬에서 키 쌍을 생성하므로 개인 키가 외부로 유출되지 않으며, 서명된 피어 인증서, 계정 CA, 테넌트 식별자, 피어 목록을 수신합니다. 이는 수동으로 구성해야 하는 모든 항목을 대체합니다. 등록된 노드에는 `KURA_TENANT_ID`, `KURA_PEERS`, 피어 TLS 설정이 필요 없습니다. 단, `KURA_AUTH_TUIST_URL`은 필요하며, 등록만으로는 [권한 부여](#authorize-requests).
 
 다음 변수를 `KURA_INTERNAL_TLS_*` 설정하지 않은 상태로 둡니다. 등록은 인증서 자료를 다음 디렉터리에 기록합니다: `tls` 디렉터리를 다음 경로 아래에 `KURA_DATA_DIR`. 인증서를 직접 제공하는 경우에만 이 경로를 직접 설정합니다. 자세한 내용은 다음을 참조하세요: [캐시 메시 구축](#build-a-cache-mesh).
 
@@ -234,14 +292,14 @@ KURA_ADVERTISED_HTTP_URL=https://kura-1.example.com:4443
 
 ### 계정의 영구 테넌트 식별자 사용 {#match-the-tenant-identifier}
 
-`KURA_TENANT_ID` 계정의 영구 캐시 ID입니다. 이름이 변경된 적이 없는 계정의 경우 계정 핸들과 동일합니다. 이름을 변경한 후에는 교체 노드를 포함한 모든 노드에서 원래 값을 유지해야 합니다. 이 값을 변경하면 다른 스토리지 네임스페이스가 선택되며, 계정 이름을 변경해도 저장된 아티팩트는 마이그레이션되지 않습니다. 기존 노드의 테넌트나 등록 시 반환된 다음 값을 재사용하세요: `tenant_id` 값을 재사용하고, 계정의 현재 URL에서 추론하지 마세요.
+`KURA_TENANT_ID`는 계정의 영구적인 캐시 식별자입니다. 이름이 변경된 적이 없는 계정의 경우 소문자 계정 핸들과 동일합니다. 이름을 변경한 후에는 교체 노드를 포함한 모든 노드에서 원래 값을 유지해야 합니다. 값을 변경하면 다른 스토리지 네임스페이스가 선택되며, 계정 이름을 변경해도 저장된 아티팩트는 마이그레이션되지 않습니다. 계정의 현재 URL에서 추론하기보다는 이미 요청을 인증하는 노드의 테넌트를 재사용하거나 등록 시 반환된 `tenant_id`를 사용하세요. 자체 호스팅 서버에서는 계정의 `kura_tenant_id` 데이터베이스 필드를 확인할 수도 있습니다. 열린 노드에서 `default`를 복사하지 마세요.
 
 컨트롤 플레인은 하트비트의 테넌트를 자격 증명에서 확인된 계정과 비교하며, 불일치하는 경우 다음 오류로 거부합니다 `409 tenant_mismatch`, 따라서 잘못된 값을 가진 노드는 인증에 성공하더라도 절대 등록되지 않습니다.
 
 > [!중요]
-> 이 가이드의 앞부분에 있는 Helm 차트와 컨테이너 예제는 모두 이 값을 기본적으로 다음으로 설정합니다: `default`. 노드를 등록하기 전에 계정의 테넌트 식별자로 교체하세요. 컨트롤 플레인이 값을 제공하므로 노드를 등록하면 이 문제를 완전히 피할 수 있습니다.
+> Helm 차트의 기본값은 `default`입니다. 노드를 등록하기 전에 계정의 테넌트 식별자로 변경하세요. 등록을 수행하는 컨테이너는 등록 과정에서 값이 자동으로 제공되므로 이 값을 설정하지 않아도 됩니다.
 
-설정되지 않은 `KURA_TENANT_ID` 값은 검사를 건너뛰지 않습니다. 대신 등록이 완전히 비활성화됩니다. 노드는 계속 캐시 트래픽을 서비스하지만, 대시보드에 아무것도 표시되지 않고 오류도 보고되지 않습니다. 노드가 정상인데 다음 목록에 누락되어 있다면: **등록된 노드**, 이 변수를 먼저 확인하세요.
+등록을 수행하지 않는 노드는 `KURA_TENANT_ID`가 필요하며, 해당 값 없이는 시작되지 않습니다. 변수가 설정되어 있지만 값이 비어 있으면 등록이 비활성화되어 대시보드에 아무것도 표시되지 않고 오류도 보고되지 않습니다. 노드가 정상 상태이지만 다음에서 누락된 경우 **등록된 노드**, 이 변수를 먼저 확인하세요.
 
 ### 클라이언트가 접근할 수 있는 공개 URL 선택 {#choose-an-advertised-url}
 
@@ -354,7 +412,7 @@ Helm 차트는 `values.yaml`의 일반 런타임 설정을 렌더링합니다. K
 | `KURA_SENTRY_DSN` | 패닉 및 오류 보고를 위한 Sentry DSN입니다. | 아니요 | 비활성화됨 | `extraEnv` 또는 `extraEnvFrom` |
 | `KURA_NODE_COUNTRY` | 노드가 실행되는 데이터센터의 ISO 3166-1 alpha-2 국가 코드이며, 내보낸 트레이스에 다음으로 기록됩니다: `geo.country.iso_code`. | 아니요 | 다음에서 파생: `KURA_REGION` 접두사가 국가 코드인 경우 | `extraEnv` |
 | `KURA_NODE_SUBDIVISION` | 해당 데이터센터의 ISO 3166-2 하위 구역(예: `US-CA`), 다음으로 기록됨: `geo.region.iso_code`. | 아니요 | 설정 안 함 | `extraEnv` |
-| `KURA_AUTH_ENABLED` | 호출자가 유효한 Tuist 토큰을 제시해야 합니다. 다음을 설정하면 `KURA_AUTH_TUIST_URL` 자체적으로 인증이 활성화되며, 다음으로 설정해도 `false` 다시 비활성화되지 않습니다. 인증 없이 노드를 실행하려면 URL을 설정 해제하세요. | 아니요 | 비활성화됨 | `auth.enabled` |
+| `KURA_AUTH_ENABLED` | 호출자가 유효한 Tuist 토큰을 제시해야 합니다. `KURA_AUTH_TUIST_URL`을 설정하는 것만으로도 인증이 활성화되며, 이 값을 `false`로 설정한다고 해서 비활성화되지 않습니다. 인증 없이 노드를 실행하려면 URL 설정을 해제하세요. URL이 설정되지 않은 상태에서 `false`로 설정하면 시작 경고 없이 의도적으로 노드를 열린 상태로 유지하며, 노드에 접근할 수 있는 모든 사용자가 캐시를 정리할 수 있습니다. | 아니요 | 비활성화됨 | `auth.enabled` 또는 `false` 설정 시 `extraEnv` |
 | `KURA_AUTH_TUIST_URL` | 노드가 인증을 요청할 Tuist 서버입니다. 자체적으로 인증을 활성화합니다. | 인증이 활성화된 경우 필수 | 기본값 없음 | `auth.tuistUrl` |
 | `KURA_AUTH_TUIST_CONNECT_TIMEOUT_MS` | 해당 서버 호출에 대한 연결 시간 초과입니다. | 아니요 | `500` | `extraEnv` |
 | `KURA_AUTH_TUIST_REQUEST_TIMEOUT_MS` | 해당 서버 호출에 대한 요청 시간 초과입니다. | 아니요 | `1500` | `extraEnv` |
@@ -364,10 +422,10 @@ Helm 차트는 `values.yaml`의 일반 런타임 설정을 렌더링합니다. K
 | `KURA_AUTH_JWT_ISSUER` | 토큰에 포함되어야 하는 발급자. | 아니요 | 선택 안 함 | `extraEnv` |
 | `KURA_AUTH_JWT_AUDIENCES` | 토큰에 포함되어야 하는 쉼표로 구분된 대상. | 아니요 | 선택 안 함 | `extraEnv` |
 | `KURA_AUTH_CACHE_MAX_ENTRIES` | 각 인증 및 권한 부여 캐시에 유지되는 최대 항목 수. | 아니요 | `100000` | `extraEnv` |
-| `KURA_ENROLL_ON_BOOT` | 부팅할 때마다 노드를 제어 플레인에 등록하여 피어 인증서를 프로비저닝하고 `KURA_TENANT_ID` 및 `KURA_PEERS`. | 아니요 | 비활성화됨 | `extraEnv` |
+| `KURA_ENROLL_ON_BOOT` | 부팅할 때마다 노드를 제어 플레인에 등록하여 피어 인증서를 프로비저닝하고 `KURA_TENANT_ID` 및 `KURA_PEERS`. | 아니요 | 비활성화됨 | 차트에서 지원하지 않음 |
 | `KURA_CONTROL_PLANE_URL` | 노드가 등록할 Tuist 서버. | 등록 시 필수 | 기본값 없음 | `extraEnv` |
-| `KURA_CONTROL_PLANE_CLIENT_ID` | 대시보드에서 생성된 노드 자격 증명의 클라이언트 ID. | 등록 또는 가입 시 필수 | 기본값 없음 | `extraEnv` |
-| `KURA_CONTROL_PLANE_CLIENT_SECRET` | 클라이언트 시크릿과 쌍을 이루는 `KURA_CONTROL_PLANE_CLIENT_ID`. | 등록 또는 가입 시 필수 | 기본값 없음 | `extraEnv` |
+| `KURA_CONTROL_PLANE_CLIENT_ID` | 대시보드에서 생성된 노드 자격 증명의 클라이언트 ID. | 인증, 인롤먼트 또는 등록 시 필수 | 기본값 없음 | `extraEnv` 또는 `extraEnvFrom` |
+| `KURA_CONTROL_PLANE_CLIENT_SECRET` | 클라이언트 시크릿과 쌍을 이루는 `KURA_CONTROL_PLANE_CLIENT_ID`. | 인증, 인롤먼트 또는 등록 시 필수 | 기본값 없음 | `extraEnv` 또는 `extraEnvFrom` |
 | `KURA_REGISTRATION_URL` | 노드가 클라이언트 대상 엔드포인트를 알리며 등록 하트비트를 전송하는 절대 URL. | 등록 시 필수 | 기본값 없음 | `extraEnv` |
 | `KURA_ADVERTISED_HTTP_URL` | 제어 플레인이 클라이언트에 전달하는 클라이언트 대상 캐시 URL. 계정의 모든 클라이언트에서 접근할 수 있어야 합니다. | 등록 시 필수 | 기본값 없음 | `extraEnv` |
 | `KURA_REGISTRATION_INTERVAL_MS` | 등록 하트비트 주기. 리스는 여러 번의 누락된 하트비트 동안 유효하므로, 단일 하트비트 유실로는 엔드포인트가 제거되지 않습니다. | 아니요 | `60000` | `extraEnv` |

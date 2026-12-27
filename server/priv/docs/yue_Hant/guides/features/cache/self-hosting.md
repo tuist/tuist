@@ -27,20 +27,68 @@ export TUIST_CACHE_ENDPOINT=https://cache.example.com
 
 此覆蓋設定喺兩種伺服器類型上均優先，並且對於自架 Tuist 伺服器係可選嘅。對於 Xcode 快取守護程式，請喺設定後重新執行 `tuist setup cache` ，令 LaunchAgent 接收更新後嘅環境。
 
-自架 Tuist 伺服器從靜態設定取得端點。喺 Tuist 託管伺服器上，節點使用憑證進行驗證並自行註冊。請先使用以下兩個章節之一部署節點，然後參閱 [將節點連接至 Tuist](#connect-nodes-to-tuist).
+自託管 Tuist 伺服器從靜態設定取得端點。喺 Tuist 託管嘅伺服器上，節點會用憑證驗證身份並自行註冊。決定節點 [驗證請求](#authorize-requests)，然後用之後其中一個章節部署，再睇 [將節點連接至 Tuist](#connect-nodes-to-tuist).
+
+## 驗證請求 {#authorize-requests}
+
+`KURA_AUTH_TUIST_URL` 會話俾節點知要對邊個 Tuist 伺服器驗證 token。下面嘅部署範例都有設定呢個變數，所以公開端口嘅快取請求需要一個屬於你帳戶嘅有效 Tuist token。
+
+> [!WARNING]
+> **冇設定 `KURA_AUTH_TUIST_URL` 嘅節點係完全開放嘅。** 任何能夠連接佢端口嘅人都可以讀取你嘅建構輸出並覆寫，等佢哋可以將自己嘅程式碼放入你開發者同 CI 嘅建構入面。喺自託管伺服器上，<.localized_link href="/guides/server/self-host/server#network-trusted-access">網絡信任存取</.localized_link> 都會容許網絡上任何人唔使登入就讀取同覆寫快取，不過節點仍然會拒絕無效嘅 token 同其他帳戶嘅請求。請只喺你信任嘅網絡上使用呢兩種模式。
+
+你需要三個值：
+
+- **Tuist 伺服器 URL：** `https://tuist.dev`，或者你自託管伺服器嘅 URL。
+- **客戶端 ID 同 secret**, ，節點用佢嚟同該伺服器驗證 token。喺 Tuist 託管嘅伺服器上， [產生節點憑證](#generate-a-node-credential)。喺自託管伺服器上，<.localized_link href="/guides/cache/self-host#control-plane-client">自行建立配對</.localized_link> 並喺伺服器上設定。
+- **你帳戶嘅 [永久租戶識別碼](#match-the-tenant-identifier).** 節點會拒絕任何其他帳戶嘅請求，所以預設值 `default` 喺開啟驗證時唔得。
+
+> [!WARNING]
+> **重新命名帳戶可能會令所有人無法存取已開啟驗證嘅節點。** 喺節點學識新名稱之前，佢會拒絕舊名稱同新名稱嘅請求。保持 `KURA_TENANT_ID` 為原本嘅值。如果你 [註冊咗](#enroll-the-node-on-boot) 嘅節點會自動學識新名稱，但註冊需要喺儀表板產生嘅憑證同 Tuist 管理嘅快取區域。如果冇呢啲條件（包括大部分自託管伺服器），請聯絡我哋： [contact@tuist.dev](mailto:contact@tuist.dev) ，喺你重新命名帳戶之前，或者喺你為已經重新命名嘅帳戶開啟驗證之前。
+
+> [!IMPORTANT]
+> `KURA_AUTH_TUIST_URL` 只係保護公開端口。對等端口（呢啲範例入面係 7443）永遠唔會驗證 token，任何能夠連接佢嘅人都可以讀取、寫入同刪除快取。只容許你嘅其他節點連接，或者 [用 mTLS 保護佢](#build-a-cache-mesh).
+
+要為已經以 `default` 租戶運行嘅節點開啟驗證，你都要更改佢嘅租戶。構件係按租戶儲存嘅，所以節點唔會再用佢已經有嘅構件。喺網狀架構入面，要更改每個節點：節點會互相複製構件，所以有人寫入開放節點嘅構件可能會傳俾其他節點。
+
+如果你唔信任嘅人喺快取開放時能夠連接，請停止所有節點，清空佢哋所有嘅數據卷，然後先至重新啟動。如果你喺另一個節點仲運行緊嘅時候清空某個節點，佢會將舊嘅構件複製返嚟。如果你註冊咗啲節點，Tuist 管理嘅節點都可能儲存咗嗰啲構件，所以請先聯絡我哋： [contact@tuist.dev](mailto:contact@tuist.dev) 。
+
+如果你嘅網絡已經控制到邊個可以連接節點，或者你係做緊本地測試，你可以保持節點開放：設定 `KURA_AUTH_ENABLED=false` 並留空 `KURA_AUTH_TUIST_URL`。咁樣任何能夠連接節點嘅人都可以讀取、覆寫同清理快取。
+
+使用 Helm chart 時，保持 `auth.enabled` 為預設值，並喺你嘅 values 檔案入面設定變數。淨係設定 `auth.enabled: false` 並唔足夠：
+
+```yaml
+extraEnv:
+  - name: KURA_AUTH_ENABLED
+    value: "false"
+```
+
+> [!IMPORTANT]
+> **喺每個節點上設定其中一個變數。** 兩個都冇設定嘅節點仍然會提供快取服務，但佢每次啟動都會記錄警告並拒絕 `tuist clean --remote`，因為佢分唔到邊個喺度請求。之後嘅版本如果冇設定其中一個就唔會啟動。
 
 ## 喺 Kubernetes 上部署 {#deploy-on-kubernetes}
 
 Kura 透過 GitHub Container Registry 以 Helm chart 形式發佈。佢將 Kura 部署為 `StatefulSet` ，配備持久化儲存卷、用於對等節點發現嘅無頭服務，以及用於 HTTP 同 gRPC 流量嘅一般服務。
 
+將節點嘅憑證儲存喺 Secret 入面，然後安裝開啟咗驗證嘅 chart：
+
 ```bash
+kubectl create namespace kura
+kubectl --namespace kura create secret generic kura-credentials \
+  --from-literal=KURA_CONTROL_PLANE_CLIENT_ID=<client ID> \
+  --from-literal=KURA_CONTROL_PLANE_CLIENT_SECRET=<client secret>
+
 helm upgrade --install kura oci://ghcr.io/tuist/charts/kura \
   --namespace kura \
-  --create-namespace \
   --version <version> \
   --set image.tag=<tag> \
-  --set config.region=local
+  --set config.region=local \
+  --set config.tenantId=<permanent-kura-tenant> \
+  --set auth.enabled=true \
+  --set auth.tuistUrl=https://tuist.dev \
+  --set 'extraEnvFrom[0].secretRef.name=kura-credentials'
 ```
+
+一齊設定 `auth.enabled` 同 `auth.tuistUrl`。如果淨係有 URL，chart 會保持驗證關閉。如果淨係有 `auth.enabled`，節點就唔會啟動。
 
 對於同一叢集中嘅自架 Tuist 伺服器，請設定其主快取端點：
 
@@ -67,12 +115,17 @@ docker run -d --name kura \
   -v /var/lib/kura:/var/cache/kura \
   -e KURA_PORT=4000 \
   -e KURA_INTERNAL_PORT=7443 \
-  -e KURA_TENANT_ID=default \
+  -e KURA_TENANT_ID=<permanent-kura-tenant> \
   -e KURA_REGION=local \
   -e KURA_TMP_DIR=/var/cache/kura/tmp \
   -e KURA_DATA_DIR=/var/cache/kura \
   -e KURA_NODE_URL=http://kura-1.internal:7443 \
   -e KURA_PEERS=http://kura-1.internal:7443,http://kura-2.internal:7443 \
+  -e KURA_OTEL_SERVICE_NAME=kura-1 \
+  -e KURA_OTEL_DEPLOYMENT_ENVIRONMENT=production \
+  -e KURA_AUTH_TUIST_URL=https://tuist.dev \
+  -e KURA_CONTROL_PLANE_CLIENT_ID=<client ID> \
+  -e KURA_CONTROL_PLANE_CLIENT_SECRET=<client secret> \
   ghcr.io/tuist/kura:<tag>
 ```
 
@@ -205,13 +258,18 @@ gRPC 目標群組需要 HTTPS 接聽器。喺該接聽器上：
 
 ```bash
 KURA_ENROLL_ON_BOOT=true
+KURA_AUTH_TUIST_URL=https://tuist.dev
 KURA_CONTROL_PLANE_URL=https://tuist.dev
 KURA_CONTROL_PLANE_CLIENT_ID=<client ID>
 KURA_CONTROL_PLANE_CLIENT_SECRET=<client secret>
 KURA_NODE_URL=https://kura-1.internal:7443
 ```
 
-節點會在本地產生金鑰對，因此私鑰永遠不會離開節點，並會接收已簽署的對等憑證、帳戶 CA、租戶識別碼及對等清單。這就是否則你需要手動設定的所有內容：已註冊的節點不需要 `KURA_TENANT_ID`，不需要 `KURA_PEERS`，也不需要對等 TLS 設定。
+將呢啲加入節點其他所需設定：佢嘅端口、區域、數據同臨時目錄，以及 `KURA_OTEL_*` 變數。留空 `KURA_PEERS`，因為 `http://` 對等 URL 會令已註冊嘅節點無法啟動。都留空 `KURA_TENANT_ID`，或者設定為永久租戶：註冊唔會取代你自己設定嘅值。
+
+要註冊節點，請以容器方式運行佢。Helm chart 冇註冊設定，而且佢預設嘅 `http://` 對等 URL 會令已註冊嘅節點無法啟動。
+
+節點會喺本地產生佢嘅密鑰對，所以私鑰永遠唔會離開佢，並會接收簽咗名嘅對等憑證、帳戶 CA、佢嘅租戶識別碼同對等清單。呢個就係你原本要手動設定嘅所有嘢：已註冊嘅節點唔需要 `KURA_TENANT_ID`、`KURA_PEERS` 同對等 TLS 設定。但佢需要 `KURA_AUTH_TUIST_URL`：註冊並唔會開啟 [授權](#authorize-requests).
 
 保留 `KURA_INTERNAL_TLS_*` 未設定：註冊會將憑證材料寫入 `tls` 目錄下的 `KURA_DATA_DIR`。僅當你自行提供憑證而非進行註冊時，才自行設定這些路徑，如 [建構快取網格](#build-a-cache-mesh).
 
@@ -234,14 +292,14 @@ KURA_ADVERTISED_HTTP_URL=https://kura-1.example.com:4443
 
 ### 使用帳戶的永久租戶識別碼 {#match-the-tenant-identifier}
 
-`KURA_TENANT_ID` 是帳戶的永久快取身分。對於從未重新命名的帳戶，它等於帳戶代號。重新命名後，請在每個節點（包括替換節點）上保留原始值：變更它會選取不同的儲存命名空間，而重新命名帳戶不會遷移已儲存的成品。請重複使用現有節點的租戶或 `tenant_id` 註冊所傳回的值，而不是從帳戶目前的 URL 推斷。
+`KURA_TENANT_ID` 係帳戶嘅永久快取身份。對於從未重新命名嘅帳戶，佢等於小寫嘅帳戶代號。重新命名後，請喺每個節點（包括替換節點）上保留原始值：更改佢會揀選唔同嘅儲存命名空間，而重新命名帳戶並唔會遷移已儲存嘅構件。請重用已經授權請求嘅節點中嘅 tenant，或者由登記返回嘅 `tenant_id`，而唔好從帳戶當前嘅 URL 推斷佢。喺自託管伺服器上，你亦可以讀取帳戶嘅 `kura_tenant_id` 資料庫欄位。唔好從開放節點複製 `default`。
 
 控制平面會將心跳的租戶與從憑證解析出的帳戶進行比對，若不相符則拒絕並回傳 `409 tenant_mismatch`，因此具有錯誤值的節點會成功驗證，但仍然永遠不會註冊。
 
 > [!IMPORTANT]
-> 本指南前文的 Helm chart 和容器範例都將此預設為 `default`。在註冊節點之前，請將其替換為帳戶的租戶識別碼。註冊節點可以完全避免這個問題，因為控制平面會提供該值。
+> Helm chart 預設將佢設為 `default`。喺註冊節點之前，請將佢替換為帳戶嘅 tenant 識別碼。登記嘅容器可以留空唔設，因為登記會提供呢個值。
 
-未設定的 `KURA_TENANT_ID` 不會跳過檢查。它會完全停用註冊：節點會繼續提供快取流量服務，儀表板中不會顯示任何內容，也不會報告錯誤。如果節點運作正常但從 **已註冊節點**, 中遺失，請優先檢查此變數。
+無登記嘅節點需要 `KURA_TENANT_ID`，冇佢就無法啟動。如果變數已設定但為空，註冊會被停用：儀表板唔會顯示任何內容，亦唔會報告錯誤。如果節點運作正常但喺 **已註冊節點**, 中遺失，請優先檢查此變數。
 
 ### 選擇客戶端可達的公開 URL {#choose-an-advertised-url}
 
@@ -354,7 +412,7 @@ Helm chart 會從 `values.yaml`渲染常見嘅運行時設定。如果你喺冇 
 | `KURA_SENTRY_DSN` | 用於 panic 同錯誤報告嘅 Sentry DSN。 | 否 | 已停用 | `extraEnv` 或 `extraEnvFrom` |
 | `KURA_NODE_COUNTRY` | 節點運行嘅數據中心所屬 ISO 3166-1 alpha-2 國家代碼，會加喺匯出嘅 trace 上作為 `geo.country.iso_code`. | 否 | 衍生自 `KURA_REGION` 當其前綴為國家代碼時 | `extraEnv` |
 | `KURA_NODE_SUBDIVISION` | 該數據中心嘅 ISO 3166-2 行政區劃（例如 `US-CA`），會加作 `geo.region.iso_code`. | 否 | 未設定 | `extraEnv` |
-| `KURA_AUTH_ENABLED` | 要求呼叫者提供有效嘅 Tuist token。設定 `KURA_AUTH_TUIST_URL` 本身會啟用授權，而將呢個設定為 `false` 唔會重新停用，請取消設定 URL 以喺無授權情況下運行節點。 | 否 | 已停用 | `auth.enabled` |
+| `KURA_AUTH_ENABLED` | 要求呼叫者出示有效嘅 Tuist token。設定 `KURA_AUTH_TUIST_URL` 本身就會啟用授權，而將佢設為 `false` 並唔會將其關閉，必須取消設定 URL 先至可以喺無授權嘅情況下運行節點。喺未設定 URL 嘅情況下，`false` 會故意保持節點開放，唔會顯示啟動警告，並允許任何可以存取佢嘅人清理快取。 | 否 | 已停用 | `auth.enabled`，或 `extraEnv` 設為 `false` |
 | `KURA_AUTH_TUIST_URL` | 節點進行授權驗證嘅 Tuist server。本身會啟用授權。 | 啟用授權時為必填 | 無預設值 | `auth.tuistUrl` |
 | `KURA_AUTH_TUIST_CONNECT_TIMEOUT_MS` | 呼叫該 server 嘅連線逾時時間。 | 否 | `500` | `extraEnv` |
 | `KURA_AUTH_TUIST_REQUEST_TIMEOUT_MS` | 呼叫該 server 嘅請求逾時時間。 | 否 | `1500` | `extraEnv` |
@@ -364,10 +422,10 @@ Helm chart 會從 `values.yaml`渲染常見嘅運行時設定。如果你喺冇 
 | `KURA_AUTH_JWT_ISSUER` | Token 必須攜帶的簽發者。 | 否 | 未勾選 | `extraEnv` |
 | `KURA_AUTH_JWT_AUDIENCES` | Token 必須攜帶的受眾，以逗號分隔。 | 否 | 未勾選 | `extraEnv` |
 | `KURA_AUTH_CACHE_MAX_ENTRIES` | 認證與授權快取中保留的最大項目數。 | 否 | `100000` | `extraEnv` |
-| `KURA_ENROLL_ON_BOOT` | 每次啟動時向控制平面註冊節點，配置其對等憑證並提供 `KURA_TENANT_ID` 及 `KURA_PEERS`. | 否 | 已停用 | `extraEnv` |
+| `KURA_ENROLL_ON_BOOT` | 每次啟動時向控制平面註冊節點，配置其對等憑證並提供 `KURA_TENANT_ID` 及 `KURA_PEERS`. | 否 | 已停用 | chart 唔支援 |
 | `KURA_CONTROL_PLANE_URL` | 節點註冊嘅 Tuist 伺服器。 | 註冊時需要 | 無預設值 | `extraEnv` |
-| `KURA_CONTROL_PLANE_CLIENT_ID` | 喺儀表板生成嘅節點憑證 Client ID。 | 註冊或登記時需要 | 無預設值 | `extraEnv` |
-| `KURA_CONTROL_PLANE_CLIENT_SECRET` | 配對嘅 Client secret `KURA_CONTROL_PLANE_CLIENT_ID`. | 註冊或登記時需要 | 無預設值 | `extraEnv` |
+| `KURA_CONTROL_PLANE_CLIENT_ID` | 喺儀表板生成嘅節點憑證 Client ID。 | 授權、登記或註冊時需要 | 無預設值 | `extraEnv` 或 `extraEnvFrom` |
+| `KURA_CONTROL_PLANE_CLIENT_SECRET` | 配對嘅 Client secret `KURA_CONTROL_PLANE_CLIENT_ID`. | 授權、登記或註冊時需要 | 無預設值 | `extraEnv` 或 `extraEnvFrom` |
 | `KURA_REGISTRATION_URL` | 節點發送註冊心跳嘅絕對 URL，用於廣播其面向客戶端嘅端點。 | 登記時需要 | 無預設值 | `extraEnv` |
 | `KURA_ADVERTISED_HTTP_URL` | 控制平面提供畀客戶端嘅快取 URL。帳戶內所有客戶端都必須能夠存取。 | 登記時需要 | 無預設值 | `extraEnv` |
 | `KURA_REGISTRATION_INTERVAL_MS` | 註冊心跳頻率。租約寬限期為數次未發送嘅心跳，因此單次心跳遺失唔會導致端點掉線。 | 否 | `60000` | `extraEnv` |

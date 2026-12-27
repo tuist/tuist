@@ -36,6 +36,7 @@ Her uzaktan derleme, hesabınızdaki yeni bir runner üzerinde bir iştir:
 
 - **Klon değil, kendi kaynağınız.** CLI, üzerinde bulunduğunuz commit'i ve izlenmeyen dosyalar dahil olmak üzere commit edilmemiş değişikliklerinizin bir yamasını yükler. Runner, depoyu asla klonlamaz, bu nedenle derlemeler özel depolar ve yalnızca makinenizde bulunan commit'ler için çalışır. Yüklenen kaynak, derlemeden yaklaşık bir gün sonra silinir.
 - **CI'ın önbellekleri, salt okunur.** İş, CI'ınızın Tuist Runner'larda tuttuğu önbellekleri bağlar, böylece sıcak başlar. Bunları okur ve asla kaydetmez, çünkü değişiklikleriniz henüz incelenmemiştir.
+- **Yalnızca üyeler için Previews.** Bir derlemenin oluşturduğu Preview commitlenmemiş değişiklikleri barındırdığından, proje herkese açık olsa bile yalnızca projeye erişimi olan üyeler onu açabilir.
 - **Kurulumunuz.** Depodaki bir komut dosyası runner'ı hazırlar ve hesabın [derleme sırları](#secrets) özel bağımlılıklara erişim sağlar.
 
 Bir iş 60 dakikaya kadar çalışabilir ve hesabın Runner'lar panosunda CI işlerinizle birlikte görünür.

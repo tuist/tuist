@@ -36,6 +36,7 @@ Cada compilación remota es un trabajo en un runner nuevo de tu cuenta:
 
 - **Tu código fuente, no un clon.** La CLI sube el commit en el que estás y un patch de tus cambios sin hacer commit, incluidos los archivos sin trackear. El runner nunca clona el repositorio, por lo que las compilaciones funcionan para repositorios privados y para commits que solo existen en tu máquina. El código fuente subido se borra aproximadamente un día después de la compilación.
 - **Cachés del CI, de solo lectura.** El trabajo adjunta las cachés que tu CI mantiene en los Tuist Runners, por lo que empieza en caliente. Las lee y nunca las guarda, porque tus cambios aún no han sido revisados.
+- **Previews solo para miembros** La Preview que genera un build contiene trabajo no confirmado, por lo que solo los miembros con acceso al proyecto pueden abrirla, incluso cuando el proyecto es público.
 - **Tu configuración.** Un script en el repositorio prepara el runner, y los [secretos de compilación](#secrets) de la cuenta le dan acceso a las dependencias privadas.
 
 Un trabajo puede ejecutarse durante un máximo de 60 minutos y aparece junto a tus trabajos de CI en el panel de Runners de la cuenta.

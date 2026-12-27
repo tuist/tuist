@@ -86,7 +86,9 @@ KURA_CONTROL_PLANE_CLIENT_SECRET="$(openssl rand -base64 32)"
 
 `KURA_TENANT_ID` 是永久存储和对等身份，最初派生自账户的原始标识。对于从未重命名的账户，它与当前标识匹配。 **在账户重命名后保持其原始值**, 包括向同一网格添加替换节点或其他节点时。例如，将 `original` 切换为 `renamed` 会保留 `KURA_TENANT_ID=original` 每个节点上的值。更改它会选择不同的对象键命名空间；重命名账户不会迁移已存储的产物或对等身份。
 
-将 `<permanent-kura-tenant>` 在以下示例中替换为此值。重用现有正确配置节点中的租户，或使用注册时返回的 `tenant_id` 。自托管 Tuist 服务器的操作员可以检查账户的 `kura_tenant_id` 数据库字段。请勿从重命名后的账户 URL 推断该值。
+启用了授权的节点也必须获知新名称，否则它将拒绝这两个名称下的请求。在重命名账户之前，请先阅读<.localized_link href="/guides/features/cache/self-hosting#authorize-requests">授权请求</.localized_link>。
+
+将以下示例中的 `<permanent-kura-tenant>` 替换为固定的租户，而非新名称。请复用现有已正确配置节点中的租户，或使用注册时返回的 `tenant_id`。自托管 Tuist 服务器的管理员可以查看该账户的 `kura_tenant_id` 数据库字段。请勿从重命名后的账户 URL 中推断该值。
 
 使用有效的部署级控制平面凭据时，注册和对等发现会返回 **409 Conflict** ，并带有 `error: "tenant_mismatch"` 和 `expected_tenant_id` 如果节点提供的当前或保留的句柄与其永久租户不同。它们不会注册该节点，也不会静默替换为其他存储身份。无效凭据和未知租户仍会返回 **401 Unauthorized** ，且不会泄露租户信息。如果节点已使用其他租户写入数据，请在更改前检查其配置和存储历史；错误响应不会执行存储迁移。
 
@@ -337,7 +339,7 @@ volumes:
 
 ## 缓存请求的身份验证 {#cache-auth}
 
-默认情况下，节点会向网络中任何可以访问它的对象提供 HTTP 缓存 API。若要要求调用方提供有效的 Tuist 令牌，从而确保只有经过身份验证的组织成员才能进行读写，请将节点指向您的 Tuist 服务器。上述独立设置已执行此操作。
+默认情况下，节点会向网络中任何能够访问它的对象提供其 HTTP 缓存 API。若要要求调用方提供有效的 Tuist 令牌，从而确保只有经过身份验证的组织成员才能进行读写操作，请将节点指向你的 Tuist 服务器。上述独立部署即采用此方式。如果未设置以下任何变量，节点将拒绝 `tuist clean --remote`，因为它无法识别请求者身份，且后续版本将无法启动。如果你的网络已经控制了谁能访问该节点，并且你希望保持开放访问，请设置 `KURA_AUTH_ENABLED=false` 并保持 `KURA_AUTH_TUIST_URL` 未设置。这样，任何能访问该节点的人都可以清理缓存。
 
 | 变量 | 值 |
 |---|---|

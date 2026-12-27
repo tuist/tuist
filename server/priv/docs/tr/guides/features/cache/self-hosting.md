@@ -27,20 +27,68 @@ export TUIST_CACHE_ENDPOINT=https://cache.example.com
 
 Bu geçersiz kılma her iki sunucu türünde de önceliklidir ve kendi sunucusunda barındırılan Tuist sunucuları için isteğe bağlıdır. Xcode önbellek arka plan programı için,  `tuist setup cache`  ayarladıktan sonra yeniden çalıştırın, böylece LaunchAgent güncellenmiş ortamı alır.
 
-Kendi sunucusunda barındırılan bir Tuist sunucusu, uç noktaları statik yapılandırmadan alır. Tuist tarafından barındırılan sunucuda, düğümler bir kimlik bilgisiyle kimlik doğrular ve kendilerini kaydeder. Önce aşağıdaki iki bölümden birini kullanarak bir düğüm dağıtın, ardından  [Düğümleri Tuist'e bağlayın](#connect-nodes-to-tuist).
+Kendi sunucunuzda barındırdığınız bir Tuist sunucusu uç noktaları statik yapılandırmadan alır. Tuist tarafından barındırılan sunucuda düğümler bir kimlik bilgisiyle kimlik doğrulaması yapar ve kendilerini kaydeder. Düğümün istekleri nasıl [yetkilendireceğine karar verin](#authorize-requests), ardından aşağıdaki iki bölümden birini kullanarak dağıtın ve ardından bkz. [Düğümleri Tuist'e bağlayın](#connect-nodes-to-tuist).
+
+## İstekleri yetkilendirme {#authorize-requests}
+
+`KURA_AUTH_TUIST_URL`, bir düğüme hangi Tuist sunucusuna karşı belirteçleri doğrulaması gerektiğini söyler. Aşağıdaki dağıtım örnekleri bunu ayarlar, bu nedenle genel bağlantı noktasındaki önbellek istekleri hesabınız için geçerli bir Tuist belirteci gerektirir.
+
+> [!WARNING]
+> **`KURA_AUTH_TUIST_URL` içermeyen bir düğüm açıktır.** Bağlantı noktasına erişebilen herkes derleme çıktılarınızı okuyabilir ve üzerine yazabilir; bu da kendi kodlarını geliştiricilerinizin ve CI'ınızın derlemelerine yerleştirmelerine olanak tanır. Kendi barındırdığınız bir sunucuda, <.localized_link href="/guides/server/self-host/server#network-trusted-access">ağ içinde güvenilen erişim</.localized_link> ayrıca ağdaki herkesin oturum açmadan önbelleği okumasına ve üzerine yazmasına olanak tanır, ancak düğüm yine de geçersiz belirteçleri ve diğer hesaplar için yapılan istekleri reddeder. İkisini de yalnızca güvendiğiniz bir ağda kullanın.
+
+Şu üç değere ihtiyacınız var:
+
+- **Tuist sunucusu URL'si:** `https://tuist.dev` veya kendi barındırdığınız sunucunun URL'si.
+- **Bir istemci kimliği ve gizli anahtar**, düğümün bu sunucuyla belirteçleri doğrulamak için kullandığı. Tuist tarafından barındırılan sunucuda, [bir düğüm kimlik bilgisi oluşturun](#generate-a-node-credential). Kendi barındırdığınız bir sunucuda, <.localized_link href="/guides/cache/self-host#control-plane-client">çifti kendiniz oluşturun</.localized_link> ve sunucuda da ayarlayın.
+- **Hesabınızın [kalıcı kiracı tanımlayıcısı](#match-the-tenant-identifier).** Düğüm diğer tüm hesaplar için yapılan istekleri reddeder, bu nedenle varsayılan değer olan `default`, yetkilendirme açıkken çalışmaz.
+
+> [!WARNING]
+> **Bir hesabı yeniden adlandırmak, yetkilendirmenin açık olduğu bir düğümde herkesin erişimini kilitleyebilir.** Düğüm yeni adı öğrenene kadar hem eski hem de yeni ad altındaki istekleri reddeder. `KURA_TENANT_ID` değerini orijinal değerinde tutun. Şu düğümü [kaydettiyseniz](#enroll-the-node-on-boot) yeni adı kendi kendine öğrenir, ancak kayıt işlemi panoda oluşturulan bir kimlik bilgisi ve Tuist tarafından yönetilen bir önbellek bölgesi gerektirir. Bunlara sahip değilseniz, ki bu çoğu kendi barındırdığınız sunucuları da içerir, hesabı yeniden adlandırmadan veya zaten yeniden adlandırılmış bir hesap için yetkilendirmeyi açmadan önce bizimle [contact@tuist.dev](mailto:contact@tuist.dev) adresinden iletişime geçin.
+
+> [!IMPORTANT]
+> `KURA_AUTH_TUIST_URL` yalnızca genel bağlantı noktasını korur. Eş bağlantı noktası, bu örneklerde 7443, belirteçleri asla doğrulamaz ve ona erişebilen herkes önbelleği okuyabilir, yazabilir ve silebilir. Yalnızca diğer düğümlerinizin ona erişmesine izin verin veya [mTLS ile güvenceye alın](#build-a-cache-mesh).
+
+Zaten `default` kiracısıyla çalışan bir düğüm için yetkilendirmeyi açmak istiyorsanız, kiracısını da değiştirmeniz gerekir. Yapıtlar kiracı başına saklanır, bu nedenle düğüm artık sahip olduğu yapıtları kullanmaz. Bir ağda, her düğümü değiştirin: düğümler yapıtları birbirinden kopyalar, bu nedenle birinin açık bir düğüme yazdığı yapıtlar diğerlerine ulaşabilir.
+
+Güvenmediğiniz kişiler önbellek açıkken ona erişebildiyse, tüm düğümleri durdurun, tüm veri birimlerini boşaltın ve ancak bundan sonra yeniden başlatın. Başka bir düğüm hala çalışırken boşalttığınız düğüm, eski yapıtları geri kopyalar. Düğümleri kaydettiyseniz, Tuist tarafından yönetilen düğümler de bu yapıtları tutabilir, bu nedenle öncelikle bizimle [contact@tuist.dev](mailto:contact@tuist.dev) adresinden iletişime geçin.
+
+Ağınız düğüme kimlerin erişebileceğini zaten kontrol ediyorsa veya yerel bir deneme çalıştırıyorsanız, düğümü açık tutabilirsiniz: `KURA_AUTH_ENABLED=false` ayarlayın ve `KURA_AUTH_TUIST_URL` ayarını boş bırakın. Düğüme erişebilen herkes daha sonra önbelleği okuyabilir, üzerine yazabilir ve temizleyebilir.
+
+Helm chart ile, `auth.enabled` değerini varsayılanında bırakın ve değişkeni values dosyanızda ayarlayın. Yalnızca `auth.enabled: false` bunu ayarlamaz:
+
+```yaml
+extraEnv:
+  - name: KURA_AUTH_ENABLED
+    value: "false"
+```
+
+> [!IMPORTANT]
+> **Her düğümde iki değişkenden birini ayarlayın.** İkisine de sahip olmayan bir düğüm yine de önbelleğe hizmet eder, ancak her başlatmada bir uyarı günlüğe kaydeder ve kimin istekte bulunduğunu ayırt edemediği için `tuist clean --remote` komutunu reddeder. Daha sonraki bir sürüm, bunlardan biri olmadan başlatılamayacaktır.
 
 ## Kubernetes üzerinde dağıtın {#deploy-on-kubernetes}
 
 Kura, GitHub Container Registry aracılığıyla bir Helm chart olarak dağıtılır. Kura'yı  `StatefulSet` kalıcı birimler, eş keşfi için başsız bir hizmet ve HTTP ile gRPC trafiği için normal bir hizmet ile birlikte dağıtır.
 
+Düğümün kimlik bilgisini bir Secret içinde saklayın, ardından chart'ı yetkilendirme açık olarak kurun:
+
 ```bash
+kubectl create namespace kura
+kubectl --namespace kura create secret generic kura-credentials \
+  --from-literal=KURA_CONTROL_PLANE_CLIENT_ID=<client ID> \
+  --from-literal=KURA_CONTROL_PLANE_CLIENT_SECRET=<client secret>
+
 helm upgrade --install kura oci://ghcr.io/tuist/charts/kura \
   --namespace kura \
-  --create-namespace \
   --version <version> \
   --set image.tag=<tag> \
-  --set config.region=local
+  --set config.region=local \
+  --set config.tenantId=<permanent-kura-tenant> \
+  --set auth.enabled=true \
+  --set auth.tuistUrl=https://tuist.dev \
+  --set 'extraEnvFrom[0].secretRef.name=kura-credentials'
 ```
+
+`auth.enabled` ve `auth.tuistUrl` değerlerini birlikte ayarlayın. Yalnızca URL ile chart yetkilendirmeyi kapalı bırakır. Yalnızca `auth.enabled` ile düğüm başlatılmaz.
 
 Aynı kümedeki kendi sunucusunda barındırılan bir Tuist sunucusu için ana önbellek uç noktasını yapılandırın:
 
@@ -67,12 +115,17 @@ docker run -d --name kura \
   -v /var/lib/kura:/var/cache/kura \
   -e KURA_PORT=4000 \
   -e KURA_INTERNAL_PORT=7443 \
-  -e KURA_TENANT_ID=default \
+  -e KURA_TENANT_ID=<permanent-kura-tenant> \
   -e KURA_REGION=local \
   -e KURA_TMP_DIR=/var/cache/kura/tmp \
   -e KURA_DATA_DIR=/var/cache/kura \
   -e KURA_NODE_URL=http://kura-1.internal:7443 \
   -e KURA_PEERS=http://kura-1.internal:7443,http://kura-2.internal:7443 \
+  -e KURA_OTEL_SERVICE_NAME=kura-1 \
+  -e KURA_OTEL_DEPLOYMENT_ENVIRONMENT=production \
+  -e KURA_AUTH_TUIST_URL=https://tuist.dev \
+  -e KURA_CONTROL_PLANE_CLIENT_ID=<client ID> \
+  -e KURA_CONTROL_PLANE_CLIENT_SECRET=<client secret> \
   ghcr.io/tuist/kura:<tag>
 ```
 
@@ -205,13 +258,18 @@ Kayıt, bir düğümü çalıştırmanın önerilen yoludur. Ayarlayın `KURA_EN
 
 ```bash
 KURA_ENROLL_ON_BOOT=true
+KURA_AUTH_TUIST_URL=https://tuist.dev
 KURA_CONTROL_PLANE_URL=https://tuist.dev
 KURA_CONTROL_PLANE_CLIENT_ID=<client ID>
 KURA_CONTROL_PLANE_CLIENT_SECRET=<client secret>
 KURA_NODE_URL=https://kura-1.internal:7443
 ```
 
-Düğüm anahtar çiftini yerel olarak oluşturur, böylece özel anahtar düğümü asla terk etmez ve imzalı bir eş sertifikası, hesap CA'sı, kiracı tanımlayıcısı ve eş listesini alır. Bu, aksi takdirde elle yapılandıracağınız her şeydir: kayıtlı bir düğüm hiçbir `KURA_TENANT_ID`, hiçbir `KURA_PEERS` ve eş TLS kurulumuna gerek duymaz.
+Bunları düğümün diğer gerekli ayarlarına ekleyin: bağlantı noktaları, bölge, veri ve geçici dizinler ve `KURA_OTEL_*` değişkenleri. `KURA_PEERS` ayarını boş bırakın, çünkü `http://` eş URL'leri kayıtlı bir düğümün başlatılmasını engeller. `KURA_TENANT_ID` ayarını da boş bırakın veya kalıcı kiracıya ayarlayın: kayıt, ayarladığınız bir değerin yerine geçmez.
+
+Bir düğümü kaydetmek için onu bir kapsayıcı olarak çalıştırın. Helm chart'ında kayıt için ayar yoktur ve varsayılan `http://` eş URL'leri kayıtlı bir düğümün başlatılmasını engeller.
+
+Düğüm anahtar çiftini yerel olarak oluşturur, böylece özel anahtar hiçbir zaman düğümü terk etmez ve imzalı bir eş sertifikası, hesap CA'sı, kiracı tanımlayıcısı ve eş listesi alır. Bu, aksi takdirde elle yapılandıracağınız her şeydir: kayıtlı bir düğümün `KURA_TENANT_ID`, `KURA_PEERS` veya eş TLS kurulumuna ihtiyacı yoktur. `KURA_AUTH_TUIST_URL` değerine ihtiyacı vardır: kayıt işlemi açmaz [yetkilendirme](#authorize-requests).
 
 Bırakın `KURA_INTERNAL_TLS_*` ayarlanmamış: kayıt, sertifika materyalini bir `tls` altındaki bir dizine `KURA_DATA_DIR`. Bu yolları yalnızca kayıt yapmak yerine sertifikaları kendiniz sağladığınızda ayarlayın, şu şekilde açıklandığı gibi: [Bir önbellek ağı oluşturun](#build-a-cache-mesh).
 
@@ -234,14 +292,14 @@ Tekrar **Önbellek** panosunda, düğüm **Kayıtlı düğümler** uç noktası,
 
 ### Hesabın kalıcı kiracı tanımlayıcısını kullanın {#match-the-tenant-identifier}
 
-`KURA_TENANT_ID` hesabın kalıcı önbellek kimliğidir. Hiç yeniden adlandırılmamış bir hesap için, hesap tanıtıcısına eşittir. Yeniden adlandırdıktan sonra, yedek düğümler dahil her düğümde orijinal değeri koruyun: değiştirmek farklı bir depolama ad alanı seçer ve hesabı yeniden adlandırmak depolanan yapıları taşımaz. Mevcut bir düğümden veya `tenant_id` kayıt işlemi tarafından döndürülen değeri, hesabın geçerli URL'sinden tahmin etmek yerine yeniden kullanın.
+`KURA_TENANT_ID`, hesabın kalıcı önbellek kimliğidir. Hiç yeniden adlandırılmamış bir hesap için, küçük harfle yazılmış hesap tanıtıcısına eşittir. Yeniden adlandırmadan sonra, yedek düğümler dahil tüm düğümlerde orijinal değeri koruyun; bu değeri değiştirmek farklı bir depolama ad alanı seçilmesine neden olur ve hesabı yeniden adlandırmak depolanan artefaktları taşımaz. İstekleri zaten yetkilendiren bir düğümden tenant değerini yeniden kullanın veya hesabın geçerli URL'sinden tahmin etmek yerine kayıt işlemi sırasında döndürülen `tenant_id` değerini kullanın. Kendi sunucunuzda barındırdığınız bir sunucuda, hesabın `kura_tenant_id` veritabanı alanını da okuyabilirsiniz. Yetkilendirme gerektirmeyen bir düğümden `default` değerini kopyalamayın.
 
 Kontrol düzlemi, heartbeat'teki kiracıyı kimlik bilgisiyle çözümlenen hesapla karşılaştırır ve bir uyuşmazlığı `409 tenant_mismatch` ile reddeder; bu nedenle yanlış değere sahip bir düğüm başarıyla kimlik doğrulaması yapar ancak yine de asla kaydolmaz.
 
 > [!IMPORTANT]
-> Hem Helm chart hem de bu kılavuzdaki önceki kapsayıcı örneği bunu varsayılan olarak `default` olarak ayarlar. Düğümü kaydetmeden önce bunu hesabın kiracı tanımlayıcısı ile değiştirin. Düğümü kaydetmek, kontrol düzlemi değeri sağladığı için bu sorunu tamamen ortadan kaldırır.
+> Helm chart bunu varsayılan olarak `default` değerine ayarlar. Düğümü kaydetmeden önce bunu hesabın tenant tanımlayıcısı ile değiştirin. Kayıt işlemi bu değeri sağladığı için, kayıt olan bir konteyner bunu ayarlanmamış bırakabilir.
 
-Ayarlanmamış bir `KURA_TENANT_ID` kontrolü atlamaz. Kaydı tamamen devre dışı bırakır: düğüm önbellek trafiğine hizmet vermeye devam eder, panoda hiçbir şey görünmez ve hiçbir hata bildirilmez. Bir düğüm sağlıklıysa ancak **Kayıtlı düğümler**, içinde eksikse önce bu değişkeni kontrol edin.
+Kayıt işlemi yapmayan bir düğüm `KURA_TENANT_ID` değerine ihtiyaç duyar ve bu değer olmadan başlatılamaz. Değişken tanımlanmış ancak boşsa kayıt devre dışı bırakılır: panoda hiçbir şey görünmez ve herhangi bir hata bildirilmez. Bir düğüm sağlıklıysa ancak **Kayıtlı düğümler**, içinde eksikse önce bu değişkeni kontrol edin.
 
 ### İstemcilerinizin erişebileceği bir duyurulan URL seçin {#choose-an-advertised-url}
 
@@ -354,7 +412,7 @@ Helm grafiği, ortak çalışma zamanı ayarlarını `values.yaml`dosyasından o
 | `KURA_SENTRY_DSN` | Panic ve hata raporlaması için Sentry DSN'si. | Hayır | Devre dışı | `extraEnv` veya `extraEnvFrom` |
 | `KURA_NODE_COUNTRY` | Düğümün çalıştığı veri merkezinin ISO 3166-1 alpha-2 ülke kodu, dışa aktarılan izlere şu şekilde damgalanır `geo.country.iso_code`. | Hayır | Şuradan türetilir `KURA_REGION` ön eki bir ülke kodu olduğunda | `extraEnv` |
 | `KURA_NODE_SUBDIVISION` | O veri merkezinin ISO 3166-2 alt bölümü (örn. `US-CA`), şu şekilde damgalanır `geo.region.iso_code`. | Hayır | Ayarlanmamış | `extraEnv` |
-| `KURA_AUTH_ENABLED` | Çağrıların geçerli bir Tuist belirteci sunmasını gerektirir. Ayarlamak `KURA_AUTH_TUIST_URL` kendi başına yetkilendirmeyi etkinleştirir ve bunu şu değere ayarlamak `false` tekrar kapatmaz - yetkilendirme olmadan bir düğüm çalıştırmak için URL'yi kaldırın. | Hayır | Devre dışı | `auth.enabled` |
+| `KURA_AUTH_ENABLED` | İstekte bulunanların geçerli bir Tuist belirteci sunmasını gerektirir. `KURA_AUTH_TUIST_URL` değerini ayarlamak tek başına yetkilendirmeyi etkinleştirir ve bunu `false` olarak ayarlamak özelliği tekrar kapatmaz; yetkilendirme olmadan bir düğüm çalıştırmak için URL'yi tanımsız bırakın. URL tanımsız bırakıldığında, `false` değeri düğümü başlangıç uyarısı olmadan kasıtlı olarak açık tutar ve erişimi olan herkesin önbelleği temizlemesine izin verir. | Hayır | Devre dışı | `auth.enabled` veya `false` için `extraEnv` |
 | `KURA_AUTH_TUIST_URL` | Düğümün yetkilendirme yaptığı Tuist sunucusu. Kendi başına yetkilendirmeyi etkinleştirir. | Yetkilendirme etkinleştirildiğinde gereklidir | Varsayılan yok | `auth.tuistUrl` |
 | `KURA_AUTH_TUIST_CONNECT_TIMEOUT_MS` | Bu sunucuya yapılan çağrılar için bağlantı zaman aşımı. | Hayır | `500` | `extraEnv` |
 | `KURA_AUTH_TUIST_REQUEST_TIMEOUT_MS` | Bu sunucuya yapılan çağrılar için istek zaman aşımı. | Hayır | `1500` | `extraEnv` |
@@ -364,10 +422,10 @@ Helm grafiği, ortak çalışma zamanı ayarlarını `values.yaml`dosyasından o
 | `KURA_AUTH_JWT_ISSUER` | Tokenların taşıması gereken sağlayıcı. | Hayır | İşaretlenmemiş | `extraEnv` |
 | `KURA_AUTH_JWT_AUDIENCES` | Tokenların taşıması gereken, virgülle ayrılmış hedef kitleler. | Hayır | İşaretlenmemiş | `extraEnv` |
 | `KURA_AUTH_CACHE_MAX_ENTRIES` | Kimlik doğrulama ve yetkilendirme önbelleklerinin her birinde tutulan maksimum kayıt sayısı. | Hayır | `100000` | `extraEnv` |
-| `KURA_ENROLL_ON_BOOT` | Her önyüklemede düğümü kontrol düzlemine kaydeder, eş sertifikasını sağlar ve `KURA_TENANT_ID` ve `KURA_PEERS`. | Hayır | Devre dışı | `extraEnv` |
+| `KURA_ENROLL_ON_BOOT` | Her önyüklemede düğümü kontrol düzlemine kaydeder, eş sertifikasını sağlar ve `KURA_TENANT_ID` ve `KURA_PEERS`. | Hayır | Devre dışı | Chart tarafından desteklenmiyor |
 | `KURA_CONTROL_PLANE_URL` | Düğümün kaydolduğu Tuist sunucusu. | Kayıt sırasında gerekli | Varsayılan yok | `extraEnv` |
-| `KURA_CONTROL_PLANE_CLIENT_ID` | Panoda oluşturulan düğüm kimlik bilgisinin istemci kimliği. | Kayıt veya tescil sırasında gerekli | Varsayılan yok | `extraEnv` |
-| `KURA_CONTROL_PLANE_CLIENT_SECRET` | Eşleştirilen istemci gizli anahtarı `KURA_CONTROL_PLANE_CLIENT_ID`. | Kayıt veya tescil sırasında gerekli | Varsayılan yok | `extraEnv` |
+| `KURA_CONTROL_PLANE_CLIENT_ID` | Panoda oluşturulan düğüm kimlik bilgisinin istemci kimliği. | Yetkilendirme, kayıt alma veya kaydetme sırasında gereklidir | Varsayılan yok | `extraEnv` veya `extraEnvFrom` |
+| `KURA_CONTROL_PLANE_CLIENT_SECRET` | Eşleştirilen istemci gizli anahtarı `KURA_CONTROL_PLANE_CLIENT_ID`. | Yetkilendirme, kayıt alma veya kaydetme sırasında gereklidir | Varsayılan yok | `extraEnv` veya `extraEnvFrom` |
 | `KURA_REGISTRATION_URL` | Düğümün, istemciye bakan uç noktasını duyurarak kayıt heartbeat'lerini gönderdiği mutlak URL. | Tescil sırasında gerekli | Varsayılan yok | `extraEnv` |
 | `KURA_ADVERTISED_HTTP_URL` | Kontrol düzleminin istemcilere sağladığı, istemciye yönelik önbellek URL'si. Hesaptaki her istemci tarafından erişilebilir olmalıdır. | Tescil sırasında gerekli | Varsayılan yok | `extraEnv` |
 | `KURA_REGISTRATION_INTERVAL_MS` | Kayıt heartbeat temposu. Kira süresi, birkaç kaçırılan heartbeat'i kapsayacak kadar geniştir; bu nedenle tek bir kayıp heartbeat uç noktayı düşürmez. | Hayır | `60000` | `extraEnv` |

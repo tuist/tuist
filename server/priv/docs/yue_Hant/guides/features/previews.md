@@ -70,7 +70,7 @@ Tuist Previews 讓團隊成員無需在本機重新建置，即可試用流動�
 
 ## 可見性 {#visibility}
 
-預覽使用專案的預設可見性。私人預覽需要驗證及專案存取權。僅在建置可與任何人分享時，才在專案設定中將預覽設為公開。公開可見性不會略過平台簽署或裝置安裝要求。
+Previews 會使用專案嘅預設可見度。私人 Previews 需要身份驗證同專案存取權限。由 <.localized_link href="/guides/features/remote-builds">remote builds</.localized_link> 產生嘅 Previews 一律為私人，即使喺公開專案都係咁。只有當構建可以同任何人分享時，先至應該喺專案設定入面將 Previews 設為公開。公開可見度唔會繞過平台簽署或裝置安裝嘅要求。
 
 ## 軌道 {#tracks}
 

@@ -86,7 +86,9 @@ Si te estás conectando al `tuist.dev` servidor alojado, o si quieres una creden
 
 `KURA_TENANT_ID` es una identidad permanente de almacenamiento y entre pares, derivada inicialmente del identificador original de la cuenta. Para una cuenta que nunca ha sido renombrada, coincide con el identificador actual. **Conserva su valor original tras cambiar el nombre de una cuenta**, incluido al añadir nodos de reemplazo u otro nodo a la misma malla. Por ejemplo, cambiar el nombre de `original` a `renamed` deja `KURA_TENANT_ID=original` en cada nodo. Cambiarlo selecciona un espacio de nombres de claves de objeto diferente; cambiar el nombre de la cuenta no migra los artefactos almacenados ni la identidad del par.
 
-Reemplaza `<permanent-kura-tenant>` en los ejemplos siguientes por este valor. Reutiliza el tenant de un nodo existente configurado correctamente, o el `tenant_id` devuelto por el registro. Un operador de un servidor de Tuist autoalojado puede inspeccionar el campo `kura_tenant_id` de la base de datos. No infieras el valor a partir de la URL de una cuenta a la que se le ha cambiado el nombre.
+Un nodo con autorización también debe conocer el nuevo nombre, o rechazará las solicitudes bajo ambos nombres. Lee <.localized_link href="/guides/features/cache/self-hosting#authorize-requests">Autorizar solicitudes</.localized_link> antes de cambiar el nombre de una cuenta.
+
+Reemplaza `<permanent-kura-tenant>` en los ejemplos siguientes con el tenant permanente, no con el nuevo nombre. Reutiliza el tenant de un nodo existente configurado correctamente, o el `tenant_id` devuelto por el registro. Un operador de un servidor de Tuist autoalojado puede inspeccionar el campo `kura_tenant_id` de la base de datos de la cuenta. No infieras el valor a partir de la URL de una cuenta renombrada.
 
 Con una credencial válida del plano de control a nivel de despliegue, el registro y el descubrimiento de pares devuelven **409 Conflict** con `error: "tenant_mismatch"` y `expected_tenant_id` si el nodo proporciona un identificador actual o retenido que difiere de su tenant permanente. No registran el nodo ni sustituyen silenciosamente una identidad de almacenamiento diferente. Las credenciales no válidas y los tenants desconocidos siguen devolviendo **401 Unauthorized** sin revelar un tenant. Si un nodo ya ha escrito datos con un tenant diferente, revisa su configuración y el historial de almacenamiento antes de cambiarlo; la respuesta de error no realiza una migración de almacenamiento.
 
@@ -337,7 +339,7 @@ Coloca `KURA_DATA_DIR` en un volumen dedicado. Tanto el presupuesto por defecto 
 
 ## Autenticación de las solicitudes de caché {#cache-auth}
 
-Por defecto, un nodo sirve su API de caché HTTP a cualquiera que pueda alcanzarlo en tu red. Para exigir que los clientes presenten un token de Tuist válido, de modo que solo los miembros autenticados de tu organización puedan leer y escribir, apunta el nodo a tu servidor de Tuist. La configuración independiente anterior hace esto.
+Por defecto, un nodo sirve su API de caché HTTP a cualquier cliente que pueda acceder a él en tu red. Para exigir que quien lo invoque presente un token de Tuist válido, de modo que solo los miembros autenticados de tu organización puedan leer y escribir, apunta el nodo a tu servidor de Tuist. La configuración autónoma anterior hace esto. Un nodo sin ninguna de las variables siguientes rechazará `tuist clean --remote`, porque no puede identificar quién lo solicita, y una versión posterior no se iniciará. Si tu red ya controla quién puede acceder al nodo y quieres dejarlo abierto, establece `KURA_AUTH_ENABLED=false` y deja `KURA_AUTH_TUIST_URL` sin configurar. Cualquiera que pueda acceder al nodo también podrá limpiar la caché.
 
 | Variable | Valor |
 |---|---|
