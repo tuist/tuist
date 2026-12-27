@@ -39,6 +39,20 @@ the real Go test binary's ad-hoc signature.
 For legacy orphaned writers and old macOS kernels, see the provider's
 [TCP clock incident and rollout runbook](../cluster-api-provider-tuist/macos-tcp-clock.md).
 
+## Tailscale
+
+Restarting tailscaled takes the host off the tailnet, which every cluster
+connection to it (sandbox port relays, SSH, VNC, metrics) goes through, so
+`installTailscale` probes first (`tailscale_converged.go`) and reinstalls only
+when something differs. The skip check is strict: the binaries, the launchd
+plist, the applied-config marker (credential digest, ephemeral, hostname, tags,
+accept-routes), the daemon's prefs, a running launchd job, `BackendState`
+Running, online and a tailnet IPv4 must all match. Anything unreadable counts as
+a difference, so a broken host is repaired. The reinstall removes the marker
+before it stops tailscaled and writes it only after `up` succeeds. A takeover
+always reinstalls. Add any new `tailscale up` setting to both the marker and
+the prefs comparison, with a test case under both login shells.
+
 ## Tart app
 
 `installTart` (`tart.go`) runs on both paths. It installs a release to
