@@ -1,0 +1,17 @@
+name: Windows clean release benchmark
+on:
+  push:
+    branches: [windows-cli]
+permissions:
+  contents: read
+jobs:
+  benchmark:
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [baseline, no-symbols, size]
+    uses: ./.github/workflows/cli-windows.yml
+    with:
+      ref: ${{ github.sha }}
+      version: 0.0.0-windows.1
+      benchmark: ${{ matrix.variant }}

@@ -10,11 +10,11 @@ on:
       version:
         type: string
         required: true
+      benchmark:
+        type: string
     outputs:
       archive:
         value: ${{ jobs.source.outputs.archive }}
-  push:
-    branches: [windows-cli]
 
 permissions:
   contents: read
@@ -46,7 +46,7 @@ jobs:
     needs: source
     if: needs.source.outputs.archive != ''
     runs-on: windows-2022
-    timeout-minutes: 90
+    timeout-minutes: 120
     steps:
       - run: |
           git config --global core.longpaths true
@@ -102,9 +102,16 @@ jobs:
           key: ${{ steps.native.outputs.cache-primary-key }}
       - name: Build native CLI
         id: build
+        env:
+          VARIANT: ${{ inputs.benchmark }}
         run: |
           swift --version
-          swift build -c release --product tuist --replace-scm-with-registry --force-resolved-versions --scratch-path D:\b --jobs 3 `
+          Get-CimInstance Win32_Processor | Select-Object Name,NumberOfLogicalProcessors
+          $flags = @('--jobs', '3')
+          if ($env:VARIANT -in 'no-symbols', 'size') { $flags = @('--jobs', '4', '-debug-info-format', 'none') }
+          if ($env:VARIANT -eq 'size') { $flags += @('-Xswiftc', '-Osize') }
+          Write-Host "Release flags: $flags"
+          swift build -c release --product tuist --replace-scm-with-registry --force-resolved-versions --scratch-path D:\b @flags `
             -Xcc "-I$env:VCPKG_PREFIX\include" -Xlinker "/LIBPATH:$env:VCPKG_PREFIX\lib"
       - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         if: ${{ !cancelled() && inputs.version == '' && steps.build.outcome != 'skipped' && steps.swift-cache.outputs.cache-hit != 'true' }}
@@ -116,6 +123,7 @@ jobs:
           $bin = swift build -c release --show-bin-path --replace-scm-with-registry --scratch-path D:\b
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $tuist = Join-Path $bin 'tuist.exe'
+          Write-Host "Executable bytes: $((Get-Item $tuist).Length)"
           $version = & $tuist version
           if ($LASTEXITCODE -or $version -ne $env:CLI_VERSION) { throw "Unexpected version: $version" }
           & $tuist --help
@@ -155,7 +163,7 @@ jobs:
           Compress-Archive -Path bundle/* -DestinationPath tuist-windows-x86_64.zip
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: cli-windows-artifacts
+          name: cli-windows-artifacts${{ inputs.benchmark }}
           path: tuist-windows-x86_64.zip
           if-no-files-found: error
           compression-level: 0
@@ -171,7 +179,7 @@ jobs:
           sparse-checkout: .github/scripts
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: cli-windows-artifacts
+          name: cli-windows-artifacts${{ inputs.benchmark }}
           path: ${{ runner.temp }}
       - name: Install through mise without the Swift toolchain
         working-directory: ${{ runner.temp }}
