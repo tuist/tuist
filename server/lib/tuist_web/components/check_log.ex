@@ -18,6 +18,8 @@ defmodule TuistWeb.CheckLog do
   @done [:passed, :cached]
   # A target can be dozens of steps away from the requested one.
   @max_crumbs 4
+  # A shorter log is read at a glance.
+  @search_from_lines 20
 
   @doc """
   The IDs from the requested target to `id`, by the fewest steps. The
@@ -51,6 +53,8 @@ defmodule TuistWeb.CheckLog do
   attr :targets, :list, required: true, doc: "Every target, as `TuistWeb.CheckGraph.resolve/2` returns them."
   attr :route, :list, required: true, doc: "What `route/3` returns."
 
+  attr :grouped, :boolean, default: false, doc: "Whether the graph draws the target only as part of a group."
+
   attr :log, :any,
     required: true,
     doc: "What `Tuist.Checks.Logs.read/2` returns, `:loading`, `:failed` or `:members_only`."
@@ -61,10 +65,9 @@ defmodule TuistWeb.CheckLog do
   attr :path, :any, required: true, doc: "The page's path with these params changed; nil removes one."
 
   def check_log(assigns) do
-    has_lines =
-      assigns.target.log_bytes > 0 and assigns.log != :members_only and not match?(%{total: 0}, assigns.log)
-
-    assigns = assign(assigns, crumbs: assigns.route |> Enum.drop(-1) |> crumbs(), has_lines: has_lines)
+    crumbs = if assigns.grouped, do: assigns.route |> Enum.drop(-1) |> crumbs(), else: []
+    searchable = match?(%{total: total} when total > @search_from_lines, assigns.log)
+    assigns = assign(assigns, crumbs: crumbs, searchable: searchable)
 
     ~H"""
     <.card_section
@@ -76,63 +79,35 @@ defmodule TuistWeb.CheckLog do
       aria-label={dgettext("dashboard_checks", "Log of %{target}", target: @target.target_id)}
     >
       <div data-part="header">
+        <span
+          data-part="icon"
+          data-status={@target.status}
+          role="img"
+          aria-label={CheckGraph.status_label(@target.status)}
+        ><.target_icon status={@target.status} /></span>
         <div data-part="heading">
-          <span data-part="icon" data-status={@target.status}><.target_icon status={@target.status} /></span>
           <h3 title={@target.target_id}>{@target.target_id}</h3>
+          <div :if={@crumbs != []} data-part="route">
+            <span>{dgettext("dashboard_checks", "Needed by")}</span>
+            <%= for {crumb, index} <- Enum.with_index(@crumbs) do %>
+              <.chevron_right :if={index > 0} />
+              <span :if={is_integer(crumb)}>
+                {dngettext("dashboard_checks", "%{count} more", "%{count} more", crumb)}
+              </span>
+              <.link :if={is_binary(crumb)} patch={@path.(%{"target" => crumb})} title={crumb}>
+                {CheckGraph.name(crumb)}
+              </.link>
+            <% end %>
+          </div>
         </div>
+        <span data-part="duration">{CheckGraph.duration(@target, @now)}</span>
         <.dismiss_icon
           id={"#{@id}-close"}
           size="large"
           phx-click={JS.patch(@path.(%{"target" => ""}))}
         />
       </div>
-      <div data-part="metadata-row">
-        <div data-part="metadata">
-          <div data-part="title">{dgettext("dashboard_checks", "Status")}</div>
-          <.badge
-            label={CheckGraph.status_label(@target.status)}
-            color={status_color(@target.status)}
-            style="fill"
-            size="medium"
-          />
-        </div>
-        <div data-part="metadata">
-          <div data-part="title">{dgettext("dashboard_checks", "Duration")}</div>
-          <span data-part="label"><.history />{CheckGraph.duration(@target, @now) || "—"}</span>
-        </div>
-        <div data-part="metadata">
-          <div data-part="title">{dgettext("dashboard_checks", "Needed by")}</div>
-          <span :if={@crumbs == []} data-part="label">{dgettext("dashboard_checks", "None")}</span>
-          <div :if={@crumbs != []} data-part="route">
-            <%= for {crumb, index} <- Enum.with_index(@crumbs) do %>
-              <.chevron_right :if={index > 0} />
-              <span :if={is_integer(crumb)}>
-                {dngettext("dashboard_checks", "%{count} more", "%{count} more", crumb)}
-              </span>
-              <.link_button
-                :if={is_binary(crumb)}
-                patch={@path.(%{"target" => crumb})}
-                title={crumb}
-                label={CheckGraph.name(crumb)}
-                variant="secondary"
-                size="medium"
-                underline
-              />
-            <% end %>
-          </div>
-        </div>
-        <div :if={@job_path} data-part="metadata">
-          <div data-part="title">{dgettext("dashboard_checks", "Job log")}</div>
-          <.link_button
-            navigate={@job_path}
-            label={dgettext("dashboard_checks", "View log")}
-            variant="secondary"
-            size="medium"
-            underline
-          />
-        </div>
-      </div>
-      <div :if={@has_lines} data-part="tools">
+      <div :if={@searchable} data-part="tools">
         <.form
           for={%{}}
           id={"#{@id}-search-form"}
@@ -149,12 +124,17 @@ defmodule TuistWeb.CheckLog do
             phx-debounce="200"
           />
         </.form>
-        <span :if={is_map(@log)} data-part="count" aria-live="polite">{count(
+        <span data-part="count" aria-live="polite">{count(
           @log,
           @search
         )}</span>
       </div>
-      <p :if={notice = notice(@log, @target)} data-part="notice">{notice}</p>
+      <p :if={notice = notice(@log, @target)} data-part="notice">
+        {notice}
+        <.link :if={@job_path} navigate={@job_path}>
+          {dgettext("dashboard_checks", "View the job's log")}
+        </.link>
+      </p>
       <div
         id={"#{@id}-lines-#{CheckGraph.digest(@target.target_id)}"}
         data-part="lines"
@@ -179,17 +159,15 @@ defmodule TuistWeb.CheckLog do
         <% else %>
           <p :if={@log != :loading or @target.log_bytes == 0} data-part="empty">
             {empty_message(@log, @search, @target, @targets, List.first(@route))}
+            <.link :if={@job_path} navigate={@job_path}>
+              {dgettext("dashboard_checks", "View the job's log")}
+            </.link>
           </p>
         <% end %>
       </div>
     </.card_section>
     """
   end
-
-  defp status_color(status) when status in @done, do: "success"
-  defp status_color(:failed), do: "destructive"
-  defp status_color(:running), do: "information"
-  defp status_color(_status), do: "neutral"
 
   defp crumbs(route) when length(route) <= @max_crumbs, do: route
   defp crumbs([first | rest]), do: [first, length(rest) - 2 | Enum.take(rest, -2)]

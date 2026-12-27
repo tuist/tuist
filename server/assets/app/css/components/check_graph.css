@@ -580,29 +580,11 @@
   /* Clear of the page's header when it is brought into view. */
   scroll-margin-block: var(--noora-spacing-10);
 
-  gap: var(--noora-spacing-7);
-
   & [data-part="header"] {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: var(--noora-spacing-4);
-  }
-
-  & [data-part="heading"] {
     display: flex;
     align-items: center;
     gap: var(--noora-spacing-5);
-    min-width: 0;
 
-    & > h3 {
-      margin: 0;
-      color: var(--noora-surface-label-primary);
-      font: var(--noora-font-weight-medium) var(--noora-font-body-medium);
-      overflow-wrap: anywhere;
-    }
-
-    /* The icon of a runner job's steps. */
     & > [data-part="icon"] {
       display: flex;
       flex-shrink: 0;
@@ -627,6 +609,28 @@
         color: var(--noora-icon-destructive-label);
       }
     }
+
+    & > [data-part="duration"] {
+      flex-shrink: 0;
+      color: var(--noora-surface-label-primary);
+      font: var(--noora-font-weight-regular) var(--noora-font-code-medium);
+      font-variant-numeric: tabular-nums;
+    }
+  }
+
+  & [data-part="heading"] {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: var(--noora-spacing-1);
+    min-width: 0;
+
+    & > h3 {
+      margin: 0;
+      color: var(--noora-surface-label-primary);
+      font: var(--noora-font-weight-medium) var(--noora-font-body-medium);
+      overflow-wrap: anywhere;
+    }
   }
 
   & [data-part="route"] {
@@ -634,15 +638,22 @@
     flex-wrap: wrap;
     align-items: center;
     gap: var(--noora-spacing-2);
-    max-width: 100%;
     color: var(--noora-surface-label-secondary);
-    font: var(--noora-font-weight-regular) var(--noora-font-body-medium);
+    font: var(--noora-font-weight-regular) var(--noora-font-body-small);
 
     & > svg {
       flex-shrink: 0;
       width: var(--noora-icon-size-small);
       height: var(--noora-icon-size-small);
     }
+  }
+
+  & [data-part="route"] > a,
+  & [data-part="notice"] > a,
+  & [data-part="empty"] > a {
+    color: var(--noora-link-button-primary-label);
+    overflow-wrap: anywhere;
+    text-decoration: underline;
   }
 
   & [data-part="tools"] {

@@ -561,6 +561,7 @@ defmodule TuistWeb.CheckRunLive do
           chosen={@params["target"] != nil}
           targets={@targets}
           route={@log_route}
+          grouped={@graph_node_ids[@log_target.target_id] != @log_target.target_id}
           log={@log}
           search={@log_search}
           now={@now}

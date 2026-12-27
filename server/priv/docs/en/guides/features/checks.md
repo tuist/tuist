@@ -72,9 +72,9 @@ Switch to **Timeline** to see when each target ran, what ran at the same time an
 
 ### Logs {#logs}
 
-Choose a target in the graph, the timeline or the table to read what it printed, live while it runs. A failed run opens on the target that broke. The path above its name leads from the target you asked for to it, and the search shows the lines that match.
+Choose a target in the graph, the timeline or the table to read what it printed, live while it runs. A failed run opens on the target that broke. When the graph only draws a target as part of a group, the path under its name leads from the target you asked for to it. A log of more than 20 lines has a search that shows the lines that match.
 
-Tuist keeps logs for 90 days, and up to 16 MiB for each target. **Job log** opens the whole output of the job. Struo redacts the secrets a target declares, and Tuist masks its own token. Anything else a target prints is stored, so don't print credentials.
+Tuist keeps logs for 90 days, and up to 16 MiB for each target. Choose a job in the **Jobs** table to read its whole output. Struo redacts the secrets a target declares, and Tuist masks its own token. Anything else a target prints is stored, so don't print credentials.
 
 Only members of your organization can read logs, including the job's own. If your organization is public, anyone signed in to Tuist can still see its runs and their targets.
 

@@ -227,6 +227,8 @@ defmodule TuistWeb.ChecksLiveTest do
     view |> element("#check-targets-search-form") |> render_change(%{"search" => "crate40"})
     view |> element("#check-targets-table tbody tr", "crate40") |> render_click()
     assert has_element?(view, "#check-log h3", "crate40")
+    # The graph doesn't draw it, so its section says what needs it.
+    assert view |> element("#check-log [data-part=route]") |> render() =~ ~r/app.*29 more.*crate39/s
     assert has_element?(view, "#{group}[data-selected]")
 
     # Choosing a target leaves the table and its filters as they are.
@@ -284,16 +286,14 @@ defmodule TuistWeb.ChecksLiveTest do
     refute has_element?(view, "#check-log")
 
     log(reporter, 1, "docs", "all good\n")
-    log(reporter, 2, "core", "compiling\n<b>boom</b>\n")
+    log(reporter, 2, "core", String.duplicate("compiling\n", 20) <> "<b>boom</b>\n")
     report(view, reporter, [completed.("docs", 1), {3_000, completed.("core", 2)}, completed.("app", 2)])
 
     html = render_async(view)
     assert has_element?(view, "#check-log h3", "core")
-    assert has_element?(view, "#check-log", "Failed")
+    assert has_element?(view, "#check-log [aria-label=Failed]")
     assert html =~ "&lt;b&gt;boom&lt;/b&gt;"
     refute html =~ "all good"
-    # The way there from the requested target.
-    assert view |> element("#check-log [data-part=route]") |> render() =~ ~r/app.*ui/s
     assert has_element?(view, "[data-part=node][data-target=core][data-selected]")
     # The table still lists every target.
     assert has_element?(view, "#check-targets-table", "docs")
@@ -302,7 +302,7 @@ defmodule TuistWeb.ChecksLiveTest do
     html = render_async(view)
     assert html =~ "<mark>boom</mark>"
     refute html =~ "compiling"
-    assert has_element?(view, "#check-log", "1 of 2 lines")
+    assert has_element?(view, "#check-log", "1 of 21 lines")
 
     view |> element("[data-part=graph-view] a", "Timeline") |> render_click()
     assert has_element?(view, ".check-timeline [data-target=core][data-selected]", "3.0s")
@@ -315,6 +315,8 @@ defmodule TuistWeb.ChecksLiveTest do
     html = render_async(view)
     assert html =~ "all good"
     refute html =~ "boom"
+    # A log this short needs no search.
+    refute has_element?(view, "#check-log-search-form")
 
     view |> element("#check-log-close") |> render_click()
     # A closed log stays closed as the page updates.
