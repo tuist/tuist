@@ -62,6 +62,14 @@ maps the Tuist organization ID to the repository key.
   the organization's members enter. Commit authors carry the numeric Tuist user
   ID (`user-<id>@luft.invalid`), and `app.json` the IDs of a version's author and
   approver. No names or email addresses are added.
+- **Access log:** the Luft server logs one line each time someone opens, queries,
+  acts on, saves, publishes or deletes a plugin, or is refused: their Tuist user ID,
+  Luft session ID, organization ID and account handle, the plugin, collection or
+  action name, the outcome, how many records a query returned, and the client address
+  and user agent, or the thread and the approver's user ID. Lines hold no record
+  contents and follow the retention of the server's other logs in Pulse, which
+  production doesn't expire. Export the log lines matching `plugin_event=` and `user_sub=<user_id>` or
+  `organization_id=<organization_id>`.
 - **Export:** clone the repository by its key from the private Git endpoint. The
   JSON files on each `plugins/<id>` branch are the current records; the branch's
   history holds earlier values. Exclude `accounts/` unless exporting behavior

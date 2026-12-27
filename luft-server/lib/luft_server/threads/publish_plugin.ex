@@ -65,18 +65,17 @@ defmodule LuftServer.Threads.PublishPlugin do
   def wake(:timeout, args, context), do: call(args, context)
 
   defp ask(run, request_id, %{"id" => id} = args) do
-    with {:ok, scope} <- PluginTools.scope(run),
-         :ok <- Plugins.exists(scope, id),
-         {:ok, plan} <- Release.check(scope, id, version(args)),
-         {:ok, question} <- question(id, args, plan) do
-      PluginTools.ask(run, request_id, args, question, %{
-        "base" => plan.base,
-        "base_id" => plan.base_id,
-        "removed" => Enum.map(plan.removed, &Tuple.to_list/1)
-      })
-    else
-      {:error, reason} -> {:error, PluginTools.message(reason)}
-    end
+    PluginTools.request(run, {:publish, id, nil}, fn scope ->
+      with :ok <- Plugins.exists(scope, id),
+           {:ok, plan} <- Release.check(scope, id, version(args)),
+           {:ok, question} <- question(id, args, plan) do
+        PluginTools.ask(run, request_id, args, question, %{
+          "base" => plan.base,
+          "base_id" => plan.base_id,
+          "removed" => Enum.map(plan.removed, &Tuple.to_list/1)
+        })
+      end
+    end)
   end
 
   defp answered(_run, _request_id, args, %{decision: %{"status" => "pending"}}),
@@ -96,15 +95,14 @@ defmodule LuftServer.Threads.PublishPlugin do
       approved_by: decision["answered_by_id"]
     }
 
-    with {:ok, scope} <- PluginTools.scope(run),
-         :ok <- PluginTools.approved(run, question),
-         :ok <- Plugins.exists(scope, args["id"]),
-         {:ok, number} <- Release.publish(scope, args["id"], version(args), plan),
-         :ok <- kept(scope, args["id"]) do
-      {:ok, Jason.encode!(%{published: true, version: number})}
-    else
-      {:error, reason} -> {:error, PluginTools.message(reason)}
-    end
+    PluginTools.request(run, {:publish, args["id"], plan.approved_by}, fn scope ->
+      with :ok <- PluginTools.approved(run, question),
+           :ok <- Plugins.exists(scope, args["id"]),
+           {:ok, number} <- Release.publish(scope, args["id"], version(args), plan),
+           :ok <- kept(scope, args["id"]) do
+        {:ok, Jason.encode!(%{published: true, version: number})}
+      end
+    end)
   end
 
   defp answered(_run, _request_id, _args, %{decision: decision}) do

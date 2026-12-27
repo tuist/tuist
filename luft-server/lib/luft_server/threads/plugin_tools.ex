@@ -5,6 +5,7 @@ defmodule LuftServer.Threads.PluginTools do
 
   alias LuftServer.Git
   alias LuftServer.Plugins
+  alias LuftServer.Plugins.Events
   alias LuftServer.Plugins.Release
   alias LuftServer.Repo
   alias LuftServer.Sessions
@@ -49,7 +50,9 @@ defmodule LuftServer.Threads.PluginTools do
           required: ["id"],
           additionalProperties: false
         },
-        call: fn args, _ -> request(run, &Plugins.save(&1, args["id"], args)) end,
+        call: fn args, _ ->
+          request(run, {:save, args["id"], nil}, &Plugins.save(&1, args["id"], args))
+        end,
         replay_safe: true
       ),
       Condukt.tool(
@@ -98,20 +101,21 @@ defmodule LuftServer.Threads.PluginTools do
 
     case Threads.user_question(run, request_id) do
       nil ->
-        with {:ok, scope} <- scope(run),
-             :ok <- Plugins.exists(scope, id),
-             {:ok, %{} = held} <- Release.held(scope, id) do
-          ask(run, request_id, args, deletion(id, held), %{"base_id" => held.base_id})
-        else
-          {:ok, nil} -> request(run, &deleted(&1, id))
-          {:error, reason} -> {:error, message(reason)}
-        end
+        request(run, {:delete, id, nil}, fn scope ->
+          with :ok <- Plugins.exists(scope, id),
+               {:ok, %{} = held} <- Release.held(scope, id) do
+            ask(run, request_id, args, deletion(id, held), %{"base_id" => held.base_id})
+          else
+            {:ok, nil} -> deleted(scope, id)
+            error -> error
+          end
+        end)
 
       %{decision: %{"status" => "pending"}} ->
         {:park, args, timeout: to_timeout(day: 1)}
 
-      %{decision: %{"answer" => %{"option_id" => "delete"}, "plan" => plan}} = question ->
-        request(run, fn scope ->
+      %{decision: %{"answer" => %{"option_id" => "delete"}, "plan" => plan} = decision} = question ->
+        request(run, {:delete, id, decision["answered_by_id"]}, fn scope ->
           with :ok <- approved(run, question),
                :ok <- Plugins.exists(scope, id),
                {:ok, held} <- Release.held(scope, id),
@@ -169,13 +173,29 @@ defmodule LuftServer.Threads.PluginTools do
     end
   end
 
-  # Leaves the transaction before touching Git.
-  defp request(run, fun) do
-    with {:ok, scope} <- scope(run), {:ok, result} <- fun.(scope) do
-      {:ok, result}
-    else
-      {:error, reason} -> {:error, message(reason)}
-    end
+  @doc """
+  Runs `fun` with the asking person's scope, outside the transaction that loads
+  it, and words its error for the agent. `event` is `{name, plugin id, who
+  approved it}` for what `LuftServer.Plugins.Events` records.
+  """
+  def request(run, event \\ nil, fun) do
+    scope = scope(run)
+    result = with {:ok, scope} <- scope, do: fun.(scope)
+    if event, do: log(event, result, scope, run)
+    with {:error, reason} <- result, do: {:error, message(reason)}
+  end
+
+  defp log({name, id, approved_by}, result, scope, run) do
+    # Who asked, even when they have lost access since.
+    asked = Repo.get(Message, run.message_id)
+
+    Events.log(name, result, scope,
+      user_sub: asked && to_string(asked.author_id),
+      session_id: asked && asked.author_session_id,
+      plugin: id,
+      thread_id: run.thread_id,
+      approved_by: approved_by
+    )
   end
 
   @doc "The asking person's current access, if this run still owns the thread."

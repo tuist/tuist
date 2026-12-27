@@ -244,6 +244,8 @@ someone else wrote in between, the action runs again. Collections hold up to
 100 ms at that size. A record holds up to 32 KB, and one call reads up to 32 MB
 and writes up to 16 MB of them. At most four calls run at once on a server, three
 of them for one organization; others wait up to three seconds and then get a 429.
+A call that has held its slot for ten seconds reads no more records and answers
+503, so slow storage can't keep others out for long.
 A delete removes a record from the plugin, not from the branch's history.
 
 `publish_plugin` (`Threads.PublishPlugin`, `Plugins.Release`) checks a version by
@@ -272,6 +274,16 @@ A plugin's own screen runs in the iPhone and iPad app, which treats it as
 untrusted: the app owns the bar and its Back, asks before a destructive action
 and names the record itself, and draws the records without the screen when that
 fails or doesn't go back.
+
+Opening, querying and acting on a plugin, and saving, publishing and deleting one
+from a thread, each log one line through `Plugins.Events`, refusals included:
+`plugin_event`, `plugin_outcome`, `user_sub`, `session_id`, `organization_id`,
+`plugin`, and the collection or action. A query adds `plugin_offset` and
+`plugin_returned`. Requests carry `client_address` and `user_agent`; thread work
+carries `thread_id` and, once someone agreed, `approved_by`. Record contents,
+filters, input and refusal messages are never logged. `GET /` isn't either,
+because every open app polls it. Find who read an organization's records in Pulse
+with `plugin_event=query` and its `organization_id`.
 
 A 422 carries a `message` for the person. Edits to the catalog keep manifest keys
 this version does not know.

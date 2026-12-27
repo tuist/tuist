@@ -10,6 +10,7 @@ defmodule LuftServer.Plugins.Live do
   back can repeat one safely.
   """
 
+  alias LuftServer.Config
   alias LuftServer.Git
   alias LuftServer.Plugins.App
   alias LuftServer.Plugins.Logic
@@ -42,10 +43,10 @@ defmodule LuftServer.Plugins.Live do
   end
 
   def query(scope, id, collection, options) do
-    slot(scope, fn ->
+    slot(scope, fn deadline ->
       session(scope, id, fn git, _head, files, live ->
         git
-        |> records(files, live, Ecto.UUID.generate())
+        |> records(files, live, Ecto.UUID.generate(), deadline)
         |> Records.query(collection, options)
         |> explain()
       end)
@@ -70,7 +71,7 @@ defmodule LuftServer.Plugins.Live do
         digest: digest(input)
       }
 
-      slot(scope, fn -> attempt(scope, call, @attempts) end)
+      slot(scope, &attempt(scope, Map.put(call, :deadline, &1), @attempts))
     else
       {:error, _} = error -> error
       _ -> {:error, {:invalid, "Give a request id."}}
@@ -78,14 +79,14 @@ defmodule LuftServer.Plugins.Live do
   end
 
   defp attempt(scope, call, left) do
-    case session(scope, call.plugin, &run(&1, &2, &3, &4, scope, call)) do
-      {:error, :revision_conflict} when left > 1 ->
-        # Writers that collided once shouldn't collide again in step.
-        Process.sleep(:rand.uniform(20 * (@attempts - left + 1)))
-        attempt(scope, call, left - 1)
+    result = session(scope, call.plugin, &run(&1, &2, &3, &4, scope, call))
 
-      result ->
-        result
+    if result == {:error, :revision_conflict} and left > 1 and now() < call.deadline do
+      # Writers that collided once shouldn't collide again in step.
+      Process.sleep(:rand.uniform(20 * (@attempts - left + 1)))
+      attempt(scope, call, left - 1)
+    else
+      result
     end
   end
 
@@ -103,7 +104,14 @@ defmodule LuftServer.Plugins.Live do
          :ok <- same_version(live, call.version),
          {:ok, action} <- action(live, name),
          # Two people's requests never name the same record, even with one id.
-         records = records(git, files, live, Uniq.UUID.uuid5(request_id, "#{scope.user_id}")),
+         records =
+           records(
+             git,
+             files,
+             live,
+             Uniq.UUID.uuid5(request_id, "#{scope.user_id}"),
+             call.deadline
+           ),
          {:ok, input} <- input(records, action, call.input),
          {:ok, logic} <- Release.text(git, files, "logic.lua"),
          context = %{user_id: scope.user_id, now: records.now},
@@ -187,15 +195,19 @@ defmodule LuftServer.Plugins.Live do
     end
   end
 
-  defp records(git, files, live, request_id) do
+  # A list reads every record of its collection, one by one. Each read has its own
+  # timeout, so without a deadline slow storage could hold a slot for minutes.
+  defp records(git, files, live, request_id, deadline) do
     %Records{
       app: live["app"],
       files: files,
-      read: &Git.object(git, &1),
+      read: &if(now() < deadline, do: Git.object(git, &1), else: {:error, :unavailable}),
       request_id: request_id,
       now: DateTime.utc_now(:second) |> DateTime.to_iso8601()
     }
   end
+
+  defp now, do: System.monotonic_time(:millisecond)
 
   defp session(%{organization_id: nil}, _id, _fun), do: {:error, :not_found}
 
@@ -227,7 +239,7 @@ defmodule LuftServer.Plugins.Live do
       try do
         if length(Registry.lookup(@registry, scope.organization_id)) <= @slots and
              length(Registry.lookup(@registry, :all)) <= @all_slots,
-           do: fun.(),
+           do: fun.(now() + Config.plugin_call_ms()),
            else: :full
       after
         Registry.unregister(@registry, scope.organization_id)

@@ -8,6 +8,7 @@ defmodule LuftServerWeb.PluginAppsTest do
   use LuftServerWeb.ConnCase, async: false
 
   import Ecto.Query, only: [from: 2]
+  import ExUnit.CaptureLog
 
   alias LuftServer.Agents.Lease
   alias LuftServer.FakeGit
@@ -528,6 +529,117 @@ defmodule LuftServerWeb.PluginAppsTest do
     assert {404, _} = api(ctx, :post, "/query", %{"collection" => "tickets"})
   end
 
+  # Reading leaves nothing in Git, so this is the only record of who did it.
+  test "using a plugin logs who did what and how it went, never what it holds", ctx do
+    Logger.configure(level: :info)
+    on_exit(fn -> Logger.configure(level: :warning) end)
+    who = "user_sub=1 session_id=#{ctx.session.id} "
+    team = "organization_id=10 account=team plugin=support "
+
+    asked = "plugin_event=publish plugin_outcome=asked organization_id=10 plugin=support"
+    published = String.replace(asked, "asked", "success")
+    log = capture_log(fn -> published(ctx, @fixture) end)
+    assert [line] = events(log, asked)
+    assert line =~ who
+    assert line =~ "thread_id=#{ctx.run.thread_id} "
+    assert [line] = events(log, published)
+    assert line =~ "approved_by=1 "
+
+    log =
+      capture_log(fn ->
+        for n <- 1..3, do: act!(ctx, "create", %{"title" => "Secret #{n}"})
+        query!(ctx, %{"search" => "secret", "offset" => 1, "limit" => 200})
+        act(ctx, "close", %{"id" => "Secret id"})
+        api(ctx, :post, "/query", %{"collection" => %{"Secret" => "map"}})
+        act(ctx, "Secret%20action%0Aplugin_event=forged", %{})
+        api(ctx, :get, "")
+      end)
+
+    assert [_, _, _] =
+             events(log, "plugin_event=act plugin_outcome=success #{team}plugin_action=create ")
+
+    assert [line] =
+             events(
+               log,
+               "plugin_event=query plugin_outcome=success #{team}plugin_collection=tickets plugin_offset=1 plugin_returned=2 "
+             )
+
+    assert line =~ who
+    assert line =~ "client_address=198.51.100.23 user_agent=Luft/1.0 (iPhone) "
+
+    assert [_] =
+             events(log, "plugin_event=act plugin_outcome=invalid #{team}plugin_action=close ")
+
+    assert [_] =
+             events(
+               log,
+               "plugin_event=query plugin_outcome=invalid #{team}plugin_collection=invalid "
+             )
+
+    assert [_] =
+             events(
+               log,
+               "plugin_event=act plugin_outcome=not_found #{team}plugin_action=invalid "
+             )
+
+    assert [_] = events(log, "plugin_event=open plugin_outcome=success #{team}")
+    # Phoenix's own request line holds the path, so look only at these.
+    refute log |> events("plugin_outcome=") |> Enum.join() =~ ~r/secret|forged/i
+
+    # Person 2 can only read, so agreeing to either changes nothing.
+    log =
+      capture_log(fn ->
+        publish(ctx, @fixture, "refused")
+        answer("publish", nil, 2)
+        assert {:error, _} = publish(ctx, @fixture, "refused")
+        remove(ctx, "refused")
+        answer("delete", nil, 2)
+        assert {:error, _} = remove(ctx, "refused")
+        stub_scope(can_create_threads: false)
+        assert {403, _} = act(ctx, "create", %{"title" => "No"})
+      end)
+
+    for event <- ~w(publish delete) do
+      assert [line] = events(log, "plugin_event=#{event} plugin_outcome=approver_forbidden ")
+      assert line =~ who
+      assert line =~ "approved_by=2 "
+    end
+
+    assert [line] = events(log, "plugin_event=act plugin_outcome=forbidden ")
+    assert line =~ who
+
+    stub_scope()
+    log = capture_log(fn -> delete!(ctx) end)
+    assert [line] = events(log, "plugin_event=delete plugin_outcome=success ")
+    assert line =~ who
+    assert line =~ "approved_by=1 "
+  end
+
+  test "slow storage can't hold a query or an action past its time", ctx do
+    published(ctx, @fixture)
+    for n <- 1..12, do: act!(ctx, "create", %{"title" => "Ticket #{n}"})
+    [%{"id" => id} | _] = query!(ctx, %{})["items"]
+    ada = act!(ctx, "add_customer", %{"name" => "Ada"})
+
+    Application.put_env(:luft_server, :plugin_call_ms, 300)
+    on_exit(fn -> Application.delete_env(:luft_server, :plugin_call_ms) end)
+    Agent.update(FakeGit, &Map.put(&1, :object_delay, 60))
+
+    # Reading all twelve takes at least 720 ms. Removing a customer lists them too.
+    for call <- [
+          fn -> api(ctx, :post, "/query", %{"collection" => "tickets"}) end,
+          fn -> act(ctx, "remove_customer", %{"id" => ada["id"]}) end
+        ] do
+      {time, answer} = :timer.tc(call, :millisecond)
+      assert {503, %{"code" => "unavailable"}} = answer
+      assert time < 700
+    end
+
+    Agent.update(FakeGit, &Map.delete(&1, :object_delay))
+    assert %{"votes" => 1} = act!(ctx, "vote", %{"id" => id})
+    assert [%{"name" => "Ada"}] = stored(ctx, "customers", "name")
+  end
+
   test "a deleted plugin's records never reach a new plugin with its id", ctx do
     published(ctx, @fixture)
     act!(ctx, "create", %{"title" => "Private"})
@@ -607,6 +719,9 @@ defmodule LuftServerWeb.PluginAppsTest do
 
     assert promised["screen_components"] -- (exported ++ forwarded) == []
   end
+
+  defp events(log, fields),
+    do: log |> String.split("\n") |> Enum.filter(&String.contains?(&1, fields))
 
   defp tool(ctx, name, args, call \\ "call") do
     ctx.run
@@ -756,6 +871,8 @@ defmodule LuftServerWeb.PluginAppsTest do
       |> put_req_cookie(Auth.cookie_name(), ctx.token)
       |> put_req_header("content-type", "application/json")
       |> put_req_header("origin", LuftServer.Config.public_url())
+      |> put_req_header("cf-connecting-ip", "198.51.100.23")
+      |> put_req_header("user-agent", "Luft/1.0 (iPhone)")
       |> dispatch(
         LuftServerWeb.Endpoint,
         method,

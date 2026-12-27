@@ -33,6 +33,12 @@ defmodule LuftServer.Config do
   """
   def scope_cache_ttl_ms, do: Application.get_env(:luft_server, :scope_cache_ttl_ms, 30_000)
 
+  @doc """
+  How long one plugin query or action may hold its slot
+  (`LuftServer.Plugins.Live`), storage and retries included.
+  """
+  def plugin_call_ms, do: Application.get_env(:luft_server, :plugin_call_ms, 10_000)
+
   def cache_provider_metadata?,
     do: Application.get_env(:luft_server, :cache_provider_metadata, true)
 end
