@@ -531,43 +531,43 @@ defmodule TuistWeb.CheckRunLive do
         </:actions>
         <.card_section data-part="graph-section">
           <.check_summary targets={@targets} />
-          <div data-part="graph-and-log">
-            <.check_graph
-              :if={@params["view"] != "timeline"}
-              id={"check-graph-#{@graph_job.id}"}
-              nodes={@graph_nodes}
-              selected={
-                (@log_target && @graph_node_ids[@log_target.target_id]) ||
-                  listed_group(@active_filters)
-              }
-              focus={@params["target"]}
-              group={listed_group(@active_filters)}
-              now={@now}
-              path={&run_path(assigns, &1)}
-            />
-            <.check_timeline
-              :if={@params["view"] == "timeline"}
-              id={"check-timeline-#{@graph_job.id}"}
-              targets={@targets}
-              selected={@log_target && @log_target.target_id}
-              focus={@params["target"]}
-              now={@now}
-              path={&run_path(assigns, &1)}
-            />
-            <.check_log
-              :if={@log_target}
-              id="check-log"
-              target={@log_target}
-              chosen={@params["target"] != nil}
-              targets={@targets}
-              route={@log_route}
-              log={@log}
-              search={@log_search}
-              now={@now}
-              job_path={runner_job_path(assigns, @graph_job.workflow_job_id)}
-              path={&run_path(assigns, &1)}
-            />
-          </div>
+          <.check_graph
+            :if={@params["view"] != "timeline"}
+            id={"check-graph-#{@graph_job.id}"}
+            nodes={@graph_nodes}
+            selected={
+              (@log_target && @graph_node_ids[@log_target.target_id]) ||
+                listed_group(@active_filters)
+            }
+            focus={@params["target"]}
+            group={listed_group(@active_filters)}
+            now={@now}
+            path={&run_path(assigns, &1)}
+          />
+          <.check_timeline
+            :if={@params["view"] == "timeline"}
+            id={"check-timeline-#{@graph_job.id}"}
+            targets={@targets}
+            selected={@log_target && @log_target.target_id}
+            focus={@params["target"]}
+            now={@now}
+            path={&run_path(assigns, &1)}
+          />
+        </.card_section>
+        <.check_log
+          :if={@log_target}
+          id="check-log"
+          target={@log_target}
+          chosen={@params["target"] != nil}
+          targets={@targets}
+          route={@log_route}
+          log={@log}
+          search={@log_search}
+          now={@now}
+          job_path={runner_job_path(assigns, @graph_job.workflow_job_id)}
+          path={&run_path(assigns, &1)}
+        />
+        <.card_section data-part="targets-section">
           <.check_targets
             id="check-targets"
             list={@target_list}

@@ -195,21 +195,9 @@
   }
 
   & [data-part="graph-section"] {
-    gap: var(--noora-spacing-8);
-  }
-
-  & [data-part="graph-and-log"] {
     --check-graph-height: min(680px, 80vh);
 
-    display: flex;
-    flex-direction: column;
-    gap: var(--noora-spacing-6);
-
-    & > .check-log {
-      max-height: min(480px, 60vh);
-      /* Clear of the page's header when it is brought into view. */
-      scroll-margin-block: var(--noora-spacing-10);
-    }
+    gap: var(--noora-spacing-8);
   }
 
   & [data-part="no-jobs"] {

@@ -1,7 +1,7 @@
 defmodule TuistWeb.CheckLog do
   @moduledoc """
-  What one target of a check job printed (`Tuist.Checks.Logs`), under the
-  graph or the timeline it was chosen in.
+  What one target of a check job printed (`Tuist.Checks.Logs`), a section of
+  the card under the graph or the timeline it was chosen in.
   """
   use Phoenix.Component
   use Gettext, backend: TuistWeb.Gettext
@@ -66,9 +66,10 @@ defmodule TuistWeb.CheckLog do
     assigns = assign(assigns, crumbs: assigns.route |> Enum.drop(-1) |> crumbs(), has_lines: has_lines)
 
     ~H"""
-    <section
+    <.card_section
       id={@id}
       class="check-log"
+      role="region"
       phx-hook="CheckLog"
       data-chosen={@chosen && @target.target_id}
       aria-label={dgettext("dashboard_checks", "Log of %{target}", target: @target.target_id)}
@@ -101,20 +102,28 @@ defmodule TuistWeb.CheckLog do
             </span>
           </div>
         </div>
-        <.button
-          id={"#{@id}-close"}
-          variant="secondary"
-          size="small"
-          icon_only
-          patch={@path.(%{"target" => ""})}
-          aria-label={dgettext("dashboard_checks", "Close log")}
-        >
-          <.close />
-        </.button>
+        <div data-part="actions">
+          <.button
+            :if={@job_path}
+            navigate={@job_path}
+            label={dgettext("dashboard_checks", "Job log")}
+            variant="secondary"
+            size="medium"
+          />
+          <.button
+            id={"#{@id}-close"}
+            variant="secondary"
+            size="medium"
+            icon_only
+            patch={@path.(%{"target" => ""})}
+            aria-label={dgettext("dashboard_checks", "Close log")}
+          >
+            <.close />
+          </.button>
+        </div>
       </div>
-      <div :if={@has_lines or @job_path} data-part="tools">
+      <div :if={@has_lines} data-part="tools">
         <.form
-          :if={@has_lines}
           for={%{}}
           id={"#{@id}-search-form"}
           phx-change="search_log"
@@ -130,18 +139,10 @@ defmodule TuistWeb.CheckLog do
             phx-debounce="200"
           />
         </.form>
-        <span :if={@has_lines and is_map(@log)} data-part="count" aria-live="polite">{count(
+        <span :if={is_map(@log)} data-part="count" aria-live="polite">{count(
           @log,
           @search
         )}</span>
-        <.link_button
-          :if={@job_path}
-          navigate={@job_path}
-          label={dgettext("dashboard_checks", "Job log")}
-          variant="secondary"
-          size="medium"
-          underline
-        />
       </div>
       <p :if={notice = notice(@log, @target)} data-part="notice">{notice}</p>
       <div
@@ -171,7 +172,7 @@ defmodule TuistWeb.CheckLog do
           </p>
         <% end %>
       </div>
-    </section>
+    </.card_section>
     """
   end
 

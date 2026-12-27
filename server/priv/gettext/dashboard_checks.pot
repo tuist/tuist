@@ -484,14 +484,14 @@ msgstr ""
 msgid "View pull request"
 msgstr ""
 
-#: lib/tuist_web/components/check_log.ex:181
+#: lib/tuist_web/components/check_log.ex:182
 #, elixir-autogen, elixir-format
 msgid "%{count} line"
 msgid_plural "%{count} lines"
 msgstr[0] ""
 msgstr[1] ""
 
-#: lib/tuist_web/components/check_log.ex:81
+#: lib/tuist_web/components/check_log.ex:82
 #, elixir-autogen, elixir-format
 msgid "%{count} more"
 msgid_plural "%{count} more"
@@ -505,57 +505,57 @@ msgid_plural "%{count} targets haven't run."
 msgstr[0] ""
 msgstr[1] ""
 
-#: lib/tuist_web/components/check_log.ex:184
+#: lib/tuist_web/components/check_log.ex:185
 #, elixir-autogen, elixir-format
 msgid "%{matches} of %{total} lines"
 msgstr ""
 
-#: lib/tuist_web/components/check_log.ex:110
+#: lib/tuist_web/components/check_log.ex:119
 #, elixir-autogen, elixir-format
 msgid "Close log"
 msgstr ""
 
-#: lib/tuist_web/components/check_log.ex:267
+#: lib/tuist_web/components/check_log.ex:268
 #, elixir-autogen, elixir-format
 msgid "It didn't run, because %{target} failed."
 msgstr ""
 
-#: lib/tuist_web/components/check_log.ex:264
+#: lib/tuist_web/components/check_log.ex:265
 #, elixir-autogen, elixir-format
 msgid "It didn't run, because the job ended first."
 msgstr ""
 
-#: lib/tuist_web/components/check_log.ex:238
+#: lib/tuist_web/components/check_log.ex:239
 #, elixir-autogen, elixir-format
 msgid "Its result came from the cache, so it didn't run this time."
 msgstr ""
 
-#: lib/tuist_web/components/check_log.ex:140
+#: lib/tuist_web/components/check_log.ex:109
 #, elixir-autogen, elixir-format
 msgid "Job log"
 msgstr ""
 
-#: lib/tuist_web/components/check_log.ex:154
+#: lib/tuist_web/components/check_log.ex:155
 #, elixir-autogen, elixir-format
 msgid "Log"
 msgstr ""
 
-#: lib/tuist_web/components/check_log.ex:74
+#: lib/tuist_web/components/check_log.ex:75
 #, elixir-autogen, elixir-format
 msgid "Log of %{target}"
 msgstr ""
 
-#: lib/tuist_web/components/check_log.ex:235
+#: lib/tuist_web/components/check_log.ex:236
 #, elixir-autogen, elixir-format
 msgid "No lines match."
 msgstr ""
 
-#: lib/tuist_web/components/check_log.ex:127
+#: lib/tuist_web/components/check_log.ex:136
 #, elixir-autogen, elixir-format
 msgid "Search log..."
 msgstr ""
 
-#: lib/tuist_web/components/check_log.ex:201
+#: lib/tuist_web/components/check_log.ex:202
 #, elixir-autogen, elixir-format
 msgid "Showing the last %{count} line."
 msgid_plural "Showing the last %{count} lines."
@@ -572,22 +572,22 @@ msgstr ""
 msgid "Targets"
 msgstr ""
 
-#: lib/tuist_web/components/check_log.ex:229
+#: lib/tuist_web/components/check_log.ex:230
 #, elixir-autogen, elixir-format
 msgid "The log couldn't be loaded. Close it and open it again to retry."
 msgstr ""
 
-#: lib/tuist_web/components/check_log.ex:275
+#: lib/tuist_web/components/check_log.ex:276
 #, elixir-autogen, elixir-format
 msgid "The log is gone. Tuist keeps logs for 90 days."
 msgstr ""
 
-#: lib/tuist_web/components/check_log.ex:195
+#: lib/tuist_web/components/check_log.ex:196
 #, elixir-autogen, elixir-format
 msgid "This log is long, so only its end is shown and searched. The job log has all of it."
 msgstr ""
 
-#: lib/tuist_web/components/check_log.ex:192
+#: lib/tuist_web/components/check_log.ex:193
 #, elixir-autogen, elixir-format
 msgid "This target printed too much to keep. The job log has the rest."
 msgstr ""
@@ -597,39 +597,39 @@ msgstr ""
 msgid "Timeline"
 msgstr ""
 
-#: lib/tuist_web/components/check_log.ex:251
+#: lib/tuist_web/components/check_log.ex:252
 #, elixir-autogen, elixir-format
 msgid "Waiting for %{target} and %{count} more."
 msgid_plural "Waiting for %{target} and %{count} more."
 msgstr[0] ""
 msgstr[1] ""
 
-#: lib/tuist_web/components/check_log.ex:248
+#: lib/tuist_web/components/check_log.ex:249
 #, elixir-autogen, elixir-format
 msgid "Waiting for %{target}."
 msgstr ""
 
-#: lib/tuist_web/components/check_log.ex:245
+#: lib/tuist_web/components/check_log.ex:246
 #, elixir-autogen, elixir-format
 msgid "Waiting for a free CPU."
 msgstr ""
 
-#: lib/tuist_web/components/check_log.ex:232
+#: lib/tuist_web/components/check_log.ex:233
 #, elixir-autogen, elixir-format
 msgid "Only members of the organization can read logs."
 msgstr ""
 
-#: lib/tuist_web/components/check_log.ex:284
+#: lib/tuist_web/components/check_log.ex:285
 #, elixir-autogen, elixir-format
 msgid "No output was recorded for this target."
 msgstr ""
 
-#: lib/tuist_web/components/check_log.ex:281
+#: lib/tuist_web/components/check_log.ex:282
 #, elixir-autogen, elixir-format
 msgid "No output was recorded for this target. It may be in the log of %{target}."
 msgstr ""
 
-#: lib/tuist_web/components/check_log.ex:272
+#: lib/tuist_web/components/check_log.ex:273
 #, elixir-autogen, elixir-format
 msgid "No output yet."
 msgstr ""
