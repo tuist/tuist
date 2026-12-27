@@ -147,6 +147,9 @@ pub struct MetricsInner {
     multipart_upload_admissions: Family<MultipartAdmissionLabels, Counter>,
     multipart_upload_admission_duration: Histogram,
     tmp_dir_bytes: Gauge,
+    index_budget_bytes: Gauge,
+    index_floor_timestamp_ms: Gauge,
+    index_trimmed_records: Counter,
     data_dir_bytes: Family<DataDirComponentLabels, Gauge>,
     discovered_peer_nodes: Gauge,
     backfill_horizon_age_ms: Gauge,
@@ -767,6 +770,9 @@ impl Metrics {
         let multipart_upload_admission_duration =
             Histogram::new(exponential_buckets(0.001, 2.0, 14));
         let tmp_dir_bytes = Gauge::default();
+        let index_budget_bytes = Gauge::default();
+        let index_floor_timestamp_ms = Gauge::default();
+        let index_trimmed_records = Counter::default();
         let data_dir_bytes = Family::<DataDirComponentLabels, Gauge>::default();
         let discovered_peer_nodes = Gauge::default();
         let backfill_horizon_age_ms = Gauge::default();
@@ -1466,6 +1472,21 @@ impl Metrics {
             tmp_dir_bytes.clone(),
         );
         registry.register(
+            "kura_index_budget_bytes",
+            "Bytes the metadata index (RocksDB) may take on the data volume, or 0 when the volume size is unknown",
+            index_budget_bytes.clone(),
+        );
+        registry.register(
+            "kura_index_floor_timestamp_ms",
+            "Newest record version the index budget has deleted, in milliseconds since the epoch, or 0 before the first trim",
+            index_floor_timestamp_ms.clone(),
+        );
+        registry.register(
+            "kura_index_trimmed_records_total",
+            "Inline records deleted to keep the metadata index within its budget",
+            index_trimmed_records.clone(),
+        );
+        registry.register(
             "kura_data_dir_bytes",
             "Bytes allocated on the data volume by component (ring_segments, retired_segments, rocksdb, multipart, blobs, tmp, other)",
             data_dir_bytes.clone(),
@@ -2090,6 +2111,9 @@ impl Metrics {
                 multipart_upload_admissions,
                 multipart_upload_admission_duration,
                 tmp_dir_bytes,
+                index_budget_bytes,
+                index_floor_timestamp_ms,
+                index_trimmed_records,
                 data_dir_bytes,
                 discovered_peer_nodes,
                 backfill_horizon_age_ms,
@@ -3015,6 +3039,18 @@ impl Metrics {
 
     pub fn update_tmp_dir_bytes(&self, bytes: u64) {
         self.tmp_dir_bytes.set(bytes as i64);
+    }
+
+    pub fn update_index_budget_bytes(&self, bytes: u64) {
+        self.index_budget_bytes.set(bytes as i64);
+    }
+
+    pub fn update_index_floor_ms(&self, version_ms: u64) {
+        self.index_floor_timestamp_ms.set(version_ms as i64);
+    }
+
+    pub fn record_index_trimmed_records(&self, records: u64) {
+        self.index_trimmed_records.inc_by(records);
     }
 
     pub fn update_data_dir_bytes(&self, component: &str, bytes: u64) {
