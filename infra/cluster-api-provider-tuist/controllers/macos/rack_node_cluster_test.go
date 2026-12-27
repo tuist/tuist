@@ -186,6 +186,19 @@ func TestVMNetworkGuardReachesOnlyTheHostsItNames(t *testing.T) {
 	}
 }
 
+// Repairing the metrics jobs restarts only the hosts it names.
+func TestMetricsJobRepairDriftsOnlyTheHostsItNames(t *testing.T) {
+	before := &RackAppleSiliconMachineReconciler{DefaultGuestCapacity: 1}
+	r := &RackAppleSiliconMachineReconciler{MetricsJobRepairHosts: []string{"mini-01"}, DefaultGuestCapacity: 1}
+	for name, drifts := range map[string]bool{"mini-01": true, "mini-02": false} {
+		host := rackHost(name, func(*infrav1.RackHost) {})
+		changed := hostConfigHashFor(r.rackFleetConfig(host), hostSizing{}) != hostConfigHashFor(before.rackFleetConfig(host), hostSizing{})
+		if changed != drifts {
+			t.Errorf("%s drifts = %v, want %v", name, changed, drifts)
+		}
+	}
+}
+
 func TestLendingDriftsTheHostOntoTheOtherCluster(t *testing.T) {
 	r := &RackAppleSiliconMachineReconciler{DefaultGuestCapacity: 1}
 	host := rackHost("mini-01")

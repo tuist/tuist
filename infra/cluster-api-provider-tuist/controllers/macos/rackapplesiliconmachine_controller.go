@@ -122,6 +122,10 @@ type RackAppleSiliconMachineReconciler struct {
 	// one host can enforce before the others. A host it does not name is off.
 	VMNetworkGuards map[string]string
 
+	// MetricsJobRepairHosts are the RackHosts that get
+	// bootstrap.Config.RepairMetricsJobs ahead of the other hosts.
+	MetricsJobRepairHosts []string
+
 	// DefaultGuestCapacity is the fleet-wide fallback for a Machine that does
 	// not set spec.guestCapacity.
 	DefaultGuestCapacity int
@@ -1207,6 +1211,7 @@ func (r *RackAppleSiliconMachineReconciler) rackFleetConfig(host *infrav1.RackHo
 		cfg.ActionsCacheStoreURL = r.ActionsCacheStores[host.Spec.Location.Site]
 	}
 	cfg.VMNetworkGuard = vmNetworkGuard(r.VMNetworkGuards, host.Name)
+	cfg.RepairMetricsJobs = slices.Contains(r.MetricsJobRepairHosts, host.Name)
 	return cfg
 }
 
