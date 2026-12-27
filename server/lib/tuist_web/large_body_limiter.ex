@@ -199,7 +199,7 @@ defmodule TuistWeb.LargeBodyLimiter do
         preferred
       end
 
-    next = Enum.min_by(candidates, &(elem(&1, 3) == state.last_owner), fn -> nil end)
+    next = Enum.find(candidates, List.first(candidates), &(elem(&1, 3) != state.last_owner))
 
     case next do
       {ref, from, bytes, owner} when state.used + bytes <= state.budget ->

@@ -123,8 +123,10 @@ crash. Lynx explores all modeled schedules within these bounds.
 After each callback, the active and waiting byte counters must match the
 number of holders and waiters times the request size. Neither counter may
 exceed the budget. At least one request must succeed, and every run must end
-with both counters at zero. Only lists from the queue are enumerated, so
-the proof cuts off non-list `Enumerable` implementations and `Range.size/1`.
+with both counters at zero. The limiter enumerates queue lists and the active
+holders map, so the proof cuts off other `Enumerable` implementations and
+`Range.size/1`. Only compiled Lean computes map iteration order, so this law
+uses `trust: :native` and also trusts Lean's compiler and native runtime.
 
 The clients call the server directly. This does not check HTTP parsing,
 process dictionary cleanup, wall-clock deadlines, crashes while queued,
