@@ -944,6 +944,8 @@ func hostConfigMaterial(cfg Config) string {
 		{"launchd", renderTartKubeletLaunchdScript(cfg)},
 		{"launchd-plist", renderLaunchdPlist(cfg)},
 		{"tailscale", renderTailscaleScript(cfg)},
+		{"tailscale-probe", renderTailscaleProbeScript(hostTailscaleLayout)},
+		{"tailscale-marker", renderTailscaleMarkerScript(hostTailscaleLayout)},
 		{"node-exporter", renderNodeExporterScript(cfg)},
 		{"tailnet-resolver", renderTailnetResolverScript()},
 		{"local-network-allowlist", renderLocalNetworkAllowlistScript()},
@@ -2559,6 +2561,18 @@ func installTailscale(ctx context.Context, client *ssh.Client, cfg Config) error
 		return err
 	}
 
+	// Leave a host that already runs exactly this configuration, online,
+	// alone: restarting tailscaled takes it off the tailnet. A probe that
+	// fails is a difference like any other (tailscale_converged.go).
+	want, err := wantTailscale(cfg)
+	if err != nil {
+		return err
+	}
+	if probe, err := RunCommandOutput(ctx, client, renderTailscaleProbeScript(hostTailscaleLayout), nil); err == nil &&
+		tailscaleRestartReason(cfg, want, probe) == "" {
+		return nil
+	}
+
 	// Stage 1: write the auth key. See function-level comment for the
 	// security rationale.
 	keyScript := `set -euo pipefail
@@ -2574,7 +2588,13 @@ sudo chmod 0600 /etc/tuist/tailscale-auth-key`
 		}
 	}
 
-	return RunCommandWithStdin(ctx, client, renderTailscaleScript(cfg), bytes.NewReader(cfg.TailscaleBinaries))
+	if err := RunCommandWithStdin(ctx, client, renderTailscaleScript(cfg), bytes.NewReader(cfg.TailscaleBinaries)); err != nil {
+		return err
+	}
+	if err := RunCommandWithStdin(ctx, client, renderTailscaleMarkerScript(hostTailscaleLayout), strings.NewReader(want.Marker+"\n")); err != nil {
+		return fmt.Errorf("record the applied tailscale config: %w", err)
+	}
+	return nil
 }
 
 // tailscaleStatePath is where the launchd job renderTailscaleScript writes
@@ -2684,6 +2704,11 @@ func renderTailscaleScript(cfg Config) string {
 # up.
 trap 'sudo rm -f /etc/tuist/tailscale-auth-key' EXIT
 
+# The applied-config marker stands for a converged host, so this run removes
+# it first: it is written back only after the run succeeds, and a run that
+# fails leaves the next push to reinstall.
+sudo rm -f %[7]s
+
 # Stop any running tailscaled before swapping binaries — a running
 # daemon holds file handles on the old executable and replacing it
 # while loaded is undefined behaviour. bootout is idempotent; the
@@ -2718,27 +2743,7 @@ sudo mkdir -p /var/lib/tailscale /var/run
 # Direct equivalent of writing a systemd unit on Linux: we own the
 # unit, we know what it says, idempotent on bootout+bootstrap.
 sudo tee /Library/LaunchDaemons/com.tailscale.tailscaled.plist >/dev/null <<'PLIST'
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>Label</key>
-  <string>com.tailscale.tailscaled</string>
-  <key>ProgramArguments</key>
-  <array>
-    <string>/usr/local/bin/tailscaled</string>
-    <string>--state=/var/lib/tailscale/tailscaled.state</string>
-    <string>--socket=/var/run/tailscaled.socket</string>
-    <string>--port=41641</string>
-  </array>
-  <key>RunAtLoad</key><true/>
-  <key>KeepAlive</key><true/>
-  <key>ThrottleInterval</key><integer>10</integer>
-  <key>StandardOutPath</key><string>/var/log/tailscaled.log</string>
-  <key>StandardErrorPath</key><string>/var/log/tailscaled.log</string>
-</dict>
-</plist>
-PLIST
+%[6]sPLIST
 sudo chown root:wheel /Library/LaunchDaemons/com.tailscale.tailscaled.plist
 sudo chmod 0644 /Library/LaunchDaemons/com.tailscale.tailscaled.plist
 # Reload via bootout+bootstrap so the new plist is picked up.
@@ -2827,7 +2832,7 @@ done
 echo "tailscale up returned but no tailnet IPv4 within 30s; current status:" >&2
 sudo /usr/local/bin/tailscale status >&2 || true
 exit 1
-`, hostnameArg, tagsArg, acceptRoutesArg, ephemeral, reauthArg)
+`, hostnameArg, tagsArg, acceptRoutesArg, ephemeral, reauthArg, tailscaledPlist, shellQuote(hostTailscaleLayout.Marker))
 }
 
 // installNodeExporter drops the cross-compiled darwin/arm64 binary,

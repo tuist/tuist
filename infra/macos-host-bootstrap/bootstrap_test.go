@@ -1356,6 +1356,8 @@ var hashPartInstaller = map[string]string{
 	"launchd":                 "loadTartKubeletLaunchd",
 	"launchd-plist":           "loadTartKubeletLaunchd",
 	"tailscale":               "installTailscale",
+	"tailscale-probe":         "installTailscale",
+	"tailscale-marker":        "installTailscale",
 	"node-exporter":           "installNodeExporter",
 	"tailnet-resolver":        "installTailnetResolver",
 	"local-network-allowlist": "installLocalNetworkAllowlist",
