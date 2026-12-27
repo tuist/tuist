@@ -1,6 +1,7 @@
 import Foundation
 import Noora
 import TuistConfigLoader
+import TuistEnvironment
 import TuistHTTP
 import TuistNooraExtension
 import TuistServer
@@ -11,14 +12,18 @@ import TuistServer
     import Musl
 #elseif canImport(Darwin)
     import Darwin
+#elseif os(Windows)
+    import WinSDK
 #endif
 
 enum RunnerSecretCommandError: LocalizedError, Equatable {
     case emptyValue
+    case consoleUnavailable
 
     var errorDescription: String? {
         switch self {
         case .emptyValue: "The secret's value is empty."
+        case .consoleUnavailable: "Unable to read the secret securely. Pipe its value through standard input."
         }
     }
 }
@@ -43,7 +48,7 @@ struct RunnerSecretCommandService {
     }
 
     func set(name: String, account: String?, path: String?) async throws {
-        let value = Self.readValue()
+        let value = try Self.readValue()
         guard !value.isEmpty else { throw RunnerSecretCommandError.emptyValue }
         let (accountHandle, serverURL) = try await resolve(account: account, path: path)
         try await remoteBuildsService.putRunnerSecret(
@@ -86,27 +91,50 @@ struct RunnerSecretCommandService {
     }
 
     /// Standard input when it is piped, else a prompt with echo off.
-    private static func readValue() -> String {
-        guard isatty(STDIN_FILENO) == 1 else {
+    private static func readValue() throws -> String {
+        guard Environment.current.isStandardInputInteractive else {
             var value = String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self)
-            if value.hasSuffix("\n") { value.removeLast() }
+            if value.last == "\n" || value.last == "\r\n" { value.removeLast() }
             return value
         }
-        var original = termios()
-        let hidden = tcgetattr(STDIN_FILENO, &original) == 0
-        if hidden {
-            var silent = original
-            silent.c_lflag &= ~tcflag_t(ECHO)
-            tcsetattr(STDIN_FILENO, TCSANOW, &silent)
-        }
-        defer {
-            if hidden {
-                tcsetattr(STDIN_FILENO, TCSANOW, &original)
+        #if os(Windows)
+            let input = GetStdHandle(STD_INPUT_HANDLE)
+            var original: DWORD = 0
+            guard GetConsoleMode(input, &original), SetConsoleMode(input, original & ~DWORD(ENABLE_ECHO_INPUT)) else {
+                throw RunnerSecretCommandError.consoleUnavailable
+            }
+            defer {
+                SetConsoleMode(input, original)
                 print("")
             }
-        }
-        print("Value: ", terminator: "")
-        fflush(stdout)
-        return readLine(strippingNewline: true) ?? ""
+            FileHandle.standardOutput.write(Data("Value: ".utf8))
+            var value = [WCHAR]()
+            var buffer = [WCHAR](repeating: 0, count: 1024)
+            repeat {
+                var count: DWORD = 0
+                guard ReadConsoleW(input, &buffer, 1024, &count, nil), count > 0 else {
+                    throw RunnerSecretCommandError.consoleUnavailable
+                }
+                value.append(contentsOf: buffer.prefix(Int(count)))
+            } while value.last != 10
+            return String(decoding: value.dropLast(value.dropLast().last == 13 ? 2 : 1), as: UTF16.self)
+        #else
+            var original = termios()
+            let hidden = tcgetattr(STDIN_FILENO, &original) == 0
+            if hidden {
+                var silent = original
+                silent.c_lflag &= ~tcflag_t(ECHO)
+                tcsetattr(STDIN_FILENO, TCSANOW, &silent)
+            }
+            defer {
+                if hidden {
+                    tcsetattr(STDIN_FILENO, TCSANOW, &original)
+                    print("")
+                }
+            }
+            print("Value: ", terminator: "")
+            fflush(stdout)
+            return readLine(strippingNewline: true) ?? ""
+        #endif
     }
 }

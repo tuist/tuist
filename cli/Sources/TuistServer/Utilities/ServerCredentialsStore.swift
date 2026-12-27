@@ -1,6 +1,6 @@
 import FileSystem
 import Foundation
-#if !os(Linux)
+#if canImport(KeychainAccess)
     import KeychainAccess
 #endif
 #if canImport(TuistEnvironment)
@@ -189,7 +189,11 @@ private enum CredentialFileLocator {
     }
 
     private static func setPermissions(_ permissions: Int, at path: AbsolutePath) throws {
-        try FileManager.default.setAttributes([.posixPermissions: permissions], ofItemAtPath: path.pathString)
+        #if os(Windows)
+            try Environment.restrictAccess(to: path.pathString)
+        #else
+            try FileManager.default.setAttributes([.posixPermissions: permissions], ofItemAtPath: path.pathString)
+        #endif
     }
 }
 
@@ -208,17 +212,15 @@ enum ServerCredentialsStoreError: LocalizedError {
 }
 
 public enum ServerCredentialsStoreBackend: Sendable {
-    #if os(Linux)
+    #if os(macOS) || !canImport(KeychainAccess)
         case fileSystem
-    #else
-        #if os(macOS)
-            case fileSystem
-        #endif
+    #endif
+    #if canImport(KeychainAccess)
         case keychain
     #endif
 }
 
-#if !os(Linux)
+#if canImport(KeychainAccess)
     public final class ServerCredentialsStore: ServerCredentialsStoring, ObservableObject {
         #if os(macOS)
             @TaskLocal public static var current: ServerCredentialsStoring = ServerCredentialsStore(backend: .fileSystem)

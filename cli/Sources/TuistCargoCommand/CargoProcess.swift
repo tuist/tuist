@@ -6,9 +6,39 @@ import TuistServer
 struct CargoProcess {
     let runner: CommandRunning
 
+    #if os(Windows)
+        static let suffix = ".exe"
+    #else
+        static let suffix = ""
+    #endif
+
+    static func path(_ value: String) -> String {
+        #if os(Windows)
+            return value.replacingOccurrences(of: "\\", with: "/")
+        #else
+            return value
+        #endif
+    }
+
+    static func programName(_ path: String) -> String {
+        let name = URL(fileURLWithPath: path).lastPathComponent
+        #if os(Windows)
+            if name.lowercased().hasSuffix(suffix) { return String(name.dropLast(suffix.count)) }
+        #endif
+        return name
+    }
+
+    static func command(_ executable: String, environment: [String: String]) -> [String] {
+        #if os(Windows)
+            return [path(CargoTestRunner.resolve(executable, environment: environment))]
+        #else
+            return ["/usr/bin/env", executable]
+        #endif
+    }
+
     func execute(_ executable: String, arguments: [String], environment: [String: String], directory: AbsolutePath) async throws {
         try await runner.runInheritingOutput(
-            arguments: ["/usr/bin/env", executable] + arguments,
+            arguments: Self.command(executable, environment: environment) + arguments,
             environment: environment,
             workingDirectory: directory
         )
@@ -23,7 +53,11 @@ struct CargoProcess {
         let output = try await captureOutput(executable, arguments: arguments, environment: environment, directory: directory)
         guard let result = String(data: output.stdout, encoding: .utf8)
         else { throw CargoReportError(message: "Cargo metadata is not UTF-8.") }
-        return result
+        #if os(Windows)
+            return result.replacingOccurrences(of: "\r\n", with: "\n")
+        #else
+            return result
+        #endif
     }
 
     func captureOutput(
@@ -38,7 +72,7 @@ struct CargoProcess {
             environment[name] = nil
         }
         for try await event in runner.run(
-            arguments: ["/usr/bin/env", executable] + arguments,
+            arguments: Self.command(executable, environment: environment) + arguments,
             environment: environment,
             workingDirectory: directory
         ) {
@@ -72,7 +106,7 @@ struct CargoProcess {
         {
             let home = environment["RUSTUP_HOME"] ?? FileManager.default.homeDirectoryForCurrentUser
                 .appendingPathComponent(".rustup").path
-            let cargo = "\(home)/toolchains/\(active)/bin/cargo"
+            let cargo = "\(home)/toolchains/\(active)/bin/cargo" + Self.suffix
             if FileManager.default.isExecutableFile(atPath: cargo) { return (cargo, active) }
         }
         do {
@@ -94,20 +128,28 @@ struct CargoProcess {
             }
         } catch { if invocation.toolchain != nil { throw error } }
         // A PATH shim may decorate back into Tuist. Only fall back to native binaries.
-        let headers: Set<Data> = [
-            Data([0x7F, 0x45, 0x4C, 0x46]),
-            Data([0xCF, 0xFA, 0xED, 0xFE]),
-            Data([0xCE, 0xFA, 0xED, 0xFE]),
-            Data([0xCA, 0xFE, 0xBA, 0xBE]),
-        ]
-        for entry in (environment["PATH"] ?? "").split(separator: ":") {
-            let candidate = URL(fileURLWithPath: String(entry)).appendingPathComponent("cargo")
-            guard FileManager.default.isExecutableFile(atPath: candidate.path),
-                  let file = try? FileHandle(forReadingFrom: candidate) else { continue }
-            let magic = try? file.read(upToCount: 4)
-            try? file.close()
-            if let magic, headers.contains(magic) { return (candidate.path, nil) }
-        }
+        #if os(Windows)
+            for candidate in CargoWindows.executables("cargo", environment: environment) {
+                guard let file = try? FileHandle(forReadingFrom: candidate) else { continue }
+                defer { try? file.close() }
+                if (try? file.read(upToCount: 2)) == Data("MZ".utf8) { return (candidate.path, nil) }
+            }
+        #else
+            let headers: Set<Data> = [
+                Data([0x7F, 0x45, 0x4C, 0x46]),
+                Data([0xCF, 0xFA, 0xED, 0xFE]),
+                Data([0xCE, 0xFA, 0xED, 0xFE]),
+                Data([0xCA, 0xFE, 0xBA, 0xBE]),
+            ]
+            for entry in (environment["PATH"] ?? "").split(separator: ":") {
+                let candidate = URL(fileURLWithPath: String(entry)).appendingPathComponent("cargo")
+                guard FileManager.default.isExecutableFile(atPath: candidate.path),
+                      let file = try? FileHandle(forReadingFrom: candidate) else { continue }
+                let magic = try? file.read(upToCount: 4)
+                try? file.close()
+                if let magic, headers.contains(magic) { return (candidate.path, nil) }
+            }
+        #endif
         throw CargoReportError(
             message: "Cannot resolve a real Cargo executable. Set TUIST_CARGO_EXECUTABLE to its absolute path."
         )
@@ -124,25 +166,48 @@ struct CargoProcess {
     @discardableResult
     static func installLink(at link: URL) throws -> URL {
         let target = try ownExecutable()
-        if (try? FileManager.default.destinationOfSymbolicLink(atPath: link.path)) == target { return link }
+        #if os(Windows)
+            let link = link.appendingPathExtension("exe")
+            if let existing = CargoFileStatus(link.path), let current = CargoFileStatus(target),
+               existing.st_dev == current.st_dev, existing.st_ino == current.st_ino { return link }
+        #else
+            if (try? FileManager.default.destinationOfSymbolicLink(atPath: link.path)) == target { return link }
+        #endif
         try FileManager.default.createDirectory(at: link.deletingLastPathComponent(), withIntermediateDirectories: true)
         let staging = link.deletingLastPathComponent().appendingPathComponent(".\(link.lastPathComponent)-\(UUID().uuidString)")
-        try FileManager.default.createSymbolicLink(atPath: staging.path, withDestinationPath: target)
-        // A rename replaces the link, or a script an earlier version wrote, atomically for concurrent sessions.
-        guard rename(staging.path, link.path) == 0 else {
-            try? FileManager.default.removeItem(at: staging)
-            throw CargoReportError(message: "Cannot install \(link.path): \(String(cString: strerror(errno))).")
-        }
+        #if os(Windows)
+            // Hard links need no Developer Mode. A session on a different volume needs a copy instead.
+            do {
+                try FileManager.default.linkItem(atPath: target, toPath: staging.path)
+            } catch {
+                try FileManager.default.copyItem(atPath: target, toPath: staging.path)
+            }
+            guard CargoWindows.replace(staging.path, link.path) else {
+                try? FileManager.default.removeItem(at: staging)
+                throw CargoReportError(message: "Cannot install \(link.path).")
+            }
+        #else
+            try FileManager.default.createSymbolicLink(atPath: staging.path, withDestinationPath: target)
+            // A rename replaces the link, or a script an earlier version wrote, atomically for concurrent sessions.
+            guard rename(staging.path, link.path) == 0 else {
+                try? FileManager.default.removeItem(at: staging)
+                throw CargoReportError(message: "Cannot install \(link.path): \(String(cString: strerror(errno))).")
+            }
+        #endif
         return link
     }
 
     static func ownExecutable() throws -> String {
-        let name = CommandLine.arguments[0]
-        if name.contains("/") { return URL(fileURLWithPath: name).standardizedFileURL.resolvingSymlinksInPath().path }
-        for path in (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":") {
-            let url = URL(fileURLWithPath: String(path)).appendingPathComponent(name)
-            if FileManager.default.isExecutableFile(atPath: url.path) { return url.resolvingSymlinksInPath().path }
-        }
+        #if os(Windows)
+            if let url = Bundle.main.executableURL { return url.path }
+        #else
+            let name = CommandLine.arguments[0]
+            if name.contains("/") { return URL(fileURLWithPath: name).standardizedFileURL.resolvingSymlinksInPath().path }
+            for path in (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":") {
+                let url = URL(fileURLWithPath: String(path)).appendingPathComponent(name)
+                if FileManager.default.isExecutableFile(atPath: url.path) { return url.resolvingSymlinksInPath().path }
+            }
+        #endif
         throw CargoReportError(message: "Cannot resolve the Tuist executable for compiler observation.")
     }
 

@@ -33,7 +33,7 @@ public enum SwiftPackageManagerPaths {
 
     public static func scratchDirectory(containingPackageSource path: AbsolutePath) -> AbsolutePath? {
         var current = path
-        while current != .root {
+        while !current.isRoot {
             if current.basename == checkoutsDirectoryName {
                 return current.parentDirectory
             }

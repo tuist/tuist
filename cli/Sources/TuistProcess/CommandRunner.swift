@@ -79,6 +79,32 @@ private actor StandardErrorCollector {
     }
 }
 
+/// On Windows Subprocess closes only the underlying HANDLE. Close the CRT descriptors
+/// ourselves, once after spawning or on failure, so their slots can be reused.
+private final class ProcessPipes: Sendable {
+    let stdout: (readEnd: FileDescriptor, writeEnd: FileDescriptor)
+    let stderr: (readEnd: FileDescriptor, writeEnd: FileDescriptor)
+    private let closed = Mutex(false)
+
+    init() throws {
+        stdout = try FileDescriptor.pipe()
+        do { stderr = try FileDescriptor.pipe() } catch {
+            try? stdout.readEnd.close()
+            try? stdout.writeEnd.close()
+            throw error
+        }
+    }
+
+    func closeWriters() {
+        closed.withLock { closed in
+            guard !closed else { return }
+            closed = true
+            try? stdout.writeEnd.close()
+            try? stderr.writeEnd.close()
+        }
+    }
+}
+
 private final class ProcessOutputDrain: Sendable {
     private struct State {
         var exited = false
@@ -318,6 +344,35 @@ public struct CommandRunner: CommandRunning {
         limitProvider: { systemMaximumConcurrentProcesses() }
     )
 
+    private static func command(_ arguments: [String], environment: [String: String]) throws -> (Executable, Arguments) {
+        var words = arguments[...]
+        #if os(Windows)
+            if words.first == "/usr/bin/env" { words = words.dropFirst() }
+        #endif
+        guard let name = words.first else { throw CommandError.executableNotFound("") }
+        let parameters = Arguments(Array(words.dropFirst()))
+        #if os(Windows)
+            let path = try executablePath(name == "/usr/bin/swift" ? "swift" : name, environment: environment)
+            return (.path(FilePath(path)), parameters)
+        #else
+            return (name.contains("/") ? .path(FilePath(name)) : .name(name), parameters)
+        #endif
+    }
+
+    #if os(Windows)
+        public static func executablePath(_ name: String, environment: [String: String]) throws -> String {
+            let filename = (name as NSString).pathExtension.isEmpty ? name + ".exe" : name
+            if name.contains("/") || name.contains("\\") { return filename }
+            let path = environment.first { $0.key.uppercased() == "PATH" }?.value ?? ""
+            for directory in path.split(separator: ";") {
+                let folder = directory.trimmingCharacters(in: CharacterSet(charactersIn: "\""))
+                let candidate = URL(fileURLWithPath: folder, isDirectory: true).appendingPathComponent(filename)
+                if FileManager.default.fileExists(atPath: candidate.path) { return candidate.path }
+            }
+            throw CommandError.executableNotFound(name)
+        }
+    #endif
+
     public func run(
         arguments: [String],
         environment: [String: String],
@@ -334,34 +389,22 @@ public struct CommandRunner: CommandRunning {
         onOutput: @escaping @Sendable (ProcessEvent) -> Void
     ) async throws {
         try await processLimiter.withPermit {
-            guard let name = arguments.first else { throw CommandError.executableNotFound("") }
+            let (executable, parameters) = try Self.command(arguments, environment: environment)
             var (options, subprocessEnvironment) = Self.spawnSettings(environment: environment)
             options.teardownSequence = [.gracefulShutDown(allowedDurationToNextStep: Self.gracefulShutdownDuration)]
             let configuration = Configuration(
-                executable: name.contains("/") ? .path(FilePath(name)) : .name(name),
-                arguments: Arguments(Array(arguments.dropFirst())),
+                executable: executable,
+                arguments: parameters,
                 environment: subprocessEnvironment,
                 workingDirectory: workingDirectory.map { FilePath($0.pathString) }, platformOptions: options
             )
-            let stdout = try FileDescriptor.pipe()
-            let stderr: (readEnd: FileDescriptor, writeEnd: FileDescriptor)
-            do { stderr = try FileDescriptor.pipe() } catch {
-                try? stdout.readEnd.close()
-                try? stdout.writeEnd.close()
-                throw error
-            }
-            let outputWriter = FileHandle(fileDescriptor: stdout.writeEnd.rawValue, closeOnDealloc: true)
-            let errorWriter = FileHandle(fileDescriptor: stderr.writeEnd.rawValue, closeOnDealloc: true)
-            defer {
-                try? outputWriter.close()
-                try? errorWriter.close()
-            }
+            let pipes = try ProcessPipes()
             let drain = ProcessOutputDrain()
-            let output = FileHandle(fileDescriptor: stdout.readEnd.rawValue, closeOnDealloc: true)
+            let output = pipes.stdout.readEnd
                 .consumeOutput(shouldStop: { drain.shouldStop(hasBufferedData: $0, pipeline: .standardOutput) }) { bytes in
                     drain.forward(bytes: bytes.count, pipeline: .standardOutput) { onOutput(.standardOutput(Array(bytes))) }
                 }
-            let errors = FileHandle(fileDescriptor: stderr.readEnd.rawValue, closeOnDealloc: true)
+            let errors = pipes.stderr.readEnd
                 .consumeOutput(shouldStop: { drain.shouldStop(hasBufferedData: $0, pipeline: .standardError) }) { bytes in
                     drain.forward(bytes: bytes.count, pipeline: .standardError) { onOutput(.standardError(Array(bytes))) }
                 }
@@ -369,24 +412,26 @@ public struct CommandRunner: CommandRunning {
             do {
                 let result = try await Subprocess.run(
                     configuration, input: .standardInput,
-                    output: .fileDescriptor(stdout.writeEnd, closeAfterSpawningProcess: false),
-                    error: .fileDescriptor(stderr.writeEnd, closeAfterSpawningProcess: false)
+                    output: .fileDescriptor(pipes.stdout.writeEnd, closeAfterSpawningProcess: false),
+                    error: .fileDescriptor(pipes.stderr.writeEnd, closeAfterSpawningProcess: false)
                 ) { _ in
-                    try? outputWriter.close()
-                    try? errorWriter.close()
+                    pipes.closeWriters()
                     processStartedHook?()
                 }
                 if !result.terminationStatus.isSuccess {
                     switch result.terminationStatus {
-                    case let .exited(code): throw CommandError.terminated(code, stderr: "", command: arguments)
+                    case let .exited(code): throw CommandError.terminated(
+                            Int32(truncatingIfNeeded: code),
+                            stderr: "",
+                            command: arguments
+                        )
                     #if !os(Windows)
                         case let .signaled(signal): throw CommandError.signalled(signal, command: arguments)
                     #endif
                     }
                 }
             } catch { executionError = error }
-            try? outputWriter.close()
-            try? errorWriter.close()
+            pipes.closeWriters()
             await drain.wait(stdout: output, stderr: errors, onIncompleteOutput: onIncompleteOutput)
             if let executionError { throw executionError }
         }
@@ -398,13 +443,12 @@ public struct CommandRunner: CommandRunning {
         workingDirectory: Path.AbsolutePath?
     ) async throws {
         try await processLimiter.withPermit {
-            guard let name = arguments.first else { throw CommandError.executableNotFound("") }
-            let executable: Executable = name.contains("/") ? .path(FilePath(name)) : .name(name)
+            let (executable, parameters) = try Self.command(arguments, environment: environment)
             var (options, subprocessEnvironment) = Self.spawnSettings(environment: environment)
             options.teardownSequence = [.gracefulShutDown(allowedDurationToNextStep: Self.gracefulShutdownDuration)]
             let configuration = Configuration(
                 executable: executable,
-                arguments: Arguments(Array(arguments.dropFirst())),
+                arguments: parameters,
                 environment: subprocessEnvironment,
                 workingDirectory: workingDirectory.map { FilePath($0.pathString) },
                 platformOptions: options
@@ -417,7 +461,11 @@ public struct CommandRunner: CommandRunning {
             )
             guard result.terminationStatus.isSuccess else {
                 switch result.terminationStatus {
-                case let .exited(code): throw CommandError.terminated(code, stderr: "", command: arguments)
+                case let .exited(code): throw CommandError.terminated(
+                        Int32(truncatingIfNeeded: code),
+                        stderr: "",
+                        command: arguments
+                    )
                 #if !os(Windows)
                     case let .signaled(signal): throw CommandError.signalled(signal, command: arguments)
                 #endif
@@ -484,13 +532,7 @@ public struct CommandRunner: CommandRunning {
             let task = Task {
                 do {
                     try await processLimiter.withPermit {
-                        guard let executableName = arguments.first else {
-                            throw CommandError.executableNotFound("")
-                        }
-
-                        let executable: Executable = executableName.contains("/")
-                            ? .path(FilePath(executableName))
-                            : .name(executableName)
+                        let (executable, parameters) = try Self.command(arguments, environment: environment)
                         var (platformOptions, subprocessEnvironment) = Self.spawnSettings(environment: environment)
                         platformOptions.teardownSequence = [
                             .gracefulShutDown(allowedDurationToNextStep: Self.gracefulShutdownDuration),
@@ -502,33 +544,25 @@ public struct CommandRunner: CommandRunning {
                         #endif
                         let configuration = Configuration(
                             executable: executable,
-                            arguments: Arguments(Array(arguments.dropFirst())),
+                            arguments: parameters,
                             environment: subprocessEnvironment,
                             workingDirectory: workingDirectory.map { FilePath($0.pathString) },
                             platformOptions: platformOptions
                         )
-                        let standardOutputPipe = try FileDescriptor.pipe()
-                        let standardErrorPipe: (readEnd: FileDescriptor, writeEnd: FileDescriptor)
-                        do {
-                            standardErrorPipe = try FileDescriptor.pipe()
-                        } catch {
-                            try? standardOutputPipe.readEnd.close()
-                            try? standardOutputPipe.writeEnd.close()
-                            throw error
-                        }
-                        let standardOutput = FileHandle(fileDescriptor: standardOutputPipe.readEnd.rawValue, closeOnDealloc: true)
-                        let standardError = FileHandle(fileDescriptor: standardErrorPipe.readEnd.rawValue, closeOnDealloc: true)
+                        let pipes = try ProcessPipes()
+                        defer { pipes.closeWriters() }
                         let standardErrorCollector = StandardErrorCollector()
                         // Arm both dedicated readers before spawning. Starting them inside the consumption tasks
                         // leaves the child blocked on a full pipe when the cooperative pool is congested.
-                        let standardOutputStream = standardOutput.byteStream()
-                        let standardErrorStream = standardError.byteStream()
+                        let standardOutputStream = pipes.stdout.readEnd.byteStream()
+                        let standardErrorStream = pipes.stderr.readEnd.byteStream()
                         let result = try await Subprocess.run(
                             configuration,
                             input: .standardInput,
-                            output: .fileDescriptor(standardOutputPipe.writeEnd, closeAfterSpawningProcess: true),
-                            error: .fileDescriptor(standardErrorPipe.writeEnd, closeAfterSpawningProcess: true)
+                            output: .fileDescriptor(pipes.stdout.writeEnd, closeAfterSpawningProcess: false),
+                            error: .fileDescriptor(pipes.stderr.writeEnd, closeAfterSpawningProcess: false)
                         ) { execution in
+                            pipes.closeWriters()
                             processStartedHook?()
                             try await withTaskCancellationHandler {
                                 try await withThrowingTaskGroup(of: Void.self) { group in
@@ -567,7 +601,7 @@ public struct CommandRunner: CommandRunning {
                             switch result.terminationStatus {
                             case let .exited(exitCode):
                                 throw CommandError.terminated(
-                                    exitCode,
+                                    Int32(truncatingIfNeeded: exitCode),
                                     stderr: await standardErrorCollector.collectedValue(),
                                     command: arguments
                                 )

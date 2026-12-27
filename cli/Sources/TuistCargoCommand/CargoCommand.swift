@@ -76,7 +76,7 @@ public struct CargoCommand: AsyncParsableCommand {
 
     /// The hook command line of a Tuist started through one of its links (`links`), or `nil` for any other start.
     public static func hookArguments(in arguments: [String]) -> [String]? {
-        guard let name = arguments.first.map({ URL(fileURLWithPath: $0).lastPathComponent }), let hook = links[name]
+        guard let name = arguments.first.map(CargoProcess.programName), let hook = links[name]
         else { return nil }
         return [hook] + arguments.dropFirst()
     }

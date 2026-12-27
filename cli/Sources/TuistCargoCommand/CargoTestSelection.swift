@@ -170,7 +170,7 @@ struct CargoTestSelection { // swiftlint:disable:this type_body_length
         let targets = try await CargoTestTargets.read(context, arguments: arguments, requiresSinglePackage: requiresSinglePackage)
         let output = CargoTestOutput(printsStdout: false)
         try await runner.runWithOutputHandler(
-            arguments: ["/usr/bin/env", context.executable] + Self.listArguments(arguments),
+            arguments: CargoProcess.command(context.executable, environment: context.environment) + Self.listArguments(arguments),
             environment: context.environment, workingDirectory: context.directory,
             onIncompleteOutput: { output.discard() }, onOutput: { output.receive($0) }
         )

@@ -3,6 +3,9 @@ import Foundation
 import Mockable
 import Path
 import TuistLogging
+#if os(Windows)
+    import TuistWindowsArchive
+#endif
 
 /// An interface to archive files in a zip file.
 @Mockable
@@ -60,11 +63,15 @@ public class FileArchiver: FileArchiving {
         Logger.current.debug("Staging copy for \(name).zip finished in \(String(format: "%.2fs", copyElapsed))")
 
         let zipStart = Date()
-        try await fileSystem.zipFileOrDirectoryContent(
-            at: pathsDirectoryPath,
-            to: destinationZipPath,
-            compressionMethod: compressed ? .deflate : .none
-        )
+        #if os(Windows)
+            try WindowsArchive.create(contentsOf: pathsDirectoryPath.url, at: destinationZipPath.url, compressed: compressed)
+        #else
+            try await fileSystem.zipFileOrDirectoryContent(
+                at: pathsDirectoryPath,
+                to: destinationZipPath,
+                compressionMethod: compressed ? .deflate : .none
+            )
+        #endif
         let zipElapsed = Date().timeIntervalSince(zipStart)
         let zipBytes = (try? await fileSystem.fileMetadata(at: destinationZipPath)?.size) ?? 0
         Logger.current.debug(

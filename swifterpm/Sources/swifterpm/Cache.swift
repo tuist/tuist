@@ -182,11 +182,16 @@ struct Cache: Sendable {
     }
 
     private static func defaultRoot() throws -> URL {
-        let env = ProcessInfo.processInfo.environment
-        if let xdg = env["XDG_CACHE_HOME"], xdg.hasPrefix("/") {
+        let env = Environment.normalized(ProcessInfo.processInfo.environment)
+        if let xdg = env["XDG_CACHE_HOME"], xdg.isAbsoluteFilePath {
             return URL(fileURLWithPath: xdg).appendingPathComponent("swifterpm")
         }
-        if let home = env["HOME"], home.hasPrefix("/") {
+        #if os(Windows)
+            if let local = env["LOCALAPPDATA"], local.isAbsoluteFilePath {
+                return URL(fileURLWithPath: local).appendingPathComponent("swifterpm")
+            }
+        #endif
+        if let home = env["HOME"], home.isAbsoluteFilePath {
             return URL(fileURLWithPath: home).appendingPathComponent(".cache/swifterpm")
         }
         throw ToolError.message("could not find user cache directory from XDG_CACHE_HOME or HOME")

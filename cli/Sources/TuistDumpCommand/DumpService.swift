@@ -23,9 +23,9 @@ enum DumpServiceError: FatalError {
         case let .manifestDecodingFailed(path, error):
             "Couldn't decode the manifest at \(path.pathString): \(error)"
         case let .gitPluginUnsupported(url):
-            "tuist dump on Linux supports only local plugins, but Tuist.swift declares the git plugin \(url)."
+            "tuist dump on Linux and Windows supports only local plugins, but Tuist.swift declares the git plugin \(url)."
         case let .swiftToolchainUnavailable(error):
-            "tuist dump on Linux evaluates manifests with the Swift toolchain on PATH, such as the one in the swift Docker image, but couldn't run swiftc: \(error)"
+            "tuist dump evaluates manifests with the Swift toolchain on PATH, but couldn't run swiftc: \(error)"
         }
     }
 

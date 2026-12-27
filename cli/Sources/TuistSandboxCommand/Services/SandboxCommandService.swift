@@ -8,6 +8,9 @@ import TuistHTTP
 import TuistNooraExtension
 import TuistProcess
 import TuistServer
+#if os(Windows)
+    import WinSDK
+#endif
 
 enum SandboxCommandError: LocalizedError, Equatable {
     case missingAccount
@@ -756,7 +759,8 @@ struct SandboxCommandService { // swiftlint:disable:this type_body_length
                 do {
                     let relative = try RelativePath(validating: path)
                     let local = directory.appending(relative)
-                    _ = try await copy.download("\(cwd)/\(relative.pathString)", to: local.parentDirectory, into: true)
+                    let remotePath = relative.components.joined(separator: "/")
+                    _ = try await copy.download("\(cwd)/\(remotePath)", to: local.parentDirectory, into: true)
                     Self.note("Copied \(path) back.")
                 } catch {
                     if failure == nil { failure = error } else {
@@ -805,7 +809,7 @@ struct SandboxCommandService { // swiftlint:disable:this type_body_length
             throw SandboxCommandError.notAGitRepository(directory.pathString)
         }
         let remote = try await remote(options, sandboxID: sandboxID)
-        let interactive = isatty(STDOUT_FILENO) == 1
+        let interactive = Environment.hasOutputTerminal
         let result = try await step("Syncing the worktree...", done: "Worktree synced", options: options, show: interactive) {
             try await SandboxSync(remote: remote, commandRunner: commandRunner).sync(
                 repository: repository,
@@ -1115,15 +1119,31 @@ struct SandboxCommandService { // swiftlint:disable:this type_body_length
     /// Runs `cancel` on SIGINT or SIGTERM until the returned interrupt is cancelled, then exits as the signal would have.
     /// A later call's `cancel` runs instead of an earlier one's while both are active.
     private static func onInterrupt(_ cancel: @escaping @Sendable () async -> Void) -> Interrupt {
-        Interrupt.push(cancel)
+        #if os(Windows)
+            Interrupt.push {
+                await cancel()
+                ExitProcess(130)
+            }
+        #else
+            Interrupt.push(cancel)
+        #endif
     }
 
     /// The SIGINT and SIGTERM sources stay for the whole process: on Linux, libdispatch installs its signal handler
     /// only for the first source a signal gets, so a second `signal(_, SIG_IGN)` would leave the signal ignored, and
     /// `tuist exec` takes over interrupts once while it syncs and again while the command runs.
-    private final class Interrupt: @unchecked Sendable {
+    final class Interrupt: @unchecked Sendable {
         private static let lock = NSLock()
-        private static var sources: [any DispatchSourceSignal] = []
+        #if os(Windows)
+            private static let handler: PHANDLER_ROUTINE = { event in
+                guard event == CTRL_C_EVENT || event == CTRL_BREAK_EVENT,
+                      let action = Interrupt.lock.withLock({ Interrupt.actions.last?.action }) else { return false }
+                Task { await action() }
+                return true
+            }
+        #else
+            private static var sources: [any DispatchSourceSignal] = []
+        #endif
         private static var actions: [Interrupt] = []
 
         private let action: @Sendable () async -> Void
@@ -1135,28 +1155,37 @@ struct SandboxCommandService { // swiftlint:disable:this type_body_length
         static func push(_ action: @escaping @Sendable () async -> Void) -> Interrupt {
             let interrupt = Interrupt(action)
             lock.withLock {
-                if sources.isEmpty {
-                    sources = [SIGINT, SIGTERM].map { signalNumber in
-                        signal(signalNumber, SIG_IGN)
-                        let source = DispatchSource.makeSignalSource(signal: signalNumber, queue: .global())
-                        source.setEventHandler {
-                            let action = lock.withLock { actions.last?.action }
-                            Task {
-                                await action?()
-                                exit(128 + signalNumber)
+                #if os(Windows)
+                    if actions.isEmpty { SetConsoleCtrlHandler(handler, true) }
+                #else
+                    if sources.isEmpty {
+                        sources = [SIGINT, SIGTERM].map { signalNumber in
+                            signal(signalNumber, SIG_IGN)
+                            let source = DispatchSource.makeSignalSource(signal: signalNumber, queue: .global())
+                            source.setEventHandler {
+                                let action = lock.withLock { actions.last?.action }
+                                Task {
+                                    await action?()
+                                    exit(128 + signalNumber)
+                                }
                             }
+                            source.resume()
+                            return source
                         }
-                        source.resume()
-                        return source
                     }
-                }
+                #endif
                 actions.append(interrupt)
             }
             return interrupt
         }
 
         func cancel() {
-            Self.lock.withLock { Self.actions.removeAll { $0 === self } }
+            Self.lock.withLock {
+                Self.actions.removeAll { $0 === self }
+                #if os(Windows)
+                    if Self.actions.isEmpty { SetConsoleCtrlHandler(Self.handler, false) }
+                #endif
+            }
         }
     }
 

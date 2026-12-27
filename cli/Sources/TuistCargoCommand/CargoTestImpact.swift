@@ -370,9 +370,11 @@ struct CargoTestImpact {
         patterns.compactMap { pattern in
             let excluded = pattern.hasPrefix("!")
             let path = excluded ? String(pattern.dropFirst()) : pattern
-            let absolute = URL(fileURLWithPath: path.hasPrefix("/") ? path : (workspace as NSString).appendingPathComponent(path))
-                .standardized.path
-            guard absolute.hasPrefix(repository + "/") else { return nil }
+            let absolute = CargoProcess
+                .path(URL(fileURLWithPath: (path as NSString).isAbsolutePath ? path : (workspace as NSString)
+                        .appendingPathComponent(path))
+                    .standardized.path)
+            guard absolute.hasPrefix(CargoProcess.path(repository) + "/") else { return nil }
             return (excluded ? "!" : "") + absolute.dropFirst(repository.count + 1)
         }
     }

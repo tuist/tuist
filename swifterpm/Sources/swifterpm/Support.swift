@@ -23,6 +23,8 @@ import Subprocess
     import Musl
 #elseif canImport(Darwin)
     import Darwin
+#elseif os(Windows)
+    import WinSDK
 #endif
 
 enum ToolError: Error, CustomStringConvertible {
@@ -92,6 +94,7 @@ enum SystemProcess {
         outputLimit: Int = 64 * 1024 * 1024
     ) async throws -> Result {
         var platformOptions = PlatformOptions()
+        let childEnvironment = subprocessEnvironment(environment, customEnvironment: customEnvironment)
         if gracefulShutdown {
             platformOptions.teardownSequence = [.gracefulShutDown(allowedDurationToNextStep: .seconds(5))]
         }
@@ -99,9 +102,9 @@ enum SystemProcess {
             // Standard error is teed rather than inherited so a failure can report what the
             // child printed, not only its exit status.
             let outcome = try await Subprocess.run(
-                subprocessExecutable(executable),
+                subprocessExecutable(executable, environment: childEnvironment),
                 arguments: Arguments(arguments),
-                environment: subprocessEnvironment(environment, customEnvironment: customEnvironment),
+                environment: childEnvironment,
                 workingDirectory: workingDirectory.map { FilePath($0.path) },
                 platformOptions: platformOptions,
                 input: .string(input),
@@ -127,9 +130,9 @@ enum SystemProcess {
         }
 
         let result = try await Subprocess.run(
-            subprocessExecutable(executable),
+            subprocessExecutable(executable, environment: childEnvironment),
             arguments: Arguments(arguments),
-            environment: subprocessEnvironment(environment, customEnvironment: customEnvironment),
+            environment: childEnvironment,
             workingDirectory: workingDirectory.map { FilePath($0.path) },
             platformOptions: platformOptions,
             input: .string(input),
@@ -167,17 +170,32 @@ enum SystemProcess {
         ).stdoutString
     }
 
+    static func unzip(_ archive: URL, into destination: URL) async throws {
+        #if os(Windows)
+            // Windows ships libarchive's tar, which also understands ZIP files.
+            try await run("tar", ["-xf", archive.path, "-C", destination.path])
+        #else
+            try await run("/usr/bin/unzip", ["-q", archive.path, "-d", destination.path])
+        #endif
+    }
+
     /// Returns once `executable` has started, or failed to start, without waiting for it to
     /// finish. The child runs in its own session with its output discarded, so it outlives this
     /// process and the terminal that started it.
-    static func spawnDetached(_ executable: String, _ arguments: [String]) async {
+    static func spawnDetached(_ executable: String, _ arguments: [String], workingDirectory: URL? = nil) async {
         let (started, signal) = AsyncStream<Void>.makeStream()
         Task.detached(priority: .background) {
             var platformOptions = PlatformOptions()
-            platformOptions.createSession = true
+            #if os(Windows)
+                platformOptions.consoleBehavior = .detach
+                platformOptions.createProcessGroup = true
+            #else
+                platformOptions.createSession = true
+            #endif
             _ = try? await Subprocess.run(
                 subprocessExecutable(executable),
                 arguments: Arguments(arguments),
+                workingDirectory: workingDirectory.map { FilePath($0.path) },
                 platformOptions: platformOptions,
                 input: .none,
                 output: .discarded,
@@ -188,8 +206,28 @@ enum SystemProcess {
         for await _ in started {}
     }
 
-    private static func subprocessExecutable(_ executable: String) -> Executable {
-        executable.contains("/") ? .path(FilePath(executable)) : .name(executable)
+    private static func subprocessExecutable(
+        _ executable: String,
+        environment: Subprocess.Environment = .inherit
+    ) throws -> Executable {
+        #if os(Windows)
+            /// Resolve against the child's PATH, not CreateProcess's search of the current checkout.
+            let name: String
+            switch executable {
+            case "/usr/bin/git": name = "git"
+            case "/usr/bin/swift": name = "swift"
+            case "/usr/bin/tar": name = "tar"
+            case "/bin/sh":
+                throw ToolError.message("Private netrc bridging requires a POSIX shell. Configure a netrc file on Windows.")
+            default:
+                if executable.contains("\\") || executable.contains("/") { return .path(FilePath(executable)) }
+                name = executable
+            }
+            let tool = Executable.name(name.lowercased().hasSuffix(".exe") ? name : name + ".exe")
+            return try .path(tool.resolveExecutablePath(in: environment))
+        #else
+            return executable.contains("/") ? .path(FilePath(executable)) : .name(executable)
+        #endif
     }
 
     private static func subprocessEnvironment(
@@ -201,9 +239,15 @@ enum SystemProcess {
         if var customEnvironment {
             // An embedder may leave PATH out of the manifest environment so it stays out of the
             // fingerprint, but SwiftPM still needs it to find git and unzip.
-            if customEnvironment["PATH"] == nil, let path = Environment.current["PATH"] {
-                customEnvironment["PATH"] = path
-            }
+            #if os(Windows)
+                for name in ["PATH", "SYSTEMROOT"] where !customEnvironment.keys.contains(where: { $0.uppercased() == name }) {
+                    customEnvironment[name] = Environment.current[name]
+                }
+            #else
+                if customEnvironment["PATH"] == nil, let path = Environment.current["PATH"] {
+                    customEnvironment["PATH"] = path
+                }
+            #endif
             var values: [Subprocess.Environment.Key: String] = [:]
             var overrides: [Subprocess.Environment.Key: String?] = [:]
             for (key, value) in customEnvironment {
@@ -754,30 +798,62 @@ enum ConcurrentTasks {
 }
 
 final class PathLock: @unchecked Sendable {
-    private let fd: Int32
+    #if os(Windows)
+        private let handle: HANDLE
 
-    /// Throws `PathLock.Busy` when `blocking` is false and another holder conflicts.
-    init(path: URL, shared: Bool = false, blocking: Bool = true) throws {
-        fd = open(
-            path.path, O_CREAT | O_RDWR, S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP | S_IROTH | S_IWOTH
-        )
-        if fd < 0 {
-            throw ToolError.message("failed to open lock \(path.path)")
+        init(path: URL, shared: Bool = false, blocking: Bool = true) throws {
+            let file: HANDLE? = path.path.withCString(encodedAs: UTF16.self) {
+                CreateFileW(
+                    $0, DWORD(GENERIC_READ) | DWORD(GENERIC_WRITE), DWORD(FILE_SHARE_READ | FILE_SHARE_WRITE),
+                    nil, DWORD(OPEN_ALWAYS), 0, nil
+                )
+            }
+            guard let file, file != INVALID_HANDLE_VALUE else {
+                throw ToolError.message("failed to open lock \(path.path)")
+            }
+            // All holders lock the same byte, even when the lock file is empty.
+            var offset = OVERLAPPED()
+            let flags = (shared ? 0 : LOCKFILE_EXCLUSIVE_LOCK) | (blocking ? 0 : LOCKFILE_FAIL_IMMEDIATELY)
+            guard LockFileEx(file, DWORD(flags), 0, 1, 0, &offset) else {
+                let error = GetLastError()
+                CloseHandle(file)
+                if !blocking, error == DWORD(ERROR_LOCK_VIOLATION) { throw Busy() }
+                throw ToolError.message("failed to lock \(path.path): Windows error \(error)")
+            }
+            handle = file
         }
-        if flock(fd, (shared ? LOCK_SH : LOCK_EX) | (blocking ? 0 : LOCK_NB)) != 0 {
-            let busy = errno == EWOULDBLOCK
+
+        deinit {
+            var offset = OVERLAPPED()
+            UnlockFileEx(handle, 0, 1, 0, &offset)
+            CloseHandle(handle)
+        }
+    #else
+        private let fd: Int32
+
+        /// Throws `PathLock.Busy` when `blocking` is false and another holder conflicts.
+        init(path: URL, shared: Bool = false, blocking: Bool = true) throws {
+            fd = open(
+                path.path, O_CREAT | O_RDWR, S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP | S_IROTH | S_IWOTH
+            )
+            if fd < 0 {
+                throw ToolError.message("failed to open lock \(path.path)")
+            }
+            if flock(fd, (shared ? LOCK_SH : LOCK_EX) | (blocking ? 0 : LOCK_NB)) != 0 {
+                let busy = errno == EWOULDBLOCK
+                close(fd)
+                if busy { throw Busy() }
+                throw ToolError.message("failed to lock \(path.path)")
+            }
+        }
+
+        deinit {
+            flock(fd, LOCK_UN)
             close(fd)
-            if busy { throw Busy() }
-            throw ToolError.message("failed to lock \(path.path)")
         }
-    }
+    #endif
 
     struct Busy: Error {}
-
-    deinit {
-        flock(fd, LOCK_UN)
-        close(fd)
-    }
 }
 
 extension PathLock {

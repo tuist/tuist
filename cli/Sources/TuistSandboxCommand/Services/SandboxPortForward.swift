@@ -12,6 +12,27 @@ import Foundation
     import Musl
 #endif
 
+#if os(Windows)
+    import WinSDK
+
+    typealias ForwardSocket = SOCKET
+    private let invalidSocket = INVALID_SOCKET
+    private let winsockStatus: Int32 = {
+        var data = WSADATA()
+        return WSAStartup(0x0202, &data)
+    }()
+
+    private var socketError: Int32 { WSAGetLastError() }
+    private func reasonForError(_ error: Int32) -> String { "Winsock error \(error)" }
+    private func closeSocket(_ fd: ForwardSocket) { closesocket(fd) }
+#else
+    typealias ForwardSocket = Int32
+    private let invalidSocket: ForwardSocket = -1
+    private var socketError: Int32 { errno }
+    private func reasonForError(_ error: Int32) -> String { String(cString: strerror(error)) }
+    private func closeSocket(_ fd: ForwardSocket) { close(fd) }
+#endif
+
 enum SandboxPortForwardError: LocalizedError, Equatable {
     case invalidPorts(String)
     case invalidReverseTarget(String)
@@ -143,25 +164,34 @@ struct SandboxPortForward {
     }
 
     /// Binds 127.0.0.1:`port`, or a free port for 0, and returns the socket and the port it got.
-    static func listen(port: Int) throws -> (socket: Int32, port: Int) {
-        #if canImport(Darwin) || canImport(Musl)
+    static func listen(port: Int) throws -> (socket: ForwardSocket, port: Int) {
+        #if os(Windows)
+            guard winsockStatus == 0 else { throw SandboxPortForwardError.listenFailed(port, reasonForError(winsockStatus)) }
             let fd = socket(AF_INET, SOCK_STREAM, 0)
+            guard fd != invalidSocket else { throw SandboxPortForwardError.listenFailed(port, reasonForError(socketError)) }
+            var address = sockaddr_in()
+            address.sin_family = ADDRESS_FAMILY(AF_INET)
+            address.sin_addr.S_un.S_addr = UInt32(0x7F00_0001).bigEndian
         #else
-            let fd = socket(AF_INET, Int32(SOCK_STREAM.rawValue), 0)
+            #if canImport(Darwin) || canImport(Musl)
+                let fd = socket(AF_INET, SOCK_STREAM, 0)
+            #else
+                let fd = socket(AF_INET, Int32(SOCK_STREAM.rawValue), 0)
+            #endif
+            guard fd >= 0 else { throw SandboxPortForwardError.listenFailed(port, String(cString: strerror(errno))) }
+            var reuse: Int32 = 1
+            setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &reuse, socklen_t(MemoryLayout<Int32>.size))
+            var address = sockaddr_in()
+            address.sin_family = sa_family_t(AF_INET)
+            address.sin_addr.s_addr = in_addr_t(UInt32(0x7F00_0001).bigEndian)
         #endif
-        guard fd >= 0 else { throw SandboxPortForwardError.listenFailed(port, String(cString: strerror(errno))) }
-        var reuse: Int32 = 1
-        setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &reuse, socklen_t(MemoryLayout<Int32>.size))
-        var address = sockaddr_in()
-        address.sin_family = sa_family_t(AF_INET)
-        address.sin_port = in_port_t(UInt16(port).bigEndian)
-        address.sin_addr.s_addr = in_addr_t(UInt32(0x7F00_0001).bigEndian)
+        address.sin_port = UInt16(port).bigEndian
         let bound = withUnsafePointer(to: &address) {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
         }
         guard bound == 0, listenSocket(fd) == 0 else {
-            let reason = String(cString: strerror(errno))
-            close(fd)
+            let reason = reasonForError(socketError)
+            closeSocket(fd)
             throw SandboxPortForwardError.listenFailed(port, reason)
         }
         var length = socklen_t(MemoryLayout<sockaddr_in>.size)
@@ -172,18 +202,24 @@ struct SandboxPortForward {
     }
 
     /// Accepts connections until the process ends.
-    func serve(listener: Int32) async throws {
-        // Writing to a connection the local client closed must not end the process.
-        signal(SIGPIPE, SIG_IGN)
+    func serve(listener: ForwardSocket) async throws {
+        #if !os(Windows)
+            // Writing to a connection the local client closed must not end the process.
+            signal(SIGPIPE, SIG_IGN)
+        #endif
         // The first connection then costs about as much as later ones: from Sydney it took 3.8 s, most of it opening
         // the tunnel's WebSocket (2026-12-08).
         if let tunnel { Task { await tunnel.warm() } }
         while true {
             // errno is per thread, so it is read where accept ran.
-            let (connection, error) = await Self.blocking { (accept(listener, nil, nil), errno) }
-            if connection < 0 {
-                if error == EINTR || error == ECONNABORTED { continue }
-                throw SandboxPortForwardError.listenFailed(0, String(cString: strerror(error)))
+            let (connection, error) = await Self.blocking { (accept(listener, nil, nil), socketError) }
+            if connection == invalidSocket {
+                #if os(Windows)
+                    if error == WSAEINTR || error == WSAECONNABORTED { continue }
+                #else
+                    if error == EINTR || error == ECONNABORTED { continue }
+                #endif
+                throw SandboxPortForwardError.listenFailed(0, reasonForError(error))
             }
             Task { await forward(connection, through: url) }
         }
@@ -200,7 +236,9 @@ struct SandboxPortForward {
         port: Int,
         onListening: @escaping @Sendable () -> Void
     ) async throws {
-        signal(SIGPIPE, SIG_IGN)
+        #if !os(Windows)
+            signal(SIGPIPE, SIG_IGN)
+        #endif
         var listened = false
         var droppedAt: Date?
         while true {
@@ -289,7 +327,7 @@ struct SandboxPortForward {
     /// Connects one connection the sandbox announced to its target and claims it. When the target is unreachable,
     /// the claim still goes through and closes at once, so the process in the sandbox fails fast.
     private func reverseConnection(_ claim: URL, host: String, port: Int) async {
-        let target: Int32
+        let target: ForwardSocket
         do {
             target = try await Self.blocking { Result { try Self.dial(host: host, port: port) } }.get()
         } catch {
@@ -301,32 +339,48 @@ struct SandboxPortForward {
     }
 
     /// Opens a TCP connection to `host`:`port`, trying each address the name resolves to.
-    static func dial(host: String, port: Int) throws -> Int32 {
-        var hints = addrinfo()
-        hints.ai_family = AF_UNSPEC
-        #if canImport(Darwin) || canImport(Musl)
+    static func dial(host: String, port: Int) throws -> ForwardSocket {
+        #if os(Windows)
+            guard winsockStatus == 0 else { throw SandboxPortForwardError.dialFailed(host, port, reasonForError(winsockStatus)) }
+            var hints = ADDRINFOW()
             hints.ai_socktype = SOCK_STREAM
+            var result: UnsafeMutablePointer<ADDRINFOW>?
+            let status = host.withCString(encodedAs: UTF16.self) { name in
+                String(port).withCString(encodedAs: UTF16.self) { GetAddrInfoW(name, $0, &hints, &result) }
+            }
+            guard status == 0, let first = result else {
+                throw SandboxPortForwardError.dialFailed(host, port, reasonForError(status))
+            }
+            defer { FreeAddrInfoW(first) }
         #else
-            hints.ai_socktype = Int32(SOCK_STREAM.rawValue)
+            var hints = addrinfo()
+            hints.ai_family = AF_UNSPEC
+            #if canImport(Darwin) || canImport(Musl)
+                hints.ai_socktype = SOCK_STREAM
+            #else
+                hints.ai_socktype = Int32(SOCK_STREAM.rawValue)
+            #endif
+            var result: UnsafeMutablePointer<addrinfo>?
+            let status = getaddrinfo(host, String(port), &hints, &result)
+            guard status == 0, let first = result else {
+                throw SandboxPortForwardError.dialFailed(host, port, String(cString: gai_strerror(status)))
+            }
+            defer { freeaddrinfo(first) }
         #endif
-        var result: UnsafeMutablePointer<addrinfo>?
-        let status = getaddrinfo(host, String(port), &hints, &result)
-        guard status == 0, let first = result else {
-            throw SandboxPortForwardError.dialFailed(host, port, String(cString: gai_strerror(status)))
-        }
-        defer { freeaddrinfo(first) }
-        var lastError = ECONNREFUSED
-        var info: UnsafeMutablePointer<addrinfo>? = first
+        var lastError: Int32 = 0
+        var info = result
         while let current = info {
             let fd = socket(current.pointee.ai_family, current.pointee.ai_socktype, current.pointee.ai_protocol)
-            if fd >= 0 {
-                if connectSocket(fd, current.pointee.ai_addr, current.pointee.ai_addrlen) == 0 { return fd }
-                lastError = errno
-                close(fd)
+            if fd != invalidSocket {
+                if connectSocket(fd, current.pointee.ai_addr, socklen_t(current.pointee.ai_addrlen)) == 0 { return fd }
+                lastError = socketError
+                closeSocket(fd)
+            } else {
+                lastError = socketError
             }
             info = current.pointee.ai_next
         }
-        throw SandboxPortForwardError.dialFailed(host, port, String(cString: strerror(lastError)))
+        throw SandboxPortForwardError.dialFailed(host, port, reasonForError(lastError))
     }
 
     private func open(_ url: URL) async throws -> SandboxWebSocket.Opened {
@@ -334,21 +388,32 @@ struct SandboxPortForward {
     }
 
     /// The next bytes the local client sent, nil at its end of stream or an error.
-    private static func readChunk(_ connection: Int32) -> Data? {
+    private static func readChunk(_ connection: ForwardSocket) -> Data? {
         var buffer = [UInt8](repeating: 0, count: 65536)
         while true {
-            let count = buffer.withUnsafeMutableBytes { read(connection, $0.baseAddress, $0.count) }
-            if count < 0, errno == EINTR { continue }
+            #if os(Windows)
+                let count = buffer.withUnsafeMutableBytes {
+                    Int(recv(connection, $0.bindMemory(to: CChar.self).baseAddress, Int32($0.count), 0))
+                }
+            #else
+                let count = buffer.withUnsafeMutableBytes { read(connection, $0.baseAddress, $0.count) }
+                if count < 0, errno == EINTR { continue }
+            #endif
             return count > 0 ? Data(buffer[0 ..< count]) : nil
         }
     }
 
-    private static func writeAll(_ data: Data, to connection: Int32) -> Bool {
+    private static func writeAll(_ data: Data, to connection: ForwardSocket) -> Bool {
         data.withUnsafeBytes { bytes in
             var offset = 0
             while offset < bytes.count {
-                let written = write(connection, bytes.baseAddress! + offset, bytes.count - offset)
-                if written < 0, errno == EINTR { continue }
+                #if os(Windows)
+                    let start = bytes.bindMemory(to: CChar.self).baseAddress! + offset
+                    let written = Int(send(connection, start, Int32(bytes.count - offset), 0))
+                #else
+                    let written = write(connection, bytes.baseAddress! + offset, bytes.count - offset)
+                    if written < 0, errno == EINTR { continue }
+                #endif
                 guard written > 0 else { return false }
                 offset += written
             }
@@ -382,7 +447,7 @@ extension SandboxPortForward {
     /// (the 101's `x-tuist-port-session`), the WebSocket carries records and one that drops, as on a server deploy, is
     /// replaced within `resumeWindow` without losing or repeating a byte. A host that predates sessions carries raw
     /// bytes, which a dropped WebSocket ends.
-    func forward(_ connection: Int32, through url: URL) async {
+    func forward(_ connection: ForwardSocket, through url: URL) async {
         let session = SandboxForwardSession()
         // Local to sandbox: the bytes wait in the session until the sandbox acknowledges them.
         let reader = Task {
@@ -421,9 +486,13 @@ extension SandboxPortForward {
             try? await Task.sleep(nanoseconds: 1_000_000_000)
         }
         session.close()
-        shutdown(connection, Int32(SHUT_RDWR))
+        #if os(Windows)
+            shutdown(connection, SD_BOTH)
+        #else
+            shutdown(connection, Int32(SHUT_RDWR))
+        #endif
         await reader.value
-        close(connection)
+        closeSocket(connection)
     }
 
     private enum Attachment {
@@ -449,7 +518,7 @@ extension SandboxPortForward {
     /// Carries the connection over one WebSocket until it ends or drops.
     private func attach(
         _ url: URL,
-        connection: Int32,
+        connection: ForwardSocket,
         session: SandboxForwardSession,
         resuming: String?
     ) async -> Attachment {
@@ -498,7 +567,11 @@ extension SandboxPortForward {
     }
 
     /// A forward without a session: raw bytes both ways, as before sessions.
-    private func raw(_ task: SandboxForwardChannel, connection: Int32, session: SandboxForwardSession) async -> Attachment {
+    private func raw(
+        _ task: SandboxForwardChannel,
+        connection: ForwardSocket,
+        session: SandboxForwardSession
+    ) async -> Attachment {
         let stopped = SandboxForwardFlag()
         let upload = Task {
             var offset: UInt64 = 0
@@ -526,7 +599,7 @@ extension SandboxPortForward {
     /// from 0 on both sides, so the request reaches the sandbox one round trip sooner.
     private func carry(
         _ task: SandboxForwardChannel,
-        connection: Int32,
+        connection: ForwardSocket,
         session: SandboxForwardSession,
         sessionID: String?,
         early: SandboxPortTunnelAnswer? = nil
@@ -638,12 +711,12 @@ extension SandboxPortForward {
 }
 
 /// `listen(2)`, which `SandboxPortForward.listen(port:)` shadows inside the type.
-private func listenSocket(_ fd: Int32) -> Int32 {
+private func listenSocket(_ fd: ForwardSocket) -> Int32 {
     listen(fd, 128)
 }
 
 /// `connect(2)`, named apart so nothing inside the type can shadow it.
-private func connectSocket(_ fd: Int32, _ address: UnsafePointer<sockaddr>!, _ length: socklen_t) -> Int32 {
+private func connectSocket(_ fd: ForwardSocket, _ address: UnsafePointer<sockaddr>!, _ length: socklen_t) -> Int32 {
     connect(fd, address, length)
 }
 

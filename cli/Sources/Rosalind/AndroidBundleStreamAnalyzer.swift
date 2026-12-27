@@ -2,7 +2,25 @@ import Crypto
 import Foundation
 import Mockable
 import Path
-import ZIPFoundation
+#if os(Windows)
+    import TuistWindowsArchive
+
+    typealias AndroidArchive = WindowsArchive
+#else
+    import ZIPFoundation
+
+    typealias AndroidArchive = Archive
+
+    extension Archive {
+        convenience init(path: String) throws {
+            try self.init(url: URL(fileURLWithPath: path), accessMode: .read)
+        }
+
+        func stream(_ entry: Entry, bufferSize: Int, consumer: Consumer) throws {
+            _ = try extract(entry, bufferSize: bufferSize, skipCRC32: true, consumer: consumer)
+        }
+    }
+#endif
 
 /// Result of analyzing an Android bundle (`.aab` / `.apk`) directly from its ZIP archive without
 /// extracting it to disk.
@@ -71,7 +89,7 @@ struct AndroidBundleStreamAnalyzer: AndroidBundleStreamAnalyzing {
         rootName: String
     ) async throws -> AndroidBundleStreamAnalysis {
         try await Task.detached(priority: .userInitiated) {
-            let archive = try Archive(url: URL(fileURLWithPath: path.pathString), accessMode: .read)
+            let archive = try AndroidArchive(path: path.pathString)
             let root = TreeNode(name: rootName)
             var installSize = 0
             var downloadSize = 0
@@ -89,7 +107,7 @@ struct AndroidBundleStreamAnalyzer: AndroidBundleStreamAnalyzing {
 
                 var hasher = SHA256()
                 var bytes = 0
-                _ = try archive.extract(entry, bufferSize: Self.inflateBufferSize, skipCRC32: true) { data in
+                try archive.stream(entry, bufferSize: Self.inflateBufferSize) { data in
                     hasher.update(data: data)
                     bytes += data.count
                 }

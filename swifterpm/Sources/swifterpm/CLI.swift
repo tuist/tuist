@@ -19,7 +19,7 @@ struct CLIPath: Equatable, Sendable {
     }
 
     func resolved(relativeTo baseDirectory: URL) -> URL {
-        if rawValue.hasPrefix("/") {
+        if rawValue.isAbsoluteFilePath {
             return URL(fileURLWithPath: rawValue).syntacticallyStandardizedFileURL
         }
         return baseDirectory

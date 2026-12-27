@@ -8,11 +8,36 @@ import Path
     import Glibc
 #elseif canImport(Musl)
     import Musl
+#elseif os(Windows)
+    import WinSDK
 #endif
 
 let fileSystem = FileSystem()
 
+extension String {
+    var isAbsoluteFilePath: Bool {
+        #if os(Windows)
+            let path = slashSeparatedPath
+            return path.hasPrefix("/") || (path.first?.isLetter == true && path.dropFirst().hasPrefix(":/"))
+        #else
+            hasPrefix("/")
+        #endif
+    }
+
+    var slashSeparatedPath: String {
+        #if os(Windows)
+            replacingOccurrences(of: "\\", with: "/")
+        #else
+            self
+        #endif
+    }
+}
+
 extension URL {
+    func isDescendant(of directory: URL) -> Bool {
+        path.slashSeparatedPath.hasPrefix(directory.path.slashSeparatedPath + "/")
+    }
+
     var absolutePath: AbsolutePath {
         get throws {
             try AbsolutePath(validating: path)
@@ -82,54 +107,131 @@ extension FileSystem {
         try await contentsOfDirectory(url.absolutePath).map(\.fileURL)
     }
 
-    /// True if a path is a directory and not a symbolic link.
-    /// `FileSystem.exists(_:, isDirectory: true)` follows symlinks, so we need to use lstat here.
-    /// Synchronous because `lstat` is a single non-blocking metadata call.
-    func isDirectoryAndNotSymlink(_ url: URL) -> Bool {
-        var stats = stat()
-        let result = url.path.withCString { lstat($0, &stats) }
-        guard result == 0 else { return false }
-        return (stats.st_mode & S_IFMT) == S_IFDIR
-    }
-
-    /// True if a path resolves to a directory, following symbolic links.
-    /// Use this to classify a path a manifest named explicitly; use
-    /// `isDirectoryAndNotSymlink(_:)` when walking a tree, where following links
-    /// risks escaping the tree or cycling.
-    /// Synchronous because `stat` is a single non-blocking metadata call.
-    func isDirectoryFollowingSymlinks(_ url: URL) -> Bool {
-        var stats = stat()
-        let result = url.path.withCString { stat($0, &stats) }
-        guard result == 0 else { return false }
-        return (stats.st_mode & S_IFMT) == S_IFDIR
-    }
-
-    /// True if a path exists or is a (potentially broken) symlink.
-    /// Synchronous because `lstat` is a single non-blocking metadata call.
-    func existsIncludingSymlinks(_ url: URL) -> Bool {
-        var stats = stat()
-        return url.path.withCString { lstat($0, &stats) } == 0
-    }
-
-    func isSymlink(_ url: URL) -> Bool {
-        var stats = stat()
-        let result = url.path.withCString { lstat($0, &stats) }
-        guard result == 0 else { return false }
-        return (stats.st_mode & S_IFMT) == S_IFLNK
-    }
-
-    private func unlinkPath(_ url: URL) throws {
-        let result = url.path.withCString { unlink($0) }
-        guard result != -1 || errno == ENOENT else {
-            let message: String
-            if let cString = strerror(errno) {
-                message = String(cString: cString)
-            } else {
-                message = "unknown error"
-            }
-            throw ToolError.message("failed to remove \(url.path): \(message)")
+    #if os(Windows)
+        /// Treat junctions and other reparse points as links: never walk into a shared checkout.
+        private func attributes(_ url: URL) -> DWORD? {
+            let flags = url.path.withCString(encodedAs: UTF16.self) { GetFileAttributesW($0) }
+            return flags == INVALID_FILE_ATTRIBUTES ? nil : flags
         }
-    }
+
+        func isDirectoryAndNotSymlink(_ url: URL) -> Bool {
+            guard let flags = attributes(url) else { return false }
+            return flags & DWORD(FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT) == DWORD(FILE_ATTRIBUTE_DIRECTORY)
+        }
+
+        private func windowsFileInfo(_ url: URL, followLinks: Bool) -> BY_HANDLE_FILE_INFORMATION? {
+            let flags = FILE_FLAG_BACKUP_SEMANTICS | (followLinks ? 0 : FILE_FLAG_OPEN_REPARSE_POINT)
+            let handle = url.path.withCString(encodedAs: UTF16.self) {
+                CreateFileW(
+                    $0, 0, DWORD(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE),
+                    nil, DWORD(OPEN_EXISTING), DWORD(flags), nil
+                )
+            }
+            guard handle != INVALID_HANDLE_VALUE else { return nil }
+            defer { CloseHandle(handle) }
+            var info = BY_HANDLE_FILE_INFORMATION()
+            return GetFileInformationByHandle(handle, &info) ? info : nil
+        }
+
+        func sizeAndIdentity(_ url: URL) -> (size: Int, inode: UInt64)? {
+            guard let info = windowsFileInfo(url, followLinks: false) else { return nil }
+            let size = Int(info.nFileSizeHigh) << 32 | Int(info.nFileSizeLow)
+            let index = UInt64(info.nFileIndexHigh) << 32 | UInt64(info.nFileIndexLow)
+            return (size, index)
+        }
+
+        func directorySize(_ url: URL) async throws -> Int {
+            var pending = [url]
+            var bytes = 0
+            while let directory = pending.popLast() {
+                try Task.checkCancellation()
+                for child in try await contentsOfDirectory(at: directory) {
+                    if isDirectoryAndNotSymlink(child) {
+                        pending.append(child)
+                    } else if let info = sizeAndIdentity(child) {
+                        bytes += info.size
+                    }
+                }
+            }
+            return bytes
+        }
+
+        func isDirectoryFollowingSymlinks(_ url: URL) -> Bool {
+            guard let info = windowsFileInfo(url, followLinks: true) else { return false }
+            return info.dwFileAttributes & DWORD(FILE_ATTRIBUTE_DIRECTORY) != 0
+        }
+
+        func existsIncludingSymlinks(_ url: URL) -> Bool {
+            attributes(url) != nil
+        }
+
+        func isSymlink(_ url: URL) -> Bool {
+            (attributes(url) ?? 0) & DWORD(FILE_ATTRIBUTE_REPARSE_POINT) != 0
+        }
+
+        private func unlinkPath(_ url: URL) throws {
+            guard let flags = attributes(url) else { return }
+            let removed = url.path.withCString(encodedAs: UTF16.self) {
+                flags & DWORD(FILE_ATTRIBUTE_DIRECTORY) != 0 ? RemoveDirectoryW($0) : DeleteFileW($0)
+            }
+            guard removed else { throw ToolError.message("failed to remove \(url.path): Windows error \(GetLastError())") }
+        }
+    #else
+        func sizeAndIdentity(_ url: URL) -> (size: Int, inode: UInt64)? {
+            var status = stat()
+            guard lstat(url.path, &status) == 0 else { return nil }
+            return (Int(status.st_size), UInt64(status.st_ino))
+        }
+
+        /// True if a path is a directory and not a symbolic link.
+        /// `FileSystem.exists(_:, isDirectory: true)` follows symlinks, so we need to use lstat here.
+        /// Synchronous because `lstat` is a single non-blocking metadata call.
+        func isDirectoryAndNotSymlink(_ url: URL) -> Bool {
+            var stats = stat()
+            let result = url.path.withCString { lstat($0, &stats) }
+            guard result == 0 else { return false }
+            return (stats.st_mode & S_IFMT) == S_IFDIR
+        }
+
+        /// True if a path resolves to a directory, following symbolic links.
+        /// Use this to classify a path a manifest named explicitly; use
+        /// `isDirectoryAndNotSymlink(_:)` when walking a tree, where following links
+        /// risks escaping the tree or cycling.
+        /// Synchronous because `stat` is a single non-blocking metadata call.
+        func isDirectoryFollowingSymlinks(_ url: URL) -> Bool {
+            var stats = stat()
+            let result = url.path.withCString { stat($0, &stats) }
+            guard result == 0 else { return false }
+            return (stats.st_mode & S_IFMT) == S_IFDIR
+        }
+
+        /// True if a path exists or is a (potentially broken) symlink.
+        /// Synchronous because `lstat` is a single non-blocking metadata call.
+        func existsIncludingSymlinks(_ url: URL) -> Bool {
+            var stats = stat()
+            return url.path.withCString { lstat($0, &stats) } == 0
+        }
+
+        func isSymlink(_ url: URL) -> Bool {
+            var stats = stat()
+            let result = url.path.withCString { lstat($0, &stats) }
+            guard result == 0 else { return false }
+            return (stats.st_mode & S_IFMT) == S_IFLNK
+        }
+
+        private func unlinkPath(_ url: URL) throws {
+            let result = url.path.withCString { unlink($0) }
+            guard result != -1 || errno == ENOENT else {
+                let message: String
+                if let cString = strerror(errno) {
+                    message = String(cString: cString)
+                } else {
+                    message = "unknown error"
+                }
+                throw ToolError.message("failed to remove \(url.path): \(message)")
+            }
+        }
+    #endif
 
     /// Create a temporary directory underneath `parent` and return its URL.
     func temporaryDirectory(in parent: URL) async throws -> URL {
@@ -160,7 +262,7 @@ extension FileSystem {
         for entry in try await contentsOfDirectory(at: temp) {
             let destination = url.appendingPathComponent(entry.lastPathComponent)
             if isSymlink(entry) {
-                try moveSymbolicLink(from: entry, to: destination)
+                try renameItem(from: entry, to: destination)
             } else {
                 try await move(from: entry.absolutePath, to: destination.absolutePath, options: [])
             }
@@ -168,23 +270,32 @@ extension FileSystem {
         try await remove(temp.absolutePath)
     }
 
-    private func moveSymbolicLink(from source: URL, to destination: URL) throws {
-        let result = source.path.withCString { sourcePath in
-            destination.path.withCString { destinationPath in
-                rename(sourcePath, destinationPath)
+    func renameItem(from source: URL, to destination: URL) throws {
+        #if os(Windows)
+            let moved = source.path.withCString(encodedAs: UTF16.self) { sourcePath in
+                destination.path.withCString(encodedAs: UTF16.self) { MoveFileW(sourcePath, $0) }
             }
-        }
-        guard result == 0 else {
-            let errorCode = errno
-            let message = String(cString: strerror(errorCode))
-            throw ToolError.message("failed to move symbolic link from \(source.path) to \(destination.path): \(message)")
-        }
+            guard moved else {
+                throw ToolError.message("failed to move \(source.path) to \(destination.path): Windows error \(GetLastError())")
+            }
+        #else
+            let result = source.path.withCString { sourcePath in
+                destination.path.withCString { destinationPath in
+                    rename(sourcePath, destinationPath)
+                }
+            }
+            guard result == 0 else {
+                let errorCode = errno
+                let message = String(cString: strerror(errorCode))
+                throw ToolError.message("failed to move symbolic link from \(source.path) to \(destination.path): \(message)")
+            }
+        #endif
     }
 
     private func movePreservingSymbolicLink(from source: URL, to destination: URL) async throws {
         try Task.checkCancellation()
         if isSymlink(source) {
-            try moveSymbolicLink(from: source, to: destination)
+            try renameItem(from: source, to: destination)
         } else {
             try await move(from: source.absolutePath, to: destination.absolutePath)
         }
