@@ -197,7 +197,7 @@ defmodule TuistWeb.AccountSettingsLiveTest do
     assert has_element?(view, "a[href='/users/settings']", "Personal settings")
     refute has_element?(view, "a", "Account settings")
     {:ok, view, _} = live(conn, ~p"/#{user.account.name}/settings/authentication")
-    assert has_element?(view, "a[href='/users/settings/security']", "Security")
+    refute has_element?(view, "#authentication-settings a[href^='/users/settings/']")
   end
 
   test "credential management uses personal security settings and action-specific confirmation dialogs", %{
