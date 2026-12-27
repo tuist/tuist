@@ -1828,14 +1828,14 @@ rackFleet:
     larch-runner-a03: enforce
     larch-runner-a04: enforce
     larch-runner-a05: enforce
-    larch-runner-a06: observe
-    larch-runner-a07: observe
+    larch-runner-a06: enforce
+    larch-runner-a07: enforce
     larch-runner-a08: enforce
     larch-runner-a09: enforce
     larch-runner-a10: enforce
     larch-runner-b01: enforce
-    larch-runner-b02: observe
-    larch-runner-b03: observe
+    larch-runner-b02: enforce
+    larch-runner-b03: enforce
     larch-runner-b04: observe
     larch-runner-b05: observe
     larch-runner-b06: observe
