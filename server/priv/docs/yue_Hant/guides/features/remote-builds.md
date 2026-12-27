@@ -53,7 +53,7 @@
 
 ## Agents、API 同 MCP {#agents}
 
-Agents 啟動遠端構建嘅方式同你一樣，使用 `tuist xcodebuild --remote` 或 `tuist gradle --remote`。啟動構建需要帳戶管理員或 `account:remote_builds:write` scope。呢個 scope 可以啟動、追蹤同取消帳戶嘅遠端構建，而唔會管理 runner profiles、secrets 或 volumes。連接咗帳戶嘅環境嘅 <.localized_link href="/guides/server/authentication#amp-orbs">Amp orbs</.localized_link> 同 <.localized_link href="/guides/server/authentication#claude-code-sessions">Claude Code sessions</.localized_link> 登入時就會獲得呢個 scope，所以佢哋唔需要你嘅 token。
+Agents 啟動遠端建置嘅方式同你一樣，使用 `tuist xcodebuild --remote` 或 `tuist gradle --remote`。啟動建置需要帳戶管理員或 `account:remote_builds:write` 權限。呢個權限可以啟動、追蹤同取消帳戶嘅遠端建置，但無法管理 runner profiles、secrets 或 volumes，而僅限於某啲專案嘅 token 就只能追蹤同取消嗰啲專案嘅建置。佢啟動嘅建置唔會收到帳戶嘅 [build secrets](#secrets). 連接至帳戶嘅環境所產生嘅 <.localized_link href="/guides/server/authentication#amp-orbs">Amp orbs</.localized_link> 同 <.localized_link href="/guides/server/authentication#claude-code-sessions">Claude Code sessions</.localized_link> 喺登入時就會自動取得呢個權限，所以唔需要你提供自己嘅 token。
 
 其他工具可以使用同 CLI 一樣嘅 endpoints：`createRemoteBuild` 會將構建加入 queue，而 `getRemoteBuild` 會返返佢嘅 job 同 Preview。請參閱 [API 參考](https://tuist.dev/api/docs).
 
@@ -61,7 +61,7 @@ Agents 啟動遠端構建嘅方式同你一樣，使用 `tuist xcodebuild --remo
 
 ## Build secrets {#secrets}
 
-私有 dependencies 需要憑證，例如私有 package repository 嘅 token。將佢哋儲存為帳戶嘅 build secrets，每次遠端構建都會以環境變數嘅形式接收佢哋：
+私有依賴需要憑證，例如私有套件庫嘅 token。請將佢哋儲存為帳戶嘅建置 secrets，遠端建置會以環境變數嘅形式接收佢哋：
 
 ```bash
 tuist runner secret set GITHUB_TOKEN          # prompts for the value without echoing it
@@ -69,5 +69,7 @@ printf %s "$TOKEN" | tuist runner secret set GITHUB_TOKEN
 tuist runner secret list                      # names only; values never leave Tuist
 tuist runner secret delete GITHUB_TOKEN
 ```
+
+建置只會喺啟動者有權管理 secrets 嘅情況下先會接收佢哋：即係帳戶管理員，或具有 `account:runners:write` 權限嘅 token。建置會執行啟動者傳送嘅腳本，因此任何能夠帶住 secrets 啟動建置嘅人都可以讀取佢哋。Agents 使用 `account:remote_builds:write` 權限啟動嘅建置，包括 Amp orbs 同 Claude Code sessions，都唔會接收呢啲 secrets。只有帳戶成員先可以列出 secret 名稱，即使帳戶係公開嘅都一樣。
 
 Secret 嘅值會喺 job 嘅 log 入面被遮蔽。名稱必須以字母或底線開頭，只包含字母、數字同底線，並且唔能夠以 `TUIST_` 開頭，因為呢個係 Tuist 自己設定嘅。一個值最大可以容納 32 KB，一個帳戶最多可以容納 100 個 secrets。

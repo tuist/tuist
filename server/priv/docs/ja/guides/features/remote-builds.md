@@ -53,7 +53,7 @@
 
 ## エージェント、API、MCP {#agents}
 
-エージェントは、あなたと同じように`tuist xcodebuild --remote`または`tuist gradle --remote`を使用してリモートビルドを開始します。ビルドを開始するには、アカウント管理者または`account:remote_builds:write`スコープが必要です。このスコープは、ランナープロファイル、シークレット、ボリュームを管理せずに、アカウントのリモートビルドの開始、追跡、キャンセルを行います。アカウントに接続された環境の<.localized_link href="/guides/server/authentication#amp-orbs">Amp orbs</.localized_link>および<.localized_link href="/guides/server/authentication#claude-code-sessions">Claude Code sessions</.localized_link>は、サインイン時にこのスコープを取得するため、あなたのトークンは必要ありません。
+エージェントは、あなたと同じように `tuist xcodebuild --remote` または `tuist gradle --remote` を使用してリモートビルドを開始します。ビルドを開始するには、アカウント管理者権限または `account:remote_builds:write` スコープが必要です。このスコープでは、ランナープロファイル、シークレット、ボリュームを管理することなく、アカウントのリモートビルドの開始、追跡、キャンセルが可能です。一部のプロジェクトに限定されたトークンの場合、そのプロジェクトのビルドの追跡とキャンセルのみを行うことができます。エージェントが開始するビルドには、アカウントの [ビルドシークレット](#secrets). アカウントに接続された環境の <.localized_link href="/guides/server/authentication#amp-orbs">Amp orbs</.localized_link> および <.localized_link href="/guides/server/authentication#claude-code-sessions">Claude Code sessions</.localized_link> はサインイン時にそれを取得できるため、独自のトークンは不要です。
 
 他のツールもCLIと同じエンドポイントを使用できます。`createRemoteBuild`はビルドをキューに入れ、`getRemoteBuild`はそのジョブとPreviewを返します。詳細は [APIリファレンス](https://tuist.dev/api/docs).
 
@@ -61,7 +61,7 @@
 
 ## ビルドシークレット {#secrets}
 
-プライベート依存関係には、プライベートパッケージリポジトリのトークンなどの認証情報が必要です。これらをアカウントのビルドシークレットとして保存すると、すべてのリモートビルドで環境変数として受け取られます。
+プライベート依存関係には、プライベートパッケージリポジトリのトークンなどの認証情報が必要です。これらはアカウントのビルドシークレットとして保存され、リモートビルドでは環境変数として受け取られます。
 
 ```bash
 tuist runner secret set GITHUB_TOKEN          # prompts for the value without echoing it
@@ -69,5 +69,7 @@ printf %s "$TOKEN" | tuist runner secret set GITHUB_TOKEN
 tuist runner secret list                      # names only; values never leave Tuist
 tuist runner secret delete GITHUB_TOKEN
 ```
+
+ビルドがシークレットを受け取るのは、それを開始した主体がシークレットを管理できる場合、つまりアカウント管理者または `account:runners:write` スコープを持つトークンである場合に限られます。ビルドは開始者が送信したスクリプトを実行するため、シークレットを渡してビルドを開始できるユーザーは誰でもシークレットを読み取れることになります。エージェントが `account:remote_builds:write` を使用して開始するビルド（Amp orbs や Claude Code sessions を含む）は、シークレットなしで実行されます。アカウントが公開設定の場合でも、シークレット名を一覧表示できるのはアカウントのメンバーのみです。
 
 シークレットの値はジョブのログでマスクされます。名前は文字またはアンダースコアで始まり、文字、数字、アンダースコアのみを含み、Tuist自身が設定する`TUIST_`で始まることはできません。値は最大32KBまで保持でき、アカウントは最大100個のシークレットを保持できます。

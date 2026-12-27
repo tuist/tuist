@@ -53,7 +53,7 @@ Derleme komutu, işi bitene kadar takip eder ve Ctrl-C onu iptal eder. İşi kuy
 
 ## Ajanlar, API ve MCP {#agents}
 
-Ajanlar, uzaktan derlemeleri tıpkı sizin gibi `tuist xcodebuild --remote` veya `tuist gradle --remote` ile başlatır. Bir derlemeyi başlatmak hesap yöneticisi veya `account:remote_builds:write` kapsamı gerektirir. Bu kapsam, runner profillerini, sırlarını veya birimlerini yönetmeden hesabın uzaktan derlemelerini başlatır, takip eder ve iptal eder. Hesaba bağlı ortamların <.localized_link href="/guides/server/authentication#amp-orbs">Amp orb</.localized_link>'ları ve <.localized_link href="/guides/server/authentication#claude-code-sessions">Claude Code oturumları</.localized_link> oturum açtıklarında bu kapsama sahip olurlar, bu nedenle sizin token'ınıza ihtiyaç duymazlar.
+Ajanlar uzak derlemeleri sizinle aynı şekilde, `tuist xcodebuild --remote` veya `tuist gradle --remote` ile başlatır. Bir derlemeyi başlatmak için hesap yöneticisi veya `account:remote_builds:write` kapsamı gerekir. Bu kapsam, çalıştırıcı profillerini, gizli bilgileri veya birimleri yönetmeden hesabın uzak derlemelerini başlatır, takip eder ve iptal eder; yalnızca bazı projelerle sınırlı bir belirteç ise yalnızca bu projelerin derlemelerini takip edip iptal edebilir. Başlattığı derlemeler hesabın [derleme sırları](#secrets). <.localized_link href="/guides/server/authentication#amp-orbs">Amp orbs</.localized_link> ve <.localized_link href="/guides/server/authentication#claude-code-sessions">Claude Code oturumları</.localized_link> hesaba bağlı ortamlar oturum açtıklarında bunu alırlar, bu nedenle sizin belirtecinize ihtiyaç duymazlar.
 
 Diğer araçlar CLI'ın kullandığı aynı uç noktaları kullanabilir: `createRemoteBuild` bir derlemeyi kuyruğa alır ve `getRemoteBuild` işini ve Preview'ını döndürür. Şuraya bakın: [API referansı](https://tuist.dev/api/docs).
 
@@ -61,7 +61,7 @@ Diğer araçlar CLI'ın kullandığı aynı uç noktaları kullanabilir: `create
 
 ## Derleme sırları {#secrets}
 
-Özel bağımlılıklar, özel bir paket deposu için bir token gibi kimlik bilgilerine ihtiyaç duyar. Bunları, her uzaktan derlemenin ortam değişkenleri olarak aldığı hesabın derleme sırları olarak saklayın:
+Özel bağımlılıklar, özel bir paket deposu için bir belirteç gibi kimlik bilgilerine ihtiyaç duyar. Bunları hesabın derleme gizli bilgileri olarak saklayın; uzak derlemeler bunları ortam değişkenleri olarak alır:
 
 ```bash
 tuist runner secret set GITHUB_TOKEN          # prompts for the value without echoing it
@@ -69,5 +69,7 @@ printf %s "$TOKEN" | tuist runner secret set GITHUB_TOKEN
 tuist runner secret list                      # names only; values never leave Tuist
 tuist runner secret delete GITHUB_TOKEN
 ```
+
+Bir derleme, gizli bilgileri yalnızca onu başlatan kişi bunları yönetebiliyorsa alır: bu bir hesap yöneticisi veya `account:runners:write` kapsamına sahip bir belirteç olabilir. Bir derleme, başlatan kişinin gönderdiği betikleri çalıştırır; bu nedenle, derlemeyi gizli bilgilerle başlatabilen herkes bunları okuyabilir. Ajanların `account:remote_builds:write` ile başlattığı derlemeler, Amp orbs ve Claude Code oturumları dahil olmak üzere, bu gizli bilgiler olmadan çalışır. Hesap herkese açık olsa bile, gizli bilgi adlarını yalnızca hesabın üyeleri listeleyebilir.
 
 Gizli değerler işin logunda maskelenir. Bir isim bir harf veya alt çizgi ile başlar, yalnızca harf, rakam ve alt çizgi içerir ve Tuist'in kendisinin ayarladığı `TUIST_` ile başlayamaz. Bir değer 32 KB'a kadar tutabilir ve bir hesap 100'e kadar sır tutabilir.
