@@ -340,6 +340,8 @@ defmodule Tuist.TestImpactAnalysis.RunPolicy do
   def widest_reach(project_id, %{run_ids: run_ids, record: record}, changed_paths) do
     {diff_sql, diff_params} = Storage.strings_param("diff", Enum.uniq(changed_paths))
 
+    # `widest` is read as an array: ClickHouse 25.7, the oldest supported
+    # release, rejects a scalar tuple subquery that returns no row.
     """
     WITH base_versions AS (
       SELECT test_case_id, argMax(fileset_id, recorded_at) AS fileset_id FROM test_evidence_confirmations
@@ -359,7 +361,7 @@ defmodule Tuist.TestImpactAnalysis.RunPolicy do
       ORDER BY tests DESC, r.path
       LIMIT 1
     )
-    SELECT (SELECT count() FROM base_versions), (SELECT tuple(path, tests) FROM widest)
+    SELECT (SELECT count() FROM base_versions), (SELECT groupArray(tuple(path, tests)) FROM widest)
     """
     |> Storage.query!(
       Map.merge(diff_params, %{
@@ -370,12 +372,12 @@ defmodule Tuist.TestImpactAnalysis.RunPolicy do
     )
     |> Map.fetch!(:rows)
     |> case do
-      [[total, {path, tests}]] ->
+      [[total, []]] ->
+        %{@no_reach | evidence_tests: total || 0}
+
+      [[total, [{path, tests}]]] ->
         # More than the threshold: tests * 100 > total * percent.
         %{wide: tests * 100 > total * @max_reach_percent, reach_path: path, reach_tests: tests, evidence_tests: total}
-
-      [[total, nil]] ->
-        %{@no_reach | evidence_tests: total || 0}
     end
   end
 

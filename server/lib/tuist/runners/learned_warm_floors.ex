@@ -142,6 +142,9 @@ defmodule Tuist.Runners.LearnedWarmFloors do
     # one; `burst_size` is the size of the whole burst it belongs to, a chain
     # of jobs at most 30 s apart. Both count only accounts with a job on the
     # pool in the last 4 days.
+    #
+    # ClickHouse 25.7, the oldest supported release, binds no query parameters
+    # inside a window frame, so the frame's window is written into the query.
     query = """
     WITH jobs AS (
       SELECT
@@ -172,7 +175,7 @@ defmodule Tuist.Runners.LearnedWarmFloors do
         count() OVER (
           PARTITION BY fleet
           ORDER BY ts
-          RANGE BETWEEN {burst_window_seconds:UInt32} PRECEDING AND CURRENT ROW
+          RANGE BETWEEN #{@burst_window_seconds} PRECEDING AND CURRENT ROW
         ) AS rolling,
         ts - lagInFrame(ts, 1, toUInt32(0)) OVER (
           PARTITION BY fleet

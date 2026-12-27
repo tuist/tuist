@@ -435,10 +435,12 @@ defmodule Tuist.Tests.RunSelections do
   # event's test targets less the ones it hit. Every run's 20 latest
   # executions before it are among those of the gaps below it. Read from
   # `command_events`, whose sorting key starts with the project and event
-  # name, so it stays a narrow scan. The hits are taken out with
-  # `arrayExcept`, not a lambda: a lambda that reads the hit columns copies
-  # them for every test target, which runs past the memory limit on events
-  # with hundreds of targets.
+  # name, so it stays a narrow scan. The hits are taken out by numbering
+  # each name's occurrences in the hits followed by the targets: a target's
+  # first occurrence was not hit. The lambda reads only its arguments: one that
+  # reads the hit columns copies them for every test target, which runs past
+  # the memory limit on events with hundreds of targets. ClickHouse 25.7, the
+  # oldest supported release, has no `arrayExcept`.
   defp latest_executions(project_id, modules, run_times, since, until) do
     executions =
       from(e in test_events(project_id),
@@ -447,9 +449,17 @@ defmodule Tuist.Tests.RunSelections do
         select: %{
           module:
             fragment(
-              "arrayJoin(arrayExcept(arrayIntersect(?, ?), arrayConcat(?, ?)))",
+              """
+              arrayJoin(arrayFilter(
+                (target, occurrence) -> occurrence = 1,
+                arrayIntersect(?, ?) AS candidates,
+                arraySlice(arrayEnumerateUniq(arrayConcat(?, ?, candidates)), length(?) + length(?) + 1)
+              ))
+              """,
               e.test_targets,
               type(^modules, {:array, :string}),
+              e.local_test_target_hits,
+              e.remote_test_target_hits,
               e.local_test_target_hits,
               e.remote_test_target_hits
             ),
