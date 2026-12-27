@@ -5282,10 +5282,12 @@ impl Store {
                 recovery.no_progress_at = None;
                 return Ok(true);
             }
-            if recovery
-                .no_progress_at
-                .is_some_and(|previous| available <= previous)
-            {
+            // No net gain means either that readers still hold the unlinked
+            // file or that other writes took what it freed. Growing metadata
+            // looks like the second, so a further drop earns another segment.
+            if recovery.no_progress_at.is_some_and(|previous| {
+                available <= previous && previous - available < DISK_PRESSURE_RETRY_DROP_BYTES
+            }) {
                 return Ok(false);
             }
             recovery.no_progress_at = None;
@@ -12911,6 +12913,12 @@ fn segment_rotation_required_bytes(incoming_size: u64) -> u64 {
         .max(incoming_size)
         .saturating_mul(SEGMENT_FREE_SPACE_MARGIN)
 }
+
+/// How far free space must fall after an eviction without a net gain before
+/// another segment is evicted. A quarter segment frees space faster than the
+/// writes consuming it, and bounds what is evicted while unlinked files stay
+/// open: at most one segment per step down to a full volume.
+const DISK_PRESSURE_RETRY_DROP_BYTES: u64 = MAX_SEGMENT_BYTES / 4;
 
 /// Free bytes reclamation restores: what a rotation requires plus two segments,
 /// so pressure is relieved before a rotation is refused.
@@ -26311,6 +26319,38 @@ mod tests {
         free.store(MAX_SEGMENT_BYTES, Ordering::Release);
         assert!(!store.reclaim_segment_headroom(1).await.unwrap());
         assert_eq!(store.segment_state_snapshot().generations.len(), 6);
+        assert_eq!(
+            read_manifest_bytes(&store, manifests.last().unwrap()).await,
+            b"payload"
+        );
+    }
+
+    #[tokio::test]
+    async fn disk_pressure_keeps_evicting_while_other_writes_consume_the_freed_space() {
+        let (_temp, _config, mut store) = temp_store_with(|config| {
+            config.cas_capacity_bytes = Some(12 * MAX_SEGMENT_BYTES);
+        });
+        let manifests = seed_pressure_segments(&store, 8).await;
+        let free = Arc::new(AtomicU64::new(3 * MAX_SEGMENT_BYTES));
+        let observed = free.clone();
+        store.disk_available_override = Some(Arc::new(move || observed.load(Ordering::Acquire)));
+        let segments = |store: &Store| store.segment_state_snapshot().generations.len();
+
+        // Metadata growth takes what the eviction frees: no net gain.
+        assert!(!store.reclaim_segment_headroom(1).await.unwrap());
+        assert_eq!(segments(&store), 7);
+        // A small further drop must not cost a segment per pass.
+        free.fetch_sub(1024 * 1024, Ordering::AcqRel);
+        for _ in 0..10 {
+            assert!(!store.reclaim_segment_headroom(1).await.unwrap());
+        }
+        assert_eq!(segments(&store), 7);
+        // Sustained growth must be answered before the volume is full.
+        free.fetch_sub(MAX_SEGMENT_BYTES / 2, Ordering::AcqRel);
+        for _ in 0..10 {
+            assert!(!store.reclaim_segment_headroom(1).await.unwrap());
+        }
+        assert_eq!(segments(&store), 6);
         assert_eq!(
             read_manifest_bytes(&store, manifests.last().unwrap()).await,
             b"payload"
