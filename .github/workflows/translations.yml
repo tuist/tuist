@@ -95,9 +95,10 @@ jobs:
           jobs: '6'
           # The Tuist Translations App may push to main past its rules. l10n mints
           # a fresh token before each push, since runs outlast the App's one-hour
-          # tokens. Each translation commit starts a server deploy, so pushing is
-          # off unless the L10N_PUSH_TO_MAIN repository variable is 'true'; the
-          # release coordinator flips it, for example around release freezes.
+          # tokens. Translation commits skip the server deploy and ship with the
+          # next one. Pushing is off unless the L10N_PUSH_TO_MAIN repository
+          # variable is 'true'; the release coordinator flips it, for example
+          # around release freezes.
           # When it is off, l10n opens a translation PR instead.
           push: ${{ vars.L10N_PUSH_TO_MAIN == 'true' && vars.L10N_APP_CLIENT_ID != '' }}
           github-app-client-id: ${{ vars.L10N_APP_CLIENT_ID }}
