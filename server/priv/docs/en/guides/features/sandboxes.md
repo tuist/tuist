@@ -566,7 +566,7 @@ Sandboxes share your account's free monthly <.localized_link href="/guides/featu
 
 When a free account spends its allowance, Tuist cancels running commands and pauses its sandboxes at the next usage check. Paused sandboxes keep their files for the usual [retention](#security-retention). You can create and resume sandboxes again next month or after upgrading.
 
-On tuist.dev, each verified Amp creator can run Orbs for free on one new Tuist account per UTC calendar month. This restriction applies during an account's first 30 days. Paid accounts and active runner trials are exempt. If you need to use another new account, upgrade it or contact support for a billing review.
+On tuist.dev, the free allowance is one per person: each verified Amp creator can run Orbs for free on one Tuist account per UTC calendar month, the first one they run an Orb on that month. Orbs they run on any other free account that month are paused and can't be created or resumed. Paid accounts and active runner trials are exempt. If you need to use another account, upgrade it or contact support for a billing review.
 
 Each account can create up to 10 sandboxes a minute. [Reach out](mailto:contact@tuist.dev) when you need higher limits.
 

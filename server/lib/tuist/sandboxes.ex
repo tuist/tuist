@@ -23,13 +23,11 @@ defmodule Tuist.Sandboxes do
   alias Tuist.Kubernetes.Client, as: KubernetesClient
   alias Tuist.Projects.Project
   alias Tuist.Repo
-  alias Tuist.Runners.Allowance
   alias Tuist.Runners.Sites
   alias Tuist.Runners.VolumeAffinities
   alias Tuist.Sandboxes.AgentEnvironment
   alias Tuist.Sandboxes.AgentSession
   alias Tuist.Sandboxes.AgentSessions
-  alias Tuist.Sandboxes.AmpFreeAllowances
   alias Tuist.Sandboxes.AmpOrbs
   alias Tuist.Sandboxes.Anthropic.ControlPlane
   alias Tuist.Sandboxes.Anthropic.Federation
@@ -43,6 +41,7 @@ defmodule Tuist.Sandboxes do
   alias Tuist.Sandboxes.Egress
   alias Tuist.Sandboxes.EgressPolicies
   alias Tuist.Sandboxes.Events
+  alias Tuist.Sandboxes.FreeCompute
   alias Tuist.Sandboxes.MacosCapacity
   alias Tuist.Sandboxes.Nodes
   alias Tuist.Sandboxes.Pricing
@@ -1054,14 +1053,13 @@ defmodule Tuist.Sandboxes do
   comes through here (API, CLI, MCP, Amp Orbs, Claude sessions and Mac
   snapshot builds), so this one check keeps macOS closed while Linux opens.
 
-  Once sandboxes are billed (`Tuist.Sandboxes.Pricing.billing_started?/0`),
-  an account without a paid plan or runner trial that has spent the free
-  runner minutes, which sandboxes share, answers `:allowance_exhausted` the
-  same way, as runner dispatch refuses it a job
-  (`Tuist.Runners.Allowance.exhausted?/1`): it has no subscription for the
-  excess to be billed on. Resuming a paused or archived sandbox answers the
-  same (`running_or_resume/1`). The minute sweep pauses running sandboxes
-  with their files intact once the allowance runs out.
+  A create the free allowance refuses (`Tuist.Sandboxes.FreeCompute`, states
+  `:spent` and `:claimed_elsewhere`) answers `:allowance_exhausted` the same
+  way: a free account that spent the runner minutes sandboxes share, or an
+  Orb whose Amp creator spent this month's allowance on another account,
+  has no subscription for the excess to be billed on. Resuming a paused or
+  archived sandbox answers the same (`running_or_resume/1`). The minute
+  sweep pauses running sandboxes with their files intact once refused.
   """
   def create_sandbox(%Account{id: account_id} = account, attrs \\ %{}, opts \\ []) when is_map(attrs) do
     # One wait covers the account's limit and then room on a node.
@@ -1233,18 +1231,9 @@ defmodule Tuist.Sandboxes do
     end
   end
 
-  # A simulator host spends nothing until simulators are billed, so the
-  # allowance refuses it only from then.
-  defp allowance_exhausted?(account, %Sandbox{simulator_host: true}),
-    do: Pricing.simulators_billing_started?() and Allowance.exhausted?(account)
-
-  defp allowance_exhausted?(account, sandbox) do
-    Pricing.billing_started?() and spent?(Allowance.minutes_left(account), account, sandbox)
-  end
-
-  defp spent?(nil, _account, _sandbox), do: false
-  defp spent?(0, _account, _sandbox), do: true
-  defp spent?(_minutes, account, sandbox), do: AmpFreeAllowances.claimed_elsewhere?(account, sandbox)
+  # Creates, adopts and resumes only read the free allowance (`FreeCompute`):
+  # a refused one must not claim an Amp creator's month for this account.
+  defp allowance_exhausted?(account, sandbox), do: FreeCompute.refused?(FreeCompute.state(account, sandbox, :check))
 
   # The template the create boots: an Xcode's moves to the image that holds
   # it, on the macOS release `os_version` names when there is one
@@ -2568,7 +2557,7 @@ defmodule Tuist.Sandboxes do
   defp resume_allowance_exhausted?(%Sandbox{account_id: nil}), do: false
 
   defp resume_allowance_exhausted?(%Sandbox{account_id: account_id} = sandbox) do
-    Pricing.billing_started?() and allowance_exhausted?(Repo.get!(Account, account_id), sandbox)
+    allowance_exhausted?(Repo.get!(Account, account_id), sandbox)
   end
 
   defp wake(%Sandbox{state: :paused} = sandbox) do
@@ -3013,20 +3002,23 @@ defmodule Tuist.Sandboxes do
 
   defp pause_spent_runs(nil, _runs), do: :ok
 
+  # Running Orbs claim their creator's month (`FreeCompute` `:claim`).
   defp pause_spent_runs(account, runs) do
-    minutes = Allowance.minutes_left(account)
-
     runs
     |> Enum.group_by(& &1.amp_creator_user_id)
     |> Enum.each(fn {_creator, [first | _] = group} ->
-      if spent?(minutes, account, first), do: Enum.each(group, &stop_run(&1, @spent_note))
+      if FreeCompute.refused?(FreeCompute.state(account, first, :claim)),
+        do: Enum.each(group, &stop_run(&1, @spent_note))
     end)
   end
 
+  @doc """
+  Claims a running Orb's creator allowance for its account once the creator
+  is captured, and pauses the Orb when `FreeCompute` refuses it.
+  """
   def enforce_amp_allowance(%Sandbox{} = sandbox) do
-    with true <- Pricing.billing_started?(),
-         %Account{} = account <- Repo.get(Account, sandbox.account_id),
-         true <- allowance_exhausted?(account, sandbox) do
+    with %Account{} = account <- Repo.get(Account, sandbox.account_id),
+         true <- FreeCompute.refused?(FreeCompute.state(account, sandbox, :claim)) do
       stop_run(sandbox, @spent_note)
     end
   end

@@ -12,7 +12,9 @@ defmodule Tuist.Sandboxes.PricingTest do
   alias Tuist.Runners.Allowance
   alias Tuist.Runners.Billing, as: RunnerBilling
   alias Tuist.Sandboxes
+  alias Tuist.Sandboxes.AmpFreeAllowances
   alias Tuist.Sandboxes.Capacity
+  alias Tuist.Sandboxes.FreeCompute
   alias Tuist.Sandboxes.Nodes
   alias Tuist.Sandboxes.Pricing
   alias Tuist.Sandboxes.Query
@@ -387,20 +389,15 @@ defmodule Tuist.Sandboxes.PricingTest do
     assert Repo.reload!(under).state == :running
   end
 
-  test "a verified creator can't move free Orbs to another new account, even after deleting the first Orb", %{
+  test "a verified creator can't move free Orbs to another account, however old, even after deleting the first Orb", %{
     account: account
   } do
     stub(Environment, :tuist_hosted?, fn -> true end)
     stub(Billing, :effective_plan, fn _ -> :air end)
-    other = account_fixture()
+    # Years older than any new-account window: the allowance is per creator.
+    other = account_fixture() |> Ecto.Changeset.change(created_at: ~N[2023-01-01 00:00:00]) |> Repo.update!()
     boundary = ~U[2026-10-31 23:59:59.000000Z]
     stub(DateTime, :utc_now, fn -> boundary end)
-
-    for owner <- [account, other] do
-      owner
-      |> Ecto.Changeset.change(created_at: ~N[2026-10-30 12:00:00])
-      |> Repo.update!()
-    end
 
     orb = fn owner, creator ->
       [account: owner, amp_orb_id: "amp-#{Ecto.UUID.generate()}", node_name: "node-a"]
@@ -437,6 +434,71 @@ defmodule Tuist.Sandboxes.PricingTest do
     stub(Capacity, :admit, fn sandbox, _opts -> {:ok, sandbox} end)
     expect(Nodes, :call, fn "node-a", "resume", _, _ -> {:ok, %{}} end)
     assert {:ok, %{state: :running}} = Sandboxes.resume(paused)
+  end
+
+  describe "FreeCompute.state/3" do
+    setup do
+      stub(Environment, :tuist_hosted?, fn -> true end)
+      stub(DateTime, :utc_now, fn -> ~U[2026-10-20 12:00:00.000000Z] end)
+      stub(Billing, :effective_plan, fn _ -> :air end)
+      stub(Billing, :current_billing_period, fn _account -> nil end)
+      :ok
+    end
+
+    defp orb(account, creator, state \\ :running) do
+      [account: account, amp_orb_id: "amp-#{Ecto.UUID.generate()}", node_name: "node-a", state: state]
+      |> sandbox_fixture()
+      |> Ecto.Changeset.change(amp_creator_user_id: creator)
+      |> Repo.update!()
+    end
+
+    test "places each account and Orb in the first state that holds", %{account: account} do
+      holder = account_fixture()
+      FreeCompute.state(holder, orb(holder, "creator"), :claim)
+      claimed = orb(account, "creator")
+
+      assert FreeCompute.state(holder, orb(holder, "creator"), :check) == :free
+      assert FreeCompute.state(account, claimed, :check) == :claimed_elsewhere
+      assert FreeCompute.state(account, orb(account, "someone-else"), :check) == :free
+
+      stub(Billing, :effective_plan, fn _ -> :pro end)
+      assert FreeCompute.state(account, claimed, :check) == :billed
+
+      stub(Billing, :effective_plan, fn _ -> :air end)
+
+      trial =
+        account_fixture() |> Ecto.Changeset.change(runner_trial_started_at: ~U[2026-10-19 12:00:00Z]) |> Repo.update!()
+
+      assert FreeCompute.state(trial, orb(trial, "creator"), :check) == :trial
+
+      # Its own spent minutes come first, even with the creator's month unclaimed.
+      spent = account_fixture()
+      ran(spent, "darwin", {8, 8192}, ~U[2026-10-05 10:00:00Z], ~U[2026-10-05 11:40:00Z])
+      assert FreeCompute.state(spent, orb(spent, "someone-else"), :check) == :spent
+
+      stub(Environment, :sandboxes_billing_starts_at, fn -> nil end)
+      assert FreeCompute.state(account, claimed, :check) == :not_billed
+
+      assert Enum.filter(
+               [:not_billed, :trial, :billed, :spent, :claimed_elsewhere, :free],
+               &FreeCompute.refused?/1
+             ) == [:spent, :claimed_elsewhere]
+    end
+
+    test "a create or resume only reads the allowance, so a refused one claims nothing", %{account: account} do
+      paused = orb(account, "creator", :paused)
+      stub(Capacity, :admit, fn _, _ -> {:error, :no_capacity} end)
+
+      assert {:error, :no_capacity} = Sandboxes.resume(paused)
+      assert AmpFreeAllowances.state(account, paused) == :unclaimed
+
+      # The account that runs an Orb first holds the month; the paused one
+      # is then refused instead.
+      other = account_fixture()
+      FreeCompute.state(other, orb(other, "creator"), :claim)
+      assert {:error, :allowance_exhausted} = Sandboxes.resume(paused)
+      assert AmpFreeAllowances.state(account, paused) == :claimed_elsewhere
+    end
   end
 
   describe "the free tier" do
