@@ -30,7 +30,9 @@ defmodule Tuist.Sandboxes.CommandCredentials do
   saves its disks: a Mac booted from the snapshot can only fetch an object
   its store lacks from there. An Orb prebuild's build (Linux) gets the same
   grant. Both builds remove the session the CLI stored before their disks
-  are saved: the token it holds outlives the build's command.
+  are saved. The account token itself names the build's command, and
+  `Tuist.Guardian` refuses it once that command has ended, so a copy left on
+  the disks is worth nothing to who boots them.
 
   A Mac created for a repository (`Sandbox.repository`) starts the command
   that signs its compilation cache proxy in (`Devices.boot_in_background/2`)
@@ -363,12 +365,21 @@ defmodule Tuist.Sandboxes.CommandCredentials do
         preload: [:account]
 
     with %Sandbox{account: account} = sandbox <- Repo.one(query),
-         true <-
-           (Sandboxes.member_sandbox?(sandbox) or snapshot_builder?(sandbox)) and
-             Tuist.FeatureFlags.sandboxes_enabled?(account) do
-      {:ok, account, grant}
+         true <- Tuist.FeatureFlags.sandboxes_enabled?(account) do
+      cond do
+        Sandboxes.member_sandbox?(sandbox) -> {:ok, account, grant}
+        snapshot_builder?(sandbox) -> {:ok, account, Map.put(grant, "snapshot_build_command_id", command_id)}
+        true -> {:error, :sandbox_command_not_running}
+      end
     else
       _ -> {:error, :sandbox_command_not_running}
     end
   end
+
+  @doc """
+  Whether the snapshot build an account token was issued to still runs its
+  command, by the token's `snapshot_build_command_id` claim.
+  """
+  def snapshot_build_running?(command_id),
+    do: Repo.exists?(from(c in SandboxCommand, where: c.id == ^command_id and c.status == :running))
 end

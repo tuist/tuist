@@ -25,8 +25,10 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
 
   Only the clone gets a credential: the token `Router.credentials/3` mints
   for that repository, or for a GitLab project the account's GitLab
-  connection's API token (`Repositories.clone/2`), in the command's
-  environment, unset before the script runs. The script gets the Tuist environment
+  connection's API token (`Repositories.clone/2`), as the command's
+  `:secrets`, which only the clone's own process reads: the runner's user has
+  sudo, so the script could read the environment of every process around it.
+  The script gets the Tuist environment
   (`Sandboxes.tuist_env/2`), which holds none, so the snapshot holds none.
   A Mac build's script also gets an identity token with the CI preset on the
   account's cache (`Tuist.Sandboxes.CommandCredentials`), valid only while
@@ -36,7 +38,8 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
   the build deletes the session the CLI stored from it before the disks are
   saved. An Orb prebuild's script gets the same grant, and its build deletes
   that session too: any member's Linux sandbox for the repository boots from
-  its disks.
+  its disks. A copy the build misses is refused once its command has ended
+  (`CommandCredentials.snapshot_build_running?/1`).
 
   A Linux environment's `macos_setup_script` prepares the Macs its sessions
   create with the `create_sandbox` MCP tool (`Tuist.Sandboxes.Query`) for a
@@ -95,12 +98,19 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
     :timeout
   ]
 
+  # Clones `$1` to `$2` with the git environment the command got as `:secrets`.
+  # It runs in a shell of its own, so the token ends with the clone.
+  @clone ~S|while IFS= read -r secret; do export "$secret"; done <&3; exec git clone --quiet "$1" "$2"|
+
   # Clones beside the final path as the runner's user, so a clone cut short
-  # never looks like the runner's repository, then drops the token and runs
-  # the script. An Orb prebuild's script gets the CI preset on the account's
-  # cache, and any member's Linux sandbox for the repository boots from its
-  # disks (`Tuist.Sandboxes.Query`), so the build then deletes the session the
-  # CLI stored from it, whose token outlives the build, as a Mac build does.
+  # never looks like the runner's repository, then runs the script. An Orb
+  # prebuild's script gets the CI preset on the account's cache, and any
+  # member's Linux sandbox for the repository boots from its disks
+  # (`Tuist.Sandboxes.Query`), so the build then deletes the session the CLI
+  # stored from it, as a Mac build does. The repository chooses where that is
+  # (`TUIST_XDG_CONFIG_HOME` or `XDG_CONFIG_HOME`, in a profile or its mise
+  # configuration), so root searches both saved disks for it, without the
+  # user's profile, once nothing of the user's is left to write it again.
   # A cleanup that fails fails the build, which saves nothing.
   @build_script """
   set -eu
@@ -108,13 +118,17 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
   parent=$(dirname "$path")
   install -d -o #{@user} -g #{@user} "$(dirname "$parent")" "$parent"
   rm -rf "$path" "$path.sbx-clone"
-  runuser -u #{@user} -- git clone --quiet "$url" "$path.sbx-clone"
+  runuser -u #{@user} -- /bin/sh -c '#{@clone}' sh "$url" "$path.sbx-clone"
+  exec 3<&-
   mv "$path.sbx-clone" "$path"
-  unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0
   cd "$path"
   status=0
   runuser -u #{@user} -- /bin/bash -c 'exec > >(tee "$HOME/.claude-code-setup.log") 2>&1; exec /bin/bash -l -c "$1" setup' sh "$script" || status=$?
-  runuser -u #{@user} -- /bin/bash -l -c 'rm -rf "${XDG_CONFIG_HOME:-$HOME/.config}/tuist/credentials"'
+  for signal in TERM KILL; do
+    sleep 2
+    runuser -u #{@user} -- /bin/sh -c "kill -$signal -1" 2>/dev/null || true
+  done
+  find / /workspace -xdev -ignore_readdir_race -type f -path '*/tuist/credentials/*' -exec grep -q '"accessToken"' {} ';' -delete
   exit "$status"
   """
 
@@ -129,9 +143,9 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
   path=$1 url=$2 script=$3
   mkdir -p "$(dirname "$path")"
   rm -rf "$path" "$path.sbx-clone"
-  git clone --quiet "$url" "$path.sbx-clone"
+  /bin/sh -c '#{@clone}' sh "$url" "$path.sbx-clone"
+  exec 3<&-
   mv "$path.sbx-clone" "$path"
-  unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0
   cd "$path"
   exec /bin/bash -c 'exec > >(tee "$HOME/.claude-code-setup.log") 2>&1; exec /bin/bash -c "$1" setup' sh "$script"
   """
@@ -243,7 +257,8 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
   # with missing objects ("not a IncludeFileList node kind"), or, after the
   # flush, with an index whose trie crashed `tuist-cas-proxy` on its first
   # writes (`OnDiskTrieRawHashMap::insertLazy`, measured 2026-11). It also drops
-  # the session the CLI stored from the build's identity token, and the
+  # the session the CLI stored from the build's identity token, wherever the
+  # repository's mise configuration put it under the home directory, and the
   # simulators the script created, and stops the simulator services: a Mac
   # booted from the disks mounts the simulator runtimes at new paths, and the
   # devices and services the disks recorded left its runtimes unavailable
@@ -269,9 +284,10 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
                            path=$1 url=$2 script=$3
                            mkdir -p "$(dirname "$path")"
                            rm -rf "$path" "$path.sbx-clone"
-                           git clone --quiet "$url" "$path.sbx-clone"
+                           /bin/sh -c '#{@clone}' sh "$url" "$path.sbx-clone"
+                           exec 3<&-
                            mv "$path.sbx-clone" "$path"
-                           unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 GIT_TERMINAL_PROMPT
+                           unset GIT_TERMINAL_PROMPT
                            export TUIST_GENERATE_CACHE_PROFILE=none
                            cd "$path"
                            #{@link_metal_toolchain}
@@ -312,7 +328,10 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
                            if [ -d "$derived_data" ]; then
                              find "$derived_data" -type f -exec perl -e 'for (@ARGV) { open my $f, "<", $_ or die "$_: $!"; fcntl($f, 51, 0) or die "$_: $!" }' {} +
                            fi
-                           rm -rf "${XDG_CONFIG_HOME:-$HOME/.config}/tuist/credentials"
+                           for config in "${TUIST_XDG_CONFIG_HOME:-}" "${XDG_CONFIG_HOME:-}" "$HOME/.config"; do
+                             [ -z "$config" ] || rm -rf "$config/tuist/credentials"
+                           done
+                           find "$HOME" /private/tmp -type f -path '*/tuist/credentials/*' -exec grep -q '"accessToken"' {} ';' -exec rm -f {} ';' 2>/dev/null || true
                            xcrun simctl shutdown all >/dev/null 2>&1 || true
                            for device in $(devices); do
                              printf '%s\\n' "$image_devices" | grep -qxF "$device" || xcrun simctl delete "$device" >/dev/null 2>&1 || true
@@ -1059,7 +1078,6 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
     env =
       agent_environment.account
       |> Sandboxes.tuist_env(sandbox)
-      |> Map.merge(git_env)
       |> Map.put("GIT_TERMINAL_PROMPT", "0")
 
     # A Mac build's script signs in to Tuist as a session's does
@@ -1085,6 +1103,7 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
              script(build, agent_environment)
            ],
            env: env,
+           secrets: git_env,
            cwd: "/",
            timeout_ms: @build_timeout_ms
          }) do

@@ -11,6 +11,7 @@ defmodule Tuist.Guardian do
   alias Tuist.Accounts.User
   alias Tuist.Guardian.SecretFetcher
   alias Tuist.Projects.Project
+  alias Tuist.Sandboxes.CommandCredentials
 
   def subject_for_token(%User{id: id}, _claims) do
     sub = to_string(id)
@@ -48,8 +49,7 @@ defmodule Tuist.Guardian do
         user = load_user_from_claims(claims)
 
         cond do
-          Accounts.account_credentials_revoked?(account, claims) or
-              (user && Accounts.credentials_revoked?(user, claims)) ->
+          credentials_revoked?(account, user, claims) ->
             {:error, :credentials_revoked}
 
           # The token was the deleted organization's, not its person's.
@@ -85,6 +85,15 @@ defmodule Tuist.Guardian do
         {:ok, nil}
     end
   end
+
+  defp credentials_revoked?(account, user, claims) do
+    Accounts.account_credentials_revoked?(account, claims) or
+      (not is_nil(user) and Accounts.credentials_revoked?(user, claims)) or snapshot_build_ended?(claims)
+  end
+
+  # Saved disks may still hold the session of the build that made them.
+  defp snapshot_build_ended?(%{"snapshot_build_command_id" => id}), do: not CommandCredentials.snapshot_build_running?(id)
+  defp snapshot_build_ended?(_claims), do: false
 
   defp connection(%{"amp_workspace_connection_id" => id}) when is_integer(id), do: {:amp_workspace_connection, id}
   defp connection(%{"agent_environment_id" => id}) when is_integer(id), do: {:agent_environment, id}

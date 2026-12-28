@@ -457,6 +457,38 @@ defmodule Tuist.Sandboxes.CommandsTest do
     end
 
     @tag :tmp_dir
+    test "a command reads its secrets once, and no process around it holds them", %{tmp_dir: home} do
+      sandbox = sandbox_fixture(state: :running, node_name: "node-a")
+
+      # Runs the real start script.
+      stub(Nodes, :call, fn "node-a", "exec", %{cmd: ["/bin/bash", "-c", script], env: env}, _opts ->
+        {_output, code} = System.cmd("/bin/bash", ["-c", script], env: Map.put(env, "HOME", home), stderr_to_stdout: true)
+        {:ok, %{"exit_code" => code}}
+      end)
+
+      # `ps` shows the environment of the shell that wraps the command.
+      command = """
+      cat <&3 > "$HOME/first"; cat <&3 > "$HOME/second"
+      { env; ps eww -p $PPID; } > "$HOME/around"; touch "$HOME/done"
+      """
+
+      assert {:ok, _command} =
+               Commands.start(sandbox, %{
+                 command: command,
+                 cwd: home,
+                 env: %{"PLAIN" => "visible-value"},
+                 secrets: %{"TOKEN" => "basic c2VjcmV0=="}
+               })
+
+      assert Enum.any?(1..100, fn _attempt -> File.exists?(Path.join(home, "done")) or Process.sleep(50) != :ok end)
+      assert File.read!(Path.join(home, "first")) == "TOKEN=basic c2VjcmV0==\n"
+      assert File.read!(Path.join(home, "second")) == ""
+      around = File.read!(Path.join(home, "around"))
+      assert length(String.split(around, "PLAIN=visible-value")) == 3
+      refute around =~ "c2VjcmV0"
+    end
+
+    @tag :tmp_dir
     test "a start with wait_seconds answers a short command's output and exit in one guest call", %{tmp_dir: home} do
       sandbox = sandbox_fixture(state: :running, node_name: "node-a")
       calls = :counters.new(1, [])
