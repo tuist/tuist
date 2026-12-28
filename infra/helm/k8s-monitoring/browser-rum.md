@@ -245,10 +245,18 @@ patterns in the week ending December 25 at 09:55 UTC. Match the full version
 | 145 | Mac OS 10.15.7 | 1366×1366 | Cloudflare classified all five slow collector Ray IDs in the last day as automated. |
 | 148 | Windows 10, Linux unknown or Mac OS 10.15.7 | 1800×1125 | No recorded interactions across the viewport's 196 sessions. Most sampled collector requests were classified likely human. |
 | 159 | Linux unknown | 1919×992 | All 71 recorded interactions were keyboard events targeting the document body. Cloudflare classifications were mixed. |
+| 111 | Windows 10 | 1280×720 | Added December 28. In the week ending 12:00 UTC, 111 sessions reported no INP, no signed-in request and about one page view each. Of 51 collector Ray IDs found, 40 came from Tencent Cloud (AS132203) or AWS (AS14618) and the rest from Chinese carrier or IDC networks. Cloudflare classified all of them as likely human. |
+| 138 | Linux unknown | 1280×720 | Added December 28. The same week had 32 sessions with no INP and no signed-in request. All 10 Ray IDs found came from CHINANET Nanjing Jishan IDC (AS134756) or China Unicom (AS4837). |
 
 Browser metadata is self-reported. Real users can match, and automation can
 change profiles. Recheck session behavior and sampled collector Ray IDs before
 changing a profile. Do not carry a match forward to newer versions by default.
+Do not rely on Cloudflare's classification alone: it called the data-centre
+traffic behind the two December 28 profiles likely human. Chrome 159 on Linux
+at 1366×1366 matched the same session pattern, but its 28 sampled Ray IDs came
+from residential networks in about 25 countries, so it stays unlabelled.
+Chrome 159 on macOS at 1280×720 shares the viewport but had INP and signed-in
+sessions, so the viewport alone is not a signal.
 The collector Ray ID does not identify the document request.
 
 ### Coordinated marketing bursts (read-only)
