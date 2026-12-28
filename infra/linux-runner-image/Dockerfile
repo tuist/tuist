@@ -414,7 +414,7 @@ RUN . /etc/os-release \
 # from dl.k8s.io's `kubectl.sha256`, helm's from get.helm.sh's
 # `.sha256sum`, gh's from the release's `gh_<version>_checksums.txt`.
 # renovate: datasource=github-releases depName=kubernetes/kubernetes
-ARG KUBECTL_VERSION=1.37.0
+ARG KUBECTL_VERSION=1.38.0
 ARG KUBECTL_SHA256_AMD64=6129359f4e1f3848a5572ccb0b26cf28b8ca08cef38c95a765b2f64a2c961a2f
 ARG KUBECTL_SHA256_ARM64=922df28df248cc00a9e025f947704f1d1482de64ece54cfe57e61f19eaf1eef3
 # renovate: datasource=github-releases depName=helm/helm
