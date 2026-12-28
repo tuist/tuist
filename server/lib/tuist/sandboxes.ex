@@ -4541,19 +4541,6 @@ defmodule Tuist.Sandboxes do
     :ok
   end
 
-  defp retry_requested_delete(sandbox, id) do
-    # An expiring Mac that crashed may still hold simulators whose saved
-    # copy is whole; deleting it would take their rows.
-    if sandbox.simulator_host, do: Simulators.settle_host(sandbox)
-
-    with_sandbox_lock(id, fn ->
-      case get_sandbox_by_id(id) do
-        %Sandbox{state: :error, delete_requested_at: %DateTime{}} = sandbox -> delete(sandbox)
-        _ -> :ok
-      end
-    end)
-  end
-
   # Archiving deletes the jail after the row is archived; a node that missed
   # that delete still lists it.
   defp reconcile_reported(%Sandbox{state: :archived, id: id}, node_name, _reported), do: delete_orphan(node_name, id)
@@ -4672,6 +4659,19 @@ defmodule Tuist.Sandboxes do
     if idle_orb?(sandbox, attrs), do: enqueue_idle_orb_pause(sandbox)
 
     :ok
+  end
+
+  defp retry_requested_delete(sandbox, id) do
+    # An expiring Mac that crashed may still hold simulators whose saved
+    # copy is whole; deleting it would take their rows.
+    if sandbox.simulator_host, do: Simulators.settle_host(sandbox)
+
+    with_sandbox_lock(id, fn ->
+      case get_sandbox_by_id(id) do
+        %Sandbox{state: :error, delete_requested_at: %DateTime{}} = sandbox -> delete(sandbox)
+        _ -> :ok
+      end
+    end)
   end
 
   # A sandbox whose VM holds more than its request, which may need its
