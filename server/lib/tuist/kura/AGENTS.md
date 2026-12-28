@@ -91,8 +91,8 @@
   thin-capable. Use it once a region is being converted host by host, so new
   instances also land on thin-ready nodes.
 
-- [Volume-key providers](volume_keys/AGENTS.md) wrap shares with `tuist_root` roots.
-  `VolumeKeys.Rotation` rewraps the SAME plaintext shares with a
+- [Account keys](../account_keys/AGENTS.md), which volume passphrases derive from, wrap shares with `tuist_root` roots.
+  `AccountKeys.Rotation` rewraps the SAME plaintext shares with a
   pinned target, verification and compare-and-swap outside remote-call
   transactions. This envelope-only change is safe within a version; adding or
   removing a composite share is not. Include retired versions and retained

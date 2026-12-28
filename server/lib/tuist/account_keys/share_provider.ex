@@ -1,11 +1,11 @@
-defmodule Tuist.Kura.VolumeKeys.ShareProvider do
+defmodule Tuist.AccountKeys.ShareProvider do
   @moduledoc """
-  Wraps and unwraps one share of a Kura tenant key.
+  Wraps and unwraps one share of an account key (`Tuist.AccountKeys`).
 
   A share is stored as a map whose `"provider"` names the implementation that
   produced it; every other field belongs to that provider. `aad` binds the
-  ciphertext to the tenant, key version, and share position, so a share cannot
-  be moved to another tenant or slot.
+  ciphertext to the account, key version, and share position, so a share cannot
+  be moved to another account or slot.
   """
 
   @callback provider() :: String.t()

@@ -3142,7 +3142,7 @@ defmodule Tuist.Environment do
   Wrapping roots (`TUIST_KURA_VOLUME_ROOT_KEYS`), as `[{id, key}]`.
   The first wraps new shares; all entries decrypt.
   Prepending a replacement does not rewrap existing shares. Use
-  `Tuist.Kura.VolumeKeys.Rotation` before retiring a root, including backups.
+  `Tuist.AccountKeys.Rotation` before retiring a root, including backups.
 
   Outside canary/production an unset value derives a development root from
   secret_key_base. Canary/production require explicit roots.

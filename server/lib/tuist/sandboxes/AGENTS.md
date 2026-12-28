@@ -1094,7 +1094,7 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   account with `FeatureFlags.sandbox_sealed_archives_enabled?/2`, on a
   node whose hello sets `sealed_archives`, `with_seal/3` sends a `seal`
   key derived from the account's Kura tenant key
-  (`VolumeKeys.derive_key/4`, salt `tuist-sandbox-archive/v1`, ID
+  (`AccountKeys.derive_key/4`, salt `tuist-sandbox-archive/v1`, ID
   `<account_id>/<upload_id>`, which survives an offload); the row records
   `archive_seal` (`id`, `key_version`, never the key) only when the node
   answers `sealed`, and restores rederive the key for `restore_source/1`

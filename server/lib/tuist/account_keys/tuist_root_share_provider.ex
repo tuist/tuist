@@ -1,4 +1,4 @@
-defmodule Tuist.Kura.VolumeKeys.TuistRootShareProvider do
+defmodule Tuist.AccountKeys.TuistRootShareProvider do
   @moduledoc """
   Share provider backed by Tuist's root keys (`Tuist.Environment.kura_volume_root_keys/0`).
 
@@ -7,7 +7,7 @@ defmodule Tuist.Kura.VolumeKeys.TuistRootShareProvider do
   with a random 12-byte nonce and a 16-byte tag. Any configured root key can
   unwrap, selected by `key_id`.
   """
-  @behaviour Tuist.Kura.VolumeKeys.ShareProvider
+  @behaviour Tuist.AccountKeys.ShareProvider
 
   alias Tuist.Environment
 

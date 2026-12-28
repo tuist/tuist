@@ -107,10 +107,10 @@ defmodule Tuist.Sandboxes.Archives do
   """
   import Ecto.Query
 
+  alias Tuist.AccountKeys
   alias Tuist.Accounts.Account
   alias Tuist.Environment
   alias Tuist.FeatureFlags
-  alias Tuist.Kura.VolumeKeys
   alias Tuist.Repo
   alias Tuist.Runners.Sites
   alias Tuist.Sandboxes
@@ -2552,10 +2552,10 @@ defmodule Tuist.Sandboxes.Archives do
   defp with_seal(upload, account, node) do
     with true <- Map.get(node, :sealed_archives) == true,
          true <- FeatureFlags.sandbox_sealed_archives_enabled?(account),
-         true <- VolumeKeys.available?(),
-         {:ok, tenant_key} <- VolumeKeys.ensure_active_key(account),
+         true <- AccountKeys.available?(),
+         {:ok, tenant_key} <- AccountKeys.ensure_active_key(account),
          id = "#{account.id}/#{upload.upload_id}",
-         {:ok, key} <- VolumeKeys.derive_key(account, tenant_key, @archive_key_salt, id) do
+         {:ok, key} <- AccountKeys.derive_key(account, tenant_key, @archive_key_salt, id) do
       Map.put(upload, :seal, %{key: key, id: id, key_version: tenant_key.version})
     else
       {:error, reason} ->
@@ -2579,8 +2579,8 @@ defmodule Tuist.Sandboxes.Archives do
 
   defp restore_seal(%{archive_seal: %{"id" => id, "key_version" => version}, account_id: account_id}) do
     with %Account{} = account <- Repo.get(Account, account_id),
-         %{} = tenant_key <- VolumeKeys.key_version(account, version),
-         {:ok, key} <- VolumeKeys.derive_key(account, tenant_key, @archive_key_salt, id) do
+         %{} = tenant_key <- AccountKeys.key_version(account, version),
+         {:ok, key} <- AccountKeys.derive_key(account, tenant_key, @archive_key_salt, id) do
       {:ok, %{key: Base.encode64(key), id: id}}
     else
       {:error, _} = error -> error

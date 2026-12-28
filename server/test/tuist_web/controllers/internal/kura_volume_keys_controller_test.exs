@@ -2,12 +2,12 @@ defmodule TuistWeb.Internal.KuraVolumeKeysControllerTest do
   use TuistTestSupport.Cases.ConnCase, async: true
   use Mimic
 
+  alias Tuist.AccountKeys.Key
   alias Tuist.Environment
   alias Tuist.Kubernetes.Client
   alias Tuist.Kura.Server
   alias Tuist.Kura.VolumeKeys
   alias Tuist.Kura.VolumeKeys.MLKEM768
-  alias Tuist.Kura.VolumeKeys.TenantKey
   alias Tuist.Repo
   alias TuistTestSupport.Fixtures.AccountsFixtures
   alias TuistTestSupport.Fixtures.KuraFixtures
@@ -72,7 +72,7 @@ defmodule TuistWeb.Internal.KuraVolumeKeysControllerTest do
     passphrase = open(response, context)
 
     assert {:ok, ^passphrase} =
-             VolumeKeys.volume_passphrase(account, Repo.get_by!(TenantKey, account_id: account.id), @volume_id)
+             VolumeKeys.volume_passphrase(account, Repo.get_by!(Key, account_id: account.id), @volume_id)
 
     second = conn |> recycle() |> request(context) |> json_response(200)
     assert second["ephemeral_public_key"] != response["ephemeral_public_key"]
@@ -107,7 +107,7 @@ defmodule TuistWeb.Internal.KuraVolumeKeysControllerTest do
       assert conn |> request(context, %{"mlkem_public_key" => nil}) |> json_response(400) ==
                %{"error" => "v2_transport_refused"}
 
-      refute Repo.get_by(TenantKey, account_id: account.id)
+      refute Repo.get_by(Key, account_id: account.id)
     end
 
     test "are refused with 401 when the token does not authenticate", %{conn: conn} = context do
@@ -138,7 +138,7 @@ defmodule TuistWeb.Internal.KuraVolumeKeysControllerTest do
       assert byte_size(mlkem_ciphertext) == 1088
       assert_received {:mlkem, ^mlkem_public_key, {:ok, mlkem_shared, ^mlkem_ciphertext}}
 
-      key = Repo.get_by!(TenantKey, account_id: account.id)
+      key = Repo.get_by!(Key, account_id: account.id)
       {:ok, passphrase} = VolumeKeys.volume_passphrase(account, key, @volume_id)
       assert open_with(response, context, mlkem_shared) == passphrase
     end
@@ -177,7 +177,7 @@ defmodule TuistWeb.Internal.KuraVolumeKeysControllerTest do
       child_id = @volume_id <> "-unit-" <> @unit_id
       response = conn |> request(context, %{"volume_id" => child_id}) |> json_response(200)
       child_key = open(response, context, child_id)
-      key = Repo.get_by!(TenantKey, account_id: account.id)
+      key = Repo.get_by!(Key, account_id: account.id)
       assert {:ok, ^child_key} = VolumeKeys.volume_passphrase(account, key, child_id)
       assert :error = open(response, context, @volume_id)
       parent = conn |> recycle() |> request(context) |> json_response(200) |> open(context)

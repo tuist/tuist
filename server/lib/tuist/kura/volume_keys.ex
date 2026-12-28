@@ -6,47 +6,25 @@ defmodule Tuist.Kura.VolumeKeys do
   `kura-volumes.tuist.dev` CSI driver, which asks this module for the
   volume's passphrase whenever the volume is staged on a node.
 
-  ## Composite-share model
-
-  An account has a versioned tenant key (`Tuist.Kura.VolumeKeys.TenantKey`).
-  A version is a list of shares, each 32 random bytes wrapped by a
-  `Tuist.Kura.VolumeKeys.ShareProvider`. A volume passphrase is
-  HKDF-SHA256 over the concatenation of every unwrapped share, in order,
-  with salt `"kura-volume-key/v1"` and info `tenant_id <> <<0>> <> volume_id`,
-  so each volume has its own passphrase and producing any of them requires
-  every share of the version.
-
-  Each version currently has one Tuist-managed share, wrapped by the
-  `tuist_root` provider. Rewrapping changes only its envelope, preserving
-  plaintext and volume passphrases.
-  Future organization-managed KMS shares require a new key version. Revocation
-  prevents future unwraps; it does not close an already-open LUKS mapping.
-  Adding a provider is a new `ShareProvider` and an entry in the provider
-  table here; the stored shares carry their provider, so the schema does not
-  change.
-
-  Each share is bound to its tenant, version, and position through the AAD
-  `"kura-tenant-key/v1|" <> tenant_id <> "|" <> version <> "|" <> index`.
+  A volume passphrase is derived from the account's key (`Tuist.AccountKeys`)
+  with salt `"kura-volume-key/v1"` and the volume id, so each volume has its own
+  passphrase. Revoking a share prevents future unwraps; it does not close an
+  already-open LUKS mapping.
   """
   import Ecto.Query
 
+  alias Tuist.AccountKeys
+  alias Tuist.AccountKeys.HKDF
+  alias Tuist.AccountKeys.Key
   alias Tuist.Accounts.Account
   alias Tuist.Environment
   alias Tuist.Kubernetes.Client
-  alias Tuist.Kura.Identity
   alias Tuist.Kura.Server
-  alias Tuist.Kura.VolumeKeys.HKDF
   alias Tuist.Kura.VolumeKeys.MLKEM768
-  alias Tuist.Kura.VolumeKeys.TenantKey
-  alias Tuist.Kura.VolumeKeys.TuistRootShareProvider
   alias Tuist.Repo
 
   require Logger
 
-  @providers %{"tuist_root" => TuistRootShareProvider}
-  @share_bytes 32
-  @passphrase_bytes 32
-  @tenant_key_aad_prefix "kura-tenant-key/v1|"
   @volume_key_salt "kura-volume-key/v1"
   @hybrid_transport_info "kura-volume-key-transport/v3"
   @transport_nonce_bytes 12
@@ -62,61 +40,6 @@ defmodule Tuist.Kura.VolumeKeys do
   @kubernetes_timeout_ms 5_000
   @child_volume_id_format ~r/\A(pvc-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})-unit-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\z/
   @volume_id_format ~r/\A[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?\z/
-
-  def available?, do: match?({:ok, _, _}, wrapping_target())
-
-  @doc "Returns the configured provider and pinned wrapping key identifier, never key material."
-  def wrapping_target do
-    case Environment.kura_volume_root_keys() do
-      [{key_id, _} | _] -> {:ok, "tuist_root", key_id}
-      [] -> {:error, :root_keys_unavailable}
-    end
-  end
-
-  @doc """
-  Rewraps one persisted key's Tuist-managed shares without changing plaintext,
-  version, order or volume passphrases. `target` pins the operator's intended
-  destination as `{provider, key_id}`. Remote work runs outside a DB transaction;
-  the final compare-and-swap refuses concurrent changes. Safe to retry after a
-  crash. Active AND retired versions must be processed before retiring a root.
-  """
-  def rewrap_key(id, {provider, key_id} = target) do
-    with {:ok, ^provider, ^key_id} <- wrapping_target(),
-         %TenantKey{} = key <- Repo.get(TenantKey, id),
-         %Account{} = account <- Repo.get(Account, key.account_id),
-         {:ok, shares} <- rewrap_shares(Identity.tenant_id(account), key, target) do
-      {count, _} =
-        Repo.update_all(from(k in TenantKey, where: k.id == ^key.id and k.shares == ^key.shares),
-          set: [shares: shares, updated_at: DateTime.utc_now(:second)]
-        )
-
-      if count == 1, do: :ok, else: {:error, :concurrent_key_change}
-    else
-      nil -> {:error, :key_not_found}
-      {:error, _} = error -> error
-      _ -> {:error, :wrapping_target_changed}
-    end
-  end
-
-  defp rewrap_shares(tenant_id, %TenantKey{version: version, shares: shares}, {name, key_id}) do
-    target = Map.fetch!(@providers, name)
-
-    shares
-    |> Enum.with_index()
-    |> Enum.reduce_while({:ok, []}, fn {share, index}, {:ok, result} ->
-      aad = share_aad(tenant_id, version, index)
-
-      with {:ok, source} <- share_provider(share),
-           {:ok, <<_::256>> = plaintext} <- source.unwrap(share, aad),
-           {:ok, %{"provider" => ^name, "key_id" => ^key_id} = wrapped} <- target.wrap(plaintext, aad),
-           {:ok, ^plaintext} <- target.unwrap(wrapped, aad) do
-        {:cont, {:ok, result ++ [wrapped]}}
-      else
-        {:error, _} = error -> {:halt, error}
-        _ -> {:halt, {:error, :rewrap_verification_failed}}
-      end
-    end)
-  end
 
   @doc """
   Issues the passphrase of `volume_id`, sealed to `client_public_key` with the
@@ -159,43 +82,10 @@ defmodule Tuist.Kura.VolumeKeys do
   end
 
   @doc """
-  Returns the account's active tenant key, creating version 1 when the account
-  has none. Concurrent first calls converge on whichever insert won.
-  """
-  def ensure_active_key(%Account{} = account) do
-    case active_key(account) do
-      %TenantKey{} = key -> {:ok, key}
-      nil -> create_active_key(account)
-    end
-  end
-
-  def active_key(%Account{id: account_id}) do
-    Repo.one(from(k in TenantKey, where: k.account_id == ^account_id and k.state == :active))
-  end
-
-  def key_version(%Account{id: account_id}, version) when is_integer(version) do
-    Repo.one(from(k in TenantKey, where: k.account_id == ^account_id and k.version == ^version))
-  end
-
-  @doc """
   The 32-byte passphrase of `volume_id` under `tenant_key`.
   """
-  def volume_passphrase(%Account{} = account, %TenantKey{} = tenant_key, volume_id) when is_binary(volume_id),
-    do: derive_key(account, tenant_key, @volume_key_salt, volume_id)
-
-  @doc """
-  A 32-byte key for `id` under `tenant_key`, as `volume_passphrase/3` but
-  with `salt` naming what it is for, so keys for one purpose never equal
-  keys for another. Sandbox archives use it (`Tuist.Sandboxes.Archives`).
-  """
-  def derive_key(%Account{id: account_id} = account, %TenantKey{account_id: account_id} = tenant_key, salt, id)
-      when is_binary(salt) and is_binary(id) do
-    tenant_id = Identity.tenant_id(account)
-
-    with {:ok, shares} <- unwrap_shares(tenant_id, tenant_key) do
-      {:ok, HKDF.derive(IO.iodata_to_binary(shares), salt, tenant_id <> <<0>> <> id, @passphrase_bytes)}
-    end
-  end
+  def volume_passphrase(%Account{} = account, %Key{} = tenant_key, volume_id) when is_binary(volume_id),
+    do: AccountKeys.derive_key(account, tenant_key, @volume_key_salt, volume_id)
 
   @doc """
   The token audience that authorizes a request for `client_public_key` and
@@ -337,76 +227,6 @@ defmodule Tuist.Kura.VolumeKeys do
 
   defp transport_key(_server_public_key), do: {:error, :invalid_server_public_key}
 
-  defp create_active_key(account) do
-    tenant_id = Identity.tenant_id(account)
-    version = next_version(account)
-
-    with {:ok, shares} <- wrap_shares(tenant_id, version) do
-      %{account_id: account.id, version: version, shares: shares, state: :active}
-      |> TenantKey.create_changeset()
-      |> Repo.insert()
-      |> case do
-        {:ok, key} ->
-          {:ok, key}
-
-        {:error, %Ecto.Changeset{} = changeset} ->
-          case active_key(account) do
-            %TenantKey{} = key -> {:ok, key}
-            nil -> {:error, changeset}
-          end
-      end
-    end
-  end
-
-  defp next_version(%Account{id: account_id}) do
-    (Repo.one(from(k in TenantKey, where: k.account_id == ^account_id, select: max(k.version))) || 0) + 1
-  end
-
-  defp wrap_shares(tenant_id, version) do
-    with {:ok, provider, _key_id} <- wrapping_target() do
-      wrap_shares(tenant_id, version, [Map.fetch!(@providers, provider)])
-    end
-  end
-
-  defp wrap_shares(tenant_id, version, providers) do
-    providers
-    |> Enum.with_index()
-    |> Enum.reduce_while({:ok, []}, fn {provider, index}, {:ok, shares} ->
-      plaintext = :crypto.strong_rand_bytes(@share_bytes)
-
-      case provider.wrap(plaintext, share_aad(tenant_id, version, index)) do
-        {:ok, share} -> {:cont, {:ok, shares ++ [share]}}
-        {:error, _} = error -> {:halt, error}
-      end
-    end)
-  end
-
-  defp unwrap_shares(tenant_id, %TenantKey{version: version, shares: shares}) do
-    shares
-    |> Enum.with_index()
-    |> Enum.reduce_while({:ok, []}, fn {share, index}, {:ok, plaintexts} ->
-      with {:ok, provider} <- share_provider(share),
-           {:ok, plaintext} <- provider.unwrap(share, share_aad(tenant_id, version, index)) do
-        {:cont, {:ok, plaintexts ++ [plaintext]}}
-      else
-        {:error, _} = error -> {:halt, error}
-      end
-    end)
-  end
-
-  defp share_provider(%{"provider" => name}) do
-    case Map.fetch(@providers, name) do
-      {:ok, provider} -> {:ok, provider}
-      :error -> {:error, :unknown_share_provider}
-    end
-  end
-
-  defp share_provider(_share), do: {:error, :unknown_share_provider}
-
-  defp share_aad(tenant_id, version, index) do
-    @tenant_key_aad_prefix <> tenant_id <> "|" <> Integer.to_string(version) <> "|" <> Integer.to_string(index)
-  end
-
   defp validate_volume_id(volume_id) when is_binary(volume_id) do
     if Regex.match?(@volume_id_format, volume_id), do: :ok, else: {:error, :invalid_volume_id}
   end
@@ -417,7 +237,7 @@ defmodule Tuist.Kura.VolumeKeys do
   defp validate_public_key(_public_key), do: {:error, :invalid_public_key}
 
   defp ensure_available do
-    if available?() do
+    if AccountKeys.available?() do
       :ok
     else
       Logger.error("[Kura.VolumeKeys] root keys are not configured; refusing to issue volume keys")
@@ -548,11 +368,11 @@ defmodule Tuist.Kura.VolumeKeys do
     end
   end
 
-  defp tenant_key(account, nil), do: ensure_active_key(account)
+  defp tenant_key(account, nil), do: AccountKeys.ensure_active_key(account)
 
   defp tenant_key(account, version) when is_integer(version) do
-    case key_version(account, version) do
-      %TenantKey{} = key -> {:ok, key}
+    case AccountKeys.key_version(account, version) do
+      %Key{} = key -> {:ok, key}
       nil -> {:error, :key_version_not_found}
     end
   end

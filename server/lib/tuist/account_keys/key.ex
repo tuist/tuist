@@ -1,11 +1,11 @@
-defmodule Tuist.Kura.VolumeKeys.TenantKey do
+defmodule Tuist.AccountKeys.Key do
   @moduledoc """
-  One version of a Kura tenant key: the wrapped shares whose plaintexts,
-  concatenated in order, are the input keying material every volume
-  passphrase of the account is derived from. At most one version per account
-  is `:active`; `:retired` versions stay unwrappable for volumes built under
-  them. Deleting the account deletes its rows, preventing future issuance.
-  Already-open mappings and historical backups have separate lifecycles.
+  One version of an account key (`Tuist.AccountKeys`): the wrapped shares whose
+  plaintexts, concatenated in order, are the input keying material the
+  account's other keys are derived from. At most one version per account is
+  `:active`; `:retired` versions stay unwrappable for what was encrypted under
+  them. Deleting the account deletes its rows, preventing future derivation.
+  Already-open Kura volumes and historical backups have separate lifecycles.
   """
   use Ecto.Schema
 

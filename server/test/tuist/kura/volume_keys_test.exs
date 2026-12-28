@@ -2,13 +2,14 @@ defmodule Tuist.Kura.VolumeKeysTest do
   use TuistTestSupport.Cases.DataCase, async: true
   use Mimic
 
+  alias Tuist.AccountKeys
+  alias Tuist.AccountKeys.HKDF
+  alias Tuist.AccountKeys.Key
+  alias Tuist.AccountKeys.Rotation
+  alias Tuist.AccountKeys.TuistRootShareProvider
   alias Tuist.Environment
   alias Tuist.Kura.VolumeKeys
-  alias Tuist.Kura.VolumeKeys.HKDF
   alias Tuist.Kura.VolumeKeys.MLKEM768
-  alias Tuist.Kura.VolumeKeys.Rotation
-  alias Tuist.Kura.VolumeKeys.TenantKey
-  alias Tuist.Kura.VolumeKeys.TuistRootShareProvider
   alias Tuist.Repo
   alias TuistTestSupport.Fixtures.AccountsFixtures
 
@@ -23,7 +24,7 @@ defmodule Tuist.Kura.VolumeKeysTest do
       account: account,
       root_key: old_root
     } do
-      {:ok, key} = VolumeKeys.ensure_active_key(account)
+      {:ok, key} = AccountKeys.ensure_active_key(account)
       {:ok, before} = VolumeKeys.volume_passphrase(account, key, "pvc-a")
       new_root = :crypto.strong_rand_bytes(32)
       stub(Environment, :kura_volume_root_keys, fn -> [{"root-b", new_root}, {"root-a", old_root}] end)
@@ -32,7 +33,7 @@ defmodule Tuist.Kura.VolumeKeysTest do
       assert [%{key_id: "root-b", shares: 1}] = Rotation.inventory()
       stub(Environment, :kura_volume_root_keys, fn -> [{"root-b", new_root}] end)
       assert VolumeKeys.volume_passphrase(account, Repo.reload!(key), "pvc-a") == {:ok, before}
-      assert :ok = VolumeKeys.rewrap_key(key.id, {"tuist_root", "root-b"})
+      assert :ok = AccountKeys.rewrap_key(key.id, {"tuist_root", "root-b"})
       assert VolumeKeys.volume_passphrase(account, Repo.reload!(key), "pvc-a") == {:ok, before}
 
       # Restoring a pre-migration DB backup still requires the old root.
@@ -42,9 +43,9 @@ defmodule Tuist.Kura.VolumeKeysTest do
     end
 
     test "missing source key leaves the stored row unchanged", %{account: account} do
-      {:ok, key} = VolumeKeys.ensure_active_key(account)
+      {:ok, key} = AccountKeys.ensure_active_key(account)
       stub(Environment, :kura_volume_root_keys, fn -> [{"root-b", :crypto.strong_rand_bytes(32)}] end)
-      assert {:error, :unknown_root_key} = VolumeKeys.rewrap_key(key.id, {"tuist_root", "root-b"})
+      assert {:error, :unknown_root_key} = AccountKeys.rewrap_key(key.id, {"tuist_root", "root-b"})
 
       assert {:error, %{reason: :unknown_root_key, progress: %{processed: 0, after_id: nil, done: false}}} =
                Rotation.batch({"tuist_root", "root-b"})
@@ -53,9 +54,9 @@ defmodule Tuist.Kura.VolumeKeysTest do
     end
 
     test "pins the intended target and includes retired versions", %{account: account, root_key: old_root} do
-      {:ok, key} = VolumeKeys.ensure_active_key(account)
-      Repo.update_all(from(k in TenantKey, where: k.id == ^key.id), set: [state: :retired])
-      {:ok, active} = VolumeKeys.ensure_active_key(account)
+      {:ok, key} = AccountKeys.ensure_active_key(account)
+      Repo.update_all(from(k in Key, where: k.id == ^key.id), set: [state: :retired])
+      {:ok, active} = AccountKeys.ensure_active_key(account)
       new_root = :crypto.strong_rand_bytes(32)
       stub(Environment, :kura_volume_root_keys, fn -> [{"root-b", new_root}, {"root-a", old_root}] end)
       assert {:error, :wrapping_target_changed} = Rotation.batch({"tuist_root", "wrong"})
@@ -108,37 +109,37 @@ defmodule Tuist.Kura.VolumeKeysTest do
 
   describe "ensure_active_key/1" do
     test "creates version 1 once and returns it afterwards", %{account: account} do
-      result = VolumeKeys.ensure_active_key(account)
-      assert {:ok, %TenantKey{version: 1, state: :active, shares: [share]} = key} = result
+      result = AccountKeys.ensure_active_key(account)
+      assert {:ok, %Key{version: 1, state: :active, shares: [share]} = key} = result
       assert %{"provider" => "tuist_root", "key_id" => "root-a"} = share
 
-      assert {:ok, %TenantKey{id: id}} = VolumeKeys.ensure_active_key(account)
+      assert {:ok, %Key{id: id}} = AccountKeys.ensure_active_key(account)
       assert id == key.id
-      assert Repo.aggregate(from(k in TenantKey, where: k.account_id == ^account.id), :count) == 1
+      assert Repo.aggregate(from(k in Key, where: k.account_id == ^account.id), :count) == 1
     end
 
     test "returns the winner when another request created the key first", %{account: account} do
-      {:ok, winner} = VolumeKeys.ensure_active_key(account)
+      {:ok, winner} = AccountKeys.ensure_active_key(account)
 
       assert {:error, %Ecto.Changeset{}} =
                %{account_id: account.id, version: 2, shares: winner.shares, state: :active}
-               |> TenantKey.create_changeset()
+               |> Key.create_changeset()
                |> Repo.insert()
 
-      assert {:ok, %TenantKey{id: id}} = VolumeKeys.ensure_active_key(account)
+      assert {:ok, %Key{id: id}} = AccountKeys.ensure_active_key(account)
       assert id == winner.id
     end
 
     test "deleting the account deletes its keys", %{account: account} do
-      {:ok, key} = VolumeKeys.ensure_active_key(account)
+      {:ok, key} = AccountKeys.ensure_active_key(account)
       Repo.delete!(account)
-      assert Repo.get(TenantKey, key.id) == nil
+      assert Repo.get(Key, key.id) == nil
     end
   end
 
   describe "volume_passphrase/3" do
     test "is a deterministic 32-byte secret per volume", %{account: account} do
-      {:ok, key} = VolumeKeys.ensure_active_key(account)
+      {:ok, key} = AccountKeys.ensure_active_key(account)
 
       assert {:ok, passphrase} = VolumeKeys.volume_passphrase(account, key, "pvc-a")
       assert byte_size(passphrase) == 32
@@ -148,7 +149,7 @@ defmodule Tuist.Kura.VolumeKeysTest do
     end
 
     test "is HKDF over the unwrapped shares, bound to the tenant", %{account: account} do
-      {:ok, %TenantKey{shares: [share]} = key} = VolumeKeys.ensure_active_key(account)
+      {:ok, %Key{shares: [share]} = key} = AccountKeys.ensure_active_key(account)
       tenant_id = account.kura_tenant_id
       {:ok, secret} = TuistRootShareProvider.unwrap(share, "kura-tenant-key/v1|#{tenant_id}|1|0")
 
@@ -157,7 +158,7 @@ defmodule Tuist.Kura.VolumeKeysTest do
     end
 
     test "refuses shares moved to another tenant", %{account: account} do
-      {:ok, key} = VolumeKeys.ensure_active_key(account)
+      {:ok, key} = AccountKeys.ensure_active_key(account)
       other = AccountsFixtures.account_fixture()
 
       assert VolumeKeys.volume_passphrase(other, %{key | account_id: other.id}, "pvc-a") ==

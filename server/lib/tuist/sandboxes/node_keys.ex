@@ -10,7 +10,7 @@ defmodule Tuist.Sandboxes.NodeKeys do
   ServiceAccount; see "Encrypted store" in
   `infra/tart-kubelet/macos-sandboxes.md`). Both ask this module for the
   node's key every time they open the store; the key lives only here, wrapped
-  by Kura's root keys (`Tuist.Kura.VolumeKeys.TuistRootShareProvider`) with the AAD
+  by Kura's root keys (`Tuist.AccountKeys.TuistRootShareProvider`) with the AAD
   `"sandbox-node-key/v1|" <> node_name <> "|" <> version`.
 
   A node's key is 32 random bytes created on its first request. It is per node,
@@ -27,16 +27,17 @@ defmodule Tuist.Sandboxes.NodeKeys do
   ML-KEM-768 key for the hybrid v3 seal, and its audience names both keys; one
   without it is refused after authentication.
 
-  Root rotation: `Tuist.Kura.VolumeKeys.Rotation` rewraps Kura tenant keys
+  Root rotation: `Tuist.AccountKeys.Rotation` rewraps Kura tenant keys
   only. Rewrap these rows too before retiring a root, or every sandbox node
   loses its data on its next restart.
   """
   import Ecto.Query
 
+  alias Tuist.AccountKeys
+  alias Tuist.AccountKeys.TuistRootShareProvider
   alias Tuist.Environment
   alias Tuist.Kubernetes.Client
   alias Tuist.Kura.VolumeKeys
-  alias Tuist.Kura.VolumeKeys.TuistRootShareProvider
   alias Tuist.Repo
   alias Tuist.Sandboxes.NodeKey
 
@@ -166,7 +167,7 @@ defmodule Tuist.Sandboxes.NodeKeys do
 
   defp ensure_available do
     cond do
-      not VolumeKeys.available?() ->
+      not AccountKeys.available?() ->
         Logger.error("[Sandboxes.NodeKeys] root keys are not configured; refusing to issue node keys")
         {:error, :root_keys_unavailable}
 

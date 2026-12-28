@@ -1,4 +1,4 @@
-defmodule Tuist.Kura.VolumeKeys.Rotation do
+defmodule Tuist.AccountKeys.Rotation do
   @moduledoc """
   Bounded, resumable root rewrap. Results contain identifiers/counts only.
   Run on a release with the old decrypt keys and the new wrapping target.
@@ -7,8 +7,8 @@ defmodule Tuist.Kura.VolumeKeys.Rotation do
   """
   import Ecto.Query
 
-  alias Tuist.Kura.VolumeKeys
-  alias Tuist.Kura.VolumeKeys.TenantKey
+  alias Tuist.AccountKeys
+  alias Tuist.AccountKeys.Key
   alias Tuist.Repo
 
   def inventory do
@@ -29,14 +29,14 @@ defmodule Tuist.Kura.VolumeKeys.Rotation do
     after_id = Keyword.get(opts, :after_id)
 
     with true <- is_integer(limit) and limit in 1..100,
-         {:ok, ^provider, ^key_id} <- VolumeKeys.wrapping_target() do
-      query = from(k in TenantKey, order_by: k.id, limit: ^limit, select: k.id)
+         {:ok, ^provider, ^key_id} <- AccountKeys.wrapping_target() do
+      query = from(k in Key, order_by: k.id, limit: ^limit, select: k.id)
       query = if after_id, do: from(k in query, where: k.id > ^after_id), else: query
       ids = Repo.all(query)
       initial = %{processed: 0, after_id: after_id, done: length(ids) < limit}
 
       Enum.reduce_while(ids, {:ok, initial}, fn id, {:ok, progress} ->
-        case VolumeKeys.rewrap_key(id, target) do
+        case AccountKeys.rewrap_key(id, target) do
           :ok -> {:cont, {:ok, %{progress | processed: progress.processed + 1, after_id: id}}}
           {:error, reason} -> {:halt, {:error, %{reason: reason, key_id: id, progress: %{progress | done: false}}}}
         end

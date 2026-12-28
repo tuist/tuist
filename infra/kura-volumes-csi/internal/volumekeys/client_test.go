@@ -34,7 +34,7 @@ import (
 const testVolumeID = "pvc-0b5a7f7e-3c1d-4b8e-9f2a-6d4c1e2b3a59"
 
 // rfc5869 is an independent HKDF-SHA256, matching the server's
-// Tuist.Kura.VolumeKeys.HKDF, so the test does not reuse SealingKey.
+// Tuist.AccountKeys.HKDF, so the test does not reuse SealingKey.
 func rfc5869(ikm, salt, info []byte, length int) []byte {
 	extract := hmac.New(sha256.New, salt)
 	extract.Write(ikm)

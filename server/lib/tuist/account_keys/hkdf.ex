@@ -1,4 +1,4 @@
-defmodule Tuist.Kura.VolumeKeys.HKDF do
+defmodule Tuist.AccountKeys.HKDF do
   @moduledoc """
   HKDF-SHA256 (RFC 5869).
   """

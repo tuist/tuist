@@ -49,12 +49,12 @@ workflow is not delivered here.
    Store only identifiers in the change record, never key material.
 2. Prepend the new root to `KURA_VOLUME_ROOT_KEYS`, keeping every old root, and
    deploy. Wait until every web replica runs with the new configuration.
-3. On the release, inspect `Tuist.Kura.VolumeKeys.Rotation.inventory/0`.
+3. On the release, inspect `Tuist.AccountKeys.Rotation.inventory/0`.
    It reports provider, wrapping identifier, active/retired state and counts.
 4. Run a single batch pinned to the expected destination, initially with limit 1:
 
    ```elixir
-   Tuist.Kura.VolumeKeys.Rotation.batch({"tuist_root", "<new-root-id>"}, limit: 1)
+   Tuist.AccountKeys.Rotation.batch({"tuist_root", "<new-root-id>"}, limit: 1)
    ```
 
    Each operation unwraps, rewraps and verifies the same plaintext before

@@ -1,7 +1,7 @@
-defmodule Tuist.Kura.VolumeKeys.HKDFTest do
+defmodule Tuist.AccountKeys.HKDFTest do
   use ExUnit.Case, async: true
 
-  alias Tuist.Kura.VolumeKeys.HKDF
+  alias Tuist.AccountKeys.HKDF
 
   test "matches RFC 5869 test case 1" do
     ikm = :binary.copy(<<0x0B>>, 22)
