@@ -133,7 +133,7 @@ Tuist 會喺專用嘅大小限制快取中，將提供者嘅簽名密鑰快取�
 
 ### AI 代理平台 {#ai-agent-platforms}
 
-此 **AI 代理平台（Workload Authorization Grant）** 範本會建立另一種政策。佢會信任代理平台（例如 Claude Managed Agents），平台內嘅代理會透過 MCP 伺服器交換 Workload Authorization Grant，以取得帳戶嘅唯讀存取權限，而唔係 CI 存取權限。設定時只需要發行者 URL 同選擇性 claims：Tuist 會自動探索發行者嘅金鑰，並要求發送至呢個實例嘅 grant 中，`aud_tenant` 必須指定該帳戶。請參閱 [AI 代理平台上嘅代理](/en/docs/guides/features/agentic-coding/mcp#workload-authorization-grants).
+此 **AI 代理平台（Workload Authorization Grant）** 此模板會建立另一種政策。它信任代理平台（例如 Claude Managed Agents），其代理透過 MCP 伺服器以 Workload Authorization Grants 換取帳戶的唯讀存取權，而非 CI 存取權。它需要一個發行者 URL 及至少一個由平台簽署的 claim（例如 `tenant`）：Tuist 會探索發行者的金鑰，並要求發送至此實例的授權，且其 `aud_tenant` 必須指定該帳戶。請參閱 [AI 代理平台上嘅代理](/en/docs/guides/features/agentic-coding/mcp#workload-authorization-grants).
 
 ### Bitrise {#bitrise}
 

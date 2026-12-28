@@ -282,7 +282,7 @@ Bir platformun ajanlarını bir hesaba kabul etmek için:
 
    Yanıtın `auth.issuer` değeri, kuruluşunuzun kimlik sağlayıcı URL'sidir, örneğin `https://identity.anthropic.com/issuers/iss_...`. Kuruluşun her `wag` kimlik bilgisi bunu paylaşır.
 2. Tuist'te, hesabın **Ayarlar → Kimlik Doğrulama → İş Yükü Kimlikleri**, seçin **Güven politikası ekle**, ve **Yapay zeka ajanı platformu (İş Yükü Yetkilendirme Hibesi)** şablonunu seçin. Hesap yöneticisi olmalısınız. Kimlik sağlayıcı URL'sini platformun döndürdüğü şekilde tam olarak yapıştırın; bu bir anahtar kümesi veya keşif belgesi URL'si değildir.
-3. İsteğe bağlı olarak, politikanın hangi ajanları kabul ettiğini daraltan talepler ekleyin, örneğin `{"workspace": "wrkspc_..."}` veya `{"agent_id": "agent_..."}`. Talepler olmadan, kimlik sağlayıcının her ajanı kabul edilir.
+3. Platformun imzaladığı en az bir claim ekleyin; bu, politikayı ajanlarınıza daraltır: Claude Managed Agents için, issuer URL'nizin sonundaki ID ile `{"tenant": "iss_..."}` veya daha dar kapsamlı bir `{"workspace": "wrkspc_..."}` ya da `{"agent_id": "agent_..."}`. Bazı platformlar tek bir issuer altında her müşteri için imza atar ve her müşteri kendi `aud_tenant` değerini seçer, bu nedenle bir politika `aud_tenant` değerini sabitleyemez, `scope` veya `nickname` ve claim içermeyen bir politika hiçbir ajanı kabul etmez.
 
 Platform kimlik bilgileri düzenlenemez, bu nedenle Tuist hesabını yeniden adlandırırsanız, kimlik bilgisini yeni tanıtıcıyı adlandıran bir taneyle değiştirin; o zamana kadar platformun hibeleri reddedilir.
 
@@ -290,7 +290,7 @@ Tuist, kimlik sağlayıcının imzalama anahtarlarını aynı kimlik sağlayıc�
 
 Erişim belirteci, Model Context Protocol uç noktası aracılığıyla hesabın her projesini okur ve başka bir şey yapmaz: `mcp` grubunun okuma kapsamlarına sahiptir, veriyi değiştiren hiçbir kapsama sahip değildir ve REST API tarafından kabul edilmez. 10 dakika sonra sona erer ve yenileme belirteci yoktur; platform bunun yerine yeni bir hibe imzalar. Politikanın kaldırılması yeni değişimleri durdurur.
 
-Bir değişim başarısız olduğunda, `error_description` bir Tuist hesap yöneticisinin mi yoksa ajan platformunun mu harekete geçmesi gerektiğini belirtir ve bir yöneticinin düzeltmesi gereken hatalar `error_uri` içinde bu bölüme bağlanır. Claude Managed Agents, reddedilen bir değişimi bir `mcp_authentication_failed_error` oturum olayı olarak bildirir ve Tuist'in araçları olmadan tura devam eder.
+Bir değişim başarısız olduğunda, `error_description` neyin kontrol edileceğini söyler ve `error_uri` içinde bu bölüme bağlantı verir. Bir grant'ın imzası doğrulanana kadar, issuer için politikası olmayan bir hesap da dahil olmak üzere her hata aynı yanıtı alır, bu nedenle imzasız istekler hangi hesapların hangi platformlara güvendiğini öğrenemez. Hesap yöneticileri, Tuist loglarında ajanın issuer ve subject bilgileriyle birlikte reddedilen ve kabul edilen değişimleri görebilir ve her politika değişikliği, kimin yaptığıyla birlikte kaydedilir. Claude Managed Agents, reddedilen bir değişimi `mcp_authentication_failed_error` oturum olayı olarak bildirir ve Tuist araçları olmadan tura devam eder.
 
 ## Araç kullanım analizleri
 

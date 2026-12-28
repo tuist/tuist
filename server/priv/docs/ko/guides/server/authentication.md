@@ -133,7 +133,7 @@ Tuist는 전용 크기 제한 캐시에서 성공적으로 가져온 후 최대 
 
 ### AI 에이전트 플랫폼 {#ai-agent-platforms}
 
-이  **AI 에이전트 플랫폼(Workload Authorization Grant)** 템플릿은 다른 종류의 정책을 생성합니다. 이 정책은 Claude Managed Agents와 같은 에이전트 플랫폼을 신뢰하며, 해당 플랫폼의 에이전트는 CI 접근이 아닌 MCP 서버를 통해 계정에 대한 읽기 전용 접근 권한을 얻기 위해 Workload Authorization Grant를 교환합니다. 발급자 URL과 선택적 클레임만 받습니다. Tuist는 발급자의 키를 검색하고, `aud_tenant`가 계정을 지정하는 이 인스턴스로 주소가 지정된 grant를 요구합니다. 다음 참조 [AI 에이전트 플랫폼의 에이전트](/en/docs/guides/features/agentic-coding/mcp#workload-authorization-grants).
+이  **AI 에이전트 플랫폼(Workload Authorization Grant)** 템플릿은 다른 종류의 정책을 생성합니다. Claude Managed Agents와 같은 에이전트 플랫폼을 신뢰하며, 해당 에이전트는 CI 접근이 아닌 MCP 서버를 통해 계정에 대한 읽기 전용 접근 권한을 얻기 위해 Workload Authorization Grant를 교환합니다. 이 정책은 발급자 URL과 플랫폼이 서명하는 `tenant`와 같은 최소 하나의 클레임을 인자로 받습니다. Tuist는 발급자의 키를 검색하고, 이 인스턴스를 대상으로 하며 `aud_tenant`가 계정을 가리키는 권한 부여를 요구합니다. 자세한 내용은 [AI 에이전트 플랫폼의 에이전트](/en/docs/guides/features/agentic-coding/mcp#workload-authorization-grants).
 
 ### Bitrise {#bitrise}
 

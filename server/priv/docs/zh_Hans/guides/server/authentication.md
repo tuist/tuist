@@ -133,7 +133,7 @@ Tuist 在专用的大小受限缓存中，将提供商的签名密钥缓存最�
 
 ### AI 代理平台 {#ai-agent-platforms}
 
-此 **AI 代理平台（Workload Authorization Grant）** 模板会创建一种不同类型的策略。它信任代理平台（如 Claude Managed Agents），其代理通过 MCP 服务器使用 Workload Authorization Grant 换取对账户的只读访问权限，而非 CI 访问权限。它仅需一个颁发者 URL 和可选的声明：Tuist 会获取颁发者的密钥，并要求寻址到本实例的授权中，其 `aud_tenant` 必须指定该账户。请参阅 [AI 代理平台上的代理](/en/docs/guides/features/agentic-coding/mcp#workload-authorization-grants).
+此 **AI 代理平台（Workload Authorization Grant）** 该模板创建了一种不同类型的策略。它信任智能体平台（如 Claude Managed Agents），其智能体通过 MCP 服务器使用工作负载授权授予换取账户的只读访问权限，而非 CI 访问权限。它需要一个颁发者 URL 以及平台签名的至少一个声明，例如 `tenant`：Tuist 会发现颁发者的密钥，并要求寻址到该实例的授权授予中的 `aud_tenant` 指定该账户。请参阅 [AI 代理平台上的代理](/en/docs/guides/features/agentic-coding/mcp#workload-authorization-grants).
 
 ### Bitrise {#bitrise}
 

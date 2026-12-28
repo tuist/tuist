@@ -797,7 +797,7 @@ msgstr "透過 Slack 及電郵"
 msgid "Via shared Slack channel"
 msgstr "透過共用 Slack 頻道"
 
-#: lib/tuist_web/components/workload_identities.ex:307 lib/tuist_web/live/account_settings_live.ex:21 lib/tuist_web/live/account_settings_live.ex:73 lib/tuist_web/live/account_settings_live.ex:267 lib/tuist_web/live/account_token_live.ex:19 lib/tuist_web/live/account_tokens_live.ex:28 lib/tuist_web/live/authentication_settings_live.ex:112 lib/tuist_web/live/billing_live.ex:20 lib/tuist_web/live/cache_live.ex:19 lib/tuist_web/live/images_live.ex:408 lib/tuist_web/live/members_live.ex:20 lib/tuist_web/live/sandbox_settings_live.ex:61 lib/tuist_web/live/user_permissions_live.ex:38 lib/tuist_web/live/webhook_event_live.ex:22 lib/tuist_web/live/webhook_live.ex:26 lib/tuist_web/live/webhooks_live.ex:15
+#: lib/tuist_web/components/workload_identities.ex:319 lib/tuist_web/live/account_settings_live.ex:21 lib/tuist_web/live/account_settings_live.ex:73 lib/tuist_web/live/account_settings_live.ex:267 lib/tuist_web/live/account_token_live.ex:19 lib/tuist_web/live/account_tokens_live.ex:28 lib/tuist_web/live/authentication_settings_live.ex:112 lib/tuist_web/live/billing_live.ex:20 lib/tuist_web/live/cache_live.ex:19 lib/tuist_web/live/images_live.ex:408 lib/tuist_web/live/members_live.ex:20 lib/tuist_web/live/sandbox_settings_live.ex:61 lib/tuist_web/live/user_permissions_live.ex:38 lib/tuist_web/live/webhook_event_live.ex:22 lib/tuist_web/live/webhook_live.ex:26 lib/tuist_web/live/webhooks_live.ex:15
 #, elixir-autogen, elixir-format
 msgid "You are not authorized to perform this action."
 msgstr "你無權執行此操作。"
@@ -2691,17 +2691,17 @@ msgstr "Runners 讀取"
 msgid "Runners write"
 msgstr "Runners 寫入"
 
-#: lib/tuist_web/components/workload_identities.ex:144
+#: lib/tuist_web/components/workload_identities.ex:148
 #, elixir-autogen, elixir-format
 msgid "A JSON object with 1 to 10 claims. Values must be strings, integers, or booleans and match exactly."
 msgstr "包含 1 至 10 個聲明嘅 JSON 物件。值必須為字串、整數或布林值，並須完全相符。"
 
-#: lib/tuist_web/components/workload_identities.html.heex:26 lib/tuist_web/components/workload_identities.html.heex:33 lib/tuist_web/components/workload_identities.html.heex:186
+#: lib/tuist_web/components/workload_identities.html.heex:26 lib/tuist_web/components/workload_identities.html.heex:33 lib/tuist_web/components/workload_identities.html.heex:185
 #, elixir-autogen, elixir-format
 msgid "Add trust policy"
 msgstr "新增信任政策"
 
-#: lib/tuist_web/components/workload_identities.html.heex:180
+#: lib/tuist_web/components/workload_identities.html.heex:179
 #, elixir-autogen, elixir-format
 msgid "Advanced configuration"
 msgstr "進階設定"
@@ -2711,27 +2711,27 @@ msgstr "進階設定"
 msgid "Application ID"
 msgstr "應用程式 ID"
 
-#: lib/tuist_web/components/workload_identities.html.heex:151 lib/tuist_web/components/workload_identities.html.heex:235
+#: lib/tuist_web/components/workload_identities.html.heex:150 lib/tuist_web/components/workload_identities.html.heex:234
 #, elixir-autogen, elixir-format
 msgid "Audience"
 msgstr "受眾"
 
-#: lib/tuist_web/components/workload_identities.ex:139 lib/tuist_web/components/workload_identities.html.heex:135 lib/tuist_web/components/workload_identities.html.heex:239
+#: lib/tuist_web/components/workload_identities.ex:143 lib/tuist_web/components/workload_identities.html.heex:135 lib/tuist_web/components/workload_identities.html.heex:238
 #, elixir-autogen, elixir-format
 msgid "Claims"
 msgstr "聲明"
 
-#: lib/tuist_web/components/workload_identities.ex:166
+#: lib/tuist_web/components/workload_identities.ex:178
 #, elixir-autogen, elixir-format
 msgid "Claims must be a JSON object."
 msgstr "聲明必須為 JSON 物件。"
 
-#: lib/tuist_web/components/workload_identities.ex:174
+#: lib/tuist_web/components/workload_identities.ex:186
 #, elixir-autogen, elixir-format
 msgid "Claims must be valid JSON of at most 8 KiB."
 msgstr "聲明必須為有效嘅 JSON，且大小不得超過 8 KiB。"
 
-#: lib/tuist_web/components/workload_identities.ex:169
+#: lib/tuist_web/components/workload_identities.ex:181
 #, elixir-autogen, elixir-format
 msgid "Claims must be valid JSON."
 msgstr "聲明必須為有效嘅 JSON。"
@@ -2741,17 +2741,17 @@ msgstr "聲明必須為有效嘅 JSON。"
 msgid "Custom provider"
 msgstr "自訂提供者"
 
-#: lib/tuist_web/components/workload_identities.ex:74
+#: lib/tuist_web/components/workload_identities.ex:78
 #, elixir-autogen, elixir-format
 msgid "Enter a valid Fly.io organization slug and numeric organization and application IDs."
 msgstr "請輸入有效嘅 Fly.io 組織 slug，以及數字格式嘅組織同應用程式 ID。"
 
-#: lib/tuist_web/components/workload_identities.ex:124 lib/tuist_web/components/workload_identities.html.heex:127 lib/tuist_web/components/workload_identities.html.heex:223
+#: lib/tuist_web/components/workload_identities.ex:128 lib/tuist_web/components/workload_identities.html.heex:127 lib/tuist_web/components/workload_identities.html.heex:222
 #, elixir-autogen, elixir-format
 msgid "Issuer URL"
 msgstr "發行者 URL"
 
-#: lib/tuist_web/components/workload_identities.ex:131 lib/tuist_web/components/workload_identities.html.heex:227
+#: lib/tuist_web/components/workload_identities.ex:135 lib/tuist_web/components/workload_identities.html.heex:226
 #, elixir-autogen, elixir-format
 msgid "JWKS URL"
 msgstr "JWKS URL"
@@ -2776,22 +2776,22 @@ msgstr "正式環境服務"
 msgid "Template"
 msgstr "範本"
 
-#: lib/tuist_web/components/workload_identities.ex:98
+#: lib/tuist_web/components/workload_identities.ex:102
 #, elixir-autogen, elixir-format
 msgid "The trust policy could not be added."
 msgstr "無法新增信任原則。"
 
-#: lib/tuist_web/components/workload_identities.ex:68
+#: lib/tuist_web/components/workload_identities.ex:72
 #, elixir-autogen, elixir-format
 msgid "Trust policy added."
 msgstr "已新增信任原則。"
 
-#: lib/tuist_web/components/workload_identities.ex:113
+#: lib/tuist_web/components/workload_identities.ex:117
 #, elixir-autogen, elixir-format
 msgid "Trust policy not found."
 msgstr "找不到信任原則。"
 
-#: lib/tuist_web/components/workload_identities.ex:110
+#: lib/tuist_web/components/workload_identities.ex:114
 #, elixir-autogen, elixir-format
 msgid "Trust policy removed."
 msgstr "已移除信任原則。"
@@ -2801,12 +2801,12 @@ msgstr "已移除信任原則。"
 msgid "Workload identities"
 msgstr "工作負載身分"
 
-#: lib/tuist_web/components/workload_identities.html.heex:164
+#: lib/tuist_web/components/workload_identities.html.heex:163
 #, elixir-autogen, elixir-format
 msgid "Your manual changes override this template. Review the advanced configuration."
 msgstr "你的手動變更會覆蓋此範本。請檢閱進階設定。"
 
-#: lib/tuist_web/components/workload_identities.html.heex:254
+#: lib/tuist_web/components/workload_identities.html.heex:256
 #, elixir-autogen, elixir-format
 msgid "Access: all current and future projects in this account."
 msgstr "存取權限：此帳戶中所有現有同未來嘅專案。"
@@ -2816,7 +2816,7 @@ msgstr "存取權限：此帳戶中所有現有同未來嘅專案。"
 msgid "Allow trusted workloads to access all current and future projects in this account without long-lived tokens."
 msgstr "允許受信任嘅工作負載存取此帳戶中所有現有同未來嘅專案，而無需長期有效嘅權杖。"
 
-#: lib/tuist_web/components/workload_identities.html.heex:216
+#: lib/tuist_web/components/workload_identities.html.heex:215
 #, elixir-autogen, elixir-format
 msgid "Remove %{name}"
 msgstr "移除 %{name}"
@@ -2826,7 +2826,7 @@ msgstr "移除 %{name}"
 msgid "Set up workload authentication"
 msgstr "設定工作負載驗證"
 
-#: lib/tuist_web/components/workload_identities.html.heex:260
+#: lib/tuist_web/components/workload_identities.html.heex:262
 #, elixir-autogen, elixir-format
 msgid "Created %{time}"
 msgstr "建立於 %{time}"
@@ -3551,30 +3551,15 @@ msgstr "你嘅 Tuist 帳戶用嚟存取儲存庫嘅 GitHub 帳戶已更改。"
 msgid "AI agent platform (Workload Authorization Grant)"
 msgstr "AI agent 平台 (Workload Authorization Grant)"
 
-#: lib/tuist_web/components/workload_identities.html.heex:248
+#: lib/tuist_web/components/workload_identities.html.heex:250
 #, elixir-autogen, elixir-format
 msgid "Access: read-only, through the MCP server, to all current and future projects in this account."
 msgstr "存取權限：透過 MCP 伺服器，唯讀存取呢個帳戶入面所有現有同未來嘅項目。"
-
-#: lib/tuist_web/components/workload_identities.html.heex:241
-#, elixir-autogen, elixir-format
-msgid "Every agent of this issuer"
-msgstr "呢個發行者嘅每個 agent"
-
-#: lib/tuist_web/components/workload_identities.html.heex:141
-#, elixir-autogen, elixir-format
-msgid "Leave empty to trust every agent of this issuer, or narrow access with exact claims such as a workspace or agent ID."
-msgstr "留空以信任呢個發行者嘅每個 agent，或者用準確嘅宣告（例如 workspace 或 agent ID）嚟收窄存取權限。"
 
 #: lib/tuist_web/components/workload_identities.html.heex:78
 #, elixir-autogen, elixir-format
 msgid "Agents from this platform get read-only access to this account's projects through the Tuist MCP server. On the platform's credential, set aud_tenant to %{handle}."
 msgstr "呢個平台嘅 agent 會透過 Tuist MCP 伺服器獲得呢個帳戶項目嘅唯讀存取權限。喺平台嘅憑證上，將 aud_tenant 設為 %{handle}。"
-
-#: lib/tuist_web/components/workload_identities.html.heex:136
-#, elixir-autogen, elixir-format
-msgid "(Optional)"
-msgstr "（選填）"
 
 #: lib/tuist_web/controllers/bazel_chatgpt_controller.ex:52
 #, elixir-autogen, elixir-format
@@ -4353,3 +4338,18 @@ msgstr "邀請已失效"
 #, elixir-autogen, elixir-format
 msgid "The person who invited you can no longer invite people with this role. Please ask an admin of the organization to resend the invitation."
 msgstr "邀請你嘅人已經無法再邀請擁有呢個角色嘅人。請聯絡機構管理員重新發送邀請。"
+
+#: lib/tuist_web/components/workload_identities.ex:165
+#, elixir-autogen, elixir-format
+msgid "Add at least one claim the agent platform signs, such as tenant, workspace or agent_id."
+msgstr "加入至少一個代理平台簽署嘅聲明，例如 tenant、workspace 或 agent_id。"
+
+#: lib/tuist_web/components/workload_identities.html.heex:140
+#, elixir-autogen, elixir-format
+msgid "At least one exact claim the agent platform signs, such as your tenant ID, a workspace or an agent ID. aud_tenant, scope and nickname are set by the platform's customer and can't be used."
+msgstr "至少一個代理平台簽署嘅準確聲明，例如你嘅 tenant ID、workspace 或 agent ID。aud_tenant、scope 同 nickname 由平台客戶設定，無法使用。"
+
+#: lib/tuist_web/components/workload_identities.html.heex:240
+#, elixir-autogen, elixir-format
+msgid "None. This policy admits no agent until it's replaced by one with a claim."
+msgstr "無。呢個政策唔會接受任何代理，直到被帶有聲明嘅政策取代。"

@@ -133,7 +133,7 @@ Değişim başarısız olursa, veren (issuer), hedef kitle (audience) ve ilkedek
 
 ### Yapay zeka ajan platformları {#ai-agent-platforms}
 
-Bu **Yapay zeka ajan platformu (Workload Authorization Grant)** şablonu farklı bir politika türü oluşturur. Claude Managed Agents gibi bir ajan platformunu güvenilir kabul eder; bu platformun ajanları, Workload Authorization Grant'lerini kullanarak CI erişimi için değil, MCP sunucusu üzerinden hesaba salt okunur erişim elde ederler. Yalnızca bir veren URL'si ve isteğe bağlı talepler alır: Tuist, verenin anahtarlarını keşfeder ve bu örneğe yöneltilmiş, `aud_tenant` alanı hesabı belirten izinleri gerektirir. Bkz. [Yapay zeka ajan platformlarındaki ajanlar](/en/docs/guides/features/agentic-coding/mcp#workload-authorization-grants).
+Bu **Yapay zeka ajan platformu (Workload Authorization Grant)** şablon, farklı bir politika türü oluşturur. Claude Managed Agents gibi bir ajan platformuna güvenir; bu platformun ajanları, CI erişimi için değil, MCP sunucusu aracılığıyla hesaba salt okunur erişim sağlamak için İş Yükü Yetkilendirme İzinlerini takas eder. Bir issuer URL'si ve platformun imzaladığı `tenant` gibi en az bir claim alır: Tuist, issuer anahtarlarını keşfeder ve bu örneğe hitaben düzenlenen, `aud_tenant` alanı hesabı belirten izinleri şart koşar. Bkz. [Yapay zeka ajan platformlarındaki ajanlar](/en/docs/guides/features/agentic-coding/mcp#workload-authorization-grants).
 
 ### Bitrise {#bitrise}
 

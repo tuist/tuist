@@ -282,7 +282,7 @@ Para permitir el acceso de los agentes de una plataforma a una cuenta:
 
    El campo `auth.issuer` de la respuesta es la URL del emisor de tu organización, como `https://identity.anthropic.com/issuers/iss_...`. Todas las credenciales `wag` de la organización lo comparten.
 2. En Tuist, abre los **Ajustes → Autenticación → Identidades de carga de trabajo**, selecciona **Añadir política de confianza**, y elige la **plataforma de agentes de IA (Workload Authorization Grant)** . Debes ser administrador de la cuenta. Pega la URL del emisor exactamente como la devolvió la plataforma; no es un conjunto de claves ni una URL de documento de descubrimiento.
-3. Opcionalmente, añade claims que limiten qué agentes admite la política, como `{"workspace": "wrkspc_..."}` o `{"agent_id": "agent_..."}`. Sin claims, se admite a cualquier agente del emisor.
+3. Añade al menos un claim que firme la plataforma, lo que restringe la política a tus agentes: para Claude Managed Agents, `{"tenant": "iss_..."}` con el ID al final de tu URL de emisor, o uno más restrictivo como `{"workspace": "wrkspc_..."}` o `{"agent_id": "agent_..."}`. Algunas plataformas firman para todos los clientes bajo un mismo emisor, y cada cliente elige su propio `aud_tenant`, por lo que una política no puede fijar `aud_tenant`, `scope` o `nickname`, y una política sin claims no admite ningún agente.
 
 Las credenciales de la plataforma no se pueden editar, así que si cambias el nombre de la cuenta de Tuist, reemplaza la credencial por una que incluya el nuevo identificador; hasta entonces, la plataforma rechazará los grants.
 
@@ -290,7 +290,7 @@ Tuist lee las claves de firma del emisor desde su documento de descubrimiento de
 
 El token de acceso lee todos los proyectos de la cuenta a través del endpoint de Model Context Protocol y nada más: tiene los scopes de lectura del grupo `mcp`, ninguno que modifique datos, y no es aceptado por la API REST. Expira a los 10 minutos y no tiene refresh token; en su lugar, la plataforma firma un nuevo grant. Eliminar la política detiene nuevos intercambios.
 
-Cuando un intercambio falla, `error_description` indica si debe actuar un administrador de la cuenta de Tuist o la plataforma de agentes, y los errores que debe corregir un administrador enlazan a esta sección en `error_uri`. Claude Managed Agents reporta un intercambio rechazado como un evento de sesión `mcp_authentication_failed_error` y continúa el turno sin las herramientas de Tuist.
+Cuando un intercambio falla, `error_description` indica qué revisar y enlaza a esta sección en `error_uri`. Hasta que se verifica la firma de un grant, cualquier fallo, incluida una cuenta sin política para el emisor, recibe la misma respuesta, por lo que las peticiones no firmadas no pueden averiguar qué cuentas confían en qué plataformas. Los administradores de la cuenta pueden ver los intercambios rechazados y aceptados, junto con el emisor y el sujeto del agente, en los logs de Tuist, y cada cambio de política queda registrado indicando quién lo realizó. Claude Managed Agents reporta un intercambio rechazado como un evento de sesión `mcp_authentication_failed_error` y continúa el turno sin las herramientas de Tuist.
 
 ## Analíticas de uso de herramientas
 

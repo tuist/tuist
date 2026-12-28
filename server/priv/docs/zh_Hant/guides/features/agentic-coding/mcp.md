@@ -282,7 +282,7 @@ Tuist 的 Linux 沙箱不會自動為你新增伺服器：它們內建了使用�
 
    回應的 `auth.issuer` 是您組織的簽發者 URL，例如 `https://identity.anthropic.com/issuers/iss_...`。組織的每個 `wag` 憑證都共用此 URL。
 2. 在 Tuist 中，開啟帳戶的 **設定 → 驗證 → 工作負載身分**, 選取 **新增信任政策**, 並選擇 **AI 代理平台 (工作負載授權授予)** 範本。您必須是帳戶管理員。完全按照平台傳回的內容貼上簽發者 URL；它不是金鑰組或探索文件 URL。
-3. 選擇性地新增宣告以縮小政策允許的代理範圍，例如 `{"workspace": "wrkspc_..."}` 或 `{"agent_id": "agent_..."}`。若沒有宣告，則會允許簽發者的所有代理。
+3. 新增至少一個平台簽署的宣告，將政策範圍縮小至您的代理：對於 Claude Managed Agents，請使用 `{"tenant": "iss_..."}` 並填入發行者 URL 末尾的 ID，或使用範圍更小的 `{"workspace": "wrkspc_..."}` 或 `{"agent_id": "agent_..."}`。部分平台會在單一發行者下為所有客戶進行簽署，且各客戶會選擇自己的 `aud_tenant`，因此政策無法鎖定 `aud_tenant`, `scope` 或 `nickname`，且未包含任何宣告的政策不會允許任何代理。
 
 平台憑證無法編輯，因此如果您重新命名 Tuist 帳戶，請將憑證替換為包含新代號的憑證；在此之前，平台的授權將被拒絕。
 
@@ -290,7 +290,7 @@ Tuist 從其 OpenID Connect 探索文件中讀取簽發者的簽章金鑰，該�
 
 存取權杖透過 Model Context Protocol 端點讀取帳戶的每個專案，僅此而已：它具有 `mcp` 群組的讀取範圍，沒有任何變更資料的範圍，且 REST API 不接受它。它在 10 分鐘後過期，且沒有重新整理權杖；平台會改為簽發新的授權。移除政策會停止新的交換。
 
-當交換失敗時，`error_description` 會說明是需要 Tuist 帳戶管理員還是代理平台採取行動，且管理員必須修正的錯誤會在 `error_uri` 中連結到此章節。Claude Managed Agents 會將拒絕的交換回報為 `mcp_authentication_failed_error` 工作階段事件，並在沒有 Tuist 工具的情況下繼續該回合。
+當交換失敗時，`error_description` 會說明需要檢查的事項，並在 `error_uri` 中提供連結指向此章節。在授權的簽章驗證通過前，所有失敗情況（包含帳戶未設定該發行者的政策）都會收到相同的回應，因此未簽署的請求無法探知哪些帳戶信任哪些平台。帳戶管理員可在 Tuist 的紀錄中查看被拒絕與接受的交換紀錄，以及代理的發行者與主體資訊，且每次政策變更皆會記錄執行人員。Claude Managed Agents 會將遭拒絕的交換回報為 `mcp_authentication_failed_error` 工作階段事件，並在沒有 Tuist 工具的情況下繼續執行該回合。
 
 ## 工具使用分析
 
