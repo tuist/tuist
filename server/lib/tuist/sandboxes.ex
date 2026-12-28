@@ -4536,22 +4536,22 @@ defmodule Tuist.Sandboxes do
        ) do
     # Off the socket process, which `Nodes.call/4` would deadlock, and under
     # the lock so a delete that already removed the row is not repeated.
-    if delete_retry_due?(sandbox) do
-      Tasks.run_async(fn ->
-        # An expiring Mac that crashed may still hold simulators whose saved
-        # copy is whole; deleting it would take their rows.
-        if sandbox.simulator_host, do: Simulators.settle_host(sandbox)
-
-        with_sandbox_lock(id, fn ->
-          case get_sandbox_by_id(id) do
-            %Sandbox{state: :error, delete_requested_at: %DateTime{}} = sandbox -> delete(sandbox)
-            _ -> :ok
-          end
-        end)
-      end)
-    end
+    if delete_retry_due?(sandbox), do: Tasks.run_async(fn -> retry_requested_delete(sandbox, id) end)
 
     :ok
+  end
+
+  defp retry_requested_delete(sandbox, id) do
+    # An expiring Mac that crashed may still hold simulators whose saved
+    # copy is whole; deleting it would take their rows.
+    if sandbox.simulator_host, do: Simulators.settle_host(sandbox)
+
+    with_sandbox_lock(id, fn ->
+      case get_sandbox_by_id(id) do
+        %Sandbox{state: :error, delete_requested_at: %DateTime{}} = sandbox -> delete(sandbox)
+        _ -> :ok
+      end
+    end)
   end
 
   # Archiving deletes the jail after the row is archived; a node that missed
