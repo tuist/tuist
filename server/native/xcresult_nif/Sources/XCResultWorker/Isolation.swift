@@ -236,7 +236,11 @@ enum Isolation {
                 let path = "\(root)/\(group)/\(name)"
                 var information = stat()
                 guard lstat(path, &information) == 0, information.st_uid == account else { continue }
-                try reclaim(path, owner: 0)
+                // Still the account's until it is gone: a folder given to root and then not deleted,
+                // because the removal failed or the supervisor was killed, would no longer be found
+                // here, and macOS would keep handing it to the account, which can no longer write
+                // to its own `T`.
+                try reclaim(path, owner: account)
                 try system("/bin/rm", ["-rf", path])
             }
         }
