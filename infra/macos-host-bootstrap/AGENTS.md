@@ -44,14 +44,21 @@ For legacy orphaned writers and old macOS kernels, see the provider's
 Restarting tailscaled takes the host off the tailnet, which every cluster
 connection to it (sandbox port relays, SSH, VNC, metrics) goes through, so
 `installTailscale` probes first (`tailscale_converged.go`) and reinstalls only
-when something differs. The skip check is strict: the binaries, the launchd
-plist, the applied-config marker (credential digest, ephemeral, hostname, tags,
+when something differs, logging the reason. The skip check is strict: the
+binaries, the launchd plist, the applied-config marker (a digest of the
+fleet-wide reinstall script, the credential digest, ephemeral, hostname, tags,
 accept-routes), the daemon's prefs, a running launchd job, `BackendState`
-Running, online and a tailnet IPv4 must all match. Anything unreadable counts as
-a difference, so a broken host is repaired. The reinstall removes the marker
-before it stops tailscaled and writes it only after `up` succeeds. A takeover
-always reinstalls. Add any new `tailscale up` setting to both the marker and
-the prefs comparison, with a test case under both login shells.
+Running, online and a tailnet IPv4 must all match. The prefs include the ones
+`up --reset` puts back (shields-up off, no exit node, no advertised routes,
+tailnet DNS on), so a setting changed on the host by hand is not kept. Anything
+unreadable counts as a difference, so a broken host is repaired, and so does a
+probe that does not finish within `tailscaleProbeTimeout` (30s): the CLI has no
+timeout of its own, and a hung tailscaled would otherwise hold every update
+until its deadline. The reinstall removes the marker before it stops tailscaled
+and writes it only after `up` succeeds. A takeover always reinstalls. An edit
+to the reinstall script reaches every host through the marker's script digest.
+A new per-host setting still goes in the marker, and a new pref in the prefs
+comparison, each with a test case under both login shells.
 
 ## Tart app
 
