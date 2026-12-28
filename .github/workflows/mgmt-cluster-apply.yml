@@ -67,7 +67,12 @@ on:
       - 'infra/k8s/mgmt/talos/patches/**'
       - 'infra/k8s/mgmt/talos-patcher.yaml'
       - 'infra/mise/tasks/mgmt/**'
-      - 'infra/helm/k8s-monitoring/**'
+      # The chart's inputs only: alert-rule JSON, its tests and the runbooks
+      # beside it are outside the chart (its .helmignore).
+      - 'infra/helm/k8s-monitoring/Chart.*'
+      - 'infra/helm/k8s-monitoring/values.yaml'
+      - 'infra/helm/k8s-monitoring/values-management.yaml'
+      - 'infra/helm/k8s-monitoring/templates/**'
       - '.github/workflows/mgmt-cluster-apply.yml'
   # Access-path replacements require a qualified manual run.
   workflow_dispatch:

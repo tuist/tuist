@@ -26,6 +26,9 @@ on:
       - infra/certificate-trust/policy.json
       - infra/certificate-trust/pem-store.sh
       - infra/helm/symptoms/**
+      # Documentation is neither in the image nor in the chart's render.
+      - '!symptoms/**/*.md'
+      - '!infra/helm/symptoms/**/*.md'
       - .github/scripts/production-source-guard.sh
       - .github/scripts/production-source-guard.test.sh
       - .github/workflows/symptoms-deployment.yml
