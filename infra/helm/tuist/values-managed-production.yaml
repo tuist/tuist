@@ -1796,10 +1796,6 @@ rackFleet:
   enabled: true
   site: ber1
   env: production
-  # macOS kills node_exporter at launch on larch-runner-a02 and ber1-runner-b03
-  # over its code signature. On the three ber1 Macs the host sensors job has
-  # stopped writing readings.
-  metricsJobRepairHosts: [larch-runner-a02, ber1-runner-b03, ber1-runner-b05, ber1-runner-b06]
   # Pins each VM's port on the shared network bridge to its own MAC and address,
   # so one VM cannot take a sibling's address towards the Actions cache (X5-06).
   # Every ber1 and larch rack Mac that serves production enforces; `observe`

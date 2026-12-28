@@ -14,7 +14,7 @@ import (
 // because it is the reader: a missing directory is a scrape error even on a
 // host that runs no sensors job.
 func TestRenderNodeExporterScript_ReadsTheHostSensorsTextfile(t *testing.T) {
-	out := renderNodeExporterScript(Config{})
+	out := renderNodeExporterScript()
 	created := false
 	for _, line := range strings.Split(out, "\n") {
 		if strings.HasPrefix(line, "sudo mkdir -p ") && strings.Contains(line, " "+hostSensorsDir) {
@@ -35,7 +35,7 @@ func TestRenderNodeExporterScript_ReadsTheHostSensorsTextfile(t *testing.T) {
 }
 
 func TestRenderNodeExporterScript_SignsTheBinaryBeforeStartingIt(t *testing.T) {
-	out := renderNodeExporterScript(Config{RepairMetricsJobs: true})
+	out := renderNodeExporterScript()
 	last := -1
 	for _, step := range []string{
 		"sudo tee /usr/local/bin/node_exporter ",
@@ -157,16 +157,14 @@ func TestHostSensorsInstall_RegistersARefusedJobAgain(t *testing.T) {
 	)
 	for name, tc := range map[string]struct {
 		printed  string
-		repair   bool
 		failures string
 		want     []string
 	}{
-		"refused":                   {"last exit code = 78: EX_CONFIG", true, "0", []string{restart, remove, register}},
-		"refused at the next start": {"properties = needs LWCR update | has LWCR", true, "0", []string{restart, remove, register}},
-		"label still held":          {"last exit code = 78: EX_CONFIG", true, "2", []string{restart, remove, register, register, register}},
-		"never registers":           {"last exit code = 78: EX_CONFIG", true, "9", []string{restart, remove, register, register, register, register, register}},
-		"healthy":                   {"last exit code = 0", true, "0", []string{restart}},
-		"refused, not enabled":      {"last exit code = 78: EX_CONFIG", false, "0", []string{restart}},
+		"refused":                   {"last exit code = 78: EX_CONFIG", "0", []string{restart, remove, register}},
+		"refused at the next start": {"properties = needs LWCR update | has LWCR", "0", []string{restart, remove, register}},
+		"label still held":          {"last exit code = 78: EX_CONFIG", "2", []string{restart, remove, register, register, register}},
+		"never registers":           {"last exit code = 78: EX_CONFIG", "9", []string{restart, remove, register, register, register, register, register}},
+		"healthy":                   {"last exit code = 0", "0", []string{restart}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			bin := t.TempDir()
@@ -184,7 +182,7 @@ esac`,
 					t.Fatal(err)
 				}
 			}
-			cmd := exec.Command("bash", "-c", renderHostSensorsInstallScript(Config{RepairMetricsJobs: tc.repair}))
+			cmd := exec.Command("bash", "-c", renderHostSensorsInstallScript())
 			cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"), "CALLS="+calls, "PRINTED="+tc.printed, "FAILURES="+tc.failures)
 			if out, err := cmd.CombinedOutput(); err != nil {
 				t.Fatalf("install: %v\n%s", err, out)

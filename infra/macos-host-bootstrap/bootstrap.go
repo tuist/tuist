@@ -484,11 +484,6 @@ type Config struct {
 	// Empty leaves it off.
 	VMNetworkGuard string
 
-	// RepairMetricsJobs re-signs node_exporter after installing it and
-	// re-registers a host sensors job launchd refuses to start. Temporary: it
-	// lets chosen rack hosts take the change before every host does.
-	RepairMetricsJobs bool
-
 	// HostSSHCAPublicKey is the public half of Tuist's host SSH CA
 	// (`ssh-ed25519 …`), whose private half only tuist-ops holds. Set, it
 	// lets the hidden tuist-diag user accept certificates for this host's
@@ -946,7 +941,7 @@ func hostConfigMaterial(cfg Config) string {
 		{"tailscale", renderTailscaleScript(cfg)},
 		{"tailscale-probe", renderTailscaleProbeScript(hostTailscaleLayout)},
 		{"tailscale-marker", renderTailscaleMarkerScript(hostTailscaleLayout)},
-		{"node-exporter", renderNodeExporterScript(cfg)},
+		{"node-exporter", renderNodeExporterScript()},
 		{"tailnet-resolver", renderTailnetResolverScript()},
 		{"local-network-allowlist", renderLocalNetworkAllowlistScript()},
 		{"software-update-policy", renderSoftwareUpdatePolicyScript()},
@@ -2856,7 +2851,7 @@ func installNodeExporter(ctx context.Context, client *ssh.Client, cfg Config) er
 	if len(cfg.NodeExporterBinary) == 0 || cfg.TailscaleAuthKey == "" {
 		return nil
 	}
-	return RunCommandWithStdin(ctx, client, renderNodeExporterScript(cfg), bytes.NewReader(cfg.NodeExporterBinary))
+	return RunCommandWithStdin(ctx, client, renderNodeExporterScript(), bytes.NewReader(cfg.NodeExporterBinary))
 }
 
 // logShippingConfigured reports whether the CHART asked for host logs: the
@@ -3282,14 +3277,7 @@ done
 `
 }
 
-func renderNodeExporterScript(cfg Config) string {
-	resign := ""
-	if cfg.RepairMetricsJobs {
-		resign = `# Re-sign for the same reason as the log shipper: after an overwrite at the
-# same inode, the kernel can kill the next launch as OS_REASON_CODESIGNING.
-sudo codesign --force --sign - /usr/local/bin/node_exporter
-`
-	}
+func renderNodeExporterScript() string {
 	// The textfile collector serves the readings the host sensors job writes
 	// (host_sensors.go). The directory is created here, by the reader, because
 	// a missing directory is a scrape error on a host without that job.
@@ -3297,7 +3285,10 @@ sudo codesign --force --sign - /usr/local/bin/node_exporter
 sudo mkdir -p /usr/local/bin ` + hostSensorsDir + `
 sudo tee /usr/local/bin/node_exporter >/dev/null
 sudo chmod 0755 /usr/local/bin/node_exporter
-` + resign + `sudo tee /usr/local/bin/tuist-node-exporter-wrapper >/dev/null <<'WRAPPER'
+# Re-sign for the same reason as the log shipper: after an overwrite at the
+# same inode, the kernel can kill the next launch as OS_REASON_CODESIGNING.
+sudo codesign --force --sign - /usr/local/bin/node_exporter
+sudo tee /usr/local/bin/tuist-node-exporter-wrapper >/dev/null <<'WRAPPER'
 #!/bin/sh
 # Resolve the Mac mini's tailnet IPv4 fresh on every (re)start so
 # Tailscale daemon restarts that re-allocate the address still leave

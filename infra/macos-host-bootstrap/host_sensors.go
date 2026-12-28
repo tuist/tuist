@@ -38,7 +38,7 @@ func installHostSensors(ctx context.Context, client *ssh.Client, cfg Config) err
 	if !hostSensorsEnabled(cfg) {
 		return RunCommand(ctx, client, renderHostSensorsUninstallScript())
 	}
-	return RunCommandWithStdin(ctx, client, renderHostSensorsInstallScript(cfg), bytes.NewReader(cfg.HostSensorsBinary))
+	return RunCommandWithStdin(ctx, client, renderHostSensorsInstallScript(), bytes.NewReader(cfg.HostSensorsBinary))
 }
 
 // renderHostSensorsScript is the half HostConfigHash folds in: install when
@@ -47,7 +47,7 @@ func renderHostSensorsScript(cfg Config) string {
 	if !hostSensorsConfigured(cfg) {
 		return renderHostSensorsUninstallScript()
 	}
-	return renderHostSensorsInstallScript(cfg)
+	return renderHostSensorsInstallScript()
 }
 
 // renderHostSensorsUninstallScript removes the job, its last readings, which
@@ -72,25 +72,7 @@ sudo rm -f %[3]s/host_sensors.prom %[3]s/disk_io_state.json
 // The reload is the log shipper's: compare the plist and kickstart an
 // unchanged job rather than re-registering it, because Background Task
 // Management stops honouring a job that re-registers too often.
-func renderHostSensorsInstallScript(cfg Config) string {
-	repair := ""
-	if cfg.RepairMetricsJobs {
-		repair = `  # launchd can keep the launch constraint it recorded for the old binary and
-  # refuse every start with EX_CONFIG. Only registering the job again replaces
-  # it. "needs LWCR update" shows first; the 78 follows at a later start. The
-  # label can outlive the bootout for a moment, so try the bootstrap again.
-  sleep 2
-  case "$(sudo launchctl print system/` + hostSensorsLabel + ` 2>/dev/null)" in
-    *"last exit code = 78"*|*"needs LWCR update"*)
-      sudo launchctl bootout system "$PLIST" 2>/dev/null || true
-      for _ in 1 2 3 4 5; do
-        sudo launchctl bootstrap system "$PLIST" 2>/dev/null && break
-        sleep 1
-      done
-      ;;
-  esac
-`
-	}
+func renderHostSensorsInstallScript() string {
 	return fmt.Sprintf(`set -euo pipefail
 sudo mkdir -p /usr/local/bin %[3]s
 sudo tee %[2]s >/dev/null
@@ -124,12 +106,26 @@ HOSTSENSORS_PLIST
 
 if cmp -s "$NEW" "$PLIST" && sudo launchctl print system/%[1]s >/dev/null 2>&1; then
   sudo launchctl kickstart -k system/%[1]s 2>/dev/null || true
-%[4]selse
+  # launchd can keep the launch constraint it recorded for the old binary and
+  # refuse every start with EX_CONFIG. Only registering the job again replaces
+  # it. "needs LWCR update" shows first; the 78 follows at a later start. The
+  # label can outlive the bootout for a moment, so try the bootstrap again.
+  sleep 2
+  case "$(sudo launchctl print system/%[1]s 2>/dev/null)" in
+    *"last exit code = 78"*|*"needs LWCR update"*)
+      sudo launchctl bootout system "$PLIST" 2>/dev/null || true
+      for _ in 1 2 3 4 5; do
+        sudo launchctl bootstrap system "$PLIST" 2>/dev/null && break
+        sleep 1
+      done
+      ;;
+  esac
+else
   sudo cp "$NEW" "$PLIST"
   sudo chown root:wheel "$PLIST"
   sudo chmod 0644 "$PLIST"
   sudo launchctl bootout system "$PLIST" 2>/dev/null || true
   sudo launchctl bootstrap system "$PLIST" 2>/dev/null || true
 fi
-`, hostSensorsLabel, hostSensorsBinaryPath, hostSensorsDir, repair)
+`, hostSensorsLabel, hostSensorsBinaryPath, hostSensorsDir)
 }

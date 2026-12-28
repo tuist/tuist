@@ -488,10 +488,6 @@ func main() {
 			rackHostActionsCacheStores[site] = store
 			return nil
 		})
-	var rackHostMetricsJobRepairHostsRaw string
-	flag.StringVar(&rackHostMetricsJobRepairHostsRaw, "rackhost-metrics-job-repair-hosts", "",
-		"Comma-separated RackHost names whose node_exporter is re-signed after install and whose refused host sensors job is re-registered. Empty names none. "+
-			"Flows from the chart's rackFleet.metricsJobRepairHosts.")
 	rackHostVMNetworkGuards := map[string]string{}
 	flag.Func("rackhost-vm-network-guard",
 		"<host>=<off|observe|enforce>: how the tart-kubelet of RackHost <host>, or * for every host not named, pins its VMs to their "+
@@ -1117,7 +1113,6 @@ func main() {
 		ImageMirrorHosts:              parseCommaList(rackHostImageMirrorHostsRaw),
 		SiteImageMirrors:              rackHostSiteImageMirrors,
 		ActionsCacheStores:            rackHostActionsCacheStores,
-		MetricsJobRepairHosts:         parseCommaList(rackHostMetricsJobRepairHostsRaw),
 		VMNetworkGuards:               rackHostVMNetworkGuards,
 		DefaultGuestCapacity:          tartKubeletGuestCapacity,
 		TartKubeletBinarySHA:          binarySHA,

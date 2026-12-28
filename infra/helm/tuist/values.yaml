@@ -2512,11 +2512,6 @@ rackFleet:
   vmNetworkGuard: {}
   #   ber1-runner-b01: observe
 
-  # The rack Macs whose node_exporter is re-signed after install and whose host
-  # sensors job is registered again when launchd refuses to start it, by name.
-  # Temporary: once it holds on these, every Mac does it and this goes away.
-  metricsJobRepairHosts: []
-
   sites: {}
   #   larch:
   #     nodeFleet: ""                  # default: <fleet name>-larch
