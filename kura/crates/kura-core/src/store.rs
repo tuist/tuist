@@ -224,9 +224,8 @@ pub struct Store {
     /// Newest version the index budget has deleted. Replicated inline records
     /// at or below it are not stored again.
     index_floor_ms: AtomicU64,
-    /// While the index is due a trim, the version of the oldest inline record
-    /// held when that began, else 0. Backfill waits before adding older ones,
-    /// which the trim would delete first.
+    /// While the index is due a trim, the version below which backfill waits
+    /// before adding inline records, else 0. See `refresh_index_admission`.
     index_hold_ms: AtomicU64,
     /// Set while the index is over budget and the volume has no room left for
     /// a segment, so inline writes are refused.
@@ -5296,8 +5295,15 @@ impl Store {
         if !over {
             self.index_hold_ms.store(0, Ordering::Release);
         } else if self.index_hold_ms.load(Ordering::Acquire) == 0 {
-            self.index_hold_ms
-                .store(self.oldest_inline_version_ms()?, Ordering::Release);
+            // Older than everything held is not enough: a node refills from
+            // several peers at different depths, and the one behind adds
+            // records between the oldest held and now as fast as the trim
+            // deletes.
+            let history = now_ms().saturating_sub(INDEX_HOLD_HISTORY.as_millis() as u64);
+            self.index_hold_ms.store(
+                self.oldest_inline_version_ms()?.max(history),
+                Ordering::Release,
+            );
         }
         let refused = over
             && self
@@ -13306,6 +13312,9 @@ const INDEX_COMPACTION_SLICE_FILES: usize = 8;
 /// Per record. A refused one then fails its pass, which lists the peer again
 /// from the start.
 const INDEX_BACKFILL_WAIT: Duration = Duration::from_secs(30);
+/// Records older than this wait for a trim to finish. Newer ones do not, so a
+/// round does not delay what other regions are writing.
+const INDEX_HOLD_HISTORY: Duration = Duration::from_secs(60 * 60);
 
 /// What the volume has left for RocksDB once the segment ring is full and
 /// eviction has its headroom.
@@ -26875,7 +26884,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn backfill_waits_to_add_records_older_than_an_over_budget_index_holds() {
+    async fn backfill_waits_to_add_history_to_an_over_budget_index() {
         let (_temp, _config, mut store) = temp_store();
         store.run_backfill_index_build().unwrap();
         apply_old_record(&store, "held", 5000).await;
@@ -26904,17 +26913,26 @@ mod tests {
             }
         };
 
-        let newer = tokio::time::timeout(Duration::from_secs(5), stage("newer", 5001)).await;
-        assert_eq!(newer.unwrap(), BackfillStageOutcome::Staged);
+        let fresh = tokio::time::timeout(Duration::from_secs(5), stage("fresh", now_ms())).await;
+        assert_eq!(fresh.unwrap(), BackfillStageOutcome::Staged);
         let mut older = std::pin::pin!(stage("older", 4999));
+        // Newer than the oldest held: another peer's pass got further back.
+        let mut behind = std::pin::pin!(stage("behind", 5001));
         assert!(
-            tokio::time::timeout(Duration::from_secs(1), &mut older)
-                .await
-                .is_err()
+            tokio::time::timeout(Duration::from_secs(1), async {
+                tokio::select! { _ = &mut older => {}, _ = &mut behind => {} }
+            })
+            .await
+            .is_err(),
+            "history must wait for the trim"
         );
         store.index_floor_ms.store(5000, Ordering::Release);
         let older = tokio::time::timeout(Duration::from_secs(5), older).await;
         assert_eq!(older.unwrap(), BackfillStageOutcome::Converged);
+        // As `refresh_index_admission` does once the index is back under.
+        store.index_hold_ms.store(0, Ordering::Release);
+        let behind = tokio::time::timeout(Duration::from_secs(5), behind).await;
+        assert_eq!(behind.unwrap(), BackfillStageOutcome::Staged);
     }
 
     #[test]
