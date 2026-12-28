@@ -26,12 +26,12 @@ defmodule Tuist.Sandboxes.PricingTest do
     %{account: account_fixture()}
   end
 
-  # One run of a sandbox between `started` and `paused`.
+  # A nil end leaves the run open through the meter reading.
   defp ran(account, platform, {vcpus, memory_mb}, from, to, source \\ "api", template \\ "") do
     sandbox_id = Ecto.UUID.generate()
 
     SandboxEvent.Buffer.insert_all(
-      for {event, at} <- [{"started", from}, {"paused", to}] do
+      for {event, at} <- [{"started", from}, {"paused", to}], not is_nil(at) do
         %{
           id: UUIDv7.generate(),
           account_id: account.id,
@@ -366,6 +366,79 @@ defmodule Tuist.Sandboxes.PricingTest do
     end
   end
 
+  test "a running Mac is paused at 100 minutes, not a second before" do
+    stub(DateTime, :utc_now, fn -> ~U[2026-10-20 12:00:00.000000Z] end)
+    stub(Billing, :effective_plan, fn _ -> :air end)
+
+    [spent, under] =
+      for start <- [~U[2026-10-20 10:20:00Z], ~U[2026-10-20 10:20:01Z]] do
+        account = account_fixture()
+        ran(account, "darwin", {8, 8192}, start, nil)
+        sandbox_fixture(account: account, platform: :darwin, node_name: "mac")
+      end
+
+    expect(Nodes, :call, fn "mac", "pause", %{sandbox_id: id, force: true}, _ ->
+      assert id == spent.id
+      {:ok, %{}}
+    end)
+
+    Sandboxes.pause_spent_sandboxes()
+    assert Repo.reload!(spent).state == :paused
+    assert Repo.reload!(under).state == :running
+  end
+
+  test "a verified creator can't move free Orbs to another new account, even after deleting the first Orb", %{
+    account: account
+  } do
+    stub(Environment, :tuist_hosted?, fn -> true end)
+    stub(Billing, :effective_plan, fn _ -> :air end)
+    other = account_fixture()
+    boundary = ~U[2026-10-31 23:59:59.000000Z]
+    stub(DateTime, :utc_now, fn -> boundary end)
+
+    for owner <- [account, other] do
+      owner
+      |> Ecto.Changeset.change(created_at: ~N[2026-10-30 12:00:00])
+      |> Repo.update!()
+    end
+
+    orb = fn owner, creator ->
+      [account: owner, amp_orb_id: "amp-#{Ecto.UUID.generate()}", node_name: "node-a"]
+      |> sandbox_fixture()
+      |> Ecto.Changeset.change(amp_creator_user_id: creator)
+      |> Repo.update!()
+    end
+
+    first = orb.(account, "creator")
+    Sandboxes.enforce_amp_allowance(first)
+    Repo.delete!(first)
+    second = orb.(other, "creator")
+    neighbor = orb.(other, "another-creator")
+    same = orb.(account, "creator")
+
+    expect(Nodes, :call, fn "node-a", "pause", %{sandbox_id: id}, _ ->
+      assert id == second.id
+      {:ok, %{}}
+    end)
+
+    Sandboxes.pause_spent_sandboxes()
+    assert Repo.reload!(neighbor).state == :running
+    assert Repo.reload!(same).state == :running
+    paused = Repo.reload!(second)
+    assert paused.state == :paused
+    assert {:error, :allowance_exhausted} = Sandboxes.resume(paused)
+
+    stub(DateTime, :utc_now, fn -> DateTime.add(boundary, 1) end)
+    stub(Capacity, :admit, fn _, _ -> {:error, :no_capacity} end)
+    assert {:error, :no_capacity} = Sandboxes.resume(paused)
+
+    stub(DateTime, :utc_now, fn -> boundary end)
+    stub(Billing, :effective_plan, fn _ -> :pro end)
+    stub(Capacity, :admit, fn sandbox, _opts -> {:ok, sandbox} end)
+    expect(Nodes, :call, fn "node-a", "resume", _, _ -> {:ok, %{}} end)
+    assert {:ok, %{state: :running}} = Sandboxes.resume(paused)
+  end
+
   describe "the free tier" do
     setup %{account: account} do
       stub(DateTime, :utc_now, fn -> ~U[2026-10-20 12:00:00.000000Z] end)
@@ -401,6 +474,28 @@ defmodule Tuist.Sandboxes.PricingTest do
       end
 
       assert {:ok, %{state: :running}} = Sandboxes.ensure_running(running)
+    end
+
+    test "the sweep pauses spent runs but leaves simulator hosts, execution VMs and trial accounts alone", %{
+      account: account
+    } do
+      running = sandbox_fixture(account: account, node_name: "node-a", residency_work_id: "turn")
+      host = sandbox_fixture(account: account, simulator_host: true)
+      executor = sandbox_fixture(account: account, purpose: :remote_execution)
+
+      trial =
+        account_fixture() |> Ecto.Changeset.change(runner_trial_started_at: ~U[2026-10-19 12:00:00Z]) |> Repo.update!()
+
+      covered = sandbox_fixture(account: trial)
+
+      expect(Nodes, :call, fn "node-a", "pause", %{sandbox_id: id}, _ ->
+        assert id == running.id
+        {:ok, %{}}
+      end)
+
+      Sandboxes.pause_spent_sandboxes()
+      assert %{state: :paused, residency_work_id: nil} = Repo.reload!(running)
+      for sandbox <- [host, executor, covered], do: assert(Repo.reload!(sandbox).state == :running)
     end
 
     test "a paid account past the free minutes still resumes", %{account: account} do

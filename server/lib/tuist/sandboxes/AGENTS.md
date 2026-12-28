@@ -1806,7 +1806,10 @@ socket, the poller and the caller share a replica:
   `Allowance.exhausted?/1` counts them: `create_sandbox/3` refuses an
   account without a paid plan that spent the pool (`allowance_exhausted`,
   403), and so does every resume a use of the sandbox causes
-  (`running_or_resume/1`); running sandboxes keep running until they pause. Runners and remote execution spend the pool first
+  (`running_or_resume/1`). The minute sweep cancels active commands and
+  pauses spent agent sandboxes with their files intact. For hosted Amp
+  Orbs, only the signed creator ID can link new accounts for the monthly
+  free allowance. Runners and remote execution spend the pool first
   (`Allowance.sandbox_charges/3`). Usage before
   `TUIST_SANDBOXES_BILLING_STARTS_AT` (Helm `sandboxes.billingStartsAt`),
   and all of it while that is unset, is early access: never reported,

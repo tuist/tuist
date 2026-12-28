@@ -29,6 +29,7 @@ defmodule Tuist.Sandboxes do
   alias Tuist.Sandboxes.AgentEnvironment
   alias Tuist.Sandboxes.AgentSession
   alias Tuist.Sandboxes.AgentSessions
+  alias Tuist.Sandboxes.AmpFreeAllowances
   alias Tuist.Sandboxes.AmpOrbs
   alias Tuist.Sandboxes.Anthropic.ControlPlane
   alias Tuist.Sandboxes.Anthropic.Federation
@@ -1054,8 +1055,8 @@ defmodule Tuist.Sandboxes do
   same way, as runner dispatch refuses it a job
   (`Tuist.Runners.Allowance.exhausted?/1`): it has no subscription for the
   excess to be billed on. Resuming a paused or archived sandbox answers the
-  same (`running_or_resume/1`). Sandboxes already running keep running, and
-  asleep ones keep their files until the retention deletes them.
+  same (`running_or_resume/1`). The minute sweep pauses running sandboxes
+  with their files intact once the allowance runs out.
   """
   def create_sandbox(%Account{id: account_id} = account, attrs \\ %{}, opts \\ []) when is_map(attrs) do
     # One wait covers the account's limit and then room on a node.
@@ -1221,7 +1222,13 @@ defmodule Tuist.Sandboxes do
   defp allowance_exhausted?(account, %Sandbox{simulator_host: true}),
     do: Pricing.simulators_billing_started?() and Allowance.exhausted?(account)
 
-  defp allowance_exhausted?(account, _sandbox), do: Pricing.billing_started?() and Allowance.exhausted?(account)
+  defp allowance_exhausted?(account, sandbox) do
+    Pricing.billing_started?() and spent?(Allowance.minutes_left(account), account, sandbox)
+  end
+
+  defp spent?(nil, _account, _sandbox), do: false
+  defp spent?(0, _account, _sandbox), do: true
+  defp spent?(_minutes, account, sandbox), do: AmpFreeAllowances.claimed_elsewhere?(account, sandbox)
 
   # The template the create boots: an Xcode's moves to the image that holds
   # it, on the macOS release `os_version` names when there is one
@@ -2959,7 +2966,7 @@ defmodule Tuist.Sandboxes do
       result =
         if DateTime.after?(sandbox.running_since, hard_before),
           do: pause_idle(sandbox.id, wait: false),
-          else: stop_ran_too_long(sandbox)
+          else: stop_run(sandbox, @ran_too_long_note)
 
       with {:ok, %Sandbox{state: :paused}} <- result do
         Logger.info("sandboxes: paused a sandbox running since #{sandbox.running_since}", sandbox_id: sandbox.id)
@@ -2967,13 +2974,52 @@ defmodule Tuist.Sandboxes do
     end)
   end
 
-  defp stop_ran_too_long(%Sandbox{id: id, running_since: since}) do
+  @spent_note "tuist: free compute is unavailable for this run. The command was cancelled and the sandbox paused with its files. Upgrade the account to continue."
+
+  # Simulator hosts have a separate save protocol in Simulators.pause_spent/0.
+  # Check the meter once per account and the verified identity once per creator.
+  def pause_spent_sandboxes do
+    if Pricing.billing_started?() do
+      from(s in Sandbox,
+        as: :sandbox,
+        where: s.state == :running and s.purpose == :agent and not s.simulator_host and not is_nil(s.account_id),
+        where: ^not_thread(),
+        select: struct(s, [:id, :account_id, :running_since, :state, :amp_creator_user_id])
+      )
+      |> Repo.all()
+      |> Repo.preload(account: :subscriptions)
+      |> Enum.group_by(& &1.account_id)
+      |> Enum.each(fn {_id, [first | _] = runs} -> pause_spent_runs(first.account, runs) end)
+    end
+  end
+
+  defp pause_spent_runs(nil, _runs), do: :ok
+
+  defp pause_spent_runs(account, runs) do
+    minutes = Allowance.minutes_left(account)
+
+    runs
+    |> Enum.group_by(& &1.amp_creator_user_id)
+    |> Enum.each(fn {_creator, [first | _] = group} ->
+      if spent?(minutes, account, first), do: Enum.each(group, &stop_run(&1, @spent_note))
+    end)
+  end
+
+  def enforce_amp_allowance(%Sandbox{} = sandbox) do
+    with true <- Pricing.billing_started?(),
+         %Account{} = account <- Repo.get(Account, sandbox.account_id),
+         true <- allowance_exhausted?(account, sandbox) do
+      stop_run(sandbox, @spent_note)
+    end
+  end
+
+  defp stop_run(%Sandbox{id: id, running_since: since}, note) do
     with_sandbox_lock(
       id,
       fn ->
         with_fresh(id, fn
           %Sandbox{state: :running, running_since: ^since} = sandbox ->
-            Commands.cancel_expired(sandbox, @ran_too_long_note)
+            Commands.cancel_expired(sandbox, note)
             do_pause(sandbox, force: true)
 
           _sandbox ->

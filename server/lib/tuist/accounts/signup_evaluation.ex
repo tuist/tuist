@@ -11,7 +11,8 @@ defmodule Tuist.Accounts.SignupEvaluation do
   (Stripe's script gave an error), `timeout`, or `missing` (no reason came with
   the form). Stripe then scores the IP address and user agent, which tell it less.
 
-  Nothing acts on it: it is recorded to learn whether it finds free compute abuse.
+  Elevated and highest bands prioritize behavioral alerts for manual billing
+  verification review. Radar alone never triggers an alert or restricts access.
   """
   use Ecto.Schema
 

@@ -11,10 +11,11 @@ defmodule Tuist.Authentication.SignupDomains do
     path = Application.app_dir(:tuist, "priv/signup")
     services = path |> Path.join("mailservices.json") |> File.read!() |> JSON.decode!()
 
+    # Mailcat offers automated inboxes without registration but isn't in the snapshot.
     programmatic =
       for provider <- @programmatic_providers,
           host <- Map.fetch!(Map.fetch!(services, provider), "hosts"),
-          into: MapSet.new(),
+          into: MapSet.new(["mailcat.ai"]),
           do: host
 
     disposable = path |> Path.join("domains.txt") |> File.read!() |> parse_domains!()

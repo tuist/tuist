@@ -4,13 +4,130 @@ defmodule Tuist.Ops.HourlySlackReportWorkerTest do
 
   alias Tuist.Accounts
   alias Tuist.Accounts.Account
+  alias Tuist.Accounts.AccountToken
   alias Tuist.Accounts.Organization
   alias Tuist.Accounts.SignupEvaluation
   alias Tuist.Accounts.User
+  alias Tuist.Billing.AirUsageNotification
+  alias Tuist.Ops.BillingReview
   alias Tuist.Ops.HourlySlackReportWorker
   alias Tuist.Repo
   alias Tuist.Slack
   alias TuistTestSupport.Fixtures.AccountsFixtures
+  alias TuistTestSupport.Fixtures.SandboxesFixtures
+
+  @start ~U[2026-09-10 19:00:00Z]
+  @end_at ~U[2026-09-10 20:00:00Z]
+
+  describe "billing verification review" do
+    test "a third matching fast token crosses the hour boundary without exposing the pattern" do
+      scopes = ["account:sandboxes:write", "account:runners:write"]
+
+      [first, second, third, late, different] =
+        for i <- 1..5 do
+          AccountsFixtures.user_fixture(email: "member#{i}@private.example", created_at: DateTime.add(@start, -20))
+        end
+
+      token(first, scopes, DateTime.add(@start, -3))
+      token(second, scopes, DateTime.add(@start, -1))
+      token(late, scopes, DateTime.add(@start, 280))
+      token(different, ["account:sandboxes:write"], @start)
+      Repo.insert!(%SignupEvaluation{user_id: third.id, risk_level: "highest", score: 92.0})
+      assert [] == BillingReview.alerts(@start, @end_at, 20)
+
+      token(third, Enum.reverse(scopes), DateTime.add(@start, 2))
+
+      expect(Slack, :send_message, fn [%{text: %{text: text}}], [channel: "#gtm"] ->
+        assert text =~ "Manual billing verification review"
+        assert text =~ "Priority (elevated/highest Radar) — Account #{third.account.id}:"
+        assert text =~ "Account #{first.account.id}: same-domain broad token"
+        assert text =~ "Account #{second.account.id}: same-domain broad token"
+        refute text =~ "private"
+        refute text =~ "sandboxes:write"
+        refute text =~ "secret"
+        :ok
+      end)
+
+      assert :ok = perform_job(HourlySlackReportWorker, %{}, inserted_at: @end_at)
+      assert [] == BillingReview.alerts(@end_at, DateTime.add(@end_at, 1, :hour), 20)
+    end
+
+    test "matching narrow tokens and broad tokens with different domains or names stay quiet" do
+      for {domain, name, i} <- [{"a", "one", 1}, {"a", "one", 2}, {"a", "two", 3}, {"b", "one", 4}] do
+        user = AccountsFixtures.user_fixture(email: "member#{i}@#{domain}.example", created_at: DateTime.add(@start, -20))
+        token(user, ["project:cache:write"], @start, "narrow")
+        token(user, ["account:runners:write"], @start, name)
+      end
+
+      Mimic.reject(&Slack.send_message/2)
+      assert :ok = perform_job(HourlySlackReportWorker, %{}, inserted_at: @end_at)
+    end
+
+    test "only the first 100% Air notice per metric counts, before 72 hours, irrespective of recipient" do
+      user = fresh_user(DateTime.add(@start, -71, :hour))
+      other = fresh_user(DateTime.add(@start, -72, :hour))
+      notify(user, user, 80, DateTime.add(@start, -10))
+      notify(other, other, 100, @start)
+      notify(user, user, 100, @start)
+      notify(user, other, 100, DateTime.add(@start, 5))
+      id = user.account.id
+      assert [[^id, ["air"], false, 1]] = BillingReview.alerts(@start, @end_at, 20)
+    end
+
+    test "a verified Amp creator needs distinct fresh accounts and only new links repeat" do
+      [one, two, three] = for _ <- 1..3, do: fresh_user(DateTime.add(@start, -1, :hour))
+      orb(one, @start)
+      orb(one, DateTime.add(@start, 1))
+      orb(two, DateTime.add(@end_at, -10), @end_at)
+      assert [] == BillingReview.alerts(@start, @end_at, 20)
+
+      Repo.insert!(%SignupEvaluation{user_id: two.id, risk_level: "elevated", score: 75.0})
+      notify(two, two, 100, @end_at)
+      next = DateTime.add(@end_at, 1, :hour)
+      orb(one, next)
+      orb(three, next)
+      id = two.account.id
+      assert [[^id, ["air", "amp"], true, 2]] = BillingReview.alerts(@end_at, next, 1)
+      new_id = three.account.id
+      assert [[^new_id, ["amp"], false, 1]] = BillingReview.alerts(next, DateTime.add(next, 1, :hour), 20)
+    end
+  end
+
+  defp fresh_user(time) do
+    user = AccountsFixtures.user_fixture(created_at: time)
+    user.account |> Ecto.Changeset.change(created_at: DateTime.to_naive(time)) |> Repo.update!()
+    user
+  end
+
+  defp token(user, scopes, time, name \\ "private-token") do
+    Repo.insert!(%AccountToken{
+      account_id: user.account.id,
+      name: name,
+      encrypted_token_hash: "secret-#{name}",
+      scopes: scopes,
+      inserted_at: time
+    })
+  end
+
+  defp notify(owner, recipient, threshold, time) do
+    Repo.insert!(%AirUsageNotification{
+      account_id: owner.account.id,
+      user_id: recipient.id,
+      threshold: threshold,
+      metric: :runner_minutes,
+      usage: threshold,
+      limit: 100,
+      period_start: ~U[2026-09-01 00:00:00Z],
+      inserted_at: time
+    })
+  end
+
+  defp orb(user, time, verified_at \\ nil) do
+    [account: user.account, inserted_at: time]
+    |> SandboxesFixtures.sandbox_fixture()
+    |> Ecto.Changeset.change(amp_creator_user_id: "private-creator", amp_creator_verified_at: verified_at)
+    |> Repo.update!()
+  end
 
   describe "perform/1" do
     test "reports the completed UTC hour even when cron insertion is slightly late" do

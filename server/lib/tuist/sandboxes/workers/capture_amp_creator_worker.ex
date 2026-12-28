@@ -1,5 +1,5 @@
 defmodule Tuist.Sandboxes.Workers.CaptureAmpCreatorWorker do
-  @moduledoc "Collects creator attribution without delaying or changing an Orb's lifecycle."
+  @moduledoc "Verifies an Orb's creator after boot and checks its free compute allowance."
   use Oban.Worker,
     queue: :default,
     max_attempts: 20,
@@ -97,14 +97,16 @@ defmodule Tuist.Sandboxes.Workers.CaptureAmpCreatorWorker do
 
       # Competing proofs can only capture the first creator. Email enrichment
       # independently checks that creator, never replacing their original labels.
-      Repo.update_all(
-        from(s in running_orb, where: is_nil(s.amp_creator_user_id)),
-        set: [
-          amp_creator_user_id: creator.user_id,
-          amp_creator_username: creator.username,
-          amp_creator_name: creator.name
-        ]
-      )
+      {_, captured} =
+        Repo.update_all(
+          from(s in running_orb, where: is_nil(s.amp_creator_user_id), select: s),
+          set: [
+            amp_creator_user_id: creator.user_id,
+            amp_creator_verified_at: DateTime.utc_now(:second),
+            amp_creator_username: creator.username,
+            amp_creator_name: creator.name
+          ]
+        )
 
       if email = Map.get(creator, :email) do
         Repo.update_all(
@@ -117,6 +119,7 @@ defmodule Tuist.Sandboxes.Workers.CaptureAmpCreatorWorker do
         link_member(sandbox, email)
       end
 
+      Enum.each(captured, &Sandboxes.enforce_amp_allowance/1)
       :ok
     else
       # Amp writes the Orb's workload identity minutes after boot, while its
