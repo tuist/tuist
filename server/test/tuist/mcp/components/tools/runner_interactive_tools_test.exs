@@ -9,9 +9,13 @@ defmodule Tuist.MCP.Components.Tools.RunnerInteractiveToolsTest do
   alias Tuist.Environment
   alias Tuist.MCP.Components.Tools.RunnerInteractiveTools
   alias Tuist.MCP.Components.Tools.RunRunnerJobCommand
+  alias Tuist.Repo
+  alias Tuist.Runners.APIJobs.Job
   alias Tuist.Runners.Jobs
+  alias Tuist.Runners.RemoteBuilds.RemoteBuild
   alias Tuist.Runners.ShellCommands
   alias TuistTestSupport.Fixtures.AccountsFixtures
+  alias TuistTestSupport.Fixtures.ProjectsFixtures
 
   setup do
     member = AccountsFixtures.user_fixture(preload: [:account])
@@ -103,6 +107,45 @@ defmodule Tuist.MCP.Components.Tools.RunnerInteractiveToolsTest do
 
       assert error_text(RunRunnerJobCommand.call(conn, args(account, %{"command" => "true"}))) =~
                "You do not have access"
+    end
+
+    test "refuses a remote build that receives the account's secrets, and no other job", context do
+      %{account: account, member: member} = context
+      project = ProjectsFixtures.project_fixture(account_id: account.id)
+      conn = %Plug.Conn{assigns: %{current_user: member}}
+
+      expect(ShellCommands, :run, 2, fn _job, _account, _user, "env", _opts ->
+        {:ok, %{exit_status: 0, output: "", output_truncated: false, timed_out: false}}
+      end)
+
+      run = fn -> RunRunnerJobCommand.call(conn, args(account, %{"command" => "env"})) end
+
+      # A CI job, such as GitHub Actions', isn't a remote build.
+      assert run.()["structuredContent"]["exit_status"] == 0
+
+      Repo.insert!(%Job{
+        workflow_job_id: 42,
+        account_id: account.id,
+        name: "build App",
+        repository: "acme/app",
+        repository_url: "https://github.com/acme/app.git",
+        commit_sha: "abc123"
+      })
+
+      build =
+        Repo.insert!(%RemoteBuild{
+          workflow_job_id: 42,
+          account_id: account.id,
+          project_id: project.id,
+          action: "build",
+          scheme: "App",
+          receives_secrets: true
+        })
+
+      assert error_text(run.()) =~ "code: holds_secrets"
+
+      build |> Ecto.Changeset.change(receives_secrets: false) |> Repo.update!()
+      assert run.()["structuredContent"]["exit_status"] == 0
     end
 
     test "refuses a job that is no longer running", %{account: account, member: member} do

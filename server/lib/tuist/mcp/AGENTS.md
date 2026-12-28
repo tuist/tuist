@@ -57,7 +57,8 @@
   `:interactive_access` and a user (`current_user`), works only while
   `InteractiveSessions.shell_requestable?/1` holds, refuses while a person is
   attached to the job's shell and waits out a closed terminal's reconnect grace, and logs every call (never the command) before
-  running it, since it reaches the job's secrets. There is deliberately no
+  running it, since it reaches the job's secrets. It refuses remote builds with
+  `receives_secrets`. There is deliberately no
   runner job screenshot tool: agents read a stuck simulator as text through
   `simctl` and AXe (Marek's decision, 2026-12). Keep it out of WebMCP.
 
