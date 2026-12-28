@@ -176,6 +176,52 @@ struct TestCoverageEvidenceServiceTests {
         #expect(!instruments(built.merging(["AppTests.xctest": uninstrumented.pathString]) { $1 }, buildSources: sources))
     }
 
+    /// Decoding the whole file for every test takes minutes at this size.
+    @Test(.timeLimit(.minutes(1))) func readsTheLinesOfManyTestsOfALargeFile() throws {
+        let image = "/products/App", file = "/src/Generated.swift"
+        let testCount = 4000
+        // Per test, twelve lines: a function on lines 1 to 4, one the test runs on lines 4 to 10, and
+        // two closures in it, on lines 6 to 7 and 8 to 9, that the test doesn't run.
+        let spans = [(1, 4), (4, 10), (6, 7), (8, 9)]
+        let functions = (0 ..< testCount * spans.count).map { index in
+            let (start, end) = spans[index % spans.count]
+            let offset = index / spans.count * 12
+            return CoverageMapping.Function(reference: UInt64(index), hash: 0, expressions: [], regions: [(0, .init(
+                kind: .code, counter: .reference(0),
+                lineStart: offset + start, columnStart: 20, lineEnd: offset + end, columnEnd: 10
+            ))])
+        }
+        let names = functions.indices.map { "function\($0)" }
+        let output = CoverageObserverOutput(
+            images: [0: .init(
+                path: image,
+                functionByCounter: names,
+                functions: functions.indices.map { .init(reference: UInt64($0), hash: 0, first: $0, count: 1) }
+            )],
+            records: (0 ..< testCount).map { test in
+                .init(
+                    kind: .swiftTesting, overlapped: false, module: "AppTests", suite: "GeneratedTests", name: "test\(test)()",
+                    counters: [0: [UInt32(test * spans.count + 1)]], deltas: [0: [1]]
+                )
+            }
+        )
+
+        let evidence = TestCoverageEvidenceService.reduce(
+            outputs: [output],
+            filesByFunction: [image: Dictionary(uniqueKeysWithValues: names.map { ($0, [file]) })],
+            mappings: [image: VerifiedCoverageMapping(
+                mapping: CoverageMapping(files: [file], functions: functions), verifiedFiles: [0]
+            )]
+        )
+
+        #expect(evidence.scopes.count == testCount)
+        let lines = Dictionary(uniqueKeysWithValues: evidence.scopes.map { ($0.name, $0.lines) })
+        let expected = Dictionary(uniqueKeysWithValues: (0 ..< testCount).map { test in
+            ("test\(test)()", Optional([[4, 6, 8, 8, 10, 10].map { $0 + test * 12 }]))
+        })
+        #expect(lines == expected)
+    }
+
     @Test func addsWhatTheLaunchedAppExecutedToTheTestOrSuiteThatLaunchedIt() {
         let evidence = TestCoverageEvidenceService.reduce(
             outputs: [output([

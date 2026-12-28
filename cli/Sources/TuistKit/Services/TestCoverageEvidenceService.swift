@@ -367,9 +367,14 @@ public struct TestCoverageEvidenceService: TestCoverageEvidenceServicing { // sw
             }
         }
 
+        let readers = mappings.mapValues(CoverageLineReader.init)
         for output in outputs {
-            for record in output.records {
-                let recordLines = output.lines(of: record, mappings: mappings)
+            // Every record is read on its own, so they're read on every core and joined in order.
+            var read = Array(repeating: (files: Set<String>(), lines: [String: IndexSet]()), count: output.records.count)
+            let lock = NSLock()
+            DispatchQueue.concurrentPerform(iterations: output.records.count) { index in
+                let record = output.records[index]
+                let recordLines = output.lines(of: record, readers: readers)
                 var recordFiles: Set<String> = []
                 for (image, functions) in output.functions(of: record) {
                     guard let table = filesByFunction[image] else { continue }
@@ -377,6 +382,9 @@ public struct TestCoverageEvidenceService: TestCoverageEvidenceServicing { // sw
                         recordFiles.formUnion(table[function] ?? [])
                     }
                 }
+                lock.withLock { read[index] = (recordFiles, recordLines) }
+            }
+            for (record, (recordFiles, recordLines)) in zip(output.records, read) {
                 switch record.kind {
                 case .gap:
                     guard !record.suite.isEmpty else { continue }

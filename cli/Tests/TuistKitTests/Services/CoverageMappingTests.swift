@@ -265,15 +265,15 @@ struct CoverageMappingTests {
             )],
             records: []
         )
-        let verified = ["/products/App": VerifiedCoverageMapping(mapping: mapping, verifiedFiles: [1])]
+        let readers = ["/products/App": CoverageLineReader(VerifiedCoverageMapping(mapping: mapping, verifiedFiles: [1]))]
         func record(_ deltas: [Int: [UInt64]]) -> CoverageObserverOutput.Record {
             .init(kind: .xctest, overlapped: false, module: "", suite: "", name: "", counters: [0: [4, 5]], deltas: deltas)
         }
 
-        #expect(output.lines(of: record([0: [2, 2]]), mappings: verified) == ["/src/Math.swift": IndexSet([1, 2, 3, 5, 6])])
-        #expect(output.lines(of: record([:]), mappings: verified).isEmpty)
-        #expect(output.lines(of: record([0: [2, 2]]), mappings: [
-            "/products/App": VerifiedCoverageMapping(mapping: mapping, verifiedFiles: []),
+        #expect(output.lines(of: record([0: [2, 2]]), readers: readers) == ["/src/Math.swift": IndexSet([1, 2, 3, 5, 6])])
+        #expect(output.lines(of: record([:]), readers: readers).isEmpty)
+        #expect(output.lines(of: record([0: [2, 2]]), readers: [
+            "/products/App": CoverageLineReader(VerifiedCoverageMapping(mapping: mapping, verifiedFiles: [])),
         ]).isEmpty)
     }
 
