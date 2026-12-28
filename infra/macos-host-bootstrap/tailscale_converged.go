@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -12,6 +13,9 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"time"
+
+	"golang.org/x/crypto/ssh"
 )
 
 // A drift push used to stop tailscaled and run `tailscale up` again on every
@@ -74,6 +78,31 @@ type tailscaleWant struct {
 	Marker     string // the marker file's content
 }
 
+// tailscaleReinstallScript renders the reinstall installTailscale runs. It is
+// a variable so a test can stand in for an edit to the script.
+var tailscaleReinstallScript = renderTailscaleScript
+
+// tailscaleProbeTimeout bounds the probe. `tailscale status` and `tailscale
+// debug prefs` have no timeout of their own, so a tailscaled that stops
+// answering would hold the whole update until its deadline. A probe that
+// times out counts as a difference, and the reinstall restarts the daemon.
+var tailscaleProbeTimeout = 30 * time.Second
+
+// probeTailscale says why installTailscale has to reinstall, or "" when the
+// host already runs exactly what cfg asks for and is online.
+func probeTailscale(ctx context.Context, client *ssh.Client, cfg Config, want tailscaleWant) string {
+	ctx, cancel := context.WithTimeout(ctx, tailscaleProbeTimeout)
+	defer cancel()
+	probe, err := RunCommandOutput(ctx, client, renderTailscaleProbeScript(hostTailscaleLayout), nil)
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return fmt.Sprintf("the probe did not finish within %s", tailscaleProbeTimeout)
+	case err != nil:
+		return "the probe failed: " + err.Error()
+	}
+	return tailscaleRestartReason(cfg, want, probe)
+}
+
 func wantTailscale(cfg Config) (tailscaleWant, error) {
 	sums, err := tailscaleBinarySums(cfg.TailscaleBinaries)
 	if err != nil {
@@ -87,8 +116,11 @@ func wantTailscale(cfg Config) (tailscaleWant, error) {
 	tags := slices.Clone(cfg.TailscaleTags)
 	slices.Sort(tags)
 	// The credential goes in as a digest: the file is root-only, but it
-	// never needs the credential itself.
+	// never needs the credential itself. The reinstall script goes in as the
+	// fleet-wide render HostConfigHash digests, so an edit to it (a new
+	// `tailscale up` flag) reaches hosts whose other settings all match.
 	applied := strings.Join([]string{
+		"script=" + sha256Hex([]byte(tailscaleReinstallScript(cfg.WithPerHost(PerHost{})))),
 		"tailscale=" + want.Tailscale,
 		"tailscaled=" + want.Tailscaled,
 		"plist=" + want.Plist,
@@ -219,13 +251,22 @@ func tailscaleRestartReason(cfg Config, want tailscaleWant, probe string) string
 		return "the device has no tailnet IPv4"
 	}
 
+	// Besides what the reinstall passes, the prefs `up --reset` puts back
+	// when they are not passed: a skip would otherwise keep one someone set
+	// on the host by hand, such as shields-up, which refuses every tailnet
+	// connection the cluster makes to it. A missing CorpDNS reads as false.
 	var prefs struct {
-		WantRunning   bool
-		LoggedOut     bool
-		Hostname      string
-		AdvertiseTags []string
-		RouteAll      bool
-		RunSSH        bool
+		WantRunning     bool
+		LoggedOut       bool
+		Hostname        string
+		AdvertiseTags   []string
+		RouteAll        bool
+		RunSSH          bool
+		ShieldsUp       bool
+		ExitNodeID      string
+		ExitNodeIP      string
+		AdvertiseRoutes []string
+		CorpDNS         bool
 	}
 	if err := json.Unmarshal([]byte(s["prefs"]), &prefs); err != nil {
 		return "tailscale prefs are unreadable"
@@ -244,6 +285,14 @@ func tailscaleRestartReason(cfg Config, want tailscaleWant, probe string) string
 		return fmt.Sprintf("accept-routes is %t, not %t", prefs.RouteAll, cfg.TailscaleAcceptRoutes)
 	case prefs.RunSSH:
 		return "Tailscale SSH is on"
+	case prefs.ShieldsUp:
+		return "shields-up is on"
+	case prefs.ExitNodeID != "" || prefs.ExitNodeIP != "":
+		return "an exit node is set"
+	case len(prefs.AdvertiseRoutes) > 0:
+		return fmt.Sprintf("the device advertises routes %v", prefs.AdvertiseRoutes)
+	case !prefs.CorpDNS:
+		return "tailnet DNS is off"
 	}
 	return ""
 }

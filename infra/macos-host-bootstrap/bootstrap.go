@@ -2568,10 +2568,11 @@ func installTailscale(ctx context.Context, client *ssh.Client, cfg Config) error
 	if err != nil {
 		return err
 	}
-	if probe, err := RunCommandOutput(ctx, client, renderTailscaleProbeScript(hostTailscaleLayout), nil); err == nil &&
-		tailscaleRestartReason(cfg, want, probe) == "" {
+	reason := probeTailscale(ctx, client, cfg, want)
+	if reason == "" {
 		return nil
 	}
+	logr.FromContextOrDiscard(ctx).Info("reinstalling tailscale, which takes the host off the tailnet", "reason", reason)
 
 	// Stage 1: write the auth key. See function-level comment for the
 	// security rationale.
@@ -2588,7 +2589,7 @@ sudo chmod 0600 /etc/tuist/tailscale-auth-key`
 		}
 	}
 
-	if err := RunCommandWithStdin(ctx, client, renderTailscaleScript(cfg), bytes.NewReader(cfg.TailscaleBinaries)); err != nil {
+	if err := RunCommandWithStdin(ctx, client, tailscaleReinstallScript(cfg), bytes.NewReader(cfg.TailscaleBinaries)); err != nil {
 		return err
 	}
 	if err := RunCommandWithStdin(ctx, client, renderTailscaleMarkerScript(hostTailscaleLayout), strings.NewReader(want.Marker+"\n")); err != nil {
@@ -3525,6 +3526,11 @@ func RunCommandWithStdin(ctx context.Context, client *ssh.Client, cmd string, st
 func RunCommandOutput(ctx context.Context, client *ssh.Client, cmd string, stdin io.Reader) (string, error) {
 	var stdout bytes.Buffer
 	err := runCommand(ctx, client, cmd, stdin, &stdout)
+	if err != nil && ctx.Err() != nil {
+		// runCommand returned on the context without waiting for the
+		// session, which may still be writing to stdout.
+		return "", err
+	}
 	return stdout.String(), err
 }
 

@@ -4,11 +4,15 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"golang.org/x/crypto/ssh"
 )
 
 // The stub tailscale CLI answers `status --json` and `debug prefs` with the
@@ -32,6 +36,11 @@ const (
 	"ControlURL": "https://controlplane.tailscale.com",
 	"RouteAll": true,
 	"RunSSH": false,
+	"ShieldsUp": false,
+	"ExitNodeID": "",
+	"ExitNodeIP": "",
+	"AdvertiseRoutes": null,
+	"CorpDNS": true,
 	"WantRunning": true,
 	"LoggedOut": false,
 	"AdvertiseTags": ["tag:tuist-macmini-production", "tag:tuist-rack"],
@@ -252,6 +261,33 @@ func TestTailscaleProbe_RestartsWhenAnythingDiffers(t *testing.T) {
 		{"host Tailscale SSH on", func(t *testing.T, h *tailscaleTestHost, cfg *Config) {
 			h.write(t, "prefs.json", strings.Replace(matchingPrefs, `"RunSSH": false`, `"RunSSH": true`, 1), 0o644)
 		}, "Tailscale SSH"},
+		// Prefs the reinstall's `up --reset` puts back, set on the host by hand.
+		{"host shields-up on", func(t *testing.T, h *tailscaleTestHost, cfg *Config) {
+			h.write(t, "prefs.json", strings.Replace(matchingPrefs, `"ShieldsUp": false`, `"ShieldsUp": true`, 1), 0o644)
+		}, "shields-up"},
+		{"host exit node set by ID", func(t *testing.T, h *tailscaleTestHost, cfg *Config) {
+			h.write(t, "prefs.json", strings.Replace(matchingPrefs, `"ExitNodeID": ""`, `"ExitNodeID": "nExample1CNTRL"`, 1), 0o644)
+		}, "exit node"},
+		{"host exit node set by IP", func(t *testing.T, h *tailscaleTestHost, cfg *Config) {
+			h.write(t, "prefs.json", strings.Replace(matchingPrefs, `"ExitNodeIP": ""`, `"ExitNodeIP": "100.64.0.9"`, 1), 0o644)
+		}, "exit node"},
+		{"host advertises a route", func(t *testing.T, h *tailscaleTestHost, cfg *Config) {
+			h.write(t, "prefs.json", strings.Replace(matchingPrefs, `"AdvertiseRoutes": null`, `"AdvertiseRoutes": ["192.168.64.0/24"]`, 1), 0o644)
+		}, "advertises routes"},
+		{"host tailnet DNS off", func(t *testing.T, h *tailscaleTestHost, cfg *Config) {
+			h.write(t, "prefs.json", strings.Replace(matchingPrefs, `"CorpDNS": true`, `"CorpDNS": false`, 1), 0o644)
+		}, "tailnet DNS is off"},
+		{"prefs without CorpDNS", func(t *testing.T, h *tailscaleTestHost, cfg *Config) {
+			h.write(t, "prefs.json", strings.Replace(matchingPrefs, `"CorpDNS": true,`, "", 1), 0o644)
+		}, "tailnet DNS is off"},
+		// The reinstall itself: a host that ran the previous script gets the new one.
+		{"reinstall script edited", func(t *testing.T, h *tailscaleTestHost, cfg *Config) {
+			previous := tailscaleReinstallScript
+			tailscaleReinstallScript = func(cfg Config) string {
+				return strings.Replace(previous(cfg), "--ssh=false", "--ssh=false --shields-up=false", 1)
+			}
+			t.Cleanup(func() { tailscaleReinstallScript = previous })
+		}, "credential, ephemeral setting or tailnet config differs"},
 		{"marker missing", func(t *testing.T, h *tailscaleTestHost, cfg *Config) {
 			if err := os.Remove(h.layout.Marker); err != nil {
 				t.Fatal(err)
@@ -324,5 +360,64 @@ func TestRenderTailscaleScript_WritesTheProbedPlistAndClearsTheMarkerFirst(t *te
 	stop := strings.Index(script, "sudo launchctl bootout system/com.tailscale.tailscaled")
 	if clear < 0 || stop < 0 || clear > stop {
 		t.Errorf("the marker is not removed before tailscaled stops (rm at %d, bootout at %d)", clear, stop)
+	}
+}
+
+// A tailscaled whose LocalAPI stops answering leaves `tailscale status`
+// waiting forever while launchd still reports the job running. The probe
+// gives up and reports a difference, so the reinstall restarts the daemon
+// instead of the update waiting out its deadline on every push.
+func TestProbeTailscale_ReinstallsWhenTheProbeHangs(t *testing.T) {
+	l := listenSSH(t)
+	hostSigner, _ := clientSigner(t)
+	server := &ssh.ServerConfig{NoClientAuth: true}
+	server.AddHostKey(hostSigner)
+	go func() {
+		for {
+			conn, err := l.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				_, chans, reqs, err := ssh.NewServerConn(conn, server)
+				if err != nil {
+					return
+				}
+				go ssh.DiscardRequests(reqs)
+				for incoming := range chans {
+					channel, requests, err := incoming.Accept()
+					if err != nil {
+						return
+					}
+					// Accept the exec and never send an exit status.
+					go func() {
+						for request := range requests {
+							_ = request.Reply(request.Type == "exec", nil)
+						}
+						_ = channel.Close()
+					}()
+				}
+			}()
+		}
+	}()
+	client, err := ssh.Dial("tcp", l.Addr().String(), &ssh.ClientConfig{
+		User: "admin", HostKeyCallback: ssh.FixedHostKey(hostSigner.PublicKey()), Timeout: 5 * time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	previous := tailscaleProbeTimeout
+	tailscaleProbeTimeout = 200 * time.Millisecond
+	t.Cleanup(func() { tailscaleProbeTimeout = previous })
+
+	h := newTailscaleTestHost(t)
+	var reason string
+	_ = returnsWithin(t, 5*time.Second, func() error {
+		reason = probeTailscale(context.Background(), client, h.cfg, h.want)
+		return nil
+	})
+	if !strings.Contains(reason, "did not finish within 200ms") {
+		t.Fatalf("reason = %q, want the probe's timeout", reason)
 	}
 }
