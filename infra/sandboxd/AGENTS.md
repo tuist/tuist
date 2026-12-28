@@ -402,8 +402,13 @@ memory image until they cold boot.
   template's current tag (`boot_template`, `boot_tag` and `artifact_sha256`
   in the installed `metadata.json`), so the guest runs the node's binaries
   over the image's rootfs. The rootfs is then grown, placed and named current
-  like an image install. Hello's `account_images` says the daemon takes
-  artifacts. The admin API exposes the op as `POST
+  like an image install. Each image is one tag that is also its current
+  tag, so tag pruning never removes it: the 30 s prune pass instead deletes
+  an `img-` template once no sandbox, disk snapshot or install on the node
+  has used it for an hour (`template.AccountImagePruner`, counted from the
+  daemon's start for images it found there), and the server installs it again
+  before the next create that needs it. Hello's `account_images` says the
+  daemon takes artifacts. The admin API exposes the op as `POST
   /v1/templates/{name}/{tag}/install`.
 - `delete {sandbox_id}`: kill the VM if running, tear down the netns, remove
   the jail dir. Deleting an id the node does not hold succeeds and removes
