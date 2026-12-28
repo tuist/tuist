@@ -1452,7 +1452,7 @@ defmodule TuistWeb.IntegrationsLive do
   defp authorized_enterprise_installation(socket) do
     account = socket.assigns.selected_account
 
-    if Authorization.authorize(:account_update, socket.assigns.current_user, account) != :ok do
+    if Authorization.authorize(:account_integrations_update, socket.assigns.current_user, account) != :ok do
       raise UnauthorizedError,
             dgettext("dashboard_integrations", "You are not authorized to perform this action.")
     end

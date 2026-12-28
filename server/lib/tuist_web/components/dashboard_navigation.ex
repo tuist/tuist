@@ -115,12 +115,17 @@ defmodule TuistWeb.DashboardNavigation do
           Authorization.authorize(:billing_update, user, account) == :ok
         ),
         item(dgettext("dashboard", "Usage"), root <> "/usage", "chart_column"),
-        item(
-          dgettext("dashboard", "Settings"),
-          root <> "/settings",
-          "settings",
-          Authorization.authorize(:account_update, user, account) == :ok
-        )
+        # Integrations is a tab of Settings that a role can open without the General tab.
+        cond do
+          Authorization.authorize(:account_update, user, account) == :ok ->
+            item(dgettext("dashboard", "Settings"), root <> "/settings", "settings")
+
+          Authorization.authorize(:account_integrations_update, user, account) == :ok ->
+            item(dgettext("dashboard", "Settings"), root <> "/settings/integrations", "settings")
+
+          true ->
+            nil
+        end
       ],
       &is_nil/1
     )
@@ -134,6 +139,8 @@ defmodule TuistWeb.DashboardNavigation do
       user
       |> account(account)
       |> Enum.flat_map(&flatten(&1, dgettext("dashboard", "Account: %{name}", name: account.name)))
+      # Listed below as "Account Integrations".
+      |> Enum.reject(&(&1.path == settings <> "/integrations"))
       |> Enum.map(fn page ->
         if page.path == settings, do: %{page | title: dgettext("dashboard", "Account Settings")}, else: page
       end)

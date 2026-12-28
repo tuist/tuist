@@ -1048,6 +1048,38 @@ defmodule TuistWeb.IntegrationsLiveTest do
     refute has_element?(expired, "#github-webhook-previous-secret")
   end
 
+  test "a member allowed to manage integrations rotates Enterprise credentials", %{
+    organization: organization,
+    account: account
+  } do
+    VCSFixtures.github_app_installation_fixture(
+      account_id: account.id,
+      client_url: "https://github.internal.example.com",
+      app_id: "42",
+      private_key: "old-pem",
+      webhook_secret: "old-secret"
+    )
+
+    member = AccountsFixtures.user_fixture()
+    Tuist.Accounts.add_user_to_organization(member, organization, role: :user)
+    role = organization |> Tuist.Accounts.organization_roles() |> Enum.find(&(&1.preset == :user))
+
+    {:ok, _} =
+      Tuist.Accounts.update_organization_role(role, %{permissions: ["account:integrations:write" | role.permissions]})
+
+    stub(VCS, :get_github_app_installation_repositories, fn _ -> {:ok, []} end)
+    {:ok, lv, _} = build_conn() |> log_in_user(member) |> live(~p"/#{account.name}/settings/integrations")
+
+    # General needs its own permission, so its tab would only lead to an error.
+    refute has_element?(lv, ~s(a[href="/#{account.name}/settings"]))
+
+    expect(VCS, :rotate_github_app_private_key, fn installation, "new-pem" -> {:ok, installation} end)
+    assert render_hook(lv, "rotate-github-private-key", %{"private_key" => "new-pem"}) =~ "Private key updated."
+
+    expect(App, :update_webhook_secret, fn _, _, _ -> :ok end)
+    assert render_hook(lv, "rotate-github-webhook-secret", %{}) =~ "Webhook secret rotated."
+  end
+
   test "the immediate-revocation option keeps the old secret revoked when GitHub cannot confirm", %{
     conn: conn,
     organization: organization,

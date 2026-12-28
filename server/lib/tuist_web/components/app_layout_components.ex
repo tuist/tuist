@@ -607,6 +607,10 @@ defmodule TuistWeb.AppLayoutComponents do
       <% ai_path = ~p"/#{@selected_account.name}/settings/ai/routing" %>
       <% audit_log_path = ~p"/#{@selected_account.name}/settings/audit-log" %>
       <.tab_menu_horizontal_item
+        :if={
+          Tuist.Accounts.organization_deleted?(@selected_account) or
+            Authorization.authorize(:account_update, @current_user, @selected_account) == :ok
+        }
         label={dgettext("dashboard", "General")}
         selected={@current_path == general_path}
         navigate={general_path}

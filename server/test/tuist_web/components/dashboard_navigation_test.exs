@@ -60,6 +60,34 @@ defmodule TuistWeb.DashboardNavigationTest do
     end
   end
 
+  test "the sidebar's Settings link opens a settings page the member's role allows" do
+    user = AccountsFixtures.user_fixture()
+    organization = AccountsFixtures.organization_fixture(preload: [:account])
+    :ok = Accounts.add_user_to_organization(user, organization, role: :user)
+    role = organization |> Accounts.organization_roles() |> Enum.find(&(&1.preset == :user))
+    root = "/#{organization.account.name}/settings"
+
+    for {permissions, expected} <- [
+          {[], []},
+          {["account:integrations:write"], [root <> "/integrations"]},
+          {["account:organization:write"], [root]},
+          {["account:organization:write", "account:integrations:write"], [root]}
+        ] do
+      {:ok, _} = Accounts.update_organization_role(role, %{permissions: permissions ++ role.permissions})
+      member = Accounts.get_user_by_id(user.id)
+      sidebar = DashboardNavigation.account(member, organization.account)
+      assert {permissions, for(%{title: "Settings", path: path} <- sidebar, do: path)} == {permissions, expected}
+
+      # Search lists the same page once, under its own name.
+      found =
+        for %{path: path, title: title} <- DashboardNavigation.pages(member, organization.account, nil),
+            path == root <> "/integrations",
+            do: title
+
+      assert found == if("account:integrations:write" in permissions, do: ["Account Integrations"], else: [])
+    end
+  end
+
   test "feature-disabled destinations are absent from the same catalog used by the sidebar" do
     user = AccountsFixtures.user_fixture(preload: [:account])
     stub(Environment, :runners_available?, fn -> false end)
