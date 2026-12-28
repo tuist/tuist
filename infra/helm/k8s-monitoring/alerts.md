@@ -1433,6 +1433,37 @@ error still fails. Exit 0 alone does not prove a healthy rollout: preStop also
 runs for probe-triggered restarts, so correlate the shutdown with pod-UID-matched
 kubelet events to identify why termination was requested.
 
+### Cache CPU
+
+```promql
+100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{cluster="tuist-production", job="integrations/node_exporter", mode="idle"}[5m])))
+* on (instance) group_left ()
+max by (instance) (label_replace(kube_node_labels{cluster="tuist-production", label_node_cluster_x_k8s_io_pool=~"kura-.*|rack-storage-.*"}, "instance", "$1", "node", "(.*)"))
+> 85
+```
+
+- Data source: Tuist Pulse Metrics (`cg3i1jh2k1v5sb`), evaluated every 5 minutes
+- Pending period: 5 minutes
+- **No Data: No Data**, **Error: Keep last state**
+- Summary: `Cache node {{ $labels.instance }} is above 85% CPU`
+- **Live** as [`Cache CPU`](https://tuist.grafana.net/alerting/grafana/afg7f8blhjmyob/view)
+  (UID `afg7f8blhjmyob`), recorded in
+  [`cache-cpu-alert-rules.json`](cache-cpu-alert-rules.json). Grafana does
+  not import the JSON; publish rule changes separately.
+
+The rule selects cache nodes by their node pool label: every `kura-*` pool
+(the OVH and Vultr Kura fleets) and `rack-storage-*`. Runner, macOS, egress
+and general hosts stay out on purpose, because high CPU on a runner box is
+the state we want. On 28 Dec 2026 that covered 36 nodes, and the highest
+5-minute CPU on any of them over the previous 7 days was 67%.
+
+It read `grafanacloud-prom` with an instance-name regex until 28 Dec 2026, and
+sat in NoData from 2026-12-02 14:51 UTC. Node-exporter stopped writing to
+Grafana Cloud on November 17, and the legacy `cache-*` VMs, the last senders
+that matched the regex there, were gone by December 2. The Vultr nodes
+(`tuist-tuist-vultr-fleet-*`) and rack storage nodes never matched the regex.
+Selecting by pool label keeps new fleets covered without editing the rule.
+
 ### Kura cache telemetry missing
 
 ```promql
