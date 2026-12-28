@@ -30,6 +30,9 @@ impl Scope {
 pub enum Action {
     Read,
     Write,
+    /// Deleting a whole namespace. Kept apart from `Write` because a CI
+    /// credential writes the cache every build but may not empty it.
+    Clean,
 }
 
 impl Action {
@@ -37,6 +40,7 @@ impl Action {
         match self {
             Action::Read => "read",
             Action::Write => "write",
+            Action::Clean => "clean",
         }
     }
 }
@@ -92,7 +96,7 @@ fn request_namespace(ctx: &RequestContext) -> Option<Cow<'_, str>> {
     normalized(ctx.namespace_id.as_deref())
 }
 
-/// Read or write from an operation name alone (used by the gRPC fast path,
+/// Read, write or clean from an operation name alone (used by the gRPC fast path,
 /// whose method is always `"RPC"` and therefore falls back to `Write` only when
 /// `operation` does not end with a known suffix).
 pub(super) fn action_for_grpc_operation(operation: &str) -> Action {
@@ -101,10 +105,13 @@ pub(super) fn action_for_grpc_operation(operation: &str) -> Action {
     {
         return Action::Read;
     }
+    if ends_with_ignore_ascii_case(operation, b".delete") {
+        return Action::Clean;
+    }
     Action::Write
 }
 
-/// Read or write, from the operation when it says, and from the method when it
+/// Read, write or clean, from the operation when it says, and from the method when it
 /// does not.
 pub fn request_action(ctx: &RequestContext) -> Action {
     if ends_with_ignore_ascii_case(&ctx.operation, b".read")
@@ -112,10 +119,11 @@ pub fn request_action(ctx: &RequestContext) -> Action {
     {
         return Action::Read;
     }
-    if ends_with_ignore_ascii_case(&ctx.operation, b".write")
-        || ends_with_ignore_ascii_case(&ctx.operation, b".delete")
-    {
+    if ends_with_ignore_ascii_case(&ctx.operation, b".write") {
         return Action::Write;
+    }
+    if ends_with_ignore_ascii_case(&ctx.operation, b".delete") {
+        return Action::Clean;
     }
 
     if ctx.method.eq_ignore_ascii_case("GET") || ctx.method.eq_ignore_ascii_case("HEAD") {
@@ -191,8 +199,11 @@ mod tests {
         if operation.ends_with(".read") || operation.ends_with(".inspect") {
             return Action::Read;
         }
-        if operation.ends_with(".write") || operation.ends_with(".delete") {
+        if operation.ends_with(".write") {
             return Action::Write;
+        }
+        if operation.ends_with(".delete") {
+            return Action::Clean;
         }
 
         match ctx.method.to_uppercase().as_str() {
@@ -374,8 +385,8 @@ mod tests {
         context.operation = "artifact.inspect".into();
         assert_eq!(request_action(&context), Action::Read);
 
-        context.operation = "artifact.delete".into();
-        assert_eq!(request_action(&context), Action::Write);
+        context.operation = "namespace.delete".into();
+        assert_eq!(request_action(&context), Action::Clean);
     }
 
     #[test]
