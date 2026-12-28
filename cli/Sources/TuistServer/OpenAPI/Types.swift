@@ -277,6 +277,62 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/builds/{build_id}`.
     /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/builds/{build_id}/get(getBuild)`.
     func getBuild(_ input: Operations.getBuild.Input) async throws -> Operations.getBuild.Output
+    /// List what happened to the account's vaults.
+    ///
+    /// The log of the account's vaults, newest first: every change, and every job that received a secret or was refused one. It never holds a value. Tokens need the `account:secrets:read` scope.
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/vault-events`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/vault-events/get(listVaultEvents)`.
+    func listVaultEvents(_ input: Operations.listVaultEvents.Input) async throws -> Operations.listVaultEvents.Output
+    /// List the account's vaults.
+    ///
+    /// The account's vaults, with the names of their secrets and what receives them. Values are never returned. Tokens need the `account:secrets:read` scope.
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/vaults`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/vaults/get(listVaults)`.
+    func listVaults(_ input: Operations.listVaults.Input) async throws -> Operations.listVaults.Output
+    /// Create a vault.
+    ///
+    /// Creates an empty vault. Nothing receives its secrets until it is connected. Tokens need the `account:secrets:write` scope.
+    ///
+    /// - Remark: HTTP `POST /api/accounts/{account_handle}/vaults`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/vaults/post(createVault)`.
+    func createVault(_ input: Operations.createVault.Input) async throws -> Operations.createVault.Output
+    /// Delete a vault.
+    ///
+    /// Deletes the vault with its secrets and connections. Its log stays. Tokens need the `account:secrets:write` scope.
+    ///
+    /// - Remark: HTTP `DELETE /api/accounts/{account_handle}/vaults/{vault_name}`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/vaults/{vault_name}/delete(deleteVault)`.
+    func deleteVault(_ input: Operations.deleteVault.Input) async throws -> Operations.deleteVault.Output
+    /// Connect a vault.
+    ///
+    /// Lets a project's jobs receive the vault's secrets, now and as they change. Only remote builds started by someone signed in who can manage the account's secrets receive them. Only someone signed in can connect a vault, not an account token.
+    ///
+    /// - Remark: HTTP `POST /api/accounts/{account_handle}/vaults/{vault_name}/connections`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/vaults/{vault_name}/connections/post(connectVault)`.
+    func connectVault(_ input: Operations.connectVault.Input) async throws -> Operations.connectVault.Output
+    /// Disconnect a vault.
+    ///
+    /// Takes a connection from the vault. One it doesn't have is refused. While the vault is connected to `*`, every project still receives its secrets. Tokens need the `account:secrets:write` scope.
+    ///
+    /// - Remark: HTTP `DELETE /api/accounts/{account_handle}/vaults/{vault_name}/connections`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/vaults/{vault_name}/connections/delete(disconnectVault)`.
+    func disconnectVault(_ input: Operations.disconnectVault.Input) async throws -> Operations.disconnectVault.Output
+    /// Create or change a secret.
+    ///
+    /// Stores an encrypted value in the vault. Jobs that receive it see it as an environment variable, masked in their logs. Tokens need the `account:secrets:write` scope and can only change the value of a secret that exists. Only someone signed in can create one.
+    ///
+    /// - Remark: HTTP `PUT /api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}/put(putVaultSecret)`.
+    func putVaultSecret(_ input: Operations.putVaultSecret.Input) async throws -> Operations.putVaultSecret.Output
+    /// Delete a secret.
+    ///
+    /// Deletes the vault's secret. Its log stays. Tokens need the `account:secrets:write` scope.
+    ///
+    /// - Remark: HTTP `DELETE /api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}/delete(deleteVaultSecret)`.
+    func deleteVaultSecret(_ input: Operations.deleteVaultSecret.Input) async throws -> Operations.deleteVaultSecret.Output
     /// Get a webhook delivery attempt.
     ///
     /// - Remark: HTTP `GET /api/accounts/{account_handle}/webhooks/{webhook_endpoint_id}/delivery-attempts/{delivery_attempt_id}`.
@@ -1007,7 +1063,7 @@ public protocol APIProtocol: Sendable {
     func getDependencyCapabilities(_ input: Operations.getDependencyCapabilities.Input) async throws -> Operations.getDependencyCapabilities.Output
     /// Build or test a project on a runner.
     ///
-    /// Queues `tuist xcodebuild build` or `test` for a scheme of a project at `commit_sha`, what `tuist xcodebuild --remote` submits. The server writes the job's script: it checks out the commit, from the bundle uploaded with `source_id` when `source_bundle` is true and otherwise from the project's connected GitHub repository, applies the uploaded working-tree patch, runs the repository's `[remote.macos] prepare` script (`[sandbox.macos] boot` by default), `tuist install` and `tuist generate` for a Tuist project, and then `tuist xcodebuild`. The job receives the account's build secrets as environment variables.
+    /// Queues `tuist xcodebuild build` or `test` for a scheme of a project at `commit_sha`, what `tuist xcodebuild --remote` submits. The server writes the job's script: it checks out the commit, from the bundle uploaded with `source_id` when `source_bundle` is true and otherwise from the project's connected GitHub repository, applies the uploaded working-tree patch, runs the repository's `[remote.macos] prepare` script (`[sandbox.macos] boot` by default), `tuist install` and `tuist generate` for a Tuist project, and then `tuist xcodebuild`. The job receives the secrets of the vaults connected to the project as environment variables when someone signed in who can manage the account's secrets starts it.
     ///
     /// The job runs on the account's macOS runner profile whose Xcode (and macOS, when pinned) matches the `[sandbox.macos]` table of `config`, or of the repository's `tuist.toml` on its default branch when `config` is absent, or on the first macOS profile by name. Follow it with `getRunnerJob` and `listRunnerJobLogs`, and stop it with `cancelRunnerJob`.
     ///
@@ -1324,13 +1380,6 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/log`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/egress/log/get(getSandboxEgressLog)`.
     func getSandboxEgressLog(_ input: Operations.getSandboxEgressLog.Input) async throws -> Operations.getSandboxEgressLog.Output
-    /// List the account's build secrets.
-    ///
-    /// The names of the secrets the account's remote builds receive as environment variables. Values are never returned.
-    ///
-    /// - Remark: HTTP `GET /api/accounts/{account_handle}/runners/secrets`.
-    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/runners/secrets/get(listRunnerSecrets)`.
-    func listRunnerSecrets(_ input: Operations.listRunnerSecrets.Input) async throws -> Operations.listRunnerSecrets.Output
     /// Get a single bundle by ID
     ///
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/bundles/{bundle_id}`.
@@ -2158,18 +2207,6 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/dependencies`.
     /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/dependencies/get(listDependencies)`.
     func listDependencies(_ input: Operations.listDependencies.Input) async throws -> Operations.listDependencies.Output
-    /// Create or replace a build secret.
-    ///
-    /// Stores an encrypted secret that the account's remote builds receive as an environment variable of the same name when a runner picks them up, masked in their logs. Use it for credentials private dependencies need, such as a token a prepare script writes to ~/.netrc.
-    ///
-    /// - Remark: HTTP `PUT /api/accounts/{account_handle}/runners/secrets/{name}`.
-    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/runners/secrets/{name}/put(putRunnerSecret)`.
-    func putRunnerSecret(_ input: Operations.putRunnerSecret.Input) async throws -> Operations.putRunnerSecret.Output
-    /// Delete a build secret.
-    ///
-    /// - Remark: HTTP `DELETE /api/accounts/{account_handle}/runners/secrets/{name}`.
-    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/runners/secrets/{name}/delete(deleteRunnerSecret)`.
-    func deleteRunnerSecret(_ input: Operations.deleteRunnerSecret.Input) async throws -> Operations.deleteRunnerSecret.Output
     /// Registers this app installation for push notifications
     ///
     /// Associates the installation and its platform push token with the signed-in user. Only the signed-in Tuist app or Luft can register. The registration lasts while that sign-in remains active.
@@ -3022,6 +3059,136 @@ extension APIProtocol {
         headers: Operations.getBuild.Input.Headers = .init()
     ) async throws -> Operations.getBuild.Output {
         try await getBuild(Operations.getBuild.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// List what happened to the account's vaults.
+    ///
+    /// The log of the account's vaults, newest first: every change, and every job that received a secret or was refused one. It never holds a value. Tokens need the `account:secrets:read` scope.
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/vault-events`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/vault-events/get(listVaultEvents)`.
+    public func listVaultEvents(
+        path: Operations.listVaultEvents.Input.Path,
+        query: Operations.listVaultEvents.Input.Query = .init(),
+        headers: Operations.listVaultEvents.Input.Headers = .init()
+    ) async throws -> Operations.listVaultEvents.Output {
+        try await listVaultEvents(Operations.listVaultEvents.Input(
+            path: path,
+            query: query,
+            headers: headers
+        ))
+    }
+    /// List the account's vaults.
+    ///
+    /// The account's vaults, with the names of their secrets and what receives them. Values are never returned. Tokens need the `account:secrets:read` scope.
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/vaults`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/vaults/get(listVaults)`.
+    public func listVaults(
+        path: Operations.listVaults.Input.Path,
+        headers: Operations.listVaults.Input.Headers = .init()
+    ) async throws -> Operations.listVaults.Output {
+        try await listVaults(Operations.listVaults.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Create a vault.
+    ///
+    /// Creates an empty vault. Nothing receives its secrets until it is connected. Tokens need the `account:secrets:write` scope.
+    ///
+    /// - Remark: HTTP `POST /api/accounts/{account_handle}/vaults`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/vaults/post(createVault)`.
+    public func createVault(
+        path: Operations.createVault.Input.Path,
+        headers: Operations.createVault.Input.Headers = .init(),
+        body: Operations.createVault.Input.Body? = nil
+    ) async throws -> Operations.createVault.Output {
+        try await createVault(Operations.createVault.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Delete a vault.
+    ///
+    /// Deletes the vault with its secrets and connections. Its log stays. Tokens need the `account:secrets:write` scope.
+    ///
+    /// - Remark: HTTP `DELETE /api/accounts/{account_handle}/vaults/{vault_name}`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/vaults/{vault_name}/delete(deleteVault)`.
+    public func deleteVault(
+        path: Operations.deleteVault.Input.Path,
+        headers: Operations.deleteVault.Input.Headers = .init()
+    ) async throws -> Operations.deleteVault.Output {
+        try await deleteVault(Operations.deleteVault.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Connect a vault.
+    ///
+    /// Lets a project's jobs receive the vault's secrets, now and as they change. Only remote builds started by someone signed in who can manage the account's secrets receive them. Only someone signed in can connect a vault, not an account token.
+    ///
+    /// - Remark: HTTP `POST /api/accounts/{account_handle}/vaults/{vault_name}/connections`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/vaults/{vault_name}/connections/post(connectVault)`.
+    public func connectVault(
+        path: Operations.connectVault.Input.Path,
+        headers: Operations.connectVault.Input.Headers = .init(),
+        body: Operations.connectVault.Input.Body? = nil
+    ) async throws -> Operations.connectVault.Output {
+        try await connectVault(Operations.connectVault.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Disconnect a vault.
+    ///
+    /// Takes a connection from the vault. One it doesn't have is refused. While the vault is connected to `*`, every project still receives its secrets. Tokens need the `account:secrets:write` scope.
+    ///
+    /// - Remark: HTTP `DELETE /api/accounts/{account_handle}/vaults/{vault_name}/connections`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/vaults/{vault_name}/connections/delete(disconnectVault)`.
+    public func disconnectVault(
+        path: Operations.disconnectVault.Input.Path,
+        query: Operations.disconnectVault.Input.Query,
+        headers: Operations.disconnectVault.Input.Headers = .init()
+    ) async throws -> Operations.disconnectVault.Output {
+        try await disconnectVault(Operations.disconnectVault.Input(
+            path: path,
+            query: query,
+            headers: headers
+        ))
+    }
+    /// Create or change a secret.
+    ///
+    /// Stores an encrypted value in the vault. Jobs that receive it see it as an environment variable, masked in their logs. Tokens need the `account:secrets:write` scope and can only change the value of a secret that exists. Only someone signed in can create one.
+    ///
+    /// - Remark: HTTP `PUT /api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}/put(putVaultSecret)`.
+    public func putVaultSecret(
+        path: Operations.putVaultSecret.Input.Path,
+        headers: Operations.putVaultSecret.Input.Headers = .init(),
+        body: Operations.putVaultSecret.Input.Body? = nil
+    ) async throws -> Operations.putVaultSecret.Output {
+        try await putVaultSecret(Operations.putVaultSecret.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Delete a secret.
+    ///
+    /// Deletes the vault's secret. Its log stays. Tokens need the `account:secrets:write` scope.
+    ///
+    /// - Remark: HTTP `DELETE /api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}/delete(deleteVaultSecret)`.
+    public func deleteVaultSecret(
+        path: Operations.deleteVaultSecret.Input.Path,
+        headers: Operations.deleteVaultSecret.Input.Headers = .init()
+    ) async throws -> Operations.deleteVaultSecret.Output {
+        try await deleteVaultSecret(Operations.deleteVaultSecret.Input(
             path: path,
             headers: headers
         ))
@@ -4808,7 +4975,7 @@ extension APIProtocol {
     }
     /// Build or test a project on a runner.
     ///
-    /// Queues `tuist xcodebuild build` or `test` for a scheme of a project at `commit_sha`, what `tuist xcodebuild --remote` submits. The server writes the job's script: it checks out the commit, from the bundle uploaded with `source_id` when `source_bundle` is true and otherwise from the project's connected GitHub repository, applies the uploaded working-tree patch, runs the repository's `[remote.macos] prepare` script (`[sandbox.macos] boot` by default), `tuist install` and `tuist generate` for a Tuist project, and then `tuist xcodebuild`. The job receives the account's build secrets as environment variables.
+    /// Queues `tuist xcodebuild build` or `test` for a scheme of a project at `commit_sha`, what `tuist xcodebuild --remote` submits. The server writes the job's script: it checks out the commit, from the bundle uploaded with `source_id` when `source_bundle` is true and otherwise from the project's connected GitHub repository, applies the uploaded working-tree patch, runs the repository's `[remote.macos] prepare` script (`[sandbox.macos] boot` by default), `tuist install` and `tuist generate` for a Tuist project, and then `tuist xcodebuild`. The job receives the secrets of the vaults connected to the project as environment variables when someone signed in who can manage the account's secrets starts it.
     ///
     /// The job runs on the account's macOS runner profile whose Xcode (and macOS, when pinned) matches the `[sandbox.macos]` table of `config`, or of the repository's `tuist.toml` on its default branch when `config` is absent, or on the first macOS profile by name. Follow it with `getRunnerJob` and `listRunnerJobLogs`, and stop it with `cancelRunnerJob`.
     ///
@@ -5562,21 +5729,6 @@ extension APIProtocol {
         try await getSandboxEgressLog(Operations.getSandboxEgressLog.Input(
             path: path,
             query: query,
-            headers: headers
-        ))
-    }
-    /// List the account's build secrets.
-    ///
-    /// The names of the secrets the account's remote builds receive as environment variables. Values are never returned.
-    ///
-    /// - Remark: HTTP `GET /api/accounts/{account_handle}/runners/secrets`.
-    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/runners/secrets/get(listRunnerSecrets)`.
-    public func listRunnerSecrets(
-        path: Operations.listRunnerSecrets.Input.Path,
-        headers: Operations.listRunnerSecrets.Input.Headers = .init()
-    ) async throws -> Operations.listRunnerSecrets.Output {
-        try await listRunnerSecrets(Operations.listRunnerSecrets.Input(
-            path: path,
             headers: headers
         ))
     }
@@ -7578,36 +7730,6 @@ extension APIProtocol {
         try await listDependencies(Operations.listDependencies.Input(
             path: path,
             query: query,
-            headers: headers
-        ))
-    }
-    /// Create or replace a build secret.
-    ///
-    /// Stores an encrypted secret that the account's remote builds receive as an environment variable of the same name when a runner picks them up, masked in their logs. Use it for credentials private dependencies need, such as a token a prepare script writes to ~/.netrc.
-    ///
-    /// - Remark: HTTP `PUT /api/accounts/{account_handle}/runners/secrets/{name}`.
-    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/runners/secrets/{name}/put(putRunnerSecret)`.
-    public func putRunnerSecret(
-        path: Operations.putRunnerSecret.Input.Path,
-        headers: Operations.putRunnerSecret.Input.Headers = .init(),
-        body: Operations.putRunnerSecret.Input.Body? = nil
-    ) async throws -> Operations.putRunnerSecret.Output {
-        try await putRunnerSecret(Operations.putRunnerSecret.Input(
-            path: path,
-            headers: headers,
-            body: body
-        ))
-    }
-    /// Delete a build secret.
-    ///
-    /// - Remark: HTTP `DELETE /api/accounts/{account_handle}/runners/secrets/{name}`.
-    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/runners/secrets/{name}/delete(deleteRunnerSecret)`.
-    public func deleteRunnerSecret(
-        path: Operations.deleteRunnerSecret.Input.Path,
-        headers: Operations.deleteRunnerSecret.Input.Headers = .init()
-    ) async throws -> Operations.deleteRunnerSecret.Output {
-        try await deleteRunnerSecret(Operations.deleteRunnerSecret.Input(
-            path: path,
             headers: headers
         ))
     }
@@ -14059,21 +14181,6 @@ public enum Components {
             public enum CodingKeys: String, CodingKey {
                 case account_handle
                 case token
-            }
-        }
-        /// - Remark: Generated from `#/components/schemas/PutRunnerSecret`.
-        public struct PutRunnerSecret: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/PutRunnerSecret/value`.
-            public var value: Swift.String
-            /// Creates a new `PutRunnerSecret`.
-            ///
-            /// - Parameters:
-            ///   - value:
-            public init(value: Swift.String) {
-                self.value = value
-            }
-            public enum CodingKeys: String, CodingKey {
-                case value
             }
         }
         /// - Remark: Generated from `#/components/schemas/SimulatorRecording`.
@@ -39960,46 +40067,6 @@ public enum Components {
                 ])
             }
         }
-        /// - Remark: Generated from `#/components/schemas/RunnerSecrets`.
-        public struct RunnerSecrets: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/RunnerSecrets/secretsPayload`.
-            public struct secretsPayloadPayload: Codable, Hashable, Sendable {
-                /// - Remark: Generated from `#/components/schemas/RunnerSecrets/secretsPayload/name`.
-                public var name: Swift.String
-                /// - Remark: Generated from `#/components/schemas/RunnerSecrets/secretsPayload/updated_at`.
-                public var updated_at: Foundation.Date
-                /// Creates a new `secretsPayloadPayload`.
-                ///
-                /// - Parameters:
-                ///   - name:
-                ///   - updated_at:
-                public init(
-                    name: Swift.String,
-                    updated_at: Foundation.Date
-                ) {
-                    self.name = name
-                    self.updated_at = updated_at
-                }
-                public enum CodingKeys: String, CodingKey {
-                    case name
-                    case updated_at
-                }
-            }
-            /// - Remark: Generated from `#/components/schemas/RunnerSecrets/secrets`.
-            public typealias secretsPayload = [Components.Schemas.RunnerSecrets.secretsPayloadPayload]
-            /// - Remark: Generated from `#/components/schemas/RunnerSecrets/secrets`.
-            public var secrets: Components.Schemas.RunnerSecrets.secretsPayload
-            /// Creates a new `RunnerSecrets`.
-            ///
-            /// - Parameters:
-            ///   - secrets:
-            public init(secrets: Components.Schemas.RunnerSecrets.secretsPayload) {
-                self.secrets = secrets
-            }
-            public enum CodingKeys: String, CodingKey {
-                case secrets
-            }
-        }
         /// - Remark: Generated from `#/components/schemas/UploadCommitFilesResponse`.
         public struct UploadCommitFilesResponse: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/UploadCommitFilesResponse/reason`.
@@ -52209,29 +52276,6 @@ public enum Components {
                 case upload_drain_duration_ns
                 case uploaded_bytes
                 case verifications
-            }
-        }
-        /// - Remark: Generated from `#/components/schemas/RunnerSecret`.
-        public struct RunnerSecret: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/RunnerSecret/name`.
-            public var name: Swift.String
-            /// - Remark: Generated from `#/components/schemas/RunnerSecret/updated_at`.
-            public var updated_at: Foundation.Date
-            /// Creates a new `RunnerSecret`.
-            ///
-            /// - Parameters:
-            ///   - name:
-            ///   - updated_at:
-            public init(
-                name: Swift.String,
-                updated_at: Foundation.Date
-            ) {
-                self.name = name
-                self.updated_at = updated_at
-            }
-            public enum CodingKeys: String, CodingKey {
-                case name
-                case updated_at
             }
         }
         /// - Remark: Generated from `#/components/schemas/AppBuild`.
@@ -78939,6 +78983,4058 @@ public enum Operations {
             /// - Throws: An error if `self` is not `.tooManyRequests`.
             /// - SeeAlso: `.tooManyRequests`.
             public var tooManyRequests: Operations.getBuild.Output.TooManyRequests {
+                get throws {
+                    switch self {
+                    case let .tooManyRequests(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "tooManyRequests",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// List what happened to the account's vaults.
+    ///
+    /// The log of the account's vaults, newest first: every change, and every job that received a secret or was refused one. It never holds a value. Tokens need the `account:secrets:read` scope.
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/vault-events`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/vault-events/get(listVaultEvents)`.
+    public enum listVaultEvents {
+        public static let id: Swift.String = "listVaultEvents"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vault-events/GET/path`.
+            public struct Path: Sendable, Hashable {
+                /// The handle of the account.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vault-events/GET/path/account_handle`.
+                public var account_handle: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - account_handle: The handle of the account.
+                public init(account_handle: Swift.String) {
+                    self.account_handle = account_handle
+                }
+            }
+            public var path: Operations.listVaultEvents.Input.Path
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vault-events/GET/query`.
+            public struct Query: Sendable, Hashable {
+                /// Only this vault's entries, also once it is deleted.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vault-events/GET/query/vault_name`.
+                public var vault_name: Swift.String?
+                /// Only entries of secrets with this name, also once they are deleted.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vault-events/GET/query/secret_name`.
+                public var secret_name: Swift.String?
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vault-events/GET/query/type`.
+                @frozen public enum _typePayload: String, Codable, Hashable, Sendable, CaseIterable {
+                    case vault_created = "vault_created"
+                    case vault_deleted = "vault_deleted"
+                    case connected = "connected"
+                    case disconnected = "disconnected"
+                    case secret_created = "secret_created"
+                    case value_changed = "value_changed"
+                    case secret_deleted = "secret_deleted"
+                    case delivered = "delivered"
+                    case refused = "refused"
+                }
+                /// Only entries of this type.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vault-events/GET/query/type`.
+                public var _type: Operations.listVaultEvents.Input.Query._typePayload?
+                ///
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vault-events/GET/query/page_size`.
+                public var page_size: Swift.Int?
+                /// The `next_cursor` of the previous page.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vault-events/GET/query/after`.
+                public var after: Swift.Int?
+                /// Creates a new `Query`.
+                ///
+                /// - Parameters:
+                ///   - vault_name: Only this vault's entries, also once it is deleted.
+                ///   - secret_name: Only entries of secrets with this name, also once they are deleted.
+                ///   - _type: Only entries of this type.
+                ///   - page_size:
+                ///   - after: The `next_cursor` of the previous page.
+                public init(
+                    vault_name: Swift.String? = nil,
+                    secret_name: Swift.String? = nil,
+                    _type: Operations.listVaultEvents.Input.Query._typePayload? = nil,
+                    page_size: Swift.Int? = nil,
+                    after: Swift.Int? = nil
+                ) {
+                    self.vault_name = vault_name
+                    self.secret_name = secret_name
+                    self._type = _type
+                    self.page_size = page_size
+                    self.after = after
+                }
+            }
+            public var query: Operations.listVaultEvents.Input.Query
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vault-events/GET/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.listVaultEvents.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.listVaultEvents.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.listVaultEvents.Input.Headers
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - query:
+            ///   - headers:
+            public init(
+                path: Operations.listVaultEvents.Input.Path,
+                query: Operations.listVaultEvents.Input.Query = .init(),
+                headers: Operations.listVaultEvents.Input.Headers = .init()
+            ) {
+                self.path = path
+                self.query = query
+                self.headers = headers
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vault-events/GET/responses/200/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vault-events/GET/responses/200/content/json`.
+                    public struct jsonPayload: Codable, Hashable, Sendable {
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vault-events/GET/responses/200/content/json/eventsPayload`.
+                        public struct eventsPayloadPayload: Codable, Hashable, Sendable {
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vault-events/GET/responses/200/content/json/eventsPayload/commit_sha`.
+                            public var commit_sha: Swift.String?
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vault-events/GET/responses/200/content/json/eventsPayload/feature`.
+                            public var feature: Swift.String?
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vault-events/GET/responses/200/content/json/eventsPayload/id`.
+                            public var id: Swift.Int
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vault-events/GET/responses/200/content/json/eventsPayload/inserted_at`.
+                            public var inserted_at: Foundation.Date
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vault-events/GET/responses/200/content/json/eventsPayload/project`.
+                            public var project: Swift.String?
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vault-events/GET/responses/200/content/json/eventsPayload/repository`.
+                            public var repository: Swift.String?
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vault-events/GET/responses/200/content/json/eventsPayload/secret_name`.
+                            public var secret_name: Swift.String?
+                            /// For a change, where it came from: `dashboard`, `cli`, `api`, `mcp` or `system`.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vault-events/GET/responses/200/content/json/eventsPayload/source`.
+                            public var source: Swift.String?
+                            /// The account token that made the change or started the job.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vault-events/GET/responses/200/content/json/eventsPayload/token_name`.
+                            public var token_name: Swift.String?
+                            /// What happened: `vault_created`, `vault_deleted`, `connected`, `disconnected`, `secret_created`, `value_changed`, `secret_deleted`, `delivered`, `refused`. `delivered` and `refused` are builds of a project the vault is connected to: a build is refused when nobody who can manage the secrets started it while signed in.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vault-events/GET/responses/200/content/json/eventsPayload/type`.
+                            public var _type: Swift.String
+                            /// The handle of the user who made the change or started the job.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vault-events/GET/responses/200/content/json/eventsPayload/user`.
+                            public var user: Swift.String?
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vault-events/GET/responses/200/content/json/eventsPayload/vault_name`.
+                            public var vault_name: Swift.String
+                            /// The runner job.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vault-events/GET/responses/200/content/json/eventsPayload/workflow_job_id`.
+                            public var workflow_job_id: Swift.Int?
+                            /// Creates a new `eventsPayloadPayload`.
+                            ///
+                            /// - Parameters:
+                            ///   - commit_sha:
+                            ///   - feature:
+                            ///   - id:
+                            ///   - inserted_at:
+                            ///   - project:
+                            ///   - repository:
+                            ///   - secret_name:
+                            ///   - source: For a change, where it came from: `dashboard`, `cli`, `api`, `mcp` or `system`.
+                            ///   - token_name: The account token that made the change or started the job.
+                            ///   - _type: What happened: `vault_created`, `vault_deleted`, `connected`, `disconnected`, `secret_created`, `value_changed`, `secret_deleted`, `delivered`, `refused`. `delivered` and `refused` are builds of a project the vault is connected to: a build is refused when nobody who can manage the secrets started it while signed in.
+                            ///   - user: The handle of the user who made the change or started the job.
+                            ///   - vault_name:
+                            ///   - workflow_job_id: The runner job.
+                            public init(
+                                commit_sha: Swift.String? = nil,
+                                feature: Swift.String? = nil,
+                                id: Swift.Int,
+                                inserted_at: Foundation.Date,
+                                project: Swift.String? = nil,
+                                repository: Swift.String? = nil,
+                                secret_name: Swift.String? = nil,
+                                source: Swift.String? = nil,
+                                token_name: Swift.String? = nil,
+                                _type: Swift.String,
+                                user: Swift.String? = nil,
+                                vault_name: Swift.String,
+                                workflow_job_id: Swift.Int? = nil
+                            ) {
+                                self.commit_sha = commit_sha
+                                self.feature = feature
+                                self.id = id
+                                self.inserted_at = inserted_at
+                                self.project = project
+                                self.repository = repository
+                                self.secret_name = secret_name
+                                self.source = source
+                                self.token_name = token_name
+                                self._type = _type
+                                self.user = user
+                                self.vault_name = vault_name
+                                self.workflow_job_id = workflow_job_id
+                            }
+                            public enum CodingKeys: String, CodingKey {
+                                case commit_sha
+                                case feature
+                                case id
+                                case inserted_at
+                                case project
+                                case repository
+                                case secret_name
+                                case source
+                                case token_name
+                                case _type = "type"
+                                case user
+                                case vault_name
+                                case workflow_job_id
+                            }
+                        }
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vault-events/GET/responses/200/content/json/events`.
+                        public typealias eventsPayload = [Operations.listVaultEvents.Output.Ok.Body.jsonPayload.eventsPayloadPayload]
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vault-events/GET/responses/200/content/json/events`.
+                        public var events: Operations.listVaultEvents.Output.Ok.Body.jsonPayload.eventsPayload
+                        /// Null on the last page.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vault-events/GET/responses/200/content/json/next_cursor`.
+                        public var next_cursor: Swift.Int?
+                        /// Creates a new `jsonPayload`.
+                        ///
+                        /// - Parameters:
+                        ///   - events:
+                        ///   - next_cursor: Null on the last page.
+                        public init(
+                            events: Operations.listVaultEvents.Output.Ok.Body.jsonPayload.eventsPayload,
+                            next_cursor: Swift.Int? = nil
+                        ) {
+                            self.events = events
+                            self.next_cursor = next_cursor
+                        }
+                        public enum CodingKeys: String, CodingKey {
+                            case events
+                            case next_cursor
+                        }
+                    }
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vault-events/GET/responses/200/content/application\/json`.
+                    case json(Operations.listVaultEvents.Output.Ok.Body.jsonPayload)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Operations.listVaultEvents.Output.Ok.Body.jsonPayload {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.listVaultEvents.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.listVaultEvents.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// Entries
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/vault-events/get(listVaultEvents)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.listVaultEvents.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            public var ok: Operations.listVaultEvents.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct BadRequest: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vault-events/GET/responses/400/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vault-events/GET/responses/400/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.listVaultEvents.Output.BadRequest.Body
+                /// Creates a new `BadRequest`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.listVaultEvents.Output.BadRequest.Body) {
+                    self.body = body
+                }
+            }
+            /// The request is invalid
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/vault-events/get(listVaultEvents)/responses/400`.
+            ///
+            /// HTTP response code: `400 badRequest`.
+            case badRequest(Operations.listVaultEvents.Output.BadRequest)
+            /// The associated value of the enum case if `self` is `.badRequest`.
+            ///
+            /// - Throws: An error if `self` is not `.badRequest`.
+            /// - SeeAlso: `.badRequest`.
+            public var badRequest: Operations.listVaultEvents.Output.BadRequest {
+                get throws {
+                    switch self {
+                    case let .badRequest(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "badRequest",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Forbidden: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vault-events/GET/responses/403/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vault-events/GET/responses/403/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.listVaultEvents.Output.Forbidden.Body
+                /// Creates a new `Forbidden`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.listVaultEvents.Output.Forbidden.Body) {
+                    self.body = body
+                }
+            }
+            /// Forbidden
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/vault-events/get(listVaultEvents)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Operations.listVaultEvents.Output.Forbidden)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Operations.listVaultEvents.Output.Forbidden {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct NotFound: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vault-events/GET/responses/404/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vault-events/GET/responses/404/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.listVaultEvents.Output.NotFound.Body
+                /// Creates a new `NotFound`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.listVaultEvents.Output.NotFound.Body) {
+                    self.body = body
+                }
+            }
+            /// No such vault or secret, or runners are not enabled
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/vault-events/get(listVaultEvents)/responses/404`.
+            ///
+            /// HTTP response code: `404 notFound`.
+            case notFound(Operations.listVaultEvents.Output.NotFound)
+            /// The associated value of the enum case if `self` is `.notFound`.
+            ///
+            /// - Throws: An error if `self` is not `.notFound`.
+            /// - SeeAlso: `.notFound`.
+            public var notFound: Operations.listVaultEvents.Output.NotFound {
+                get throws {
+                    switch self {
+                    case let .notFound(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "notFound",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct TooManyRequests: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vault-events/GET/responses/429/headers`.
+                public struct Headers: Sendable, Hashable {
+                    /// Whole seconds to wait before retrying.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vault-events/GET/responses/429/headers/retry-after`.
+                    public var retry_hyphen_after: Swift.String?
+                    /// Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vault-events/GET/responses/429/headers/x-tuist-throttle-reason`.
+                    public var x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String?
+                    /// Creates a new `Headers`.
+                    ///
+                    /// - Parameters:
+                    ///   - retry_hyphen_after: Whole seconds to wait before retrying.
+                    ///   - x_hyphen_tuist_hyphen_throttle_hyphen_reason: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    public init(
+                        retry_hyphen_after: Swift.String? = nil,
+                        x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String? = nil
+                    ) {
+                        self.retry_hyphen_after = retry_hyphen_after
+                        self.x_hyphen_tuist_hyphen_throttle_hyphen_reason = x_hyphen_tuist_hyphen_throttle_hyphen_reason
+                    }
+                }
+                /// Received HTTP response headers
+                public var headers: Operations.listVaultEvents.Output.TooManyRequests.Headers
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vault-events/GET/responses/429/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vault-events/GET/responses/429/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.listVaultEvents.Output.TooManyRequests.Body
+                /// Creates a new `TooManyRequests`.
+                ///
+                /// - Parameters:
+                ///   - headers: Received HTTP response headers
+                ///   - body: Received HTTP response body
+                public init(
+                    headers: Operations.listVaultEvents.Output.TooManyRequests.Headers = .init(),
+                    body: Operations.listVaultEvents.Output.TooManyRequests.Body
+                ) {
+                    self.headers = headers
+                    self.body = body
+                }
+            }
+            /// You've made too many unauthorized requests.
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/vault-events/get(listVaultEvents)/responses/429`.
+            ///
+            /// HTTP response code: `429 tooManyRequests`.
+            case tooManyRequests(Operations.listVaultEvents.Output.TooManyRequests)
+            /// The associated value of the enum case if `self` is `.tooManyRequests`.
+            ///
+            /// - Throws: An error if `self` is not `.tooManyRequests`.
+            /// - SeeAlso: `.tooManyRequests`.
+            public var tooManyRequests: Operations.listVaultEvents.Output.TooManyRequests {
+                get throws {
+                    switch self {
+                    case let .tooManyRequests(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "tooManyRequests",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// List the account's vaults.
+    ///
+    /// The account's vaults, with the names of their secrets and what receives them. Values are never returned. Tokens need the `account:secrets:read` scope.
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/vaults`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/vaults/get(listVaults)`.
+    public enum listVaults {
+        public static let id: Swift.String = "listVaults"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/GET/path`.
+            public struct Path: Sendable, Hashable {
+                /// The handle of the account.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/GET/path/account_handle`.
+                public var account_handle: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - account_handle: The handle of the account.
+                public init(account_handle: Swift.String) {
+                    self.account_handle = account_handle
+                }
+            }
+            public var path: Operations.listVaults.Input.Path
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/GET/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.listVaults.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.listVaults.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.listVaults.Input.Headers
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            public init(
+                path: Operations.listVaults.Input.Path,
+                headers: Operations.listVaults.Input.Headers = .init()
+            ) {
+                self.path = path
+                self.headers = headers
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/GET/responses/200/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/GET/responses/200/content/json`.
+                    public struct jsonPayload: Codable, Hashable, Sendable {
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/GET/responses/200/content/json/vaultsPayload`.
+                        public struct vaultsPayloadPayload: Codable, Hashable, Sendable {
+                            /// What can receive the vault's secrets, with a key for each feature. Without any, nothing does. More features may be added.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/GET/responses/200/content/json/vaultsPayload/connections`.
+                            public struct connectionsPayload: Codable, Hashable, Sendable {
+                                /// The handles of the projects whose remote builds receive them. `*` stands for all projects.
+                                ///
+                                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/GET/responses/200/content/json/vaultsPayload/connections/remote_builds`.
+                                public var remote_builds: [Swift.String]?
+                                /// Creates a new `connectionsPayload`.
+                                ///
+                                /// - Parameters:
+                                ///   - remote_builds: The handles of the projects whose remote builds receive them. `*` stands for all projects.
+                                public init(remote_builds: [Swift.String]? = nil) {
+                                    self.remote_builds = remote_builds
+                                }
+                                public enum CodingKeys: String, CodingKey {
+                                    case remote_builds
+                                }
+                            }
+                            /// What can receive the vault's secrets, with a key for each feature. Without any, nothing does. More features may be added.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/GET/responses/200/content/json/vaultsPayload/connections`.
+                            public var connections: Operations.listVaults.Output.Ok.Body.jsonPayload.vaultsPayloadPayload.connectionsPayload
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/GET/responses/200/content/json/vaultsPayload/name`.
+                            public var name: Swift.String
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/GET/responses/200/content/json/vaultsPayload/secretsPayload`.
+                            public struct secretsPayloadPayload: Codable, Hashable, Sendable {
+                                /// When a job last received it.
+                                ///
+                                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/GET/responses/200/content/json/vaultsPayload/secretsPayload/last_used_at`.
+                                public var last_used_at: Foundation.Date?
+                                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/GET/responses/200/content/json/vaultsPayload/secretsPayload/name`.
+                                public var name: Swift.String
+                                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/GET/responses/200/content/json/vaultsPayload/secretsPayload/updated_at`.
+                                public var updated_at: Foundation.Date
+                                /// Creates a new `secretsPayloadPayload`.
+                                ///
+                                /// - Parameters:
+                                ///   - last_used_at: When a job last received it.
+                                ///   - name:
+                                ///   - updated_at:
+                                public init(
+                                    last_used_at: Foundation.Date? = nil,
+                                    name: Swift.String,
+                                    updated_at: Foundation.Date
+                                ) {
+                                    self.last_used_at = last_used_at
+                                    self.name = name
+                                    self.updated_at = updated_at
+                                }
+                                public enum CodingKeys: String, CodingKey {
+                                    case last_used_at
+                                    case name
+                                    case updated_at
+                                }
+                            }
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/GET/responses/200/content/json/vaultsPayload/secrets`.
+                            public typealias secretsPayload = [Operations.listVaults.Output.Ok.Body.jsonPayload.vaultsPayloadPayload.secretsPayloadPayload]
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/GET/responses/200/content/json/vaultsPayload/secrets`.
+                            public var secrets: Operations.listVaults.Output.Ok.Body.jsonPayload.vaultsPayloadPayload.secretsPayload
+                            /// Creates a new `vaultsPayloadPayload`.
+                            ///
+                            /// - Parameters:
+                            ///   - connections: What can receive the vault's secrets, with a key for each feature. Without any, nothing does. More features may be added.
+                            ///   - name:
+                            ///   - secrets:
+                            public init(
+                                connections: Operations.listVaults.Output.Ok.Body.jsonPayload.vaultsPayloadPayload.connectionsPayload,
+                                name: Swift.String,
+                                secrets: Operations.listVaults.Output.Ok.Body.jsonPayload.vaultsPayloadPayload.secretsPayload
+                            ) {
+                                self.connections = connections
+                                self.name = name
+                                self.secrets = secrets
+                            }
+                            public enum CodingKeys: String, CodingKey {
+                                case connections
+                                case name
+                                case secrets
+                            }
+                        }
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/GET/responses/200/content/json/vaults`.
+                        public typealias vaultsPayload = [Operations.listVaults.Output.Ok.Body.jsonPayload.vaultsPayloadPayload]
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/GET/responses/200/content/json/vaults`.
+                        public var vaults: Operations.listVaults.Output.Ok.Body.jsonPayload.vaultsPayload
+                        /// Creates a new `jsonPayload`.
+                        ///
+                        /// - Parameters:
+                        ///   - vaults:
+                        public init(vaults: Operations.listVaults.Output.Ok.Body.jsonPayload.vaultsPayload) {
+                            self.vaults = vaults
+                        }
+                        public enum CodingKeys: String, CodingKey {
+                            case vaults
+                        }
+                    }
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/GET/responses/200/content/application\/json`.
+                    case json(Operations.listVaults.Output.Ok.Body.jsonPayload)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Operations.listVaults.Output.Ok.Body.jsonPayload {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.listVaults.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.listVaults.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// Vaults
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/vaults/get(listVaults)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.listVaults.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            public var ok: Operations.listVaults.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct BadRequest: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/GET/responses/400/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/GET/responses/400/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.listVaults.Output.BadRequest.Body
+                /// Creates a new `BadRequest`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.listVaults.Output.BadRequest.Body) {
+                    self.body = body
+                }
+            }
+            /// The request is invalid
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/vaults/get(listVaults)/responses/400`.
+            ///
+            /// HTTP response code: `400 badRequest`.
+            case badRequest(Operations.listVaults.Output.BadRequest)
+            /// The associated value of the enum case if `self` is `.badRequest`.
+            ///
+            /// - Throws: An error if `self` is not `.badRequest`.
+            /// - SeeAlso: `.badRequest`.
+            public var badRequest: Operations.listVaults.Output.BadRequest {
+                get throws {
+                    switch self {
+                    case let .badRequest(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "badRequest",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Forbidden: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/GET/responses/403/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/GET/responses/403/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.listVaults.Output.Forbidden.Body
+                /// Creates a new `Forbidden`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.listVaults.Output.Forbidden.Body) {
+                    self.body = body
+                }
+            }
+            /// Forbidden
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/vaults/get(listVaults)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Operations.listVaults.Output.Forbidden)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Operations.listVaults.Output.Forbidden {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct NotFound: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/GET/responses/404/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/GET/responses/404/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.listVaults.Output.NotFound.Body
+                /// Creates a new `NotFound`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.listVaults.Output.NotFound.Body) {
+                    self.body = body
+                }
+            }
+            /// No such vault or secret, or runners are not enabled
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/vaults/get(listVaults)/responses/404`.
+            ///
+            /// HTTP response code: `404 notFound`.
+            case notFound(Operations.listVaults.Output.NotFound)
+            /// The associated value of the enum case if `self` is `.notFound`.
+            ///
+            /// - Throws: An error if `self` is not `.notFound`.
+            /// - SeeAlso: `.notFound`.
+            public var notFound: Operations.listVaults.Output.NotFound {
+                get throws {
+                    switch self {
+                    case let .notFound(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "notFound",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct TooManyRequests: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/GET/responses/429/headers`.
+                public struct Headers: Sendable, Hashable {
+                    /// Whole seconds to wait before retrying.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/GET/responses/429/headers/retry-after`.
+                    public var retry_hyphen_after: Swift.String?
+                    /// Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/GET/responses/429/headers/x-tuist-throttle-reason`.
+                    public var x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String?
+                    /// Creates a new `Headers`.
+                    ///
+                    /// - Parameters:
+                    ///   - retry_hyphen_after: Whole seconds to wait before retrying.
+                    ///   - x_hyphen_tuist_hyphen_throttle_hyphen_reason: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    public init(
+                        retry_hyphen_after: Swift.String? = nil,
+                        x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String? = nil
+                    ) {
+                        self.retry_hyphen_after = retry_hyphen_after
+                        self.x_hyphen_tuist_hyphen_throttle_hyphen_reason = x_hyphen_tuist_hyphen_throttle_hyphen_reason
+                    }
+                }
+                /// Received HTTP response headers
+                public var headers: Operations.listVaults.Output.TooManyRequests.Headers
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/GET/responses/429/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/GET/responses/429/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.listVaults.Output.TooManyRequests.Body
+                /// Creates a new `TooManyRequests`.
+                ///
+                /// - Parameters:
+                ///   - headers: Received HTTP response headers
+                ///   - body: Received HTTP response body
+                public init(
+                    headers: Operations.listVaults.Output.TooManyRequests.Headers = .init(),
+                    body: Operations.listVaults.Output.TooManyRequests.Body
+                ) {
+                    self.headers = headers
+                    self.body = body
+                }
+            }
+            /// You've made too many unauthorized requests.
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/vaults/get(listVaults)/responses/429`.
+            ///
+            /// HTTP response code: `429 tooManyRequests`.
+            case tooManyRequests(Operations.listVaults.Output.TooManyRequests)
+            /// The associated value of the enum case if `self` is `.tooManyRequests`.
+            ///
+            /// - Throws: An error if `self` is not `.tooManyRequests`.
+            /// - SeeAlso: `.tooManyRequests`.
+            public var tooManyRequests: Operations.listVaults.Output.TooManyRequests {
+                get throws {
+                    switch self {
+                    case let .tooManyRequests(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "tooManyRequests",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Create a vault.
+    ///
+    /// Creates an empty vault. Nothing receives its secrets until it is connected. Tokens need the `account:secrets:write` scope.
+    ///
+    /// - Remark: HTTP `POST /api/accounts/{account_handle}/vaults`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/vaults/post(createVault)`.
+    public enum createVault {
+        public static let id: Swift.String = "createVault"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/POST/path`.
+            public struct Path: Sendable, Hashable {
+                /// The handle of the account.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/POST/path/account_handle`.
+                public var account_handle: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - account_handle: The handle of the account.
+                public init(account_handle: Swift.String) {
+                    self.account_handle = account_handle
+                }
+            }
+            public var path: Operations.createVault.Input.Path
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/POST/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.createVault.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.createVault.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.createVault.Input.Headers
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/POST/requestBody`.
+            @frozen public enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/POST/requestBody/json`.
+                public struct jsonPayload: Codable, Hashable, Sendable {
+                    /// Letters, digits, hyphens and underscores, starting with a letter or digit.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/POST/requestBody/json/name`.
+                    public var name: Swift.String
+                    /// Creates a new `jsonPayload`.
+                    ///
+                    /// - Parameters:
+                    ///   - name: Letters, digits, hyphens and underscores, starting with a letter or digit.
+                    public init(name: Swift.String) {
+                        self.name = name
+                    }
+                    public enum CodingKeys: String, CodingKey {
+                        case name
+                    }
+                }
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/POST/requestBody/content/application\/json`.
+                case json(Operations.createVault.Input.Body.jsonPayload)
+            }
+            public var body: Operations.createVault.Input.Body?
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            public init(
+                path: Operations.createVault.Input.Path,
+                headers: Operations.createVault.Input.Headers = .init(),
+                body: Operations.createVault.Input.Body? = nil
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/POST/responses/200/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/POST/responses/200/content/json`.
+                    public struct jsonPayload: Codable, Hashable, Sendable {
+                        /// What can receive the vault's secrets, with a key for each feature. Without any, nothing does. More features may be added.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/POST/responses/200/content/json/connections`.
+                        public struct connectionsPayload: Codable, Hashable, Sendable {
+                            /// The handles of the projects whose remote builds receive them. `*` stands for all projects.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/POST/responses/200/content/json/connections/remote_builds`.
+                            public var remote_builds: [Swift.String]?
+                            /// Creates a new `connectionsPayload`.
+                            ///
+                            /// - Parameters:
+                            ///   - remote_builds: The handles of the projects whose remote builds receive them. `*` stands for all projects.
+                            public init(remote_builds: [Swift.String]? = nil) {
+                                self.remote_builds = remote_builds
+                            }
+                            public enum CodingKeys: String, CodingKey {
+                                case remote_builds
+                            }
+                        }
+                        /// What can receive the vault's secrets, with a key for each feature. Without any, nothing does. More features may be added.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/POST/responses/200/content/json/connections`.
+                        public var connections: Operations.createVault.Output.Ok.Body.jsonPayload.connectionsPayload
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/POST/responses/200/content/json/name`.
+                        public var name: Swift.String
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/POST/responses/200/content/json/secretsPayload`.
+                        public struct secretsPayloadPayload: Codable, Hashable, Sendable {
+                            /// When a job last received it.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/POST/responses/200/content/json/secretsPayload/last_used_at`.
+                            public var last_used_at: Foundation.Date?
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/POST/responses/200/content/json/secretsPayload/name`.
+                            public var name: Swift.String
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/POST/responses/200/content/json/secretsPayload/updated_at`.
+                            public var updated_at: Foundation.Date
+                            /// Creates a new `secretsPayloadPayload`.
+                            ///
+                            /// - Parameters:
+                            ///   - last_used_at: When a job last received it.
+                            ///   - name:
+                            ///   - updated_at:
+                            public init(
+                                last_used_at: Foundation.Date? = nil,
+                                name: Swift.String,
+                                updated_at: Foundation.Date
+                            ) {
+                                self.last_used_at = last_used_at
+                                self.name = name
+                                self.updated_at = updated_at
+                            }
+                            public enum CodingKeys: String, CodingKey {
+                                case last_used_at
+                                case name
+                                case updated_at
+                            }
+                        }
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/POST/responses/200/content/json/secrets`.
+                        public typealias secretsPayload = [Operations.createVault.Output.Ok.Body.jsonPayload.secretsPayloadPayload]
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/POST/responses/200/content/json/secrets`.
+                        public var secrets: Operations.createVault.Output.Ok.Body.jsonPayload.secretsPayload
+                        /// Creates a new `jsonPayload`.
+                        ///
+                        /// - Parameters:
+                        ///   - connections: What can receive the vault's secrets, with a key for each feature. Without any, nothing does. More features may be added.
+                        ///   - name:
+                        ///   - secrets:
+                        public init(
+                            connections: Operations.createVault.Output.Ok.Body.jsonPayload.connectionsPayload,
+                            name: Swift.String,
+                            secrets: Operations.createVault.Output.Ok.Body.jsonPayload.secretsPayload
+                        ) {
+                            self.connections = connections
+                            self.name = name
+                            self.secrets = secrets
+                        }
+                        public enum CodingKeys: String, CodingKey {
+                            case connections
+                            case name
+                            case secrets
+                        }
+                    }
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/POST/responses/200/content/application\/json`.
+                    case json(Operations.createVault.Output.Ok.Body.jsonPayload)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Operations.createVault.Output.Ok.Body.jsonPayload {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.createVault.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.createVault.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// The vault
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/vaults/post(createVault)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.createVault.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            public var ok: Operations.createVault.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct BadRequest: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/POST/responses/400/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/POST/responses/400/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.createVault.Output.BadRequest.Body
+                /// Creates a new `BadRequest`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.createVault.Output.BadRequest.Body) {
+                    self.body = body
+                }
+            }
+            /// The request is invalid
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/vaults/post(createVault)/responses/400`.
+            ///
+            /// HTTP response code: `400 badRequest`.
+            case badRequest(Operations.createVault.Output.BadRequest)
+            /// The associated value of the enum case if `self` is `.badRequest`.
+            ///
+            /// - Throws: An error if `self` is not `.badRequest`.
+            /// - SeeAlso: `.badRequest`.
+            public var badRequest: Operations.createVault.Output.BadRequest {
+                get throws {
+                    switch self {
+                    case let .badRequest(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "badRequest",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Forbidden: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/POST/responses/403/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/POST/responses/403/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.createVault.Output.Forbidden.Body
+                /// Creates a new `Forbidden`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.createVault.Output.Forbidden.Body) {
+                    self.body = body
+                }
+            }
+            /// Forbidden
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/vaults/post(createVault)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Operations.createVault.Output.Forbidden)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Operations.createVault.Output.Forbidden {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct NotFound: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/POST/responses/404/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/POST/responses/404/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.createVault.Output.NotFound.Body
+                /// Creates a new `NotFound`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.createVault.Output.NotFound.Body) {
+                    self.body = body
+                }
+            }
+            /// No such vault or secret, or runners are not enabled
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/vaults/post(createVault)/responses/404`.
+            ///
+            /// HTTP response code: `404 notFound`.
+            case notFound(Operations.createVault.Output.NotFound)
+            /// The associated value of the enum case if `self` is `.notFound`.
+            ///
+            /// - Throws: An error if `self` is not `.notFound`.
+            /// - SeeAlso: `.notFound`.
+            public var notFound: Operations.createVault.Output.NotFound {
+                get throws {
+                    switch self {
+                    case let .notFound(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "notFound",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct UnprocessableContent: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/POST/responses/422/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/POST/responses/422/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.createVault.Output.UnprocessableContent.Body
+                /// Creates a new `UnprocessableContent`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.createVault.Output.UnprocessableContent.Body) {
+                    self.body = body
+                }
+            }
+            /// The change is invalid
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/vaults/post(createVault)/responses/422`.
+            ///
+            /// HTTP response code: `422 unprocessableContent`.
+            case unprocessableContent(Operations.createVault.Output.UnprocessableContent)
+            /// The associated value of the enum case if `self` is `.unprocessableContent`.
+            ///
+            /// - Throws: An error if `self` is not `.unprocessableContent`.
+            /// - SeeAlso: `.unprocessableContent`.
+            public var unprocessableContent: Operations.createVault.Output.UnprocessableContent {
+                get throws {
+                    switch self {
+                    case let .unprocessableContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unprocessableContent",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct TooManyRequests: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/POST/responses/429/headers`.
+                public struct Headers: Sendable, Hashable {
+                    /// Whole seconds to wait before retrying.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/POST/responses/429/headers/retry-after`.
+                    public var retry_hyphen_after: Swift.String?
+                    /// Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/POST/responses/429/headers/x-tuist-throttle-reason`.
+                    public var x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String?
+                    /// Creates a new `Headers`.
+                    ///
+                    /// - Parameters:
+                    ///   - retry_hyphen_after: Whole seconds to wait before retrying.
+                    ///   - x_hyphen_tuist_hyphen_throttle_hyphen_reason: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    public init(
+                        retry_hyphen_after: Swift.String? = nil,
+                        x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String? = nil
+                    ) {
+                        self.retry_hyphen_after = retry_hyphen_after
+                        self.x_hyphen_tuist_hyphen_throttle_hyphen_reason = x_hyphen_tuist_hyphen_throttle_hyphen_reason
+                    }
+                }
+                /// Received HTTP response headers
+                public var headers: Operations.createVault.Output.TooManyRequests.Headers
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/POST/responses/429/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/POST/responses/429/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.createVault.Output.TooManyRequests.Body
+                /// Creates a new `TooManyRequests`.
+                ///
+                /// - Parameters:
+                ///   - headers: Received HTTP response headers
+                ///   - body: Received HTTP response body
+                public init(
+                    headers: Operations.createVault.Output.TooManyRequests.Headers = .init(),
+                    body: Operations.createVault.Output.TooManyRequests.Body
+                ) {
+                    self.headers = headers
+                    self.body = body
+                }
+            }
+            /// You've made too many unauthorized requests.
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/vaults/post(createVault)/responses/429`.
+            ///
+            /// HTTP response code: `429 tooManyRequests`.
+            case tooManyRequests(Operations.createVault.Output.TooManyRequests)
+            /// The associated value of the enum case if `self` is `.tooManyRequests`.
+            ///
+            /// - Throws: An error if `self` is not `.tooManyRequests`.
+            /// - SeeAlso: `.tooManyRequests`.
+            public var tooManyRequests: Operations.createVault.Output.TooManyRequests {
+                get throws {
+                    switch self {
+                    case let .tooManyRequests(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "tooManyRequests",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Delete a vault.
+    ///
+    /// Deletes the vault with its secrets and connections. Its log stays. Tokens need the `account:secrets:write` scope.
+    ///
+    /// - Remark: HTTP `DELETE /api/accounts/{account_handle}/vaults/{vault_name}`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/vaults/{vault_name}/delete(deleteVault)`.
+    public enum deleteVault {
+        public static let id: Swift.String = "deleteVault"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/DELETE/path`.
+            public struct Path: Sendable, Hashable {
+                /// The handle of the account.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/DELETE/path/account_handle`.
+                public var account_handle: Swift.String
+                /// The vault's name.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/DELETE/path/vault_name`.
+                public var vault_name: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - account_handle: The handle of the account.
+                ///   - vault_name: The vault's name.
+                public init(
+                    account_handle: Swift.String,
+                    vault_name: Swift.String
+                ) {
+                    self.account_handle = account_handle
+                    self.vault_name = vault_name
+                }
+            }
+            public var path: Operations.deleteVault.Input.Path
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/DELETE/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.deleteVault.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.deleteVault.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.deleteVault.Input.Headers
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            public init(
+                path: Operations.deleteVault.Input.Path,
+                headers: Operations.deleteVault.Input.Headers = .init()
+            ) {
+                self.path = path
+                self.headers = headers
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct NoContent: Sendable, Hashable {
+                /// Creates a new `NoContent`.
+                public init() {}
+            }
+            /// The vault was deleted
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/vaults/{vault_name}/delete(deleteVault)/responses/204`.
+            ///
+            /// HTTP response code: `204 noContent`.
+            case noContent(Operations.deleteVault.Output.NoContent)
+            /// The vault was deleted
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/vaults/{vault_name}/delete(deleteVault)/responses/204`.
+            ///
+            /// HTTP response code: `204 noContent`.
+            public static var noContent: Self {
+                .noContent(.init())
+            }
+            /// The associated value of the enum case if `self` is `.noContent`.
+            ///
+            /// - Throws: An error if `self` is not `.noContent`.
+            /// - SeeAlso: `.noContent`.
+            public var noContent: Operations.deleteVault.Output.NoContent {
+                get throws {
+                    switch self {
+                    case let .noContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "noContent",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct BadRequest: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/DELETE/responses/400/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/DELETE/responses/400/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.deleteVault.Output.BadRequest.Body
+                /// Creates a new `BadRequest`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.deleteVault.Output.BadRequest.Body) {
+                    self.body = body
+                }
+            }
+            /// The request is invalid
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/vaults/{vault_name}/delete(deleteVault)/responses/400`.
+            ///
+            /// HTTP response code: `400 badRequest`.
+            case badRequest(Operations.deleteVault.Output.BadRequest)
+            /// The associated value of the enum case if `self` is `.badRequest`.
+            ///
+            /// - Throws: An error if `self` is not `.badRequest`.
+            /// - SeeAlso: `.badRequest`.
+            public var badRequest: Operations.deleteVault.Output.BadRequest {
+                get throws {
+                    switch self {
+                    case let .badRequest(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "badRequest",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Forbidden: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/DELETE/responses/403/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/DELETE/responses/403/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.deleteVault.Output.Forbidden.Body
+                /// Creates a new `Forbidden`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.deleteVault.Output.Forbidden.Body) {
+                    self.body = body
+                }
+            }
+            /// Forbidden
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/vaults/{vault_name}/delete(deleteVault)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Operations.deleteVault.Output.Forbidden)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Operations.deleteVault.Output.Forbidden {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct NotFound: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/DELETE/responses/404/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/DELETE/responses/404/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.deleteVault.Output.NotFound.Body
+                /// Creates a new `NotFound`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.deleteVault.Output.NotFound.Body) {
+                    self.body = body
+                }
+            }
+            /// No such vault or secret, or runners are not enabled
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/vaults/{vault_name}/delete(deleteVault)/responses/404`.
+            ///
+            /// HTTP response code: `404 notFound`.
+            case notFound(Operations.deleteVault.Output.NotFound)
+            /// The associated value of the enum case if `self` is `.notFound`.
+            ///
+            /// - Throws: An error if `self` is not `.notFound`.
+            /// - SeeAlso: `.notFound`.
+            public var notFound: Operations.deleteVault.Output.NotFound {
+                get throws {
+                    switch self {
+                    case let .notFound(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "notFound",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct TooManyRequests: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/DELETE/responses/429/headers`.
+                public struct Headers: Sendable, Hashable {
+                    /// Whole seconds to wait before retrying.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/DELETE/responses/429/headers/retry-after`.
+                    public var retry_hyphen_after: Swift.String?
+                    /// Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/DELETE/responses/429/headers/x-tuist-throttle-reason`.
+                    public var x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String?
+                    /// Creates a new `Headers`.
+                    ///
+                    /// - Parameters:
+                    ///   - retry_hyphen_after: Whole seconds to wait before retrying.
+                    ///   - x_hyphen_tuist_hyphen_throttle_hyphen_reason: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    public init(
+                        retry_hyphen_after: Swift.String? = nil,
+                        x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String? = nil
+                    ) {
+                        self.retry_hyphen_after = retry_hyphen_after
+                        self.x_hyphen_tuist_hyphen_throttle_hyphen_reason = x_hyphen_tuist_hyphen_throttle_hyphen_reason
+                    }
+                }
+                /// Received HTTP response headers
+                public var headers: Operations.deleteVault.Output.TooManyRequests.Headers
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/DELETE/responses/429/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/DELETE/responses/429/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.deleteVault.Output.TooManyRequests.Body
+                /// Creates a new `TooManyRequests`.
+                ///
+                /// - Parameters:
+                ///   - headers: Received HTTP response headers
+                ///   - body: Received HTTP response body
+                public init(
+                    headers: Operations.deleteVault.Output.TooManyRequests.Headers = .init(),
+                    body: Operations.deleteVault.Output.TooManyRequests.Body
+                ) {
+                    self.headers = headers
+                    self.body = body
+                }
+            }
+            /// You've made too many unauthorized requests.
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/vaults/{vault_name}/delete(deleteVault)/responses/429`.
+            ///
+            /// HTTP response code: `429 tooManyRequests`.
+            case tooManyRequests(Operations.deleteVault.Output.TooManyRequests)
+            /// The associated value of the enum case if `self` is `.tooManyRequests`.
+            ///
+            /// - Throws: An error if `self` is not `.tooManyRequests`.
+            /// - SeeAlso: `.tooManyRequests`.
+            public var tooManyRequests: Operations.deleteVault.Output.TooManyRequests {
+                get throws {
+                    switch self {
+                    case let .tooManyRequests(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "tooManyRequests",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Connect a vault.
+    ///
+    /// Lets a project's jobs receive the vault's secrets, now and as they change. Only remote builds started by someone signed in who can manage the account's secrets receive them. Only someone signed in can connect a vault, not an account token.
+    ///
+    /// - Remark: HTTP `POST /api/accounts/{account_handle}/vaults/{vault_name}/connections`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/vaults/{vault_name}/connections/post(connectVault)`.
+    public enum connectVault {
+        public static let id: Swift.String = "connectVault"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/connections/POST/path`.
+            public struct Path: Sendable, Hashable {
+                /// The handle of the account.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/connections/POST/path/account_handle`.
+                public var account_handle: Swift.String
+                /// The vault's name.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/connections/POST/path/vault_name`.
+                public var vault_name: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - account_handle: The handle of the account.
+                ///   - vault_name: The vault's name.
+                public init(
+                    account_handle: Swift.String,
+                    vault_name: Swift.String
+                ) {
+                    self.account_handle = account_handle
+                    self.vault_name = vault_name
+                }
+            }
+            public var path: Operations.connectVault.Input.Path
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/connections/POST/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.connectVault.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.connectVault.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.connectVault.Input.Headers
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/connections/POST/requestBody`.
+            @frozen public enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/connections/POST/requestBody/json`.
+                public struct jsonPayload: Codable, Hashable, Sendable {
+                    /// The feature whose jobs receive the secrets.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/connections/POST/requestBody/json/feature`.
+                    @frozen public enum featurePayload: String, Codable, Hashable, Sendable, CaseIterable {
+                        case remote_builds = "remote_builds"
+                    }
+                    /// The feature whose jobs receive the secrets.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/connections/POST/requestBody/json/feature`.
+                    public var feature: Operations.connectVault.Input.Body.jsonPayload.featurePayload
+                    /// The handle of the project whose remote builds receive the secrets, or `*` for all of them.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/connections/POST/requestBody/json/project`.
+                    public var project: Swift.String
+                    /// Creates a new `jsonPayload`.
+                    ///
+                    /// - Parameters:
+                    ///   - feature: The feature whose jobs receive the secrets.
+                    ///   - project: The handle of the project whose remote builds receive the secrets, or `*` for all of them.
+                    public init(
+                        feature: Operations.connectVault.Input.Body.jsonPayload.featurePayload,
+                        project: Swift.String
+                    ) {
+                        self.feature = feature
+                        self.project = project
+                    }
+                    public enum CodingKeys: String, CodingKey {
+                        case feature
+                        case project
+                    }
+                }
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/connections/POST/requestBody/content/application\/json`.
+                case json(Operations.connectVault.Input.Body.jsonPayload)
+            }
+            public var body: Operations.connectVault.Input.Body?
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            public init(
+                path: Operations.connectVault.Input.Path,
+                headers: Operations.connectVault.Input.Headers = .init(),
+                body: Operations.connectVault.Input.Body? = nil
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/connections/POST/responses/200/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/connections/POST/responses/200/content/json`.
+                    public struct jsonPayload: Codable, Hashable, Sendable {
+                        /// What can receive the vault's secrets, with a key for each feature. Without any, nothing does. More features may be added.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/connections/POST/responses/200/content/json/connections`.
+                        public struct connectionsPayload: Codable, Hashable, Sendable {
+                            /// The handles of the projects whose remote builds receive them. `*` stands for all projects.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/connections/POST/responses/200/content/json/connections/remote_builds`.
+                            public var remote_builds: [Swift.String]?
+                            /// Creates a new `connectionsPayload`.
+                            ///
+                            /// - Parameters:
+                            ///   - remote_builds: The handles of the projects whose remote builds receive them. `*` stands for all projects.
+                            public init(remote_builds: [Swift.String]? = nil) {
+                                self.remote_builds = remote_builds
+                            }
+                            public enum CodingKeys: String, CodingKey {
+                                case remote_builds
+                            }
+                        }
+                        /// What can receive the vault's secrets, with a key for each feature. Without any, nothing does. More features may be added.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/connections/POST/responses/200/content/json/connections`.
+                        public var connections: Operations.connectVault.Output.Ok.Body.jsonPayload.connectionsPayload
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/connections/POST/responses/200/content/json/name`.
+                        public var name: Swift.String
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/connections/POST/responses/200/content/json/secretsPayload`.
+                        public struct secretsPayloadPayload: Codable, Hashable, Sendable {
+                            /// When a job last received it.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/connections/POST/responses/200/content/json/secretsPayload/last_used_at`.
+                            public var last_used_at: Foundation.Date?
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/connections/POST/responses/200/content/json/secretsPayload/name`.
+                            public var name: Swift.String
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/connections/POST/responses/200/content/json/secretsPayload/updated_at`.
+                            public var updated_at: Foundation.Date
+                            /// Creates a new `secretsPayloadPayload`.
+                            ///
+                            /// - Parameters:
+                            ///   - last_used_at: When a job last received it.
+                            ///   - name:
+                            ///   - updated_at:
+                            public init(
+                                last_used_at: Foundation.Date? = nil,
+                                name: Swift.String,
+                                updated_at: Foundation.Date
+                            ) {
+                                self.last_used_at = last_used_at
+                                self.name = name
+                                self.updated_at = updated_at
+                            }
+                            public enum CodingKeys: String, CodingKey {
+                                case last_used_at
+                                case name
+                                case updated_at
+                            }
+                        }
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/connections/POST/responses/200/content/json/secrets`.
+                        public typealias secretsPayload = [Operations.connectVault.Output.Ok.Body.jsonPayload.secretsPayloadPayload]
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/connections/POST/responses/200/content/json/secrets`.
+                        public var secrets: Operations.connectVault.Output.Ok.Body.jsonPayload.secretsPayload
+                        /// Creates a new `jsonPayload`.
+                        ///
+                        /// - Parameters:
+                        ///   - connections: What can receive the vault's secrets, with a key for each feature. Without any, nothing does. More features may be added.
+                        ///   - name:
+                        ///   - secrets:
+                        public init(
+                            connections: Operations.connectVault.Output.Ok.Body.jsonPayload.connectionsPayload,
+                            name: Swift.String,
+                            secrets: Operations.connectVault.Output.Ok.Body.jsonPayload.secretsPayload
+                        ) {
+                            self.connections = connections
+                            self.name = name
+                            self.secrets = secrets
+                        }
+                        public enum CodingKeys: String, CodingKey {
+                            case connections
+                            case name
+                            case secrets
+                        }
+                    }
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/connections/POST/responses/200/content/application\/json`.
+                    case json(Operations.connectVault.Output.Ok.Body.jsonPayload)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Operations.connectVault.Output.Ok.Body.jsonPayload {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.connectVault.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.connectVault.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// The vault
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/vaults/{vault_name}/connections/post(connectVault)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.connectVault.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            public var ok: Operations.connectVault.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct BadRequest: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/connections/POST/responses/400/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/connections/POST/responses/400/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.connectVault.Output.BadRequest.Body
+                /// Creates a new `BadRequest`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.connectVault.Output.BadRequest.Body) {
+                    self.body = body
+                }
+            }
+            /// The request is invalid
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/vaults/{vault_name}/connections/post(connectVault)/responses/400`.
+            ///
+            /// HTTP response code: `400 badRequest`.
+            case badRequest(Operations.connectVault.Output.BadRequest)
+            /// The associated value of the enum case if `self` is `.badRequest`.
+            ///
+            /// - Throws: An error if `self` is not `.badRequest`.
+            /// - SeeAlso: `.badRequest`.
+            public var badRequest: Operations.connectVault.Output.BadRequest {
+                get throws {
+                    switch self {
+                    case let .badRequest(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "badRequest",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Forbidden: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/connections/POST/responses/403/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/connections/POST/responses/403/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.connectVault.Output.Forbidden.Body
+                /// Creates a new `Forbidden`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.connectVault.Output.Forbidden.Body) {
+                    self.body = body
+                }
+            }
+            /// Forbidden
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/vaults/{vault_name}/connections/post(connectVault)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Operations.connectVault.Output.Forbidden)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Operations.connectVault.Output.Forbidden {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct NotFound: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/connections/POST/responses/404/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/connections/POST/responses/404/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.connectVault.Output.NotFound.Body
+                /// Creates a new `NotFound`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.connectVault.Output.NotFound.Body) {
+                    self.body = body
+                }
+            }
+            /// No such vault or secret, or runners are not enabled
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/vaults/{vault_name}/connections/post(connectVault)/responses/404`.
+            ///
+            /// HTTP response code: `404 notFound`.
+            case notFound(Operations.connectVault.Output.NotFound)
+            /// The associated value of the enum case if `self` is `.notFound`.
+            ///
+            /// - Throws: An error if `self` is not `.notFound`.
+            /// - SeeAlso: `.notFound`.
+            public var notFound: Operations.connectVault.Output.NotFound {
+                get throws {
+                    switch self {
+                    case let .notFound(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "notFound",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct UnprocessableContent: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/connections/POST/responses/422/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/connections/POST/responses/422/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.connectVault.Output.UnprocessableContent.Body
+                /// Creates a new `UnprocessableContent`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.connectVault.Output.UnprocessableContent.Body) {
+                    self.body = body
+                }
+            }
+            /// The change is invalid
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/vaults/{vault_name}/connections/post(connectVault)/responses/422`.
+            ///
+            /// HTTP response code: `422 unprocessableContent`.
+            case unprocessableContent(Operations.connectVault.Output.UnprocessableContent)
+            /// The associated value of the enum case if `self` is `.unprocessableContent`.
+            ///
+            /// - Throws: An error if `self` is not `.unprocessableContent`.
+            /// - SeeAlso: `.unprocessableContent`.
+            public var unprocessableContent: Operations.connectVault.Output.UnprocessableContent {
+                get throws {
+                    switch self {
+                    case let .unprocessableContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unprocessableContent",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct TooManyRequests: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/connections/POST/responses/429/headers`.
+                public struct Headers: Sendable, Hashable {
+                    /// Whole seconds to wait before retrying.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/connections/POST/responses/429/headers/retry-after`.
+                    public var retry_hyphen_after: Swift.String?
+                    /// Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/connections/POST/responses/429/headers/x-tuist-throttle-reason`.
+                    public var x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String?
+                    /// Creates a new `Headers`.
+                    ///
+                    /// - Parameters:
+                    ///   - retry_hyphen_after: Whole seconds to wait before retrying.
+                    ///   - x_hyphen_tuist_hyphen_throttle_hyphen_reason: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    public init(
+                        retry_hyphen_after: Swift.String? = nil,
+                        x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String? = nil
+                    ) {
+                        self.retry_hyphen_after = retry_hyphen_after
+                        self.x_hyphen_tuist_hyphen_throttle_hyphen_reason = x_hyphen_tuist_hyphen_throttle_hyphen_reason
+                    }
+                }
+                /// Received HTTP response headers
+                public var headers: Operations.connectVault.Output.TooManyRequests.Headers
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/connections/POST/responses/429/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/connections/POST/responses/429/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.connectVault.Output.TooManyRequests.Body
+                /// Creates a new `TooManyRequests`.
+                ///
+                /// - Parameters:
+                ///   - headers: Received HTTP response headers
+                ///   - body: Received HTTP response body
+                public init(
+                    headers: Operations.connectVault.Output.TooManyRequests.Headers = .init(),
+                    body: Operations.connectVault.Output.TooManyRequests.Body
+                ) {
+                    self.headers = headers
+                    self.body = body
+                }
+            }
+            /// You've made too many unauthorized requests.
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/vaults/{vault_name}/connections/post(connectVault)/responses/429`.
+            ///
+            /// HTTP response code: `429 tooManyRequests`.
+            case tooManyRequests(Operations.connectVault.Output.TooManyRequests)
+            /// The associated value of the enum case if `self` is `.tooManyRequests`.
+            ///
+            /// - Throws: An error if `self` is not `.tooManyRequests`.
+            /// - SeeAlso: `.tooManyRequests`.
+            public var tooManyRequests: Operations.connectVault.Output.TooManyRequests {
+                get throws {
+                    switch self {
+                    case let .tooManyRequests(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "tooManyRequests",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Disconnect a vault.
+    ///
+    /// Takes a connection from the vault. One it doesn't have is refused. While the vault is connected to `*`, every project still receives its secrets. Tokens need the `account:secrets:write` scope.
+    ///
+    /// - Remark: HTTP `DELETE /api/accounts/{account_handle}/vaults/{vault_name}/connections`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/vaults/{vault_name}/connections/delete(disconnectVault)`.
+    public enum disconnectVault {
+        public static let id: Swift.String = "disconnectVault"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/connections/DELETE/path`.
+            public struct Path: Sendable, Hashable {
+                /// The handle of the account.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/connections/DELETE/path/account_handle`.
+                public var account_handle: Swift.String
+                /// The vault's name.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/connections/DELETE/path/vault_name`.
+                public var vault_name: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - account_handle: The handle of the account.
+                ///   - vault_name: The vault's name.
+                public init(
+                    account_handle: Swift.String,
+                    vault_name: Swift.String
+                ) {
+                    self.account_handle = account_handle
+                    self.vault_name = vault_name
+                }
+            }
+            public var path: Operations.disconnectVault.Input.Path
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/connections/DELETE/query`.
+            public struct Query: Sendable, Hashable {
+                /// The feature whose jobs receive the secrets.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/connections/DELETE/query/feature`.
+                @frozen public enum featurePayload: String, Codable, Hashable, Sendable, CaseIterable {
+                    case remote_builds = "remote_builds"
+                }
+                ///
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/connections/DELETE/query/feature`.
+                public var feature: Operations.disconnectVault.Input.Query.featurePayload
+                ///
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/connections/DELETE/query/project`.
+                public var project: Swift.String
+                /// Creates a new `Query`.
+                ///
+                /// - Parameters:
+                ///   - feature:
+                ///   - project:
+                public init(
+                    feature: Operations.disconnectVault.Input.Query.featurePayload,
+                    project: Swift.String
+                ) {
+                    self.feature = feature
+                    self.project = project
+                }
+            }
+            public var query: Operations.disconnectVault.Input.Query
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/connections/DELETE/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.disconnectVault.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.disconnectVault.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.disconnectVault.Input.Headers
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - query:
+            ///   - headers:
+            public init(
+                path: Operations.disconnectVault.Input.Path,
+                query: Operations.disconnectVault.Input.Query,
+                headers: Operations.disconnectVault.Input.Headers = .init()
+            ) {
+                self.path = path
+                self.query = query
+                self.headers = headers
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/connections/DELETE/responses/200/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/connections/DELETE/responses/200/content/json`.
+                    public struct jsonPayload: Codable, Hashable, Sendable {
+                        /// What can receive the vault's secrets, with a key for each feature. Without any, nothing does. More features may be added.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/connections/DELETE/responses/200/content/json/connections`.
+                        public struct connectionsPayload: Codable, Hashable, Sendable {
+                            /// The handles of the projects whose remote builds receive them. `*` stands for all projects.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/connections/DELETE/responses/200/content/json/connections/remote_builds`.
+                            public var remote_builds: [Swift.String]?
+                            /// Creates a new `connectionsPayload`.
+                            ///
+                            /// - Parameters:
+                            ///   - remote_builds: The handles of the projects whose remote builds receive them. `*` stands for all projects.
+                            public init(remote_builds: [Swift.String]? = nil) {
+                                self.remote_builds = remote_builds
+                            }
+                            public enum CodingKeys: String, CodingKey {
+                                case remote_builds
+                            }
+                        }
+                        /// What can receive the vault's secrets, with a key for each feature. Without any, nothing does. More features may be added.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/connections/DELETE/responses/200/content/json/connections`.
+                        public var connections: Operations.disconnectVault.Output.Ok.Body.jsonPayload.connectionsPayload
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/connections/DELETE/responses/200/content/json/name`.
+                        public var name: Swift.String
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/connections/DELETE/responses/200/content/json/secretsPayload`.
+                        public struct secretsPayloadPayload: Codable, Hashable, Sendable {
+                            /// When a job last received it.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/connections/DELETE/responses/200/content/json/secretsPayload/last_used_at`.
+                            public var last_used_at: Foundation.Date?
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/connections/DELETE/responses/200/content/json/secretsPayload/name`.
+                            public var name: Swift.String
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/connections/DELETE/responses/200/content/json/secretsPayload/updated_at`.
+                            public var updated_at: Foundation.Date
+                            /// Creates a new `secretsPayloadPayload`.
+                            ///
+                            /// - Parameters:
+                            ///   - last_used_at: When a job last received it.
+                            ///   - name:
+                            ///   - updated_at:
+                            public init(
+                                last_used_at: Foundation.Date? = nil,
+                                name: Swift.String,
+                                updated_at: Foundation.Date
+                            ) {
+                                self.last_used_at = last_used_at
+                                self.name = name
+                                self.updated_at = updated_at
+                            }
+                            public enum CodingKeys: String, CodingKey {
+                                case last_used_at
+                                case name
+                                case updated_at
+                            }
+                        }
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/connections/DELETE/responses/200/content/json/secrets`.
+                        public typealias secretsPayload = [Operations.disconnectVault.Output.Ok.Body.jsonPayload.secretsPayloadPayload]
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/connections/DELETE/responses/200/content/json/secrets`.
+                        public var secrets: Operations.disconnectVault.Output.Ok.Body.jsonPayload.secretsPayload
+                        /// Creates a new `jsonPayload`.
+                        ///
+                        /// - Parameters:
+                        ///   - connections: What can receive the vault's secrets, with a key for each feature. Without any, nothing does. More features may be added.
+                        ///   - name:
+                        ///   - secrets:
+                        public init(
+                            connections: Operations.disconnectVault.Output.Ok.Body.jsonPayload.connectionsPayload,
+                            name: Swift.String,
+                            secrets: Operations.disconnectVault.Output.Ok.Body.jsonPayload.secretsPayload
+                        ) {
+                            self.connections = connections
+                            self.name = name
+                            self.secrets = secrets
+                        }
+                        public enum CodingKeys: String, CodingKey {
+                            case connections
+                            case name
+                            case secrets
+                        }
+                    }
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/connections/DELETE/responses/200/content/application\/json`.
+                    case json(Operations.disconnectVault.Output.Ok.Body.jsonPayload)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Operations.disconnectVault.Output.Ok.Body.jsonPayload {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.disconnectVault.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.disconnectVault.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// The vault
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/vaults/{vault_name}/connections/delete(disconnectVault)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.disconnectVault.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            public var ok: Operations.disconnectVault.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct BadRequest: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/connections/DELETE/responses/400/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/connections/DELETE/responses/400/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.disconnectVault.Output.BadRequest.Body
+                /// Creates a new `BadRequest`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.disconnectVault.Output.BadRequest.Body) {
+                    self.body = body
+                }
+            }
+            /// The request is invalid
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/vaults/{vault_name}/connections/delete(disconnectVault)/responses/400`.
+            ///
+            /// HTTP response code: `400 badRequest`.
+            case badRequest(Operations.disconnectVault.Output.BadRequest)
+            /// The associated value of the enum case if `self` is `.badRequest`.
+            ///
+            /// - Throws: An error if `self` is not `.badRequest`.
+            /// - SeeAlso: `.badRequest`.
+            public var badRequest: Operations.disconnectVault.Output.BadRequest {
+                get throws {
+                    switch self {
+                    case let .badRequest(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "badRequest",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Forbidden: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/connections/DELETE/responses/403/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/connections/DELETE/responses/403/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.disconnectVault.Output.Forbidden.Body
+                /// Creates a new `Forbidden`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.disconnectVault.Output.Forbidden.Body) {
+                    self.body = body
+                }
+            }
+            /// Forbidden
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/vaults/{vault_name}/connections/delete(disconnectVault)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Operations.disconnectVault.Output.Forbidden)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Operations.disconnectVault.Output.Forbidden {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct NotFound: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/connections/DELETE/responses/404/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/connections/DELETE/responses/404/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.disconnectVault.Output.NotFound.Body
+                /// Creates a new `NotFound`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.disconnectVault.Output.NotFound.Body) {
+                    self.body = body
+                }
+            }
+            /// No such vault or secret, or runners are not enabled
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/vaults/{vault_name}/connections/delete(disconnectVault)/responses/404`.
+            ///
+            /// HTTP response code: `404 notFound`.
+            case notFound(Operations.disconnectVault.Output.NotFound)
+            /// The associated value of the enum case if `self` is `.notFound`.
+            ///
+            /// - Throws: An error if `self` is not `.notFound`.
+            /// - SeeAlso: `.notFound`.
+            public var notFound: Operations.disconnectVault.Output.NotFound {
+                get throws {
+                    switch self {
+                    case let .notFound(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "notFound",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct UnprocessableContent: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/connections/DELETE/responses/422/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/connections/DELETE/responses/422/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.disconnectVault.Output.UnprocessableContent.Body
+                /// Creates a new `UnprocessableContent`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.disconnectVault.Output.UnprocessableContent.Body) {
+                    self.body = body
+                }
+            }
+            /// The change is invalid
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/vaults/{vault_name}/connections/delete(disconnectVault)/responses/422`.
+            ///
+            /// HTTP response code: `422 unprocessableContent`.
+            case unprocessableContent(Operations.disconnectVault.Output.UnprocessableContent)
+            /// The associated value of the enum case if `self` is `.unprocessableContent`.
+            ///
+            /// - Throws: An error if `self` is not `.unprocessableContent`.
+            /// - SeeAlso: `.unprocessableContent`.
+            public var unprocessableContent: Operations.disconnectVault.Output.UnprocessableContent {
+                get throws {
+                    switch self {
+                    case let .unprocessableContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unprocessableContent",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct TooManyRequests: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/connections/DELETE/responses/429/headers`.
+                public struct Headers: Sendable, Hashable {
+                    /// Whole seconds to wait before retrying.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/connections/DELETE/responses/429/headers/retry-after`.
+                    public var retry_hyphen_after: Swift.String?
+                    /// Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/connections/DELETE/responses/429/headers/x-tuist-throttle-reason`.
+                    public var x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String?
+                    /// Creates a new `Headers`.
+                    ///
+                    /// - Parameters:
+                    ///   - retry_hyphen_after: Whole seconds to wait before retrying.
+                    ///   - x_hyphen_tuist_hyphen_throttle_hyphen_reason: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    public init(
+                        retry_hyphen_after: Swift.String? = nil,
+                        x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String? = nil
+                    ) {
+                        self.retry_hyphen_after = retry_hyphen_after
+                        self.x_hyphen_tuist_hyphen_throttle_hyphen_reason = x_hyphen_tuist_hyphen_throttle_hyphen_reason
+                    }
+                }
+                /// Received HTTP response headers
+                public var headers: Operations.disconnectVault.Output.TooManyRequests.Headers
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/connections/DELETE/responses/429/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/connections/DELETE/responses/429/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.disconnectVault.Output.TooManyRequests.Body
+                /// Creates a new `TooManyRequests`.
+                ///
+                /// - Parameters:
+                ///   - headers: Received HTTP response headers
+                ///   - body: Received HTTP response body
+                public init(
+                    headers: Operations.disconnectVault.Output.TooManyRequests.Headers = .init(),
+                    body: Operations.disconnectVault.Output.TooManyRequests.Body
+                ) {
+                    self.headers = headers
+                    self.body = body
+                }
+            }
+            /// You've made too many unauthorized requests.
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/vaults/{vault_name}/connections/delete(disconnectVault)/responses/429`.
+            ///
+            /// HTTP response code: `429 tooManyRequests`.
+            case tooManyRequests(Operations.disconnectVault.Output.TooManyRequests)
+            /// The associated value of the enum case if `self` is `.tooManyRequests`.
+            ///
+            /// - Throws: An error if `self` is not `.tooManyRequests`.
+            /// - SeeAlso: `.tooManyRequests`.
+            public var tooManyRequests: Operations.disconnectVault.Output.TooManyRequests {
+                get throws {
+                    switch self {
+                    case let .tooManyRequests(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "tooManyRequests",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Create or change a secret.
+    ///
+    /// Stores an encrypted value in the vault. Jobs that receive it see it as an environment variable, masked in their logs. Tokens need the `account:secrets:write` scope and can only change the value of a secret that exists. Only someone signed in can create one.
+    ///
+    /// - Remark: HTTP `PUT /api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}/put(putVaultSecret)`.
+    public enum putVaultSecret {
+        public static let id: Swift.String = "putVaultSecret"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}/PUT/path`.
+            public struct Path: Sendable, Hashable {
+                /// The handle of the account.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}/PUT/path/account_handle`.
+                public var account_handle: Swift.String
+                /// The vault's name.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}/PUT/path/vault_name`.
+                public var vault_name: Swift.String
+                /// The secret's name, which is the environment variable jobs see.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}/PUT/path/secret_name`.
+                public var secret_name: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - account_handle: The handle of the account.
+                ///   - vault_name: The vault's name.
+                ///   - secret_name: The secret's name, which is the environment variable jobs see.
+                public init(
+                    account_handle: Swift.String,
+                    vault_name: Swift.String,
+                    secret_name: Swift.String
+                ) {
+                    self.account_handle = account_handle
+                    self.vault_name = vault_name
+                    self.secret_name = secret_name
+                }
+            }
+            public var path: Operations.putVaultSecret.Input.Path
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}/PUT/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.putVaultSecret.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.putVaultSecret.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.putVaultSecret.Input.Headers
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}/PUT/requestBody`.
+            @frozen public enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}/PUT/requestBody/json`.
+                public struct jsonPayload: Codable, Hashable, Sendable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}/PUT/requestBody/json/value`.
+                    public var value: Swift.String
+                    /// Creates a new `jsonPayload`.
+                    ///
+                    /// - Parameters:
+                    ///   - value:
+                    public init(value: Swift.String) {
+                        self.value = value
+                    }
+                    public enum CodingKeys: String, CodingKey {
+                        case value
+                    }
+                }
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}/PUT/requestBody/content/application\/json`.
+                case json(Operations.putVaultSecret.Input.Body.jsonPayload)
+            }
+            public var body: Operations.putVaultSecret.Input.Body?
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            public init(
+                path: Operations.putVaultSecret.Input.Path,
+                headers: Operations.putVaultSecret.Input.Headers = .init(),
+                body: Operations.putVaultSecret.Input.Body? = nil
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}/PUT/responses/200/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}/PUT/responses/200/content/json`.
+                    public struct jsonPayload: Codable, Hashable, Sendable {
+                        /// What can receive the vault's secrets, with a key for each feature. Without any, nothing does. More features may be added.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}/PUT/responses/200/content/json/connections`.
+                        public struct connectionsPayload: Codable, Hashable, Sendable {
+                            /// The handles of the projects whose remote builds receive them. `*` stands for all projects.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}/PUT/responses/200/content/json/connections/remote_builds`.
+                            public var remote_builds: [Swift.String]?
+                            /// Creates a new `connectionsPayload`.
+                            ///
+                            /// - Parameters:
+                            ///   - remote_builds: The handles of the projects whose remote builds receive them. `*` stands for all projects.
+                            public init(remote_builds: [Swift.String]? = nil) {
+                                self.remote_builds = remote_builds
+                            }
+                            public enum CodingKeys: String, CodingKey {
+                                case remote_builds
+                            }
+                        }
+                        /// What can receive the vault's secrets, with a key for each feature. Without any, nothing does. More features may be added.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}/PUT/responses/200/content/json/connections`.
+                        public var connections: Operations.putVaultSecret.Output.Ok.Body.jsonPayload.connectionsPayload
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}/PUT/responses/200/content/json/name`.
+                        public var name: Swift.String
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}/PUT/responses/200/content/json/secretsPayload`.
+                        public struct secretsPayloadPayload: Codable, Hashable, Sendable {
+                            /// When a job last received it.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}/PUT/responses/200/content/json/secretsPayload/last_used_at`.
+                            public var last_used_at: Foundation.Date?
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}/PUT/responses/200/content/json/secretsPayload/name`.
+                            public var name: Swift.String
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}/PUT/responses/200/content/json/secretsPayload/updated_at`.
+                            public var updated_at: Foundation.Date
+                            /// Creates a new `secretsPayloadPayload`.
+                            ///
+                            /// - Parameters:
+                            ///   - last_used_at: When a job last received it.
+                            ///   - name:
+                            ///   - updated_at:
+                            public init(
+                                last_used_at: Foundation.Date? = nil,
+                                name: Swift.String,
+                                updated_at: Foundation.Date
+                            ) {
+                                self.last_used_at = last_used_at
+                                self.name = name
+                                self.updated_at = updated_at
+                            }
+                            public enum CodingKeys: String, CodingKey {
+                                case last_used_at
+                                case name
+                                case updated_at
+                            }
+                        }
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}/PUT/responses/200/content/json/secrets`.
+                        public typealias secretsPayload = [Operations.putVaultSecret.Output.Ok.Body.jsonPayload.secretsPayloadPayload]
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}/PUT/responses/200/content/json/secrets`.
+                        public var secrets: Operations.putVaultSecret.Output.Ok.Body.jsonPayload.secretsPayload
+                        /// Creates a new `jsonPayload`.
+                        ///
+                        /// - Parameters:
+                        ///   - connections: What can receive the vault's secrets, with a key for each feature. Without any, nothing does. More features may be added.
+                        ///   - name:
+                        ///   - secrets:
+                        public init(
+                            connections: Operations.putVaultSecret.Output.Ok.Body.jsonPayload.connectionsPayload,
+                            name: Swift.String,
+                            secrets: Operations.putVaultSecret.Output.Ok.Body.jsonPayload.secretsPayload
+                        ) {
+                            self.connections = connections
+                            self.name = name
+                            self.secrets = secrets
+                        }
+                        public enum CodingKeys: String, CodingKey {
+                            case connections
+                            case name
+                            case secrets
+                        }
+                    }
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}/PUT/responses/200/content/application\/json`.
+                    case json(Operations.putVaultSecret.Output.Ok.Body.jsonPayload)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Operations.putVaultSecret.Output.Ok.Body.jsonPayload {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.putVaultSecret.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.putVaultSecret.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// The vault
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}/put(putVaultSecret)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.putVaultSecret.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            public var ok: Operations.putVaultSecret.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct BadRequest: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}/PUT/responses/400/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}/PUT/responses/400/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.putVaultSecret.Output.BadRequest.Body
+                /// Creates a new `BadRequest`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.putVaultSecret.Output.BadRequest.Body) {
+                    self.body = body
+                }
+            }
+            /// The request is invalid
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}/put(putVaultSecret)/responses/400`.
+            ///
+            /// HTTP response code: `400 badRequest`.
+            case badRequest(Operations.putVaultSecret.Output.BadRequest)
+            /// The associated value of the enum case if `self` is `.badRequest`.
+            ///
+            /// - Throws: An error if `self` is not `.badRequest`.
+            /// - SeeAlso: `.badRequest`.
+            public var badRequest: Operations.putVaultSecret.Output.BadRequest {
+                get throws {
+                    switch self {
+                    case let .badRequest(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "badRequest",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Forbidden: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}/PUT/responses/403/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}/PUT/responses/403/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.putVaultSecret.Output.Forbidden.Body
+                /// Creates a new `Forbidden`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.putVaultSecret.Output.Forbidden.Body) {
+                    self.body = body
+                }
+            }
+            /// Forbidden
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}/put(putVaultSecret)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Operations.putVaultSecret.Output.Forbidden)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Operations.putVaultSecret.Output.Forbidden {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct NotFound: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}/PUT/responses/404/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}/PUT/responses/404/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.putVaultSecret.Output.NotFound.Body
+                /// Creates a new `NotFound`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.putVaultSecret.Output.NotFound.Body) {
+                    self.body = body
+                }
+            }
+            /// No such vault or secret, or runners are not enabled
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}/put(putVaultSecret)/responses/404`.
+            ///
+            /// HTTP response code: `404 notFound`.
+            case notFound(Operations.putVaultSecret.Output.NotFound)
+            /// The associated value of the enum case if `self` is `.notFound`.
+            ///
+            /// - Throws: An error if `self` is not `.notFound`.
+            /// - SeeAlso: `.notFound`.
+            public var notFound: Operations.putVaultSecret.Output.NotFound {
+                get throws {
+                    switch self {
+                    case let .notFound(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "notFound",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct UnprocessableContent: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}/PUT/responses/422/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}/PUT/responses/422/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.putVaultSecret.Output.UnprocessableContent.Body
+                /// Creates a new `UnprocessableContent`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.putVaultSecret.Output.UnprocessableContent.Body) {
+                    self.body = body
+                }
+            }
+            /// The change is invalid
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}/put(putVaultSecret)/responses/422`.
+            ///
+            /// HTTP response code: `422 unprocessableContent`.
+            case unprocessableContent(Operations.putVaultSecret.Output.UnprocessableContent)
+            /// The associated value of the enum case if `self` is `.unprocessableContent`.
+            ///
+            /// - Throws: An error if `self` is not `.unprocessableContent`.
+            /// - SeeAlso: `.unprocessableContent`.
+            public var unprocessableContent: Operations.putVaultSecret.Output.UnprocessableContent {
+                get throws {
+                    switch self {
+                    case let .unprocessableContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unprocessableContent",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct TooManyRequests: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}/PUT/responses/429/headers`.
+                public struct Headers: Sendable, Hashable {
+                    /// Whole seconds to wait before retrying.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}/PUT/responses/429/headers/retry-after`.
+                    public var retry_hyphen_after: Swift.String?
+                    /// Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}/PUT/responses/429/headers/x-tuist-throttle-reason`.
+                    public var x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String?
+                    /// Creates a new `Headers`.
+                    ///
+                    /// - Parameters:
+                    ///   - retry_hyphen_after: Whole seconds to wait before retrying.
+                    ///   - x_hyphen_tuist_hyphen_throttle_hyphen_reason: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    public init(
+                        retry_hyphen_after: Swift.String? = nil,
+                        x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String? = nil
+                    ) {
+                        self.retry_hyphen_after = retry_hyphen_after
+                        self.x_hyphen_tuist_hyphen_throttle_hyphen_reason = x_hyphen_tuist_hyphen_throttle_hyphen_reason
+                    }
+                }
+                /// Received HTTP response headers
+                public var headers: Operations.putVaultSecret.Output.TooManyRequests.Headers
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}/PUT/responses/429/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}/PUT/responses/429/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.putVaultSecret.Output.TooManyRequests.Body
+                /// Creates a new `TooManyRequests`.
+                ///
+                /// - Parameters:
+                ///   - headers: Received HTTP response headers
+                ///   - body: Received HTTP response body
+                public init(
+                    headers: Operations.putVaultSecret.Output.TooManyRequests.Headers = .init(),
+                    body: Operations.putVaultSecret.Output.TooManyRequests.Body
+                ) {
+                    self.headers = headers
+                    self.body = body
+                }
+            }
+            /// You've made too many unauthorized requests.
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}/put(putVaultSecret)/responses/429`.
+            ///
+            /// HTTP response code: `429 tooManyRequests`.
+            case tooManyRequests(Operations.putVaultSecret.Output.TooManyRequests)
+            /// The associated value of the enum case if `self` is `.tooManyRequests`.
+            ///
+            /// - Throws: An error if `self` is not `.tooManyRequests`.
+            /// - SeeAlso: `.tooManyRequests`.
+            public var tooManyRequests: Operations.putVaultSecret.Output.TooManyRequests {
+                get throws {
+                    switch self {
+                    case let .tooManyRequests(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "tooManyRequests",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Delete a secret.
+    ///
+    /// Deletes the vault's secret. Its log stays. Tokens need the `account:secrets:write` scope.
+    ///
+    /// - Remark: HTTP `DELETE /api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}/delete(deleteVaultSecret)`.
+    public enum deleteVaultSecret {
+        public static let id: Swift.String = "deleteVaultSecret"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}/DELETE/path`.
+            public struct Path: Sendable, Hashable {
+                /// The handle of the account.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}/DELETE/path/account_handle`.
+                public var account_handle: Swift.String
+                /// The vault's name.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}/DELETE/path/vault_name`.
+                public var vault_name: Swift.String
+                /// The secret's name, which is the environment variable jobs see.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}/DELETE/path/secret_name`.
+                public var secret_name: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - account_handle: The handle of the account.
+                ///   - vault_name: The vault's name.
+                ///   - secret_name: The secret's name, which is the environment variable jobs see.
+                public init(
+                    account_handle: Swift.String,
+                    vault_name: Swift.String,
+                    secret_name: Swift.String
+                ) {
+                    self.account_handle = account_handle
+                    self.vault_name = vault_name
+                    self.secret_name = secret_name
+                }
+            }
+            public var path: Operations.deleteVaultSecret.Input.Path
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}/DELETE/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.deleteVaultSecret.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.deleteVaultSecret.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.deleteVaultSecret.Input.Headers
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            public init(
+                path: Operations.deleteVaultSecret.Input.Path,
+                headers: Operations.deleteVaultSecret.Input.Headers = .init()
+            ) {
+                self.path = path
+                self.headers = headers
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}/DELETE/responses/200/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}/DELETE/responses/200/content/json`.
+                    public struct jsonPayload: Codable, Hashable, Sendable {
+                        /// What can receive the vault's secrets, with a key for each feature. Without any, nothing does. More features may be added.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}/DELETE/responses/200/content/json/connections`.
+                        public struct connectionsPayload: Codable, Hashable, Sendable {
+                            /// The handles of the projects whose remote builds receive them. `*` stands for all projects.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}/DELETE/responses/200/content/json/connections/remote_builds`.
+                            public var remote_builds: [Swift.String]?
+                            /// Creates a new `connectionsPayload`.
+                            ///
+                            /// - Parameters:
+                            ///   - remote_builds: The handles of the projects whose remote builds receive them. `*` stands for all projects.
+                            public init(remote_builds: [Swift.String]? = nil) {
+                                self.remote_builds = remote_builds
+                            }
+                            public enum CodingKeys: String, CodingKey {
+                                case remote_builds
+                            }
+                        }
+                        /// What can receive the vault's secrets, with a key for each feature. Without any, nothing does. More features may be added.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}/DELETE/responses/200/content/json/connections`.
+                        public var connections: Operations.deleteVaultSecret.Output.Ok.Body.jsonPayload.connectionsPayload
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}/DELETE/responses/200/content/json/name`.
+                        public var name: Swift.String
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}/DELETE/responses/200/content/json/secretsPayload`.
+                        public struct secretsPayloadPayload: Codable, Hashable, Sendable {
+                            /// When a job last received it.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}/DELETE/responses/200/content/json/secretsPayload/last_used_at`.
+                            public var last_used_at: Foundation.Date?
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}/DELETE/responses/200/content/json/secretsPayload/name`.
+                            public var name: Swift.String
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}/DELETE/responses/200/content/json/secretsPayload/updated_at`.
+                            public var updated_at: Foundation.Date
+                            /// Creates a new `secretsPayloadPayload`.
+                            ///
+                            /// - Parameters:
+                            ///   - last_used_at: When a job last received it.
+                            ///   - name:
+                            ///   - updated_at:
+                            public init(
+                                last_used_at: Foundation.Date? = nil,
+                                name: Swift.String,
+                                updated_at: Foundation.Date
+                            ) {
+                                self.last_used_at = last_used_at
+                                self.name = name
+                                self.updated_at = updated_at
+                            }
+                            public enum CodingKeys: String, CodingKey {
+                                case last_used_at
+                                case name
+                                case updated_at
+                            }
+                        }
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}/DELETE/responses/200/content/json/secrets`.
+                        public typealias secretsPayload = [Operations.deleteVaultSecret.Output.Ok.Body.jsonPayload.secretsPayloadPayload]
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}/DELETE/responses/200/content/json/secrets`.
+                        public var secrets: Operations.deleteVaultSecret.Output.Ok.Body.jsonPayload.secretsPayload
+                        /// Creates a new `jsonPayload`.
+                        ///
+                        /// - Parameters:
+                        ///   - connections: What can receive the vault's secrets, with a key for each feature. Without any, nothing does. More features may be added.
+                        ///   - name:
+                        ///   - secrets:
+                        public init(
+                            connections: Operations.deleteVaultSecret.Output.Ok.Body.jsonPayload.connectionsPayload,
+                            name: Swift.String,
+                            secrets: Operations.deleteVaultSecret.Output.Ok.Body.jsonPayload.secretsPayload
+                        ) {
+                            self.connections = connections
+                            self.name = name
+                            self.secrets = secrets
+                        }
+                        public enum CodingKeys: String, CodingKey {
+                            case connections
+                            case name
+                            case secrets
+                        }
+                    }
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}/DELETE/responses/200/content/application\/json`.
+                    case json(Operations.deleteVaultSecret.Output.Ok.Body.jsonPayload)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Operations.deleteVaultSecret.Output.Ok.Body.jsonPayload {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.deleteVaultSecret.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.deleteVaultSecret.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// The vault
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}/delete(deleteVaultSecret)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.deleteVaultSecret.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            public var ok: Operations.deleteVaultSecret.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct BadRequest: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}/DELETE/responses/400/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}/DELETE/responses/400/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.deleteVaultSecret.Output.BadRequest.Body
+                /// Creates a new `BadRequest`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.deleteVaultSecret.Output.BadRequest.Body) {
+                    self.body = body
+                }
+            }
+            /// The request is invalid
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}/delete(deleteVaultSecret)/responses/400`.
+            ///
+            /// HTTP response code: `400 badRequest`.
+            case badRequest(Operations.deleteVaultSecret.Output.BadRequest)
+            /// The associated value of the enum case if `self` is `.badRequest`.
+            ///
+            /// - Throws: An error if `self` is not `.badRequest`.
+            /// - SeeAlso: `.badRequest`.
+            public var badRequest: Operations.deleteVaultSecret.Output.BadRequest {
+                get throws {
+                    switch self {
+                    case let .badRequest(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "badRequest",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Forbidden: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}/DELETE/responses/403/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}/DELETE/responses/403/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.deleteVaultSecret.Output.Forbidden.Body
+                /// Creates a new `Forbidden`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.deleteVaultSecret.Output.Forbidden.Body) {
+                    self.body = body
+                }
+            }
+            /// Forbidden
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}/delete(deleteVaultSecret)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Operations.deleteVaultSecret.Output.Forbidden)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Operations.deleteVaultSecret.Output.Forbidden {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct NotFound: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}/DELETE/responses/404/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}/DELETE/responses/404/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.deleteVaultSecret.Output.NotFound.Body
+                /// Creates a new `NotFound`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.deleteVaultSecret.Output.NotFound.Body) {
+                    self.body = body
+                }
+            }
+            /// No such vault or secret, or runners are not enabled
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}/delete(deleteVaultSecret)/responses/404`.
+            ///
+            /// HTTP response code: `404 notFound`.
+            case notFound(Operations.deleteVaultSecret.Output.NotFound)
+            /// The associated value of the enum case if `self` is `.notFound`.
+            ///
+            /// - Throws: An error if `self` is not `.notFound`.
+            /// - SeeAlso: `.notFound`.
+            public var notFound: Operations.deleteVaultSecret.Output.NotFound {
+                get throws {
+                    switch self {
+                    case let .notFound(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "notFound",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct UnprocessableContent: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}/DELETE/responses/422/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}/DELETE/responses/422/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.deleteVaultSecret.Output.UnprocessableContent.Body
+                /// Creates a new `UnprocessableContent`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.deleteVaultSecret.Output.UnprocessableContent.Body) {
+                    self.body = body
+                }
+            }
+            /// The change is invalid
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}/delete(deleteVaultSecret)/responses/422`.
+            ///
+            /// HTTP response code: `422 unprocessableContent`.
+            case unprocessableContent(Operations.deleteVaultSecret.Output.UnprocessableContent)
+            /// The associated value of the enum case if `self` is `.unprocessableContent`.
+            ///
+            /// - Throws: An error if `self` is not `.unprocessableContent`.
+            /// - SeeAlso: `.unprocessableContent`.
+            public var unprocessableContent: Operations.deleteVaultSecret.Output.UnprocessableContent {
+                get throws {
+                    switch self {
+                    case let .unprocessableContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unprocessableContent",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct TooManyRequests: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}/DELETE/responses/429/headers`.
+                public struct Headers: Sendable, Hashable {
+                    /// Whole seconds to wait before retrying.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}/DELETE/responses/429/headers/retry-after`.
+                    public var retry_hyphen_after: Swift.String?
+                    /// Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}/DELETE/responses/429/headers/x-tuist-throttle-reason`.
+                    public var x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String?
+                    /// Creates a new `Headers`.
+                    ///
+                    /// - Parameters:
+                    ///   - retry_hyphen_after: Whole seconds to wait before retrying.
+                    ///   - x_hyphen_tuist_hyphen_throttle_hyphen_reason: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    public init(
+                        retry_hyphen_after: Swift.String? = nil,
+                        x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String? = nil
+                    ) {
+                        self.retry_hyphen_after = retry_hyphen_after
+                        self.x_hyphen_tuist_hyphen_throttle_hyphen_reason = x_hyphen_tuist_hyphen_throttle_hyphen_reason
+                    }
+                }
+                /// Received HTTP response headers
+                public var headers: Operations.deleteVaultSecret.Output.TooManyRequests.Headers
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}/DELETE/responses/429/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}/DELETE/responses/429/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.deleteVaultSecret.Output.TooManyRequests.Body
+                /// Creates a new `TooManyRequests`.
+                ///
+                /// - Parameters:
+                ///   - headers: Received HTTP response headers
+                ///   - body: Received HTTP response body
+                public init(
+                    headers: Operations.deleteVaultSecret.Output.TooManyRequests.Headers = .init(),
+                    body: Operations.deleteVaultSecret.Output.TooManyRequests.Body
+                ) {
+                    self.headers = headers
+                    self.body = body
+                }
+            }
+            /// You've made too many unauthorized requests.
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}/delete(deleteVaultSecret)/responses/429`.
+            ///
+            /// HTTP response code: `429 tooManyRequests`.
+            case tooManyRequests(Operations.deleteVaultSecret.Output.TooManyRequests)
+            /// The associated value of the enum case if `self` is `.tooManyRequests`.
+            ///
+            /// - Throws: An error if `self` is not `.tooManyRequests`.
+            /// - SeeAlso: `.tooManyRequests`.
+            public var tooManyRequests: Operations.deleteVaultSecret.Output.TooManyRequests {
                 get throws {
                     switch self {
                     case let .tooManyRequests(response):
@@ -143509,7 +147605,7 @@ public enum Operations {
     }
     /// Build or test a project on a runner.
     ///
-    /// Queues `tuist xcodebuild build` or `test` for a scheme of a project at `commit_sha`, what `tuist xcodebuild --remote` submits. The server writes the job's script: it checks out the commit, from the bundle uploaded with `source_id` when `source_bundle` is true and otherwise from the project's connected GitHub repository, applies the uploaded working-tree patch, runs the repository's `[remote.macos] prepare` script (`[sandbox.macos] boot` by default), `tuist install` and `tuist generate` for a Tuist project, and then `tuist xcodebuild`. The job receives the account's build secrets as environment variables.
+    /// Queues `tuist xcodebuild build` or `test` for a scheme of a project at `commit_sha`, what `tuist xcodebuild --remote` submits. The server writes the job's script: it checks out the commit, from the bundle uploaded with `source_id` when `source_bundle` is true and otherwise from the project's connected GitHub repository, applies the uploaded working-tree patch, runs the repository's `[remote.macos] prepare` script (`[sandbox.macos] boot` by default), `tuist install` and `tuist generate` for a Tuist project, and then `tuist xcodebuild`. The job receives the secrets of the vaults connected to the project as environment variables when someone signed in who can manage the account's secrets starts it.
     ///
     /// The job runs on the account's macOS runner profile whose Xcode (and macOS, when pinned) matches the `[sandbox.macos]` table of `config`, or of the repository's `tuist.toml` on its default branch when `config` is absent, or on the first macOS profile by name. Follow it with `getRunnerJob` and `listRunnerJobLogs`, and stop it with `cancelRunnerJob`.
     ///
@@ -170736,361 +174832,6 @@ public enum Operations {
             /// - Throws: An error if `self` is not `.tooManyRequests`.
             /// - SeeAlso: `.tooManyRequests`.
             public var tooManyRequests: Operations.getSandboxEgressLog.Output.TooManyRequests {
-                get throws {
-                    switch self {
-                    case let .tooManyRequests(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "tooManyRequests",
-                            response: self
-                        )
-                    }
-                }
-            }
-            /// Undocumented response.
-            ///
-            /// A response with a code that is not documented in the OpenAPI document.
-            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
-        }
-        @frozen public enum AcceptableContentType: AcceptableProtocol {
-            case json
-            case other(Swift.String)
-            public init?(rawValue: Swift.String) {
-                switch rawValue.lowercased() {
-                case "application/json":
-                    self = .json
-                default:
-                    self = .other(rawValue)
-                }
-            }
-            public var rawValue: Swift.String {
-                switch self {
-                case let .other(string):
-                    return string
-                case .json:
-                    return "application/json"
-                }
-            }
-            public static var allCases: [Self] {
-                [
-                    .json
-                ]
-            }
-        }
-    }
-    /// List the account's build secrets.
-    ///
-    /// The names of the secrets the account's remote builds receive as environment variables. Values are never returned.
-    ///
-    /// - Remark: HTTP `GET /api/accounts/{account_handle}/runners/secrets`.
-    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/runners/secrets/get(listRunnerSecrets)`.
-    public enum listRunnerSecrets {
-        public static let id: Swift.String = "listRunnerSecrets"
-        public struct Input: Sendable, Hashable {
-            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/GET/path`.
-            public struct Path: Sendable, Hashable {
-                /// The account handle.
-                ///
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/GET/path/account_handle`.
-                public var account_handle: Swift.String
-                /// Creates a new `Path`.
-                ///
-                /// - Parameters:
-                ///   - account_handle: The account handle.
-                public init(account_handle: Swift.String) {
-                    self.account_handle = account_handle
-                }
-            }
-            public var path: Operations.listRunnerSecrets.Input.Path
-            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/GET/header`.
-            public struct Headers: Sendable, Hashable {
-                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.listRunnerSecrets.AcceptableContentType>]
-                /// Creates a new `Headers`.
-                ///
-                /// - Parameters:
-                ///   - accept:
-                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.listRunnerSecrets.AcceptableContentType>] = .defaultValues()) {
-                    self.accept = accept
-                }
-            }
-            public var headers: Operations.listRunnerSecrets.Input.Headers
-            /// Creates a new `Input`.
-            ///
-            /// - Parameters:
-            ///   - path:
-            ///   - headers:
-            public init(
-                path: Operations.listRunnerSecrets.Input.Path,
-                headers: Operations.listRunnerSecrets.Input.Headers = .init()
-            ) {
-                self.path = path
-                self.headers = headers
-            }
-        }
-        @frozen public enum Output: Sendable, Hashable {
-            public struct Ok: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/GET/responses/200/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/GET/responses/200/content/json`.
-                    public struct jsonPayload: Codable, Hashable, Sendable {
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/GET/responses/200/content/json/secretsPayload`.
-                        public struct secretsPayloadPayload: Codable, Hashable, Sendable {
-                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/GET/responses/200/content/json/secretsPayload/name`.
-                            public var name: Swift.String
-                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/GET/responses/200/content/json/secretsPayload/updated_at`.
-                            public var updated_at: Foundation.Date
-                            /// Creates a new `secretsPayloadPayload`.
-                            ///
-                            /// - Parameters:
-                            ///   - name:
-                            ///   - updated_at:
-                            public init(
-                                name: Swift.String,
-                                updated_at: Foundation.Date
-                            ) {
-                                self.name = name
-                                self.updated_at = updated_at
-                            }
-                            public enum CodingKeys: String, CodingKey {
-                                case name
-                                case updated_at
-                            }
-                        }
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/GET/responses/200/content/json/secrets`.
-                        public typealias secretsPayload = [Operations.listRunnerSecrets.Output.Ok.Body.jsonPayload.secretsPayloadPayload]
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/GET/responses/200/content/json/secrets`.
-                        public var secrets: Operations.listRunnerSecrets.Output.Ok.Body.jsonPayload.secretsPayload
-                        /// Creates a new `jsonPayload`.
-                        ///
-                        /// - Parameters:
-                        ///   - secrets:
-                        public init(secrets: Operations.listRunnerSecrets.Output.Ok.Body.jsonPayload.secretsPayload) {
-                            self.secrets = secrets
-                        }
-                        public enum CodingKeys: String, CodingKey {
-                            case secrets
-                        }
-                    }
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/GET/responses/200/content/application\/json`.
-                    case json(Operations.listRunnerSecrets.Output.Ok.Body.jsonPayload)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Operations.listRunnerSecrets.Output.Ok.Body.jsonPayload {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.listRunnerSecrets.Output.Ok.Body
-                /// Creates a new `Ok`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.listRunnerSecrets.Output.Ok.Body) {
-                    self.body = body
-                }
-            }
-            /// Build secrets
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/runners/secrets/get(listRunnerSecrets)/responses/200`.
-            ///
-            /// HTTP response code: `200 ok`.
-            case ok(Operations.listRunnerSecrets.Output.Ok)
-            /// The associated value of the enum case if `self` is `.ok`.
-            ///
-            /// - Throws: An error if `self` is not `.ok`.
-            /// - SeeAlso: `.ok`.
-            public var ok: Operations.listRunnerSecrets.Output.Ok {
-                get throws {
-                    switch self {
-                    case let .ok(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "ok",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct Forbidden: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/GET/responses/403/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/GET/responses/403/content/application\/json`.
-                    case json(Components.Schemas._Error)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas._Error {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.listRunnerSecrets.Output.Forbidden.Body
-                /// Creates a new `Forbidden`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.listRunnerSecrets.Output.Forbidden.Body) {
-                    self.body = body
-                }
-            }
-            /// Forbidden
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/runners/secrets/get(listRunnerSecrets)/responses/403`.
-            ///
-            /// HTTP response code: `403 forbidden`.
-            case forbidden(Operations.listRunnerSecrets.Output.Forbidden)
-            /// The associated value of the enum case if `self` is `.forbidden`.
-            ///
-            /// - Throws: An error if `self` is not `.forbidden`.
-            /// - SeeAlso: `.forbidden`.
-            public var forbidden: Operations.listRunnerSecrets.Output.Forbidden {
-                get throws {
-                    switch self {
-                    case let .forbidden(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "forbidden",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct NotFound: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/GET/responses/404/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/GET/responses/404/content/application\/json`.
-                    case json(Components.Schemas._Error)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas._Error {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.listRunnerSecrets.Output.NotFound.Body
-                /// Creates a new `NotFound`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.listRunnerSecrets.Output.NotFound.Body) {
-                    self.body = body
-                }
-            }
-            /// Runners are not enabled
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/runners/secrets/get(listRunnerSecrets)/responses/404`.
-            ///
-            /// HTTP response code: `404 notFound`.
-            case notFound(Operations.listRunnerSecrets.Output.NotFound)
-            /// The associated value of the enum case if `self` is `.notFound`.
-            ///
-            /// - Throws: An error if `self` is not `.notFound`.
-            /// - SeeAlso: `.notFound`.
-            public var notFound: Operations.listRunnerSecrets.Output.NotFound {
-                get throws {
-                    switch self {
-                    case let .notFound(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "notFound",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct TooManyRequests: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/GET/responses/429/headers`.
-                public struct Headers: Sendable, Hashable {
-                    /// Whole seconds to wait before retrying.
-                    ///
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/GET/responses/429/headers/retry-after`.
-                    public var retry_hyphen_after: Swift.String?
-                    /// Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
-                    ///
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/GET/responses/429/headers/x-tuist-throttle-reason`.
-                    public var x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String?
-                    /// Creates a new `Headers`.
-                    ///
-                    /// - Parameters:
-                    ///   - retry_hyphen_after: Whole seconds to wait before retrying.
-                    ///   - x_hyphen_tuist_hyphen_throttle_hyphen_reason: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
-                    public init(
-                        retry_hyphen_after: Swift.String? = nil,
-                        x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String? = nil
-                    ) {
-                        self.retry_hyphen_after = retry_hyphen_after
-                        self.x_hyphen_tuist_hyphen_throttle_hyphen_reason = x_hyphen_tuist_hyphen_throttle_hyphen_reason
-                    }
-                }
-                /// Received HTTP response headers
-                public var headers: Operations.listRunnerSecrets.Output.TooManyRequests.Headers
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/GET/responses/429/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/GET/responses/429/content/application\/json`.
-                    case json(Components.Schemas._Error)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas._Error {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.listRunnerSecrets.Output.TooManyRequests.Body
-                /// Creates a new `TooManyRequests`.
-                ///
-                /// - Parameters:
-                ///   - headers: Received HTTP response headers
-                ///   - body: Received HTTP response body
-                public init(
-                    headers: Operations.listRunnerSecrets.Output.TooManyRequests.Headers = .init(),
-                    body: Operations.listRunnerSecrets.Output.TooManyRequests.Body
-                ) {
-                    self.headers = headers
-                    self.body = body
-                }
-            }
-            /// You've made too many unauthorized requests.
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/runners/secrets/get(listRunnerSecrets)/responses/429`.
-            ///
-            /// HTTP response code: `429 tooManyRequests`.
-            case tooManyRequests(Operations.listRunnerSecrets.Output.TooManyRequests)
-            /// The associated value of the enum case if `self` is `.tooManyRequests`.
-            ///
-            /// - Throws: An error if `self` is not `.tooManyRequests`.
-            /// - SeeAlso: `.tooManyRequests`.
-            public var tooManyRequests: Operations.listRunnerSecrets.Output.TooManyRequests {
                 get throws {
                     switch self {
                     case let .tooManyRequests(response):
@@ -240111,734 +243852,6 @@ public enum Operations {
                     default:
                         try throwUnexpectedResponseStatus(
                             expectedStatus: "notFound",
-                            response: self
-                        )
-                    }
-                }
-            }
-            /// Undocumented response.
-            ///
-            /// A response with a code that is not documented in the OpenAPI document.
-            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
-        }
-        @frozen public enum AcceptableContentType: AcceptableProtocol {
-            case json
-            case other(Swift.String)
-            public init?(rawValue: Swift.String) {
-                switch rawValue.lowercased() {
-                case "application/json":
-                    self = .json
-                default:
-                    self = .other(rawValue)
-                }
-            }
-            public var rawValue: Swift.String {
-                switch self {
-                case let .other(string):
-                    return string
-                case .json:
-                    return "application/json"
-                }
-            }
-            public static var allCases: [Self] {
-                [
-                    .json
-                ]
-            }
-        }
-    }
-    /// Create or replace a build secret.
-    ///
-    /// Stores an encrypted secret that the account's remote builds receive as an environment variable of the same name when a runner picks them up, masked in their logs. Use it for credentials private dependencies need, such as a token a prepare script writes to ~/.netrc.
-    ///
-    /// - Remark: HTTP `PUT /api/accounts/{account_handle}/runners/secrets/{name}`.
-    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/runners/secrets/{name}/put(putRunnerSecret)`.
-    public enum putRunnerSecret {
-        public static let id: Swift.String = "putRunnerSecret"
-        public struct Input: Sendable, Hashable {
-            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/{name}/PUT/path`.
-            public struct Path: Sendable, Hashable {
-                /// The account handle.
-                ///
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/{name}/PUT/path/account_handle`.
-                public var account_handle: Swift.String
-                /// The secret's name, an environment variable name.
-                ///
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/{name}/PUT/path/name`.
-                public var name: Swift.String
-                /// Creates a new `Path`.
-                ///
-                /// - Parameters:
-                ///   - account_handle: The account handle.
-                ///   - name: The secret's name, an environment variable name.
-                public init(
-                    account_handle: Swift.String,
-                    name: Swift.String
-                ) {
-                    self.account_handle = account_handle
-                    self.name = name
-                }
-            }
-            public var path: Operations.putRunnerSecret.Input.Path
-            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/{name}/PUT/header`.
-            public struct Headers: Sendable, Hashable {
-                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.putRunnerSecret.AcceptableContentType>]
-                /// Creates a new `Headers`.
-                ///
-                /// - Parameters:
-                ///   - accept:
-                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.putRunnerSecret.AcceptableContentType>] = .defaultValues()) {
-                    self.accept = accept
-                }
-            }
-            public var headers: Operations.putRunnerSecret.Input.Headers
-            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/{name}/PUT/requestBody`.
-            @frozen public enum Body: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/{name}/PUT/requestBody/json`.
-                public struct jsonPayload: Codable, Hashable, Sendable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/{name}/PUT/requestBody/json/value`.
-                    public var value: Swift.String
-                    /// Creates a new `jsonPayload`.
-                    ///
-                    /// - Parameters:
-                    ///   - value:
-                    public init(value: Swift.String) {
-                        self.value = value
-                    }
-                    public enum CodingKeys: String, CodingKey {
-                        case value
-                    }
-                }
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/{name}/PUT/requestBody/content/application\/json`.
-                case json(Operations.putRunnerSecret.Input.Body.jsonPayload)
-            }
-            public var body: Operations.putRunnerSecret.Input.Body?
-            /// Creates a new `Input`.
-            ///
-            /// - Parameters:
-            ///   - path:
-            ///   - headers:
-            ///   - body:
-            public init(
-                path: Operations.putRunnerSecret.Input.Path,
-                headers: Operations.putRunnerSecret.Input.Headers = .init(),
-                body: Operations.putRunnerSecret.Input.Body? = nil
-            ) {
-                self.path = path
-                self.headers = headers
-                self.body = body
-            }
-        }
-        @frozen public enum Output: Sendable, Hashable {
-            public struct Ok: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/{name}/PUT/responses/200/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/{name}/PUT/responses/200/content/json`.
-                    public struct jsonPayload: Codable, Hashable, Sendable {
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/{name}/PUT/responses/200/content/json/name`.
-                        public var name: Swift.String
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/{name}/PUT/responses/200/content/json/updated_at`.
-                        public var updated_at: Foundation.Date
-                        /// Creates a new `jsonPayload`.
-                        ///
-                        /// - Parameters:
-                        ///   - name:
-                        ///   - updated_at:
-                        public init(
-                            name: Swift.String,
-                            updated_at: Foundation.Date
-                        ) {
-                            self.name = name
-                            self.updated_at = updated_at
-                        }
-                        public enum CodingKeys: String, CodingKey {
-                            case name
-                            case updated_at
-                        }
-                    }
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/{name}/PUT/responses/200/content/application\/json`.
-                    case json(Operations.putRunnerSecret.Output.Ok.Body.jsonPayload)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Operations.putRunnerSecret.Output.Ok.Body.jsonPayload {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.putRunnerSecret.Output.Ok.Body
-                /// Creates a new `Ok`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.putRunnerSecret.Output.Ok.Body) {
-                    self.body = body
-                }
-            }
-            /// The stored secret
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/runners/secrets/{name}/put(putRunnerSecret)/responses/200`.
-            ///
-            /// HTTP response code: `200 ok`.
-            case ok(Operations.putRunnerSecret.Output.Ok)
-            /// The associated value of the enum case if `self` is `.ok`.
-            ///
-            /// - Throws: An error if `self` is not `.ok`.
-            /// - SeeAlso: `.ok`.
-            public var ok: Operations.putRunnerSecret.Output.Ok {
-                get throws {
-                    switch self {
-                    case let .ok(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "ok",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct Forbidden: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/{name}/PUT/responses/403/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/{name}/PUT/responses/403/content/application\/json`.
-                    case json(Components.Schemas._Error)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas._Error {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.putRunnerSecret.Output.Forbidden.Body
-                /// Creates a new `Forbidden`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.putRunnerSecret.Output.Forbidden.Body) {
-                    self.body = body
-                }
-            }
-            /// Forbidden
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/runners/secrets/{name}/put(putRunnerSecret)/responses/403`.
-            ///
-            /// HTTP response code: `403 forbidden`.
-            case forbidden(Operations.putRunnerSecret.Output.Forbidden)
-            /// The associated value of the enum case if `self` is `.forbidden`.
-            ///
-            /// - Throws: An error if `self` is not `.forbidden`.
-            /// - SeeAlso: `.forbidden`.
-            public var forbidden: Operations.putRunnerSecret.Output.Forbidden {
-                get throws {
-                    switch self {
-                    case let .forbidden(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "forbidden",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct NotFound: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/{name}/PUT/responses/404/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/{name}/PUT/responses/404/content/application\/json`.
-                    case json(Components.Schemas._Error)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas._Error {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.putRunnerSecret.Output.NotFound.Body
-                /// Creates a new `NotFound`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.putRunnerSecret.Output.NotFound.Body) {
-                    self.body = body
-                }
-            }
-            /// Runners are not enabled
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/runners/secrets/{name}/put(putRunnerSecret)/responses/404`.
-            ///
-            /// HTTP response code: `404 notFound`.
-            case notFound(Operations.putRunnerSecret.Output.NotFound)
-            /// The associated value of the enum case if `self` is `.notFound`.
-            ///
-            /// - Throws: An error if `self` is not `.notFound`.
-            /// - SeeAlso: `.notFound`.
-            public var notFound: Operations.putRunnerSecret.Output.NotFound {
-                get throws {
-                    switch self {
-                    case let .notFound(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "notFound",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct UnprocessableContent: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/{name}/PUT/responses/422/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/{name}/PUT/responses/422/content/application\/json`.
-                    case json(Components.Schemas._Error)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas._Error {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.putRunnerSecret.Output.UnprocessableContent.Body
-                /// Creates a new `UnprocessableContent`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.putRunnerSecret.Output.UnprocessableContent.Body) {
-                    self.body = body
-                }
-            }
-            /// The name or value is invalid, or the account has 100 secrets
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/runners/secrets/{name}/put(putRunnerSecret)/responses/422`.
-            ///
-            /// HTTP response code: `422 unprocessableContent`.
-            case unprocessableContent(Operations.putRunnerSecret.Output.UnprocessableContent)
-            /// The associated value of the enum case if `self` is `.unprocessableContent`.
-            ///
-            /// - Throws: An error if `self` is not `.unprocessableContent`.
-            /// - SeeAlso: `.unprocessableContent`.
-            public var unprocessableContent: Operations.putRunnerSecret.Output.UnprocessableContent {
-                get throws {
-                    switch self {
-                    case let .unprocessableContent(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "unprocessableContent",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct TooManyRequests: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/{name}/PUT/responses/429/headers`.
-                public struct Headers: Sendable, Hashable {
-                    /// Whole seconds to wait before retrying.
-                    ///
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/{name}/PUT/responses/429/headers/retry-after`.
-                    public var retry_hyphen_after: Swift.String?
-                    /// Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
-                    ///
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/{name}/PUT/responses/429/headers/x-tuist-throttle-reason`.
-                    public var x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String?
-                    /// Creates a new `Headers`.
-                    ///
-                    /// - Parameters:
-                    ///   - retry_hyphen_after: Whole seconds to wait before retrying.
-                    ///   - x_hyphen_tuist_hyphen_throttle_hyphen_reason: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
-                    public init(
-                        retry_hyphen_after: Swift.String? = nil,
-                        x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String? = nil
-                    ) {
-                        self.retry_hyphen_after = retry_hyphen_after
-                        self.x_hyphen_tuist_hyphen_throttle_hyphen_reason = x_hyphen_tuist_hyphen_throttle_hyphen_reason
-                    }
-                }
-                /// Received HTTP response headers
-                public var headers: Operations.putRunnerSecret.Output.TooManyRequests.Headers
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/{name}/PUT/responses/429/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/{name}/PUT/responses/429/content/application\/json`.
-                    case json(Components.Schemas._Error)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas._Error {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.putRunnerSecret.Output.TooManyRequests.Body
-                /// Creates a new `TooManyRequests`.
-                ///
-                /// - Parameters:
-                ///   - headers: Received HTTP response headers
-                ///   - body: Received HTTP response body
-                public init(
-                    headers: Operations.putRunnerSecret.Output.TooManyRequests.Headers = .init(),
-                    body: Operations.putRunnerSecret.Output.TooManyRequests.Body
-                ) {
-                    self.headers = headers
-                    self.body = body
-                }
-            }
-            /// You've made too many unauthorized requests.
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/runners/secrets/{name}/put(putRunnerSecret)/responses/429`.
-            ///
-            /// HTTP response code: `429 tooManyRequests`.
-            case tooManyRequests(Operations.putRunnerSecret.Output.TooManyRequests)
-            /// The associated value of the enum case if `self` is `.tooManyRequests`.
-            ///
-            /// - Throws: An error if `self` is not `.tooManyRequests`.
-            /// - SeeAlso: `.tooManyRequests`.
-            public var tooManyRequests: Operations.putRunnerSecret.Output.TooManyRequests {
-                get throws {
-                    switch self {
-                    case let .tooManyRequests(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "tooManyRequests",
-                            response: self
-                        )
-                    }
-                }
-            }
-            /// Undocumented response.
-            ///
-            /// A response with a code that is not documented in the OpenAPI document.
-            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
-        }
-        @frozen public enum AcceptableContentType: AcceptableProtocol {
-            case json
-            case other(Swift.String)
-            public init?(rawValue: Swift.String) {
-                switch rawValue.lowercased() {
-                case "application/json":
-                    self = .json
-                default:
-                    self = .other(rawValue)
-                }
-            }
-            public var rawValue: Swift.String {
-                switch self {
-                case let .other(string):
-                    return string
-                case .json:
-                    return "application/json"
-                }
-            }
-            public static var allCases: [Self] {
-                [
-                    .json
-                ]
-            }
-        }
-    }
-    /// Delete a build secret.
-    ///
-    /// - Remark: HTTP `DELETE /api/accounts/{account_handle}/runners/secrets/{name}`.
-    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/runners/secrets/{name}/delete(deleteRunnerSecret)`.
-    public enum deleteRunnerSecret {
-        public static let id: Swift.String = "deleteRunnerSecret"
-        public struct Input: Sendable, Hashable {
-            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/{name}/DELETE/path`.
-            public struct Path: Sendable, Hashable {
-                /// The account handle.
-                ///
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/{name}/DELETE/path/account_handle`.
-                public var account_handle: Swift.String
-                /// The secret's name, an environment variable name.
-                ///
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/{name}/DELETE/path/name`.
-                public var name: Swift.String
-                /// Creates a new `Path`.
-                ///
-                /// - Parameters:
-                ///   - account_handle: The account handle.
-                ///   - name: The secret's name, an environment variable name.
-                public init(
-                    account_handle: Swift.String,
-                    name: Swift.String
-                ) {
-                    self.account_handle = account_handle
-                    self.name = name
-                }
-            }
-            public var path: Operations.deleteRunnerSecret.Input.Path
-            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/{name}/DELETE/header`.
-            public struct Headers: Sendable, Hashable {
-                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.deleteRunnerSecret.AcceptableContentType>]
-                /// Creates a new `Headers`.
-                ///
-                /// - Parameters:
-                ///   - accept:
-                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.deleteRunnerSecret.AcceptableContentType>] = .defaultValues()) {
-                    self.accept = accept
-                }
-            }
-            public var headers: Operations.deleteRunnerSecret.Input.Headers
-            /// Creates a new `Input`.
-            ///
-            /// - Parameters:
-            ///   - path:
-            ///   - headers:
-            public init(
-                path: Operations.deleteRunnerSecret.Input.Path,
-                headers: Operations.deleteRunnerSecret.Input.Headers = .init()
-            ) {
-                self.path = path
-                self.headers = headers
-            }
-        }
-        @frozen public enum Output: Sendable, Hashable {
-            public struct NoContent: Sendable, Hashable {
-                /// Creates a new `NoContent`.
-                public init() {}
-            }
-            /// The secret was deleted
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/runners/secrets/{name}/delete(deleteRunnerSecret)/responses/204`.
-            ///
-            /// HTTP response code: `204 noContent`.
-            case noContent(Operations.deleteRunnerSecret.Output.NoContent)
-            /// The secret was deleted
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/runners/secrets/{name}/delete(deleteRunnerSecret)/responses/204`.
-            ///
-            /// HTTP response code: `204 noContent`.
-            public static var noContent: Self {
-                .noContent(.init())
-            }
-            /// The associated value of the enum case if `self` is `.noContent`.
-            ///
-            /// - Throws: An error if `self` is not `.noContent`.
-            /// - SeeAlso: `.noContent`.
-            public var noContent: Operations.deleteRunnerSecret.Output.NoContent {
-                get throws {
-                    switch self {
-                    case let .noContent(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "noContent",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct Forbidden: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/{name}/DELETE/responses/403/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/{name}/DELETE/responses/403/content/application\/json`.
-                    case json(Components.Schemas._Error)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas._Error {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.deleteRunnerSecret.Output.Forbidden.Body
-                /// Creates a new `Forbidden`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.deleteRunnerSecret.Output.Forbidden.Body) {
-                    self.body = body
-                }
-            }
-            /// Forbidden
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/runners/secrets/{name}/delete(deleteRunnerSecret)/responses/403`.
-            ///
-            /// HTTP response code: `403 forbidden`.
-            case forbidden(Operations.deleteRunnerSecret.Output.Forbidden)
-            /// The associated value of the enum case if `self` is `.forbidden`.
-            ///
-            /// - Throws: An error if `self` is not `.forbidden`.
-            /// - SeeAlso: `.forbidden`.
-            public var forbidden: Operations.deleteRunnerSecret.Output.Forbidden {
-                get throws {
-                    switch self {
-                    case let .forbidden(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "forbidden",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct NotFound: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/{name}/DELETE/responses/404/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/{name}/DELETE/responses/404/content/application\/json`.
-                    case json(Components.Schemas._Error)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas._Error {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.deleteRunnerSecret.Output.NotFound.Body
-                /// Creates a new `NotFound`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.deleteRunnerSecret.Output.NotFound.Body) {
-                    self.body = body
-                }
-            }
-            /// No such secret, or runners are not enabled
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/runners/secrets/{name}/delete(deleteRunnerSecret)/responses/404`.
-            ///
-            /// HTTP response code: `404 notFound`.
-            case notFound(Operations.deleteRunnerSecret.Output.NotFound)
-            /// The associated value of the enum case if `self` is `.notFound`.
-            ///
-            /// - Throws: An error if `self` is not `.notFound`.
-            /// - SeeAlso: `.notFound`.
-            public var notFound: Operations.deleteRunnerSecret.Output.NotFound {
-                get throws {
-                    switch self {
-                    case let .notFound(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "notFound",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct TooManyRequests: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/{name}/DELETE/responses/429/headers`.
-                public struct Headers: Sendable, Hashable {
-                    /// Whole seconds to wait before retrying.
-                    ///
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/{name}/DELETE/responses/429/headers/retry-after`.
-                    public var retry_hyphen_after: Swift.String?
-                    /// Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
-                    ///
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/{name}/DELETE/responses/429/headers/x-tuist-throttle-reason`.
-                    public var x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String?
-                    /// Creates a new `Headers`.
-                    ///
-                    /// - Parameters:
-                    ///   - retry_hyphen_after: Whole seconds to wait before retrying.
-                    ///   - x_hyphen_tuist_hyphen_throttle_hyphen_reason: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
-                    public init(
-                        retry_hyphen_after: Swift.String? = nil,
-                        x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String? = nil
-                    ) {
-                        self.retry_hyphen_after = retry_hyphen_after
-                        self.x_hyphen_tuist_hyphen_throttle_hyphen_reason = x_hyphen_tuist_hyphen_throttle_hyphen_reason
-                    }
-                }
-                /// Received HTTP response headers
-                public var headers: Operations.deleteRunnerSecret.Output.TooManyRequests.Headers
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/{name}/DELETE/responses/429/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/secrets/{name}/DELETE/responses/429/content/application\/json`.
-                    case json(Components.Schemas._Error)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas._Error {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.deleteRunnerSecret.Output.TooManyRequests.Body
-                /// Creates a new `TooManyRequests`.
-                ///
-                /// - Parameters:
-                ///   - headers: Received HTTP response headers
-                ///   - body: Received HTTP response body
-                public init(
-                    headers: Operations.deleteRunnerSecret.Output.TooManyRequests.Headers = .init(),
-                    body: Operations.deleteRunnerSecret.Output.TooManyRequests.Body
-                ) {
-                    self.headers = headers
-                    self.body = body
-                }
-            }
-            /// You've made too many unauthorized requests.
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/runners/secrets/{name}/delete(deleteRunnerSecret)/responses/429`.
-            ///
-            /// HTTP response code: `429 tooManyRequests`.
-            case tooManyRequests(Operations.deleteRunnerSecret.Output.TooManyRequests)
-            /// The associated value of the enum case if `self` is `.tooManyRequests`.
-            ///
-            /// - Throws: An error if `self` is not `.tooManyRequests`.
-            /// - SeeAlso: `.tooManyRequests`.
-            public var tooManyRequests: Operations.deleteRunnerSecret.Output.TooManyRequests {
-                get throws {
-                    switch self {
-                    case let .tooManyRequests(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "tooManyRequests",
                             response: self
                         )
                     }

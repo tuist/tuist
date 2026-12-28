@@ -10,7 +10,6 @@ public typealias ServerRemoteBuildRequest = Operations.createRemoteBuild.Input.B
 public typealias ServerRemoteBuild = Operations.getRemoteBuild.Output.Ok.Body.jsonPayload
 public typealias ServerRunnerJob = Operations.getRunnerJob.Output.Ok.Body.jsonPayload
 public typealias ServerRunnerJobLogLine = Operations.listRunnerJobLogs.Output.Ok.Body.jsonPayload.linesPayloadPayload
-public typealias ServerRunnerSecret = Operations.listRunnerSecrets.Output.Ok.Body.jsonPayload.secretsPayloadPayload
 
 public enum RemoteBuildsServiceError: LocalizedError, Equatable {
     case refused(String)
@@ -40,10 +39,6 @@ public protocol RemoteBuildsServicing: Sendable {
     func cancelRunnerJob(accountHandle: String, serverURL: URL, jobID: Int) async throws
     func listRunnerJobLogs(accountHandle: String, serverURL: URL, jobID: Int, offset: Int) async throws
         -> [ServerRunnerJobLogLine]
-    /// The account's build secrets, which jobs receive as environment variables. Their values never come back.
-    func listRunnerSecrets(accountHandle: String, serverURL: URL) async throws -> [ServerRunnerSecret]
-    func putRunnerSecret(accountHandle: String, serverURL: URL, name: String, value: String) async throws
-    func deleteRunnerSecret(accountHandle: String, serverURL: URL, name: String) async throws
 }
 
 public struct RemoteBuildsService: RemoteBuildsServicing {
@@ -141,51 +136,6 @@ public struct RemoteBuildsService: RemoteBuildsServicing {
         }
         switch response {
         case let .ok(value): return try value.body.json.lines
-        case let .forbidden(value): throw RemoteBuildsServiceError.refused(try value.body.json.message)
-        case let .notFound(value): throw RemoteBuildsServiceError.notFound(try value.body.json.message)
-        case .tooManyRequests: throw RemoteBuildsServiceError.limited
-        case let .undocumented(statusCode, _): throw RemoteBuildsServiceError.unknownError(statusCode)
-        }
-    }
-
-    public func listRunnerSecrets(accountHandle: String, serverURL: URL) async throws -> [ServerRunnerSecret] {
-        let response = try await send {
-            try await Client.authenticated(serverURL: serverURL)
-                .listRunnerSecrets(.init(path: .init(account_handle: accountHandle)))
-        }
-        switch response {
-        case let .ok(value): return try value.body.json.secrets
-        case let .forbidden(value): throw RemoteBuildsServiceError.refused(try value.body.json.message)
-        case let .notFound(value): throw RemoteBuildsServiceError.notFound(try value.body.json.message)
-        case .tooManyRequests: throw RemoteBuildsServiceError.limited
-        case let .undocumented(statusCode, _): throw RemoteBuildsServiceError.unknownError(statusCode)
-        }
-    }
-
-    public func putRunnerSecret(accountHandle: String, serverURL: URL, name: String, value: String) async throws {
-        let response = try await send {
-            try await Client.authenticated(serverURL: serverURL).putRunnerSecret(.init(
-                path: .init(account_handle: accountHandle, name: name),
-                body: .json(.init(value: value))
-            ))
-        }
-        switch response {
-        case .ok: return
-        case let .forbidden(value): throw RemoteBuildsServiceError.refused(try value.body.json.message)
-        case let .notFound(value): throw RemoteBuildsServiceError.notFound(try value.body.json.message)
-        case let .unprocessableContent(value): throw RemoteBuildsServiceError.refused(try value.body.json.message)
-        case .tooManyRequests: throw RemoteBuildsServiceError.limited
-        case let .undocumented(statusCode, _): throw RemoteBuildsServiceError.unknownError(statusCode)
-        }
-    }
-
-    public func deleteRunnerSecret(accountHandle: String, serverURL: URL, name: String) async throws {
-        let response = try await send {
-            try await Client.authenticated(serverURL: serverURL)
-                .deleteRunnerSecret(.init(path: .init(account_handle: accountHandle, name: name)))
-        }
-        switch response {
-        case .noContent: return
         case let .forbidden(value): throw RemoteBuildsServiceError.refused(try value.body.json.message)
         case let .notFound(value): throw RemoteBuildsServiceError.notFound(try value.body.json.message)
         case .tooManyRequests: throw RemoteBuildsServiceError.limited

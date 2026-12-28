@@ -9,7 +9,7 @@ import Testing
 @Suite(.coverageAttribution)
 struct CredentialRedactorTests {
     @Test(arguments: [
-        // `tuist runner secret set`
+        // `tuist secret set`
         (#"{"value":"S3CRET"}"#, #"{"value":"[REDACTED]"}"#),
         // `tuist sandbox exec` and `tuist exec`
         (
