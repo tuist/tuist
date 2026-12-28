@@ -158,21 +158,35 @@ defmodule TuistWeb.Internal.SandboxNodeKeysControllerTest do
 
   test "issues a macOS host's key to its sandbox control Pod's token, in the sandboxes namespace only",
        %{conn: conn} = context do
-    review = fn username ->
-      stub(Client, :create_bound_token_review, fn _token, _audience, _opts ->
-        {:ok, %{username: username, uid: "uid", extra: %{"authentication.kubernetes.io/node-name" => [context.node]}}}
-      end)
-    end
-
-    review.("system:serviceaccount:tuist-sandboxes:tuist-macos-sandboxd")
+    stub_macos(context.node)
     {response, client} = request(conn, context)
 
     assert open(response, client, context) ==
              NodeKey |> Repo.get_by!(node_name: context.node) |> NodeKeys.unwrap() |> elem(1)
 
-    review.("system:serviceaccount:default:tuist-macos-sandboxd")
+    stub_macos(context.node, username: "system:serviceaccount:default:tuist-macos-sandboxd")
     {response, _client} = conn |> recycle() |> request(context, 401)
     assert response == %{"error" => "unauthenticated"}
+  end
+
+  test "refuses a macOS token unless it is the live control Pod's on a darwin Node", %{conn: conn} = context do
+    # Linux and macOS nodes share one key namespace, so a Pod running as the
+    # macOS ServiceAccount on a Linux node must not get that node's LUKS key.
+    for {why, opts} <- [
+          linux_node: [node_labels: %{"kubernetes.io/os" => "linux"}],
+          replaced_node: [node_uid: "node-uid-old"],
+          other_pod: [pod_labels: %{"tuist.dev/macos-sandbox-role" => "vm"}],
+          replaced_pod: [pod_uid: "pod-uid-old"],
+          deleting_pod: [deleting: true],
+          unbound_to_pod: [extra: %{}],
+          node_not_found: [node: {:error, :not_found}]
+        ] do
+      stub_macos(context.node, opts)
+      {response, _client} = conn |> recycle() |> request(context, 401)
+      assert response == %{"error" => "unauthenticated"}, "#{why}: #{inspect(response)}"
+    end
+
+    assert Repo.all(from(k in NodeKey, where: k.node_name == ^context.node)) == []
   end
 
   test "rejects a token not bound to exactly one node", %{conn: conn} = context do
@@ -275,6 +289,45 @@ defmodule TuistWeb.Internal.SandboxNodeKeysControllerTest do
     |> hd()
     |> Map.fetch!("ek")
     |> Base.decode16!(case: :lower)
+  end
+
+  defp stub_macos(node, opts \\ []) do
+    username = Keyword.get(opts, :username, "system:serviceaccount:tuist-sandboxes:tuist-macos-sandboxd")
+
+    extra =
+      Keyword.get(opts, :extra, %{
+        "authentication.kubernetes.io/node-uid" => ["node-uid"],
+        "authentication.kubernetes.io/pod-uid" => ["pod-uid"],
+        "authentication.kubernetes.io/pod-name" => ["control"]
+      })
+
+    stub(Client, :create_bound_token_review, fn _token, _audience, _opts ->
+      {:ok, %{username: username, uid: "uid", extra: Map.put(extra, "authentication.kubernetes.io/node-name", [node])}}
+    end)
+
+    node_response =
+      Keyword.get(
+        opts,
+        :node,
+        {:ok,
+         %{
+           "metadata" => %{
+             "uid" => Keyword.get(opts, :node_uid, "node-uid"),
+             "labels" => Keyword.get(opts, :node_labels, %{"kubernetes.io/os" => "darwin"})
+           }
+         }}
+      )
+
+    pod_metadata = %{
+      "uid" => Keyword.get(opts, :pod_uid, "pod-uid"),
+      "labels" => Keyword.get(opts, :pod_labels, %{"tuist.dev/macos-sandbox-role" => "control"})
+    }
+
+    pod_metadata =
+      if opts[:deleting], do: Map.put(pod_metadata, "deletionTimestamp", "2026-12-13T00:00:00Z"), else: pod_metadata
+
+    stub(Client, :get_node, fn ^node, _opts -> node_response end)
+    stub(Client, :get_pod, fn "tuist-sandboxes", "control" -> {:ok, %{"metadata" => pod_metadata}} end)
   end
 
   defp stub_review(node) do
