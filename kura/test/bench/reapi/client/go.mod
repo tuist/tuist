@@ -4,7 +4,7 @@ go 1.26.0
 
 require (
 	github.com/bazelbuild/remote-apis v0.0.0-20261215222534-034bc9824afe
-	google.golang.org/genproto/googleapis/bytestream v0.0.0-20261214173527-5f09e1c32006
+	google.golang.org/genproto/googleapis/bytestream v0.0.0-20261221170044-6871568f69e5
 	google.golang.org/grpc v1.86.0
 )
 
