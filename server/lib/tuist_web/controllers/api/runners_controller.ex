@@ -864,7 +864,7 @@ defmodule TuistWeb.API.RunnersController do
             %AuthenticatedAccount{token_id: id} -> id
             _subject -> nil
           end,
-        receives_secrets: Authorization.authorize(:runners_update, subject, account) == :ok
+        receives_secrets: Authorization.authorize(:runners_remote_build_secrets, subject, account) == :ok
       })
 
     with true <- Environment.runners_available?(),

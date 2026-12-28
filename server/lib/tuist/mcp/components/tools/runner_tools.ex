@@ -1266,7 +1266,7 @@ defmodule Tuist.MCP.Components.Tools.StartRemoteBuild do
         "The job checks out the commit from the project's connected GitHub repository, runs the repository's tuist.toml [remote.macos] or [remote.linux] setup, " <>
         "and shares a built app as a private Preview. Follow it with get_runner_job and list_runner_job_logs. " <>
         "Requires account administration or the account:remote_builds:write scope; it uses the account's runner minutes. " <>
-        "The build receives the account's build secrets only when the caller may manage them (an administrator or account:runners:write)."
+        "The build receives the account's build secrets only when the caller is an administrator or an account:runners:write token with access to all projects."
 
   def execute(conn, arguments, project) do
     attrs =
@@ -1286,7 +1286,7 @@ defmodule Tuist.MCP.Components.Tools.StartRemoteBuild do
       Map.put(
         attrs,
         :receives_secrets,
-        Tuist.MCP.Authorization.authorize_request(conn.assigns, :update, project.account, :runners)
+        Tuist.MCP.Authorization.authorize_request(conn.assigns, :remote_build_secrets, project.account, :runners)
       )
 
     with true <- Environment.runners_available?(),

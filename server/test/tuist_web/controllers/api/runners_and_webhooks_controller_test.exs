@@ -959,6 +959,28 @@ defmodule TuistWeb.API.RunnersAndWebhooksControllerTest do
       assert acquisition["secrets"]["NPM_TOKEN"] == "npm_production_value"
     end
 
+    test "an account:runners:write token's build receives the secrets only when the token covers all projects", %{
+      conn: conn,
+      account: account,
+      project_a: project_a
+    } do
+      secrets = fn name, projects ->
+        {:ok, {_token, value}} =
+          Accounts.create_account_token(
+            Map.merge(%{account: account, scopes: ["account:runners:write"], name: name}, projects)
+          )
+
+        job_id =
+          conn |> put_req_header("authorization", "Bearer #{value}") |> queue_remote_build(account, project_a)
+
+        {:ok, acquisition} = APIJobs.mint_acquisition(account.id, job_id)
+        acquisition["secrets"]
+      end
+
+      assert secrets.("all", %{all_projects: true})["NPM_TOKEN"] == "npm_production_value"
+      refute Map.has_key?(secrets.("runners-a", %{project_ids: [project_a.id]}), "NPM_TOKEN")
+    end
+
     test "an agent's account:remote_builds:write identity builds without the account's secrets", %{
       conn: conn,
       account: account,

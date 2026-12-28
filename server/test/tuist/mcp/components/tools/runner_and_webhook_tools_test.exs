@@ -571,7 +571,7 @@ defmodule Tuist.MCP.Components.Tools.RunnerAndWebhookToolsTest do
                })
     end
 
-    test "only a build an administrator queues receives the account's build secrets", %{
+    test "only a build queued by someone who manages the whole account receives its build secrets", %{
       account: account,
       project: project,
       admin: admin
@@ -603,6 +603,12 @@ defmodule Tuist.MCP.Components.Tools.RunnerAndWebhookToolsTest do
              })[
                "NPM_TOKEN"
              ] == "npm_production_value"
+
+      token = %AuthenticatedAccount{account: account, all_projects: true, scopes: ["account:runners:write"]}
+      assert secrets.(%{current_subject: token})["NPM_TOKEN"] == "npm_production_value"
+
+      project_token = %{token | all_projects: false, project_ids: [project.id]}
+      refute Map.has_key?(secrets.(%{current_subject: project_token}), "NPM_TOKEN")
     end
   end
 

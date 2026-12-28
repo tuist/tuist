@@ -230,7 +230,8 @@ defmodule Tuist.Runners.RemoteBuilds do
   `tuist.toml`, read from GitHub when absent), `preview` (false skips the
   Preview) and `idempotency_key`, and who queued
   it: `created_by_user_id`, `created_by_token_id` and `receives_secrets`, true
-  when they may manage the account's build secrets (`runners` `:update`).
+  when they may receive the account's build secrets (`runners`
+  `:remote_build_secrets`).
 
   Returns what `APIJobs.create_job/2` returns, or `{:error, reason}` where
   reason is `{:invalid, field}`, `:repository_not_connected`,
@@ -510,7 +511,7 @@ defmodule Tuist.Runners.RemoteBuilds do
 
   # The script that receives them is the creator's to write (its `prepare`
   # comes from the request's config or patch), so a build gets the secrets
-  # only when its creator could manage them.
+  # only when its creator could manage them for all the account's projects.
   defp build_secrets(%RemoteBuild{receives_secrets: false}), do: %{}
 
   defp build_secrets(%RemoteBuild{} = remote_build) do

@@ -70,6 +70,6 @@ tuist runner secret list                      # names only; values never leave T
 tuist runner secret delete GITHUB_TOKEN
 ```
 
-A build receives the secrets only when whoever started it can manage them: an account administrator, or a token with the `account:runners:write` scope. A build runs the scripts its starter sends, so anyone who could start it with the secrets could read them. Builds that agents start with `account:remote_builds:write`, including Amp orbs and Claude Code sessions, run without them. Only the account's members can list the secret names, even when the account is public.
+A build receives the secrets only when whoever started it can manage them: an account administrator, or a token with the `account:runners:write` scope and access to all projects. A token limited to some projects never receives them, since they belong to the whole account. A build runs the scripts its starter sends, so anyone who could start it with the secrets could read them. Builds that agents start with `account:remote_builds:write`, including Amp orbs and Claude Code sessions, run without them. Only the account's members can list the secret names, even when the account is public.
 
 Secret values are masked in the job's log. A name starts with a letter or underscore, contains only letters, digits and underscores, and can't start with `TUIST_`, which Tuist sets itself. A value holds up to 32 KB, and an account holds up to 100 secrets.

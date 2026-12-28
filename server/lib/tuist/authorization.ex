@@ -684,6 +684,24 @@ defmodule Tuist.Authorization do
       allow([:authenticated_as_account, scopes_permit: "account:remote_builds:write"])
     end
 
+    # Whether the remote builds a subject starts receive the account's build
+    # secrets. Whoever starts a build writes the scripts that read them, and
+    # they belong to every project of the account, so a token limited to some
+    # projects never gets them.
+    action :remote_build_secrets do
+      desc("Allows remote builds started by members who manage an account's runners to receive its build secrets.")
+      allow([:authenticated_as_user, permits: "account:runners:write"])
+
+      desc("Allows remote builds started by users with ops write access to receive any account's build secrets.")
+      allow([:authenticated_as_user, :ops_write_access])
+
+      desc(
+        "Allows remote builds started with an account token with account:runners:write scope and access to all of the account's projects to receive its build secrets."
+      )
+
+      allow([:authenticated_as_account, :covers_all_projects, scopes_permit: "account:runners:write"])
+    end
+
     action :update do
       desc(
         "Allows members of an account to manage its runner profiles, run and cancel API jobs, and clear its runner volumes."
