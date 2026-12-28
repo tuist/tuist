@@ -108,7 +108,7 @@ defmodule Tuist.CommandEvents.CommandLineTest do
           {"PUT https://s3.dev/a?partNumber=1&X-Amz-Signature=S3CRET&b=2 failed",
            "PUT https://s3.dev/a?partNumber=1&X-Amz-Signature=[REDACTED]&b=2 failed"},
           {"GET https://a.dev/c?sp=r&sig=S3CRET%3D failed", "GET https://a.dev/c?sp=r&sig=[REDACTED] failed"},
-          # `tuist runner secret set`
+          # `tuist secret set`
           {~s|operationID: setSecret, operationInput: Input(name: "NPM", value: "S3CRET, request: S3CRET"), request: PUT /a|,
            "operationID: setSecret, operationInput: [REDACTED]"},
           {~s|password="abc, operationInput: Input(name: "NPM", value: "S3CRET")|, "password=[REDACTED]"},

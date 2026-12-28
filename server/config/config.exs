@@ -600,6 +600,8 @@ config :phoenix, :filter_parameters, [
   "mfa_code",
   "installation_receipt",
   "search_query",
+  # What a LiveView form submits, which a crash report includes.
+  "value",
   "arguments"
 ]
 

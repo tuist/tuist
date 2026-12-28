@@ -13,8 +13,8 @@ defmodule TuistWeb.API.RunnersAndWebhooksControllerTest do
   alias Tuist.Runners.Profile
   alias Tuist.Runners.Profiles
   alias Tuist.Runners.RemoteBuilds.RemoteBuild
-  alias Tuist.Runners.Secrets
   alias Tuist.Sandboxes.RepositorySetups
+  alias Tuist.Secrets
   alias Tuist.Webhooks
   alias TuistTestSupport.Fixtures.AccountsFixtures
   alias TuistTestSupport.Fixtures.ProjectsFixtures
@@ -60,6 +60,8 @@ defmodule TuistWeb.API.RunnersAndWebhooksControllerTest do
         |> json_response(:created)
 
       assert response["job_name"] == "build App"
+      # Only builds a person starts receive secrets.
+      assert Tuist.Repo.get_by!(RemoteBuild, workflow_job_id: response["workflow_job_id"]).receives_secrets
       assert response["repository"] == "acme/app"
       assert response["platform"] == "macos"
       # The CLI's generated client rejects fractional seconds.
@@ -204,7 +206,9 @@ defmodule TuistWeb.API.RunnersAndWebhooksControllerTest do
         })
         |> json_response(:created)
 
-      assert Tuist.Repo.get!(RemoteBuild, job_id).created_by_connection == %{"type" => "agent_environment", "id" => 19}
+      build = Tuist.Repo.get!(RemoteBuild, job_id)
+      assert build.created_by_connection == %{"type" => "agent_environment", "id" => 19}
+      refute build.receives_secrets
 
       assert agent_conn
              |> post(~p"/api/accounts/#{account.name}/runners/remote-builds/sources")
@@ -251,7 +255,7 @@ defmodule TuistWeb.API.RunnersAndWebhooksControllerTest do
 
       assert agent_conn
              |> put_req_header("content-type", "application/json")
-             |> put(~p"/api/accounts/#{account.name}/runners/secrets/TOKEN", %{value: "x"})
+             |> post(~p"/api/accounts/#{account.name}/vaults", %{name: "x"})
              |> json_response(:forbidden)
 
       assert %{"status" => _} =
@@ -614,50 +618,6 @@ defmodule TuistWeb.API.RunnersAndWebhooksControllerTest do
     end
   end
 
-  describe "build secrets" do
-    test "stores, lists without values, replaces and deletes a secret", %{conn: conn, user: user, account: account} do
-      conn = conn |> Authentication.put_current_user(user) |> put_req_header("content-type", "application/json")
-      path = ~p"/api/accounts/#{account.name}/runners/secrets"
-
-      assert %{"name" => "NPM_TOKEN"} = conn |> put("#{path}/NPM_TOKEN", %{value: "first"}) |> json_response(:ok)
-      conn |> put("#{path}/NPM_TOKEN", %{value: "second"}) |> json_response(:ok)
-
-      assert %{"secrets" => [listed]} = conn |> get(path) |> json_response(:ok)
-      assert Map.keys(listed) == ["name", "updated_at"]
-      assert Secrets.values(account.id) == %{"NPM_TOKEN" => "second"}
-
-      conn |> delete("#{path}/NPM_TOKEN") |> response(:no_content)
-      conn |> delete("#{path}/NPM_TOKEN") |> json_response(:not_found)
-      assert %{"secrets" => []} = conn |> get(path) |> json_response(:ok)
-    end
-
-    test "refuses names that aren't variable names or that Tuist sets itself", %{
-      conn: conn,
-      user: user,
-      account: account
-    } do
-      conn = conn |> Authentication.put_current_user(user) |> put_req_header("content-type", "application/json")
-      path = ~p"/api/accounts/#{account.name}/runners/secrets"
-
-      for name <- ["NPM-TOKEN", "1TOKEN", "TUIST_TOKEN", "tuist_url"] do
-        assert %{"message" => "name " <> _} = conn |> put("#{path}/#{name}", %{value: "x"}) |> json_response(422)
-      end
-    end
-
-    test "only the account's admins can write them", %{conn: conn, user: user} do
-      organization = AccountsFixtures.organization_fixture(preload: [:account])
-      Accounts.add_user_to_organization(user, organization, role: :user)
-
-      conn
-      |> Authentication.put_current_user(user)
-      |> put_req_header("content-type", "application/json")
-      |> put(~p"/api/accounts/#{organization.account.name}/runners/secrets/NPM_TOKEN", %{value: "x"})
-      |> json_response(:forbidden)
-
-      assert Secrets.values(organization.account.id) == %{}
-    end
-  end
-
   describe "runner profiles" do
     setup %{user: user, account: account} do
       Tuist.Repo.insert!(%Profile{account_id: account.id, name: "ci", platform: :linux, vcpus: 7, memory_gb: 13})
@@ -904,7 +864,10 @@ defmodule TuistWeb.API.RunnersAndWebhooksControllerTest do
 
       stub_remote_build_queue(account)
       stub(Tuist.GitHub.App, :create_scoped_installation_token, fn _, _, _ -> {:ok, %{token: "ghs", expires_at: nil}} end)
-      {:ok, _secret} = Secrets.put(account, "NPM_TOKEN", "npm_production_value")
+      actor = Secrets.actor(admin, :api)
+      {:ok, vault} = Secrets.create_vault(account, "npm", actor)
+      {:ok, _} = Secrets.put_secret(vault, "NPM_TOKEN", "npm_production_value", actor)
+      {:ok, _} = Secrets.connect(vault, "remote_builds", "*", actor)
 
       {:ok, {_token, value}} =
         Accounts.create_account_token(%{
@@ -962,7 +925,7 @@ defmodule TuistWeb.API.RunnersAndWebhooksControllerTest do
       assert acquisition["secrets"]["NPM_TOKEN"] == "npm_production_value"
     end
 
-    test "an account:runners:write token's build receives the secrets only when the token covers all projects", %{
+    test "a token's build doesn't receive the secrets of administrators' builds, whatever the token covers", %{
       conn: conn,
       account: account,
       project_a: project_a
@@ -980,7 +943,7 @@ defmodule TuistWeb.API.RunnersAndWebhooksControllerTest do
         acquisition["secrets"]
       end
 
-      assert secrets.("all", %{all_projects: true})["NPM_TOKEN"] == "npm_production_value"
+      refute Map.has_key?(secrets.("all", %{all_projects: true}), "NPM_TOKEN")
       refute Map.has_key?(secrets.("runners-a", %{project_ids: [project_a.id]}), "NPM_TOKEN")
     end
 
@@ -1059,52 +1022,28 @@ defmodule TuistWeb.API.RunnersAndWebhooksControllerTest do
              |> json_response(:forbidden)
     end
 
-    test "a public account's secret names are its members' only", %{conn: conn, admin: admin, account: account} do
-      {:ok, account} = Accounts.update_account_visibility(account, :public)
-      outsider = AccountsFixtures.user_fixture()
-      path = ~p"/api/accounts/#{account.name}/runners/secrets"
-
-      assert conn |> Authentication.put_current_user(outsider) |> get(path) |> json_response(:forbidden)
-
-      assert %{"secrets" => [%{"name" => "NPM_TOKEN"}]} =
-               conn |> Authentication.put_current_user(admin) |> get(path) |> json_response(:ok)
-    end
-
-    test "logs who changes a secret and which build receives which secrets, without their values", %{
+    test "records who changes a secret and which build receives it, without the value", %{
       conn: conn,
       admin: admin,
       account: account,
       project_a: project_a
     } do
-      admin_conn = conn |> Authentication.put_current_user(admin) |> put_req_header("content-type", "application/json")
+      conn = conn |> Authentication.put_current_user(admin) |> put_req_header("content-type", "application/json")
 
-      for module <- [TuistWeb.API.RunnersController, Tuist.Runners.RemoteBuilds] do
-        Logger.put_module_level(module, :info)
-        on_exit(fn -> Logger.delete_module_level(module) end)
-      end
+      conn
+      |> put(~p"/api/accounts/#{account.name}/vaults/npm/secrets/NPM_TOKEN", %{value: "rotated_value"})
+      |> json_response(:ok)
 
-      log =
-        ExUnit.CaptureLog.capture_log([level: :info], fn ->
-          admin_conn
-          |> put(~p"/api/accounts/#{account.name}/runners/secrets/NPM_TOKEN", %{value: "rotated_value"})
-          |> json_response(:ok)
+      job_id = queue_remote_build(conn, account, project_a)
+      {:ok, _acquisition} = APIJobs.mint_acquisition(account.id, job_id)
+      conn |> delete(~p"/api/accounts/#{account.name}/vaults/npm/secrets/NPM_TOKEN") |> json_response(:ok)
 
-          admin_conn |> delete(~p"/api/accounts/#{account.name}/runners/secrets/NPM_TOKEN") |> response(:no_content)
-        end)
-
-      assert log =~ "set build secret NPM_TOKEN of account #{account.id} by user #{admin.id}"
-      assert log =~ "deleted build secret NPM_TOKEN of account #{account.id} by user #{admin.id}"
-
-      {:ok, _secret} = Secrets.put(account, "NPM_TOKEN", "rotated_value")
-      job_id = queue_remote_build(admin_conn, account, project_a)
-
-      log =
-        ExUnit.CaptureLog.capture_log([level: :info], fn ->
-          {:ok, _acquisition} = APIJobs.mint_acquisition(account.id, job_id)
-        end)
-
-      assert log =~ "remote build #{job_id} of project #{project_a.id} received build secrets NPM_TOKEN"
-      refute log =~ "rotated_value"
+      {[deleted, delivered, changed | _], _cursor} = events = Secrets.list_events(account)
+      assert %{type: "secret_deleted", source: "api"} = deleted
+      assert %{type: "delivered", workflow_job_id: ^job_id} = delivered
+      assert %{type: "value_changed", source: "api"} = changed
+      assert Enum.all?([deleted, delivered, changed], &(&1.user_id == admin.id))
+      refute inspect(events) =~ "rotated_value"
     end
   end
 

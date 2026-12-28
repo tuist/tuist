@@ -83,7 +83,7 @@ paths = ["~/.npm"]
 | `[remote.linux] prepare` | A script, relative to the repository's root, that runs before Gradle |
 | `[[remote.linux.caches]]` | CI caches to attach, as in <.localized_link href="/guides/features/remote-builds/xcode#ci-caches">Xcode remote builds</.localized_link> |
 
-Without `profile`, the build runs on the account's first Linux profile, by name, that uses Tuist's image, which has the Android SDK. `prepare` defaults to `[sandbox.linux] boot`. The account's <.localized_link href="/guides/features/remote-builds#secrets">build secrets</.localized_link> arrive as environment variables, for example to read a private Maven repository.
+Without `profile`, the build runs on the account's first Linux profile, by name, that uses Tuist's image, which has the Android SDK. `prepare` defaults to `[sandbox.linux] boot`. The <.localized_link href="/guides/features/remote-builds#secrets">account secrets</.localized_link> that the project's remote builds may use arrive as environment variables, for example to read a private Maven repository.
 
 ## Command reference {#reference}
 

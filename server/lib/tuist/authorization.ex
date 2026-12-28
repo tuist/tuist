@@ -684,24 +684,6 @@ defmodule Tuist.Authorization do
       allow([:authenticated_as_account, scopes_permit: "account:remote_builds:write"])
     end
 
-    # Whether the remote builds a subject starts receive the account's build
-    # secrets. Whoever starts a build writes the scripts that read them, and
-    # they belong to every project of the account, so a token limited to some
-    # projects never gets them.
-    action :remote_build_secrets do
-      desc("Allows remote builds started by members who manage an account's runners to receive its build secrets.")
-      allow([:authenticated_as_user, permits: "account:runners:write"])
-
-      desc("Allows remote builds started by users with ops write access to receive any account's build secrets.")
-      allow([:authenticated_as_user, :ops_write_access])
-
-      desc(
-        "Allows remote builds started with an account token with account:runners:write scope and access to all of the account's projects to receive its build secrets."
-      )
-
-      allow([:authenticated_as_account, :covers_all_projects, scopes_permit: "account:runners:write"])
-    end
-
     action :update do
       desc(
         "Allows members of an account to manage its runner profiles, run and cancel API jobs, and clear its runner volumes."
@@ -720,13 +702,46 @@ defmodule Tuist.Authorization do
     end
 
     # Attaching a shell or a VNC session to a running VM executes commands on
-    # it and reaches whatever secrets the job was given, so it is a separate
-    # permission from reading runner state and is deliberately withheld from
-    # read-only viewers.
+    # it, so it is a separate permission from reading runner state and is
+    # deliberately withheld from read-only viewers. It reaches whatever the job
+    # was given, so a job that received the account's secrets also needs
+    # :secrets_update (`Tuist.Runners.InteractiveSessions`).
     action :interactive_access do
       desc("Allows members of an account to attach an interactive shell or VNC session to its runners.")
 
       allow([:authenticated_as_user, permits: "account:runners:interactive"])
+    end
+  end
+
+  # Operators get neither: the names say what an account's jobs deploy to, and a
+  # connection hands the values to jobs. Tokens must name the scope, and nothing
+  # exchanged for a job's or an agent's identity qualifies. Secrets belong to the
+  # whole account, so neither does a token limited to some projects.
+  object :secrets do
+    action :read do
+      desc(
+        "Allows members of an account to see its vaults, their secrets' names and their log. No one can read a value back."
+      )
+
+      allow([:authenticated_as_user, permits: "account:secrets:read"])
+
+      desc(
+        "Allows an account token for all projects, granted account:secrets:read or account:secrets:write by name, to do the same."
+      )
+
+      allow([:authenticated_as_account, :covers_all_projects, scopes_granted: "account:secrets:read"])
+      allow([:authenticated_as_account, :covers_all_projects, scopes_granted: "account:secrets:write"])
+    end
+
+    action :update do
+      desc("Allows members of an account to change its secrets and what may use them.")
+      allow([:authenticated_as_user, permits: "account:secrets:write"])
+
+      desc(
+        "Allows an account token for all projects, granted account:secrets:write by name, to do the same, except adding a secret or connecting a vault (Tuist.Secrets)."
+      )
+
+      allow([:authenticated_as_account, :covers_all_projects, scopes_granted: "account:secrets:write"])
     end
   end
 

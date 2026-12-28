@@ -33,7 +33,7 @@ defmodule Tuist.Runners.RemoteBuilds do
   token and read `tuist.toml` from the default branch.
 
   The account token that uploads the Preview, the URLs the source downloads
-  from, the account's build secrets (`Tuist.Runners.Secrets`) and, for a
+  from, the secrets of the project's vaults (`Tuist.Secrets`) and, for a
   clone, the clone token are added when a runner claims the job
   (`put_acquisition/2`), because a job can wait in the queue longer than
   those tokens live.
@@ -61,13 +61,11 @@ defmodule Tuist.Runners.RemoteBuilds do
   alias Tuist.Runners.APIJobs
   alias Tuist.Runners.Profile
   alias Tuist.Runners.RemoteBuilds.RemoteBuild
-  alias Tuist.Runners.Secrets
   alias Tuist.Runners.Workers.DeleteRemoteBuildSourceWorker
   alias Tuist.Sandboxes.RepositorySetups
+  alias Tuist.Secrets
   alias Tuist.Storage
   alias Tuist.VCS.GitHubAppInstallation
-
-  require Logger
 
   @actions ~w(build test)
   @max_gradle_arguments 100
@@ -229,10 +227,9 @@ defmodule Tuist.Runners.RemoteBuilds do
   the job checks out instead of cloning), `config` (the repository's
   `tuist.toml`, read from GitHub when absent), `preview` (false skips the
   Preview) and `idempotency_key`, and who queued
-  it: `created_by_user_id`, `created_by_token_id`, `created_by_connection`
-  and `receives_secrets`, true
-  when they may receive the account's build secrets (`runners`
-  `:remote_build_secrets`).
+  it: `created_by_user_id`, `created_by_token_id`, `created_by_connection` and
+  `receives_secrets`, true only when an administrator's own sign-in did, not an
+  agent or a token.
 
   Returns what `APIJobs.create_job/2` returns, or `{:error, reason}` where
   reason is `{:invalid, field}`, `:repository_not_connected`,
@@ -438,24 +435,36 @@ defmodule Tuist.Runners.RemoteBuilds do
 
   defp project_permitted?(_subject, _remote_build), do: true
 
+  @secrets_withheld "This build didn't receive the project's secrets. Only builds started by someone signed in who can manage the account's secrets do."
+
   @doc """
   Adds to a claimed job's payload what a remote build needs besides the
   clone token: an account token that only writes the project's Previews,
   the URLs the patch and the commit's bundle (`source_url`, which the runner
-  checks out) download from, the account's build secrets, and the server's
+  checks out) download from, the secrets of the vaults connected to its project, and the server's
   URL and the project's handle for the `tuist` commands. A token minted for
   an earlier claim of the same job is deleted. Any other job's payload is
   returned unchanged.
   """
-  def put_acquisition(payload, %{workflow_job_id: workflow_job_id, account_id: account_id}) do
+  def put_acquisition(payload, %{workflow_job_id: workflow_job_id, account_id: account_id} = job) do
     case Repo.one(
            from(r in RemoteBuild,
              where: r.workflow_job_id == ^workflow_job_id and r.account_id == ^account_id,
              preload: [:account, project: :account]
            )
          ) do
-      nil -> {:ok, payload}
-      remote_build -> acquisition(payload, remote_build)
+      nil ->
+        {:ok, payload}
+
+      remote_build ->
+        with {:ok, payload} <- acquisition(payload, remote_build),
+             # Last, so the log only has builds that got this far.
+             {:ok, values, withheld?} <- Secrets.deliver(remote_build, job) do
+          payload = if withheld?, do: put_in(payload, ["env", "TUIST_SECRETS_NOTICE"], @secrets_withheld), else: payload
+          # Tuist's own win over a secret of the same name, which `Secrets`
+          # refuses anyway.
+          {:ok, Map.update!(payload, "secrets", &Map.merge(values, &1))}
+        end
     end
   end
 
@@ -488,12 +497,7 @@ defmodule Tuist.Runners.RemoteBuilds do
         {:ok, _} = remote_build |> Ecto.Changeset.change(token_id: token.id) |> Repo.update()
         if previous, do: Repo.delete_all(from(t in Accounts.AccountToken, where: t.id == ^previous))
 
-        # Tuist's own variables win over a secret of the same name, which
-        # `Secrets` refuses anyway.
-        secrets =
-          (payload["secrets"] || %{})
-          |> Map.merge(build_secrets(remote_build))
-          |> Map.put("TUIST_TOKEN", value)
+        secrets = Map.put(payload["secrets"] || %{}, "TUIST_TOKEN", value)
 
         {payload, secrets} =
           put_source_urls(payload, secrets, remote_build, payload["timeout_seconds"] || @timeout_minutes * 60)
@@ -509,22 +513,6 @@ defmodule Tuist.Runners.RemoteBuilds do
       _ ->
         {:error, :remote_build_token_unavailable}
     end
-  end
-
-  # The script that receives them is the creator's to write (its `prepare`
-  # comes from the request's config or patch), so a build gets the secrets
-  # only when its creator could manage them for all the account's projects.
-  defp build_secrets(%RemoteBuild{receives_secrets: false}), do: %{}
-
-  defp build_secrets(%RemoteBuild{} = remote_build) do
-    secrets = Secrets.values(remote_build.account_id)
-
-    Logger.info(
-      "remote build #{remote_build.workflow_job_id} of project #{remote_build.project_id} received build secrets " <>
-        (secrets |> Map.keys() |> Enum.sort() |> Enum.join(", "))
-    )
-
-    secrets
   end
 
   # The patch's URL reaches the script as a secret; the bundle's, the job
@@ -882,11 +870,18 @@ defmodule Tuist.Runners.RemoteBuilds do
   trap 'grep -h "cache credential refused" "$HOME/.local/state/tuist/cas.log" >&2 2>/dev/null || true' EXIT
   """
 
+  # Written when the build is queued, before anyone knows whether it gets the
+  # project's secrets (`put_acquisition/2`).
+  @secrets_notice """
+  [ -z "${TUIST_SECRETS_NOTICE:-}" ] || echo "$TUIST_SECRETS_NOTICE" >&2
+  """
+
   @doc false
   def script(%{action: "gradle"} = request, setup, repository), do: gradle_script(request, setup, repository)
 
   def script(request, setup, repository) do
     [
+      @secrets_notice,
       checkout_at_ci_path(repository),
       @apply_source,
       attach_caches((setup && setup[:caches]) || []),
@@ -1080,6 +1075,7 @@ defmodule Tuist.Runners.RemoteBuilds do
   """
   def gradle_script(request, setup, repository) do
     [
+      @secrets_notice,
       checkout_at_ci_path(repository),
       @apply_source,
       Enum.map_join([@gradle_cache | (setup && setup[:caches]) || []], &cache_volume/1),

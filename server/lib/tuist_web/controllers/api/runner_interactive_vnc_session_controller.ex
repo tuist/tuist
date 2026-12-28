@@ -87,6 +87,9 @@ defmodule TuistWeb.API.RunnerInteractiveVNCSessionController do
         |> put_status(:unprocessable_entity)
         |> json(%{message: "VNC access is only available for macOS runner jobs."})
 
+      {:error, :secrets_access_required} ->
+        conn |> put_status(:forbidden) |> json(%{message: InteractiveSessions.secrets_message()})
+
       {:error, :job_not_running} ->
         conn
         |> put_status(:unprocessable_entity)

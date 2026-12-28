@@ -1,15 +1,16 @@
 # Account keys
 
 `Tuist.AccountKeys` owns every account's key: its wrapped shares, their
-providers and rotation. Kura volumes and sandbox archives derive their keys
-from it, each with a salt of its own.
+providers and rotation. Kura volumes, sandbox archives and account secrets
+derive their keys from it, each with a salt of its own.
 
 - Never change a salt, an info string or the share AAD: they are part of
   what is already stored. The `kura-tenant-key/v1|` prefix, the
   `kura_tenant_keys` table and `TUIST_KURA_VOLUME_ROOT_KEYS` keep Kura's name
   for that reason.
-- Only `tuist_root` is implemented. Do not conflate a Tuist-managed root with
-  organization-controlled CMEK.
+- `tuist_root` is the only provider. A server without root keys must fail
+  rather than wrap with its encryption key, which the processors hold too. Do
+  not conflate a Tuist-managed root with organization-controlled CMEK.
 - Authenticate/bind tenant, version and share position in every provider and
   verify exactly 32 plaintext bytes. Never put plaintext shares, roots or
   provider errors containing key material in telemetry/errors.

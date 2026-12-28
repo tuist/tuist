@@ -11,6 +11,7 @@ defmodule Tuist.Runners.InteractiveSessions do
 
   alias Tuist.Accounts.Account
   alias Tuist.Accounts.User
+  alias Tuist.Authorization
   alias Tuist.Environment
   alias Tuist.FeatureFlags
   alias Tuist.Kubernetes.Client, as: K8sClient
@@ -22,6 +23,8 @@ defmodule Tuist.Runners.InteractiveSessions do
   alias Tuist.Runners.InteractiveShellBroker
   alias Tuist.Runners.RunnerSessions
   alias Tuist.Runners.Workers.CloseDisconnectedInteractiveSessionWorker
+  alias Tuist.Runners.WorkflowJob
+  alias Tuist.Secrets
 
   require Logger
 
@@ -46,10 +49,12 @@ defmodule Tuist.Runners.InteractiveSessions do
   def vnc_relay_port_annotation, do: @vnc_relay_port_annotation
   def vnc_relay_ready_at_annotation, do: @vnc_relay_ready_at_annotation
 
-  def request_vnc(%{workflow_job_id: workflow_job_id, account_id: account_id} = job, %Account{id: account_id}, %User{
-        id: user_id
-      }) do
-    with :ok <- validate_vnc_job(job) do
+  def request_vnc(
+        %{workflow_job_id: workflow_job_id, account_id: account_id} = job,
+        %Account{id: account_id} = account,
+        %User{id: user_id} = user
+      ) do
+    with :ok <- validate_vnc_job(job), :ok <- authorize_secrets(workflow_job_id, account, user) do
       case current_for_job(account_id, workflow_job_id, :vnc) do
         %InteractiveSession{} = session ->
           session
@@ -64,10 +69,12 @@ defmodule Tuist.Runners.InteractiveSessions do
 
   def request_vnc(_job, _account, _user), do: {:error, :account_mismatch}
 
-  def request_shell(%{workflow_job_id: workflow_job_id, account_id: account_id} = job, %Account{id: account_id}, %User{
-        id: user_id
-      }) do
-    with :ok <- validate_shell_job(job) do
+  def request_shell(
+        %{workflow_job_id: workflow_job_id, account_id: account_id} = job,
+        %Account{id: account_id} = account,
+        %User{id: user_id} = user
+      ) do
+    with :ok <- validate_shell_job(job), :ok <- authorize_secrets(workflow_job_id, account, user) do
       case current_for_job(account_id, workflow_job_id, :shell) do
         %InteractiveSession{} = session ->
           session
@@ -81,6 +88,44 @@ defmodule Tuist.Runners.InteractiveSessions do
   end
 
   def request_shell(_job, _account, _user), do: {:error, :account_mismatch}
+
+  @doc """
+  Whether `user` may reach into the job as far as the account's secrets go:
+  `:ok` or `{:error, :secrets_access_required}`. A job that received any takes
+  `:secrets_update`, on top of the interactive access callers check. So does an
+  API job that is only claimed: Tuist hasn't decided yet what it receives, and
+  what someone starts in the VM before that could read it afterwards.
+
+  Asked again whenever either side of a session connects, because a job can be
+  claimed again and receive secrets after its session was opened.
+  """
+  def authorize_secrets(workflow_job_id, account, user) do
+    if may_hold_secrets?(workflow_job_id) and Authorization.authorize(:secrets_update, user, account) != :ok,
+      do: {:error, :secrets_access_required},
+      else: :ok
+  end
+
+  @doc "What to tell someone `authorize_secrets/3` refused."
+  def secrets_message do
+    "This job may hold the account's secrets, so reaching into it needs the account:secrets:write permission."
+  end
+
+  # The state first: a job runs only once its delivery is in the log.
+  defp may_hold_secrets?(workflow_job_id) do
+    undecided? =
+      Repo.exists?(
+        from(j in WorkflowJob,
+          where: j.workflow_job_id == ^workflow_job_id and j.provider == "api" and j.status in ["queued", "claimed"]
+        )
+      )
+
+    undecided? or Secrets.delivered?(workflow_job_id)
+  end
+
+  defp secrets_allow?(%InteractiveSession{} = session) do
+    session = Repo.preload(session, [:account, :requested_by_user])
+    authorize_secrets(session.workflow_job_id, session.account, session.requested_by_user) == :ok
+  end
 
   def current_for_job(account_id, workflow_job_id, kind)
       when is_integer(account_id) and is_integer(workflow_job_id) and kind in [:vnc, :shell] do
@@ -120,6 +165,7 @@ defmodule Tuist.Runners.InteractiveSessions do
     |> order_by([session], desc: session.inserted_at)
     |> limit(1)
     |> Repo.one()
+    |> then(&if(&1 && secrets_allow?(&1), do: &1))
     |> refresh_pod_from_binding(pod_name, binding)
   end
 
@@ -163,10 +209,7 @@ defmodule Tuist.Runners.InteractiveSessions do
         session.requested_by_user_id == ^user_id and is_nil(session.closed_at) and session.expires_at > ^now
     )
     |> Repo.one()
-    |> case do
-      %InteractiveSession{} = session -> {:ok, session}
-      nil -> {:error, :invalid_or_expired}
-    end
+    |> usable_session()
   end
 
   def validate_token(_token, %Account{}, %User{}), do: {:error, :invalid_or_expired}
@@ -182,20 +225,25 @@ defmodule Tuist.Runners.InteractiveSessions do
         session.expires_at > ^now
     )
     |> Repo.one()
-    |> case do
-      %InteractiveSession{} = session -> {:ok, session}
-      nil -> {:error, :invalid_or_expired}
-    end
+    |> usable_session()
   end
 
   def validate_token(_token, %User{}), do: {:error, :invalid_or_expired}
+
+  defp usable_session(%InteractiveSession{} = session),
+    do: if(secrets_allow?(session), do: {:ok, session}, else: {:error, :invalid_or_expired})
+
+  defp usable_session(nil), do: {:error, :invalid_or_expired}
 
   def validate_shell_pod(session_id, pod_name) when is_integer(session_id) and is_binary(pod_name) and pod_name != "" do
     binding = binding_for_pod(pod_name)
 
     case shell_session_for_pod(session_id, pod_name, binding) do
-      %InteractiveSession{} = session -> refresh_valid_shell_pod(session, pod_name, binding)
-      nil -> {:error, :not_found}
+      %InteractiveSession{} = session ->
+        if secrets_allow?(session), do: refresh_valid_shell_pod(session, pod_name, binding), else: {:error, :not_found}
+
+      nil ->
+        {:error, :not_found}
     end
   end
 

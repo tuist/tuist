@@ -278,6 +278,8 @@ The command accepts the following options:
 | `account:runners:read` | Read runner jobs, workflows, profiles, and volumes |
 | `account:runners:write` | Manage runner profiles and delete runner volumes |
 | `account:sandboxes:write` | Create sandboxes and run commands in them, like a member of the account |
+| `account:secrets:read` | List the account's <.localized_link href="/guides/features/remote-builds#secrets">vaults</.localized_link>, their secrets, what receives them, and their log. Never the values |
+| `account:secrets:write` | Create and delete the account's vaults, change the values of their secrets, delete secrets, and disconnect vaults. Only someone signed in can add a secret or connect a vault |
 | `project:previews:read` | Download previews |
 | `project:previews:write` | Upload previews |
 | `project:admin:read` | Read projects and their settings |

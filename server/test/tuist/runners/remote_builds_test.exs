@@ -438,7 +438,14 @@ defmodule Tuist.Runners.RemoteBuildsTest do
       source: source
     } do
       assert source.bundle_upload_url != source.upload_url
-      {:ok, _secret} = Tuist.Runners.Secrets.put(account, "GITHUB_PACKAGES_TOKEN", "ghp_private")
+
+      admin = AccountsFixtures.user_fixture()
+      organization = Repo.get!(Tuist.Accounts.Organization, account.organization_id)
+      Tuist.Accounts.add_user_to_organization(admin, organization, role: :admin)
+      actor = Tuist.Secrets.actor(admin, :api)
+      {:ok, vault} = Tuist.Secrets.create_vault(account, "packages", actor)
+      {:ok, _} = Tuist.Secrets.put_secret(vault, "GITHUB_PACKAGES_TOKEN", "ghp_private", actor)
+      {:ok, _} = Tuist.Secrets.connect(vault, "remote_builds", project.name, actor)
 
       config = """
       [sandbox.macos]
@@ -451,7 +458,13 @@ defmodule Tuist.Runners.RemoteBuildsTest do
       {:ok, job, :created} =
         RemoteBuilds.create(
           project,
-          attrs(%{source_id: source.source_id, source_bundle: true, config: config, receives_secrets: true})
+          attrs(%{
+            source_id: source.source_id,
+            source_bundle: true,
+            config: config,
+            created_by_user_id: admin.id,
+            receives_secrets: true
+          })
         )
 
       assert Repo.get_by!(WorkflowJob, workflow_job_id: job.workflow_job_id).requested_dispatch_label ==

@@ -72,7 +72,8 @@ Bazel indexed profile steps include nullable per-action remote queue, input-fetc
 | Persistent task/action/module/file identity metadata | 365 days without an observation |
 | Runner job logs, archived runner logs, and runner job machine metrics | 90 days |
 | Source uploaded for a remote build (`tuist xcodebuild --remote`): the commit and the uncommitted changes | Until the build finishes, at most about 26 hours after the build was queued (or after the upload, when no build uses it). Deleted earlier when its project or account is deleted |
-| Build secrets for runner jobs (`tuist runner secret set`) | Until deleted. Deleted with the account |
+| Vaults, their secrets and what they are connected to (`tuist secret`) | Until deleted. Deleted with the account |
+| Log of changes to vaults and of the jobs that received their secrets | Kept when a vault or secret is deleted. Deleted with the account |
 | Code coverage line detail (per-line and per-function coverage of each test run, shown on a file's coverage page) | 31 days |
 | Code coverage totals of each test run | 365 days |
 | Code coverage of a commit (its totals, targets and per-file figures) | 3 years; 90 days for commits only a pull request added |

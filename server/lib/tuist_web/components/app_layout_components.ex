@@ -601,6 +601,7 @@ defmodule TuistWeb.AppLayoutComponents do
       <% general_path = ~p"/#{@selected_account.name}/settings" %>
       <% tokens_path = ~p"/#{@selected_account.name}/settings/tokens" %>
       <% integrations_path = ~p"/#{@selected_account.name}/settings/integrations" %>
+      <% vaults_path = ~p"/#{@selected_account.name}/settings/vaults" %>
       <% authentication_path = ~p"/#{@selected_account.name}/settings/authentication" %>
       <% sandboxes_path = ~p"/#{@selected_account.name}/settings/sandboxes" %>
       <% ai_path = ~p"/#{@selected_account.name}/settings/ai/routing" %>
@@ -623,6 +624,12 @@ defmodule TuistWeb.AppLayoutComponents do
         label={dgettext("dashboard", "Integrations")}
         selected={String.starts_with?(@current_path, integrations_path)}
         navigate={integrations_path}
+      />
+      <.tab_menu_horizontal_item
+        :if={TuistWeb.VaultsLive.available?(@current_user, @selected_account)}
+        label={dgettext("dashboard", "Vaults")}
+        selected={String.starts_with?(@current_path, vaults_path)}
+        navigate={vaults_path}
       />
       <.tab_menu_horizontal_item
         :if={

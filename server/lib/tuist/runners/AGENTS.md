@@ -293,3 +293,7 @@ as `runner_job.started` / `runner_job.completed` webhooks.
   response (`cancel_requested`), so the executor polls with empty batches.
 - The VM reports its own outcome; the orphan sweep fails a job only once its
   Pod is gone.
+- An account's secrets (`Tuist.Secrets`) reach a job only through
+  `Secrets.deliver/2`, last in `put_acquisition`, which logs the delivery before
+  it returns a value. A new feature that uses secrets adds a connection
+  `feature` and its own rule for the runs it trusts. A new way into a job's VM calls `InteractiveSessions.authorize_secrets/3`.

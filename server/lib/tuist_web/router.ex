@@ -1129,9 +1129,6 @@ defmodule TuistWeb.Router do
         post "/profiles", RunnersController, :create_profile
         patch "/profiles/:profile_name", RunnersController, :update_profile
         delete "/profiles/:profile_name", RunnersController, :delete_profile
-        get "/secrets", RunnersController, :index_secrets
-        put "/secrets/:name", RunnersController, :put_secret
-        delete "/secrets/:name", RunnersController, :delete_secret
         get "/volumes", RunnerVolumesController, :list
         get "/volumes/analytics", RunnerVolumesController, :analytics
         get "/volumes/:volume_id", RunnerVolumesController, :show
@@ -1140,6 +1137,20 @@ defmodule TuistWeb.Router do
         post "/volumes/:volume_id/clear", RunnerVolumesController, :clear
         get "/jobs/:workflow_job_id/volumes", RunnerVolumesController, :job_volumes
       end
+
+      scope "/vaults" do
+        get "/", VaultsController, :index
+        post "/", VaultsController, :create
+        delete "/:vault_name", VaultsController, :delete
+        post "/:vault_name/connections", VaultsController, :connect
+        delete "/:vault_name/connections", VaultsController, :disconnect
+        # The body holds the value, so its params are never logged.
+        put "/:vault_name/secrets/:secret_name", VaultsController, :put_secret, log: false
+        delete "/:vault_name/secrets/:secret_name", VaultsController, :delete_secret
+      end
+
+      # Not under /vaults, where it would take a vault's name.
+      get "/vault-events", VaultsController, :events
 
       # Provider bodies hold API keys, so their params are never logged.
       scope "/ai" do
@@ -2350,6 +2361,8 @@ defmodule TuistWeb.Router do
       live "/settings/tokens", AccountTokensLive
       live "/settings/tokens/:token_id", AccountTokenLive
       live "/settings/integrations", IntegrationsLive
+      live "/settings/vaults", VaultsLive
+      live "/settings/vaults/:vault_id", VaultLive
       live "/settings/automations", ProjectAutomationsLive, :legacy_account
       live "/settings/authentication", AuthenticationSettingsLive
       live "/settings/authentication/workload-identities", AuthenticationSettingsLive, :workload_identities

@@ -44,7 +44,9 @@ defmodule Tuist.Authorization.TokenGrants do
   # an admin.
   defp scope_requirements do
     for_result =
-      for rule <- Authorization.list_rules(), checks <- rule.allow, {:scopes_permit, required} <- List.wrap(checks) do
+      for rule <- Authorization.list_rules(),
+          checks <- rule.allow,
+          {check, required} when check in [:scopes_permit, :scopes_granted] <- List.wrap(checks) do
         {scope, permission} = if is_binary(required), do: {required, required}, else: required
         {scope, if(:issuer_administers in checks, do: :admin, else: permission)}
       end

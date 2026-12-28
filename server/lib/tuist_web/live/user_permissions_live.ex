@@ -214,6 +214,27 @@ defmodule TuistWeb.UserPermissionsLive do
         requires: "tokens-view"
       ),
       sw(
+        "secrets-view",
+        :access,
+        dgettext("dashboard_account", "View secrets"),
+        dgettext(
+          "dashboard_account",
+          "See the vaults, their secrets' names, what receives them and their activity, never the values."
+        ),
+        ["account:secrets:read"]
+      ),
+      sw(
+        "secrets-manage",
+        :access,
+        dgettext("dashboard_account", "Manage secrets"),
+        dgettext(
+          "dashboard_account",
+          "Change vaults and their secrets, choose what receives them, and reach into jobs that did."
+        ),
+        ["account:secrets:write"],
+        requires: "secrets-view"
+      ),
+      sw(
         "integrations-manage",
         :integrations,
         dgettext("dashboard_account", "Manage integrations"),
@@ -291,7 +312,10 @@ defmodule TuistWeb.UserPermissionsLive do
         "runners-interactive",
         :runners,
         dgettext("dashboard_account", "Interactive access"),
-        dgettext("dashboard_account", "Open a shell or screen into running jobs, which may hold secrets."),
+        dgettext(
+          "dashboard_account",
+          "Open a shell or screen into running jobs. Jobs that received the account's secrets also need Manage secrets."
+        ),
         ["account:runners:interactive"]
       ),
       sw(

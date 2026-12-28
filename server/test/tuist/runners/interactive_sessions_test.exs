@@ -6,6 +6,7 @@ defmodule Tuist.Runners.InteractiveSessionsTest do
   import ExUnit.CaptureLog
   import TuistTestSupport.Fixtures.AccountsFixtures
 
+  alias Tuist.Accounts
   alias Tuist.Kubernetes.Client, as: K8sClient
   alias Tuist.Repo
   alias Tuist.Runners.Claims
@@ -13,8 +14,11 @@ defmodule Tuist.Runners.InteractiveSessionsTest do
   alias Tuist.Runners.InteractiveSessionConnection
   alias Tuist.Runners.InteractiveSessions
   alias Tuist.Runners.InteractiveShellBroker
+  alias Tuist.Runners.RemoteBuilds.RemoteBuild
   alias Tuist.Runners.RunnerSessions
   alias Tuist.Runners.Workers.CloseDisconnectedInteractiveSessionWorker
+  alias Tuist.Runners.WorkflowJob
+  alias Tuist.Secrets
 
   defp job(account, attrs \\ %{}) do
     Map.merge(
@@ -487,6 +491,68 @@ defmodule Tuist.Runners.InteractiveSessionsTest do
                  account,
                  user
                )
+    end
+  end
+
+  describe "a job that may hold the account's secrets" do
+    setup do
+      admin = user_fixture(preload: [:account])
+      %{account: account} = organization = organization_fixture(creator: admin, preload: [:account])
+      member = user_fixture()
+      Accounts.add_user_to_organization(member, organization, role: :user)
+      %{account: account, admin: admin, member: member}
+    end
+
+    defp deliver_secret(account, admin, job) do
+      actor = Secrets.actor(admin, :api)
+      {:ok, vault} = Secrets.create_vault(account, "ios", actor)
+      {:ok, _} = Secrets.put_secret(vault, "TOKEN", "s3cret", actor)
+      {:ok, _} = Secrets.connect(vault, "remote_builds", "*", actor)
+      project = TuistTestSupport.Fixtures.ProjectsFixtures.project_fixture(account_id: account.id)
+
+      build = %RemoteBuild{
+        account_id: account.id,
+        project_id: project.id,
+        created_by_user_id: admin.id,
+        receives_secrets: true
+      }
+
+      {:ok, %{"TOKEN" => "s3cret"}, false} =
+        Secrets.deliver(build, Map.merge(job, %{repository: "acme/app", commit_sha: "abc"}))
+    end
+
+    test "opens only to those who may change secrets", %{account: account, admin: admin, member: member} do
+      job = job(account)
+      deliver_secret(account, admin, job)
+
+      for request <- [&InteractiveSessions.request_shell/3, &InteractiveSessions.request_vnc/3] do
+        assert request.(job, account, member) == {:error, :secrets_access_required}
+        assert {:ok, %InteractiveSession{}} = request.(job, account, admin)
+        # A job that received none is open to whoever could open it before.
+        assert {:ok, %InteractiveSession{}} = request.(job(account), account, member)
+      end
+    end
+
+    test "closes sessions opened before it received them", %{account: account, admin: admin, member: member} do
+      job = job(account)
+      {:ok, session} = InteractiveSessions.request_shell(job, account, member)
+      assert {:ok, _} = InteractiveSessions.validate_token(session.token, account, member)
+      assert {:ok, _} = InteractiveSessions.validate_shell_pod(session.id, job.pod_name)
+
+      deliver_secret(account, admin, job)
+      assert {:error, :invalid_or_expired} = InteractiveSessions.validate_token(session.token, account, member)
+      assert {:error, :invalid_or_expired} = InteractiveSessions.validate_token(session.token, member)
+      assert {:error, _} = InteractiveSessions.validate_shell_pod(session.id, job.pod_name)
+    end
+
+    test "counts as holding them until Tuist decided", %{account: account, member: member} do
+      job = job(account, %{status: "claimed"})
+      row = %WorkflowJob{workflow_job_id: job.workflow_job_id, account_id: account.id, provider: "api", status: "claimed"}
+      row = Repo.insert!(%{row | fleet_name: job.fleet_name, enqueued_at: DateTime.utc_now()})
+      assert InteractiveSessions.request_shell(job, account, member) == {:error, :secrets_access_required}
+
+      row |> Ecto.Changeset.change(status: "running") |> Repo.update!()
+      assert {:ok, _} = InteractiveSessions.request_shell(%{job | status: "running"}, account, member)
     end
   end
 

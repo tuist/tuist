@@ -415,6 +415,8 @@ defmodule TuistWeb.AccountTokensLiveTest do
              "account:runners:read",
              "account:runners:write",
              "account:sandboxes:write",
+             "account:secrets:read",
+             "account:secrets:write",
              "project:admin:read",
              "project:admin:write",
              "project:builds:read",

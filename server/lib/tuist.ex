@@ -397,6 +397,11 @@ defmodule Tuist do
       SCIM,
       SCIM.Filter,
       SCIM.Resource,
+      Secrets,
+      Secrets.Connection,
+      Secrets.Event,
+      Secrets.Secret,
+      Secrets.Vault,
       # Firecracker sandboxes for coding-agent sessions (control plane
       # for infra/sandboxd; see lib/tuist/sandboxes/AGENTS.md).
       Sandboxes,
@@ -487,7 +492,6 @@ defmodule Tuist do
       Runners.APIJobs,
       Runners.APIJobs.Job,
       Runners.RemoteBuilds,
-      Runners.Secrets,
       Runners.GitLab,
       Runners.GitLab.Cache,
       Runners.GitLab.Connection,

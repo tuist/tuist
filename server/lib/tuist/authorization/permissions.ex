@@ -30,6 +30,8 @@ defmodule Tuist.Authorization.Permissions do
     {"account:usage:read", :billing, @all},
     {"account:tokens:read", :access, @members},
     {"account:tokens:write", :access, @admin},
+    {"account:secrets:read", :access, @admin},
+    {"account:secrets:write", :access, @admin},
     {"account:authentication:write", :access, @admin},
     {"account:workload_identities:write", :access, @admin},
     {"account:integrations:write", :integrations, @admin},

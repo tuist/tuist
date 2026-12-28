@@ -594,21 +594,27 @@ defmodule Tuist.MCP.Components.Tools.RunnerAndWebhookToolsTest do
                })
     end
 
-    test "only a build queued by someone who manages the whole account receives its build secrets", %{
+    test "a build receives no secrets, and its log says why", %{
       account: account,
       project: project,
       admin: admin
     } do
       stub(CLI, :latest_release, fn -> "4.220.1" end)
       stub(Tuist.GitHub.App, :create_scoped_installation_token, fn _, _, _ -> {:ok, %{token: "ghs", expires_at: nil}} end)
-      {:ok, _secret} = Tuist.Runners.Secrets.put(account, "NPM_TOKEN", "npm_production_value")
 
-      secrets = fn assigns ->
+      actor = Tuist.Secrets.actor(admin, :api)
+      {:ok, vault} = Tuist.Secrets.create_vault(account, "npm", actor)
+      {:ok, _} = Tuist.Secrets.put_secret(vault, "NPM_TOKEN", "npm-value", actor)
+      {:ok, _} = Tuist.Secrets.connect(vault, "remote_builds", "*", actor)
+
+      refused? = fn assigns ->
         %{"structuredContent" => %{"job" => %{"workflow_job_id" => job_id}}} =
           StartRemoteBuild.call(%Plug.Conn{assigns: assigns}, gradle_build_arguments(account, project))
 
         {:ok, acquisition} = APIJobs.mint_acquisition(account.id, job_id)
-        acquisition["secrets"]
+        refute Map.has_key?(acquisition["secrets"], "NPM_TOKEN")
+        assert acquisition["script"] =~ ~s(echo "$TUIST_SECRETS_NOTICE")
+        acquisition["env"]["TUIST_SECRETS_NOTICE"] =~ "didn't receive the project's secrets"
       end
 
       # An Amp orb's or a Claude Code session's identity.
@@ -618,20 +624,13 @@ defmodule Tuist.MCP.Components.Tools.RunnerAndWebhookToolsTest do
         scopes: ["mcp", "account:remote_builds:write"]
       }
 
-      refute Map.has_key?(secrets.(%{current_subject: agent}), "NPM_TOKEN")
+      assert refused?.(%{current_subject: agent})
 
-      assert secrets.(%{
+      # Nor when an administrator's own MCP client asks.
+      assert refused?.(%{
                current_subject: %AuthenticatedAccount{account: admin.account, scopes: ["mcp"]},
                current_user: admin
-             })[
-               "NPM_TOKEN"
-             ] == "npm_production_value"
-
-      token = %AuthenticatedAccount{account: account, all_projects: true, scopes: ["account:runners:write"]}
-      assert secrets.(%{current_subject: token})["NPM_TOKEN"] == "npm_production_value"
-
-      project_token = %{token | all_projects: false, project_ids: [project.id]}
-      refute Map.has_key?(secrets.(%{current_subject: project_token}), "NPM_TOKEN")
+             })
     end
   end
 

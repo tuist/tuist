@@ -119,6 +119,8 @@ defmodule Tuist.MCP.Components.Tools.RunnerInteractiveTools do
     do:
       "code: runner_unreachable\nThe job's shell agent did not connect within 30 seconds. The VM may be overloaded or its runner image may predate interactive shells."
 
+  defp error_text(:secrets_access_required), do: "code: secrets_access_required\n#{InteractiveSessions.secrets_message()}"
+
   defp error_text(reason) when reason in [:shell_exited, :runner_disconnected],
     do: "code: runner_disconnected\nThe job's shell went away, most likely because the job ended."
 

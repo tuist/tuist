@@ -67,10 +67,10 @@ defmodule Tuist.MCP.WebMCPTest do
     # Notification rules span every account the user belongs to, so no account page offers them.
     account_spanning = ~w(list_notification_events list_notification_condition_options list_notification_rules)
     # Amp workspace connections, Claude environments, the Devin integration,
-    # organization AI configuration and account images need account `:update`
+    # organization AI configuration, account images and vaults need account `:update`
     # even to read, so browser agents never get them.
     admin_only =
-      ~w(list_amp_workspace_connections list_claude_environments get_devin_integration get_organization_ai_configuration list_account_images get_account_image
+      ~w(list_amp_workspace_connections list_claude_environments get_devin_integration get_organization_ai_configuration list_account_images get_account_image list_vaults list_vault_events
          list_account_image_versions get_account_image_usage
          list_account_image_builds get_account_image_build)
 

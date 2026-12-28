@@ -69,6 +69,25 @@ defmodule Tuist.Vault.ReencryptionTest do
     assert Release.reencrypt_vault("k2")["accounts.s3_secret_access_key"] == %{reencrypted: 0, changed: 0, failed: 0}
   end
 
+  test "secrets kept for the release before vaults still open once the old key is gone", %{
+    legacy_key: legacy_key,
+    new_key: new_key
+  } do
+    %{account: account} = AccountsFixtures.user_fixture(preload: [:account])
+
+    Repo.query!(
+      "INSERT INTO runner_secrets (id, account_id, name, value, inserted_at, updated_at) VALUES ($1,$2,'TOKEN',$3,now(),now())",
+      [Ecto.UUID.bingenerate(), account.id, Tuist.Vault.encrypt!("old-value")]
+    )
+
+    use_keys([{"k2", new_key}, {"V1", legacy_key}])
+    Release.reencrypt_vault("k2")
+
+    use_keys([{"k2", new_key}])
+    %{rows: [[value]]} = Repo.query!("SELECT value FROM runner_secrets WHERE account_id = $1", [account.id])
+    assert Tuist.Vault.decrypt(value) == {:ok, "old-value"}
+  end
+
   test "retained Luft conversations can still be exported once the old key is gone", %{
     legacy_key: legacy_key,
     new_key: new_key

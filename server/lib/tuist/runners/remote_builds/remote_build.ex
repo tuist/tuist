@@ -31,9 +31,8 @@ defmodule Tuist.Runners.RemoteBuilds.RemoteBuild do
     field :created_by_token_id, Ecto.UUID
     # Retain the connection's type and ID after the account disconnects it.
     field :created_by_connection, :map
-    # Whether whoever queued it may manage the account's build secrets, which
-    # only then reach the job (`RemoteBuilds.put_acquisition/2`). A build runs
-    # code its creator controls, so its secrets are theirs to read.
+    # Whether an administrator's own sign-in queued it, rather than a token or an
+    # agent. Only these builds receive secrets (`Tuist.Secrets`).
     field :receives_secrets, :boolean, default: false
 
     belongs_to :account, Account

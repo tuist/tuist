@@ -85,10 +85,12 @@ defmodule Tuist.Vault.Reencryption do
 
   @doc """
   Tables that still hold `Tuist.Vault` ciphertexts although their schemas are
-  gone: the Thread history kept for `Tuist.LuftConversationExport`.
+  gone: the Thread history kept for `Tuist.LuftConversationExport`, and the
+  secrets kept for the release before vaults (`Tuist.Secrets`).
   """
   def retired_tables do
     [
+      %{prefix: nil, table: "runner_secrets", primary_key: ["id"], columns: ["value"]},
       %{prefix: nil, table: "thread_runs", primary_key: ["id"], columns: ["checkpoint"]},
       %{prefix: nil, table: "thread_tool_calls", primary_key: ["id"], columns: ["result"]}
     ]

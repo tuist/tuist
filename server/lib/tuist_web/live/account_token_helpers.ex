@@ -153,6 +153,8 @@ defmodule TuistWeb.AccountTokenHelpers do
   defp scope_label("runners", "read"), do: dgettext("dashboard_account", "Runners read")
   defp scope_label("runners", "write"), do: dgettext("dashboard_account", "Runners write")
   defp scope_label("sandboxes", "write"), do: dgettext("dashboard_account", "Sandboxes write")
+  defp scope_label("secrets", "read"), do: dgettext("dashboard_account", "Secrets read")
+  defp scope_label("secrets", "write"), do: dgettext("dashboard_account", "Secrets write")
   defp scope_label("tests", "read"), do: dgettext("dashboard_account", "Tests read")
   defp scope_label("tests", "write"), do: dgettext("dashboard_account", "Tests write")
   defp scope_label(subject, access), do: "#{String.capitalize(subject)} #{access}"
@@ -199,6 +201,17 @@ defmodule TuistWeb.AccountTokenHelpers do
 
   defp scope_description("account", "sandboxes", "use") do
     dgettext("dashboard_account", "Create sandboxes and run commands in them.")
+  end
+
+  defp scope_description("account", "secrets", "read") do
+    dgettext("dashboard_account", "List vaults, their secrets, what receives them and their activity, never the values.")
+  end
+
+  defp scope_description("account", "secrets", "write") do
+    dgettext(
+      "dashboard_account",
+      "Create, disconnect and delete vaults, and change or delete their secrets. Only someone signed in can add a secret or connect a vault."
+    )
   end
 
   defp scope_description("project", "admin", "read") do

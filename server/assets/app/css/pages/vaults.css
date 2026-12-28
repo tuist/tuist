@@ -1,0 +1,254 @@
+#account-vaults-settings {
+  display: flex;
+  flex-direction: column;
+  gap: var(--noora-spacing-9);
+
+  & > [data-part="title"] {
+    margin: 0;
+    color: var(--noora-surface-label-primary);
+    font: var(--noora-font-weight-medium) var(--noora-font-heading-large);
+  }
+
+  & > :is([data-part="vaults-card"], [data-part="activity-card"]) {
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+    border-radius: var(--noora-radius-8);
+    padding: 0;
+
+    & > [data-part="header"] {
+      display: flex;
+      flex-direction: row;
+      align-items: center;
+      gap: var(--noora-spacing-5);
+      box-shadow: inset 0 -1px 0 0 var(--noora-surface-border-primary);
+      padding: var(--noora-spacing-7) var(--noora-spacing-8);
+
+      & > [data-part="title-group"] {
+        display: flex;
+        flex-grow: 1;
+        flex-direction: column;
+        gap: var(--noora-spacing-2);
+        min-width: 0;
+
+        & > [data-part="title"] {
+          color: var(--noora-surface-label-primary);
+          font: var(--noora-font-weight-medium) var(--noora-font-heading-medium);
+        }
+
+        & > [data-part="subtitle"] {
+          color: var(--noora-surface-label-secondary);
+          font: var(--noora-font-weight-regular) var(--noora-font-body-medium);
+        }
+      }
+
+      & > [data-part="actions"] {
+        flex-shrink: 0;
+      }
+    }
+
+    & > [data-part="vaults-table"],
+    & > [data-part="activity-table"] {
+      padding: var(--noora-spacing-6) var(--noora-spacing-8);
+    }
+
+    & > [data-part="activity-table"] {
+      display: flex;
+      flex-direction: column;
+      gap: var(--noora-spacing-8);
+    }
+  }
+
+  & #vaults-table {
+    & table {
+      min-width: 640px;
+      table-layout: fixed;
+    }
+
+    & th:nth-child(-n + 2) {
+      width: 34%;
+    }
+
+    & th:nth-child(n + 3) {
+      width: 16%;
+    }
+  }
+
+  & #vault-events-table td:nth-child(3) [data-part="label"] {
+    font-family: "Geist Mono", monospace;
+  }
+
+  @media (max-width: 768px) {
+    & > [data-part="vaults-card"] > [data-part="header"] {
+      flex-direction: column;
+      align-items: stretch;
+    }
+  }
+}
+
+#account-vault-settings {
+  display: flex;
+  flex-direction: column;
+  gap: var(--noora-spacing-7);
+
+  & .noora-card {
+    width: 100%;
+  }
+
+  & > [data-part="back-button"] {
+    align-self: flex-start;
+  }
+
+  & > [data-part="detail-header"] {
+    display: flex;
+    flex-direction: row;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: var(--noora-spacing-6);
+
+    & > [data-part="title-group"] {
+      display: flex;
+      flex-direction: column;
+      gap: var(--noora-spacing-2);
+      min-width: 0;
+
+      & > [data-part="eyebrow"] {
+        color: var(--noora-surface-label-secondary);
+        font: var(--noora-font-weight-medium) var(--noora-font-body-small);
+      }
+
+      & > [data-part="vault-name"] {
+        margin: 0;
+        color: var(--noora-surface-label-primary);
+        font: var(--noora-font-weight-medium) var(--noora-font-heading-large);
+        overflow-wrap: anywhere;
+      }
+    }
+
+    & > [data-part="actions"] {
+      display: flex;
+      flex-shrink: 0;
+      flex-direction: row;
+      gap: var(--noora-spacing-3);
+    }
+  }
+
+  & #vault-secrets-table td:first-child [data-part="label"],
+  & #vault-events-table td:nth-child(2) [data-part="label"] {
+    font-family: "Geist Mono", monospace;
+  }
+
+  & :is(#vault-secrets-table, #vault-connections-table) td:last-child > [data-part="cell"][data-type="button"] {
+    justify-content: flex-end;
+    width: 100%;
+  }
+
+  @media (max-width: 768px) {
+    & > [data-part="detail-header"] {
+      flex-direction: column;
+    }
+  }
+}
+
+#account-vault-settings [data-part="activity-card-section"] {
+  display: flex;
+  flex-direction: column;
+  gap: var(--noora-spacing-8);
+}
+
+:is(#account-vaults-settings [data-part="activity-table"], #account-vault-settings [data-part="activity-card-section"]) {
+  & > :is([data-part="filters"], [data-part="active-filters"]) {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--noora-spacing-3);
+  }
+}
+
+#vault-events-table {
+  & table {
+    min-width: 900px;
+    table-layout: fixed;
+  }
+
+  /* Fits the longest event without wrapping its badge. */
+  & th:first-child {
+    width: 168px;
+  }
+
+  & th:nth-last-child(2) {
+    width: 16%;
+  }
+
+  & th:last-child {
+    width: 14%;
+  }
+}
+
+:is(#create-vault-modal, #add-secret-modal, #secret-value-modal, #connect-vault-modal) {
+  & > [data-part="positioner"] > [data-part="content"] {
+    width: min(560px, 90vw);
+    max-width: 560px;
+  }
+
+  & [data-part="modal-body"] {
+    display: flex;
+    flex-direction: column;
+    gap: var(--noora-spacing-6);
+    padding: var(--noora-spacing-7) var(--noora-spacing-4);
+  }
+
+  & [data-part="inputs"] {
+    display: flex;
+    flex-direction: column;
+    gap: var(--noora-spacing-6);
+
+    & .noora-label {
+      flex-direction: column;
+      align-items: flex-start;
+      gap: var(--noora-spacing-2);
+    }
+
+    & textarea {
+      font-family: "Geist Mono", monospace;
+    }
+  }
+
+  & [data-part="receivers"] {
+    margin: 0;
+    color: var(--noora-surface-label-secondary);
+    font: var(--noora-font-weight-regular) var(--noora-font-body-small);
+  }
+
+  & [data-part="field"] {
+    display: flex;
+    flex-direction: column;
+    gap: var(--noora-spacing-2);
+  }
+}
+
+#delete-vault-modal {
+  & > [data-part="positioner"] > [data-part="content"] {
+    width: min(520px, calc(100vw - 48px));
+    max-width: 520px;
+
+    & > [data-part="header"] {
+      padding-bottom: var(--noora-spacing-3);
+    }
+  }
+
+  & #delete-vault-modal-body {
+    padding: 0;
+
+    & [data-part="delete-vault-modal-content"] {
+      padding: var(--noora-spacing-2) var(--noora-spacing-7) var(--noora-spacing-6);
+    }
+
+    & [data-part="delete-vault-message"] {
+      margin: 0;
+      color: var(--noora-surface-label-secondary);
+      font: var(--noora-font-weight-regular) var(--noora-font-body-medium);
+    }
+  }
+}

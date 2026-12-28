@@ -170,7 +170,7 @@ A remote build reads a cache volume and never saves it, so only CI's builds of t
 
 ### Build secrets {#secrets}
 
-Private Swift packages and CocoaPods repositories need credentials. Store them as the account's <.localized_link href="/guides/features/remote-builds#secrets">build secrets</.localized_link>, which the build receives as environment variables, and use them in the prepare script, for example to give Git access to private packages:
+Private Swift packages and CocoaPods repositories need credentials. Store them as the account's <.localized_link href="/guides/features/remote-builds#secrets">secrets</.localized_link> and let the project's remote builds use them. The build receives them as environment variables, which the prepare script can read, for example to give Git access to private packages:
 
 ```bash
 git config --global url."https://x-access-token:${GITHUB_TOKEN}@github.com/".insteadOf "https://github.com/"

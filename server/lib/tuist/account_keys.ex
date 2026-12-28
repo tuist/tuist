@@ -1,8 +1,8 @@
 defmodule Tuist.AccountKeys do
   @moduledoc """
   Every account's own encryption key, which the keys that protect its data are
-  derived from: Kura volumes (`Tuist.Kura.VolumeKeys`) and sandbox archives
-  (`Tuist.Sandboxes.Archives`).
+  derived from: Kura volumes (`Tuist.Kura.VolumeKeys`), sandbox archives
+  (`Tuist.Sandboxes.Archives`) and account secrets (`Tuist.Secrets`).
 
   An account key is versioned (`Tuist.AccountKeys.Key`). A version is a list of
   shares, each 32 random bytes wrapped by a `Tuist.AccountKeys.ShareProvider`.
@@ -26,6 +26,7 @@ defmodule Tuist.AccountKeys do
   """
   import Ecto.Query
 
+  alias Tuist.AccountKeys.AEAD
   alias Tuist.AccountKeys.HKDF
   alias Tuist.AccountKeys.Key
   alias Tuist.AccountKeys.TuistRootShareProvider
@@ -39,7 +40,10 @@ defmodule Tuist.AccountKeys do
   @key_bytes 32
   @aad_prefix "kura-tenant-key/v1|"
 
-  def available?, do: match?({:ok, _, _}, wrapping_target())
+  @doc """
+  Whether root keys are configured, which every account key needs.
+  """
+  def available?, do: Environment.kura_volume_root_keys() != []
 
   @doc "Returns the configured provider and pinned wrapping key identifier, never key material."
   def wrapping_target do
@@ -125,6 +129,19 @@ defmodule Tuist.AccountKeys do
     with {:ok, shares} <- unwrap_shares(tenant_id, key) do
       {:ok, HKDF.derive(IO.iodata_to_binary(shares), salt, tenant_id <> <<0>> <> id, @key_bytes)}
     end
+  end
+
+  @doc """
+  Encrypts `plaintext` under the key of `id` (`derive_key/4`), so it opens only
+  for the same account, key version, salt and ID.
+  """
+  def seal(%Account{} = account, %Key{} = key, plaintext, salt, id) do
+    with {:ok, derived} <- derive_key(account, key, salt, id), do: {:ok, AEAD.seal(derived, plaintext, "")}
+  end
+
+  @doc "Decrypts what `seal/5` returned."
+  def open(%Account{} = account, %Key{} = key, sealed, salt, id) do
+    with {:ok, derived} <- derive_key(account, key, salt, id), do: AEAD.open(derived, sealed, "")
   end
 
   defp create_active_key(account) do

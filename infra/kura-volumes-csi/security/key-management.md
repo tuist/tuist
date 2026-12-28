@@ -85,7 +85,9 @@ For recovery, restore a selected backup into an isolated environment, restore
 its matching roots, and verify a known volume's derived passphrase through an
 actual re-stage/checksum probe. Never connect a restored database to production
 controllers. A pre-rewrap backup still requires the old root. Losing a root and
-its recoverable copies makes the volumes whose shares it wraps unrecoverable.
+its recoverable copies makes the volumes whose shares it wraps unrecoverable,
+and with them the account secrets and sealed sandbox archives of the same
+accounts (`Tuist.AccountKeys`).
 Already-open mappings continue through a key-service outage; new/re-staged
 volumes fail closed. Removing a root does not revoke mounted plaintext.
 

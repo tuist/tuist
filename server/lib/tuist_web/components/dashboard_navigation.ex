@@ -153,6 +153,13 @@ defmodule TuistWeb.DashboardNavigation do
         "GitHub Origin GitLab Buildkite Amp settings"
       ),
       page(
+        dgettext("dashboard", "Account Vaults"),
+        settings <> "/vaults",
+        dgettext("dashboard", "Manage the vaults that give remote builds their secrets"),
+        TuistWeb.VaultsLive.available?(user, account),
+        "environment variables credentials runners settings"
+      ),
+      page(
         dgettext("dashboard", "Account Authentication"),
         settings <> "/authentication",
         dgettext("dashboard", "Manage SSO, SCIM and sign-in security"),

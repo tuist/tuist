@@ -68,7 +68,7 @@ defmodule Tuist.CommandEvents.CommandLine do
 
   # Secrets in what a tool printed, which the command line says nothing about: the
   # input of a failed server request (`operationInput`), which holds the secret of
-  # `tuist runner secret set`, a URL's signature, a private key, a URL's userinfo
+  # `tuist secret set`, a URL's signature, a private key, a URL's userinfo
   # (also when the message was cut inside it), known token formats, an
   # authorization header, and values with a secret's name. The first two come first,
   # because the others can hide the text they look for, but not the secret after

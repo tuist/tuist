@@ -19,6 +19,8 @@ defmodule Tuist.Accounts.AccountTokenTest do
                "account:runners:read",
                "account:runners:write",
                "account:sandboxes:write",
+               "account:secrets:read",
+               "account:secrets:write",
                "project:previews:read",
                "project:previews:write",
                "project:admin:read",
