@@ -379,6 +379,44 @@ defmodule TuistWeb.UserMFAControllerTest do
            |> html_response(401)
   end
 
+  # A wrong code comes only after the right password, so the user hears that
+  # someone may know it: once per five-minute attempt window, not per guess.
+  test "a wrong code after the right password alerts the user once per window", %{user: user, now: now} do
+    enroll(user, now)
+    pending = login(user)
+
+    for _ <- 1..3, do: pending |> recycle() |> post(~p"/users/mfa", %{"mfa_code" => "000000"}) |> html_response(401)
+
+    assert [%{args: args}] =
+             all_enqueued(worker: SecurityNotificationWorker, args: %{user_id: user.id, event: "wrong_code"})
+
+    assert args == %{
+             "user_id" => user.id,
+             "event" => "wrong_code",
+             "step" => "mfa_challenge",
+             "ip" => pending.remote_ip |> :inet.ntoa() |> to_string(),
+             "at" => Calendar.strftime(now, "%Y-%m-%d %H:%M:%S UTC")
+           }
+
+    refute inspect(args) =~ "000000"
+  end
+
+  test "confirming it's you alerts on a wrong code only after the right password", %{user: user, now: now} do
+    {signed_in, _secret, _codes} = enroll(user, now)
+
+    signed_in |> recycle() |> post(~p"/users/reauthenticate", %{"password" => "not-the-password", "mfa_code" => "000000"})
+    refute_enqueued(worker: SecurityNotificationWorker, args: %{user_id: user.id, event: "wrong_code"})
+
+    signed_in
+    |> recycle()
+    |> post(~p"/users/reauthenticate", %{"password" => valid_user_password(), "mfa_code" => "000000"})
+
+    assert_enqueued(
+      worker: SecurityNotificationWorker,
+      args: %{user_id: user.id, event: "wrong_code", step: "reauthentication"}
+    )
+  end
+
   test "recovery codes work once across independent browser challenges", %{user: user, now: now} do
     {_confirmed, _secret, [first, second | _]} = enroll(user, now)
     pending = login(user)

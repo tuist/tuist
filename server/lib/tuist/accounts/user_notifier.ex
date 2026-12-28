@@ -425,6 +425,48 @@ defmodule Tuist.Accounts.UserNotifier do
     ArgumentError -> {:error, :invalid_mailer_configuration}
   end
 
+  # A wrong authenticator code after a password means someone may know the
+  # password and is guessing at the second factor (GitLab sends the same
+  # alert). `details` holds where and when, never the code tried.
+  def deliver_wrong_code_notification(user, details) do
+    subject = dgettext("dashboard_account", "Incorrect two-factor code entered")
+
+    attempt =
+      if details["step"] == "reauthentication",
+        do:
+          dgettext(
+            "dashboard_account",
+            "Someone entered your password correctly and then an incorrect two-factor authentication code while confirming it was you before a security change on your Tuist account."
+          ),
+        else:
+          dgettext(
+            "dashboard_account",
+            "Someone tried to sign in to your Tuist account with your password and an incorrect two-factor authentication code."
+          )
+
+    source =
+      dgettext("dashboard_account", "IP address: %{ip}. Time: %{time}.",
+        ip: details["ip"] || dgettext("dashboard_account", "unknown"),
+        time: details["at"]
+      )
+
+    user.email
+    |> build_email(subject, %{
+      title: subject,
+      paragraphs: [
+        attempt,
+        source,
+        dgettext(
+          "dashboard_account",
+          "If this was you and you mistyped the code, you can ignore this email. If it wasn't, someone knows your password: change it now and review the sessions, passkeys and SSH keys on your account."
+        )
+      ]
+    })
+    |> Mailer.deliver_now()
+  rescue
+    ArgumentError -> {:error, :invalid_mailer_configuration}
+  end
+
   def deliver_recovery_notification(user, event) do
     {subject, message} =
       case event do

@@ -47,6 +47,7 @@ defmodule TuistWeb.UserReauthenticationController do
       end
 
     UserMFAController.log_authentication_outcome("reauthentication", factor(proof, user), result, user)
+    UserMFAController.notify_wrong_code(conn, "reauthentication", result, user)
 
     case result do
       {:ok, result} ->

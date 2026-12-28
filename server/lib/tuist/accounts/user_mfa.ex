@@ -493,6 +493,14 @@ defmodule Tuist.Accounts.UserMFA do
 
   defp passkey?(user_id), do: Repo.exists?(from(p in UserPasskey, where: p.user_id == ^user_id))
 
+  @doc """
+  Emails `user` that a wrong authenticator code followed their correct
+  password at `step` (`"mfa_challenge"` or `"reauthentication"`) from `ip`.
+  At most one email per user every five minutes, across replicas (see
+  `SecurityNotificationWorker.enqueue_wrong_code/3`).
+  """
+  def notify_wrong_code(user, step, ip), do: SecurityNotificationWorker.enqueue_wrong_code(user, step, ip)
+
   @doc false
   def lock_user(id), do: Repo.one!(from user in User, where: user.id == ^id, lock: "FOR UPDATE")
 

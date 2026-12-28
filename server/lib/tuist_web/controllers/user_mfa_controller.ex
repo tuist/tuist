@@ -1,6 +1,7 @@
 defmodule TuistWeb.UserMFAController do
   use TuistWeb, :controller
 
+  alias Tuist.Accounts.User
   alias Tuist.Accounts.UserMFA
   alias Tuist.Accounts.UserPasskey
   alias Tuist.Accounts.UserToken
@@ -42,6 +43,8 @@ defmodule TuistWeb.UserMFAController do
       result,
       challenged
     )
+
+    notify_wrong_code(conn, "mfa_challenge", result, challenged)
 
     case result do
       {:ok, session} ->
@@ -201,6 +204,17 @@ defmodule TuistWeb.UserMFAController do
       auth_user_id: user && user.id
     )
   end
+
+  @doc false
+  # A wrong code reaches this step only after the right password, so the
+  # user is told someone may know it (see `UserMFA.notify_wrong_code/3`).
+  def notify_wrong_code(conn, step, {:error, :invalid_code}, %User{} = user) do
+    ip = conn |> TuistWeb.RemoteIp.get() |> Tuist.ThreatIndicators.client_address()
+    UserMFA.notify_wrong_code(user, step, ip)
+    :ok
+  end
+
+  def notify_wrong_code(_conn, _step, _result, _user), do: :ok
 
   defp authentication_outcome({:ok, _result}), do: "success"
   defp authentication_outcome({:error, reason}) when is_atom(reason), do: Atom.to_string(reason)

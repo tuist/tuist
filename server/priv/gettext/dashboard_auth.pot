@@ -830,8 +830,8 @@ msgstr ""
 msgid "Set up authenticator app"
 msgstr ""
 
-#: lib/tuist_web/controllers/user_mfa_controller.ex:231
-#: lib/tuist_web/controllers/user_reauthentication_controller.ex:131
+#: lib/tuist_web/controllers/user_mfa_controller.ex:286
+#: lib/tuist_web/controllers/user_reauthentication_controller.ex:140
 #, elixir-autogen, elixir-format
 msgid "The code is invalid, already used, or too many attempts were made. Try a new code later."
 msgstr ""
@@ -843,7 +843,7 @@ msgstr ""
 msgid "Two-factor authentication"
 msgstr ""
 
-#: lib/tuist_web/controllers/user_mfa_controller.ex:221
+#: lib/tuist_web/controllers/user_mfa_controller.ex:276
 #, elixir-autogen, elixir-format
 msgid "Two-factor authentication · Tuist"
 msgstr ""
@@ -868,10 +868,10 @@ msgstr ""
 msgid "Remove a passkey before adding another one."
 msgstr ""
 
-#: lib/tuist_web/controllers/user_mfa_controller.ex:227
+#: lib/tuist_web/controllers/user_mfa_controller.ex:282
 #: lib/tuist_web/controllers/user_passkey_controller.ex:146
 #: lib/tuist_web/controllers/user_passkey_controller.ex:183
-#: lib/tuist_web/controllers/user_reauthentication_controller.ex:127
+#: lib/tuist_web/controllers/user_reauthentication_controller.ex:136
 #, elixir-autogen, elixir-format
 msgid "The passkey could not be verified. Try again."
 msgstr ""
@@ -1266,7 +1266,7 @@ msgstr ""
 msgid "Sign in again to continue changing passkeys."
 msgstr ""
 
-#: lib/tuist_web/controllers/user_mfa_controller.ex:225
+#: lib/tuist_web/controllers/user_mfa_controller.ex:280
 #, elixir-autogen, elixir-format
 msgid "Sign in again to continue changing two-factor authentication."
 msgstr ""
@@ -1627,7 +1627,7 @@ msgstr ""
 msgid "Confirm it's you"
 msgstr ""
 
-#: lib/tuist_web/controllers/user_reauthentication_controller.ex:112
+#: lib/tuist_web/controllers/user_reauthentication_controller.ex:121
 #, elixir-autogen, elixir-format
 msgid "Confirm it's you · Tuist"
 msgstr ""
@@ -1642,7 +1642,7 @@ msgstr ""
 msgid "Sign out and sign in again"
 msgstr ""
 
-#: lib/tuist_web/controllers/user_reauthentication_controller.ex:119
+#: lib/tuist_web/controllers/user_reauthentication_controller.ex:128
 #, elixir-autogen, elixir-format
 msgid "The password is incorrect."
 msgstr ""
@@ -1667,7 +1667,7 @@ msgstr ""
 msgid "Use your passkey to finish signing in as %{email}."
 msgstr ""
 
-#: lib/tuist_web/controllers/user_reauthentication_controller.ex:124
+#: lib/tuist_web/controllers/user_reauthentication_controller.ex:133
 #, elixir-autogen, elixir-format
 msgid "Use your passkey to continue."
 msgstr ""
