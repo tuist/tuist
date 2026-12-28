@@ -18,8 +18,6 @@ defmodule TuistWeb.API.OIDCControllerTest do
   alias TuistTestSupport.Fixtures.SandboxesFixtures
   alias TuistWeb.API.OIDCController
 
-  require Logger
-
   describe "POST /api/auth/oidc/token" do
     test "returns access token with cache write access when OIDC token is valid and project has VCS connection", %{
       conn: conn

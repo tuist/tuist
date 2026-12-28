@@ -10,8 +10,6 @@ defmodule Tuist.Sandboxes.DevinIntegrationsTest do
   alias Tuist.Sandboxes.Devin.Client
   alias Tuist.Sandboxes.DevinIntegrations
 
-  require Logger
-
   setup do
     user = user_fixture()
     stub(Tuist.FeatureFlags, :devin_integration_enabled?, fn _ -> true end)
