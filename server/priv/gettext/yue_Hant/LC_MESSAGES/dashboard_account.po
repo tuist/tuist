@@ -4351,5 +4351,5 @@ msgstr "邀請已失效"
 
 #: lib/tuist_web/live/accept_invitation_live.ex:237
 #, elixir-autogen, elixir-format
-msgid "The person who invited you is no longer an admin of the organization. Please ask a current admin to resend the invitation."
-msgstr "邀請你嘅人已經唔再係該組織嘅管理員。請聯絡現有管理員重新發送邀請。"
+msgid "The person who invited you can no longer invite people with this role. Please ask an admin of the organization to resend the invitation."
+msgstr "邀請你嘅人已經無法再邀請擁有呢個角色嘅人。請聯絡機構管理員重新發送邀請。"

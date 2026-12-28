@@ -1,8 +1,8 @@
 {
-  "hash": "2abd915418851b569af09efc5d2f81ca5e02b8814a44b1ac85e40ff4e56e337d",
+  "hash": "590b7c53d2019db0d9a3ecdffc0bad2356152466c05eccb2a91b9bcfa9d37edc",
   "source_path": "server/priv/docs/en/guides/features/remote-builds.md",
   "output_path": "server/priv/docs/ko/guides/features/remote-builds.md",
-  "output_hash": "4a0addee146cf58656a04d788979d3caace8a6f38373807c4c50164e0a42af71",
+  "output_hash": "baf35e75cf04dfb258c3a204fb1a992720680a14f76b31399584e294962c2b0b",
   "hash_tree": {
     "root": {
       "kind": "translation_input",
@@ -13,10 +13,10 @@
           "kind": "source",
           "label": "server/priv/docs/en/guides/features/remote-builds.md",
           "metadata": {
-            "content_hash": "25b13faa164feef1b4b74ffe2320714fed746e57cd172bdad488015845f4c0ba"
+            "content_hash": "232b3c3f80a03c3f4caa6dae978304013f4952531b6be36235925493e2d4df47"
           },
           "children": [],
-          "hash": "86eb95e604e0c3202ceeb62043f17dc257ff911c63549bebb820fdbb8f43b9df"
+          "hash": "8c2b34addd63aa45aa71c9782450c5b2650eeafa56ec26c57d958f435e48b35f"
         },
         {
           "kind": "translation_config",
@@ -48,7 +48,7 @@
           "hash": "239be4d529ac9fea3963388c3e92f19e6012fb06b3b7196187d6315d1622584a"
         }
       ],
-      "hash": "2abd915418851b569af09efc5d2f81ca5e02b8814a44b1ac85e40ff4e56e337d"
+      "hash": "590b7c53d2019db0d9a3ecdffc0bad2356152466c05eccb2a91b9bcfa9d37edc"
     }
   },
   "baseline_schema_version": 1,
@@ -56,7 +56,7 @@
   "protection_state": "recorded",
   "provider": "openai-compatible",
   "server_context": null,
-  "source_commit_sha": "f91c31a3839bd6025227658339d05a7935c773b4",
-  "translated_at": "2026-12-27T17:37:54Z",
+  "source_commit_sha": "cc9dd53b8a8e4975b158c9e4665687109a0607ea",
+  "translated_at": "2026-12-28T08:46:13Z",
   "translation_session_id": null
 }

@@ -26,7 +26,7 @@ Kullanıcılar bir davet, otomatik tek oturum açma kaydı veya <.localized_link
 
 Kuruluşun kimlik sağlayıcısıyla kimlik doğrulama yapmak tek başına üyelik sağlamaz. Kuruluşun <.localized_link href="/guides/integrations/authentication/sso#choose-an-enrollment-policy">tek oturum açma kayıt politikası</.localized_link>, güvenilir etki alanından gelen bir kullanıcının davete ihtiyaç duyup duymadığını veya otomatik olarak katılıp katılamayacağını belirler.
 
-Yöneticiler, panelden veya <.localized_link href="/cli/organization/invite">`tuist organization invite`</.localized_link> ile bir üye davet edebilir. Davet edilen kişiye kabul ettiğinde `user` dışında bir rol vermek için `--role admin` veya `--role viewer` parametresini kullanın.
+Yöneticiler, panelden veya <.localized_link href="/cli/organization/invite">`tuist organization invite`</.localized_link> ile bir üyeyi davet edebilir. Davet edilen kişi kabul ettiğinde ona `user` rolü dışında bir rol vermek için `--role admin` veya `--role viewer` parametresini belirtin. Bir davet, yalnızca daveti gönderen kişi o roldeki kişileri davet etme yetkisine sahip olduğu sürece geçerlidir. Eğer rolü değişirse, başka bir yönetici daveti şuradan yeniden gönderebilir **Üyeler**. Bir üyeyi kaldırmak, gönderdiği davetleri de siler.
 
 ### Roller {#roles}
 

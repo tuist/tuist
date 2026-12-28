@@ -4358,5 +4358,5 @@ msgstr "La invitación ya no es válida"
 
 #: lib/tuist_web/live/accept_invitation_live.ex:237
 #, elixir-autogen, elixir-format
-msgid "The person who invited you is no longer an admin of the organization. Please ask a current admin to resend the invitation."
-msgstr "La persona que te invitó ya no es administradora de la organización. Pide a un administrador actual que te reenvíe la invitación."
+msgid "The person who invited you can no longer invite people with this role. Please ask an admin of the organization to resend the invitation."
+msgstr "La persona que te invitó ya no puede invitar a otras personas con este rol. Pide a un administrador de la organización que reenvíe la invitación."

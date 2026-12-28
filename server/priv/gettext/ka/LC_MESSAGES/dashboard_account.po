@@ -4351,5 +4351,5 @@ msgstr "მოწვევა აღარ არის ძალაში"
 
 #: lib/tuist_web/live/accept_invitation_live.ex:237
 #, elixir-autogen, elixir-format
-msgid "The person who invited you is no longer an admin of the organization. Please ask a current admin to resend the invitation."
-msgstr "პირი, რომელმაც მოგწვიეთ, აღარ არის ორგანიზაციის ადმინისტრატორი. გთხოვთ, მიმართოთ მოქმედ ადმინისტრატორს მოწვევის ხელახლა გასაგზავნად."
+msgid "The person who invited you can no longer invite people with this role. Please ask an admin of the organization to resend the invitation."
+msgstr "პირს, რომელმაც თქვენ მოგიწვიათ, აღარ შეუძლია ამ როლით სხვების მოწვევა. გთხოვთ, მიმართოთ ორგანიზაციის ადმინისტრატორს მოწვევის ხელახლა გამოსაგზავნად."

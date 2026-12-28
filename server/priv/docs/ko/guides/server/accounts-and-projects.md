@@ -26,7 +26,7 @@ tuist organization create {account-handle}
 
 조직의 ID 제공업체로 인증하는 것만으로는 멤버십이 부여되지 않습니다. 조직의 <.localized_link href="/guides/integrations/authentication/sso#choose-an-enrollment-policy">SSO 등록 정책</.localized_link>에 따라 신뢰하는 도메인의 사용자에게 초대장이 필요한지 또는 자동으로 가입할 수 있는지가 결정됩니다.
 
-관리자는 대시보드 또는 <.localized_link href="/cli/organization/invite">`tuist organization invite`</.localized_link>를 통해 멤버를 초대할 수 있습니다. 초대 수락 시 `user` 외의 역할을 부여하려면 `--role admin` 또는 `--role viewer`를 전달합니다.
+관리자는 대시보드나 <.localized_link href="/cli/organization/invite">`tuist organization invite`</.localized_link> 명령어로 멤버를 초대할 수 있습니다. 초대 대상이 수락할 때 `user` 외의 역할을 부여하려면 `--role admin` 또는 `--role viewer`를 사용하세요. 초대는 초대한 사람이 해당 역할로 다른 사람을 초대할 수 있는 동안에만 유효합니다. 해당 사용자의 역할이 변경되면 다른 관리자가 다음에서 초대를 재전송할 수 있습니다 **멤버**. 멤버를 제거하면 해당 멤버가 보낸 초대가 삭제됩니다.
 
 ### 역할 {#roles}
 

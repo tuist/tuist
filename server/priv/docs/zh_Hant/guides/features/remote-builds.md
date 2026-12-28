@@ -70,6 +70,6 @@ tuist runner secret list                      # names only; values never leave T
 tuist runner secret delete GITHUB_TOKEN
 ```
 
-只有當啟動建置者能管理機密時，建置才會接收這些機密：即帳戶管理員，或具有 `account:runners:write` 權限範圍的權杖。建置會執行啟動者傳送的指令碼，因此任何能帶著機密啟動建置的人都能讀取它們。代理程式使用 `account:remote_builds:write` 啟動的建置（包括 Amp orbs 和 Claude Code sessions）會在沒有這些機密的情況下執行。只有帳戶成員可以列出機密名稱，即使帳戶是公開的也一樣。
+建置只有在啟動者有權管理這些祕密時，才會接收它們：啟動者必須是帳戶管理員，或是擁有 `account:runners:write` 權限範圍且可存取所有專案的權杖。由於祕密屬於整個帳戶，因此權限僅限於部分專案的權杖永遠不會接收這些祕密。建置會執行啟動者傳送的指令稿，因此任何能夠帶著這些祕密啟動建置的人，都能讀取這些祕密。由代理程式使用 `account:remote_builds:write` 權限啟動的建置（包括 Amp orbs 和 Claude Code 工作階段），則不會接收這些祕密。即使帳戶設為公開，也只有帳戶成員才能列出祕密名稱。
 
 機密值會在工作日誌中被遮蔽。名稱必須以字母或底線開頭，僅包含字母、數字和底線，且不能以 `TUIST_` 開頭，因為這是 Tuist 自行設定的。值最多可容納 32 KB，而一個帳號最多可容納 100 個機密。

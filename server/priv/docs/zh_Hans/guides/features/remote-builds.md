@@ -70,6 +70,6 @@ tuist runner secret list                      # names only; values never leave T
 tuist runner secret delete GITHUB_TOKEN
 ```
 
-只有当启动构建者能够管理密钥时，构建才会接收这些密钥：即账户管理员，或具有 `account:runners:write` 作用域的令牌。构建会运行启动者发送的脚本，因此任何能够使用密钥启动构建的人都能读取这些密钥。代理使用 `account:remote_builds:write` 启动的构建（包括 Amp orbs 和 Claude Code sessions）将在没有这些密钥的情况下运行。即使账户是公开的，也只有账户成员才能列出密钥名称。
+只有当启动构建的主体具备密钥管理权限时，构建才会接收这些密钥：该主体可以是账户管理员，也可以是拥有 `account:runners:write` 作用域并能访问所有项目的令牌。由于密钥归属于整个账户，因此权限仅限于部分项目的令牌永远不会接收这些密钥。构建会执行启动者发送的脚本，因此任何能够携带密钥启动构建的人都可以读取这些密钥。由代理使用 `account:remote_builds:write` 作用域启动的构建（包括 Amp orbs 和 Claude Code 会话）将在不接收密钥的情况下运行。即使账户设为公开，也只有账户成员才能列出密钥名称。
 
 密钥值在作业日志中会被掩码。名称以字母或下划线开头，仅包含字母、数字和下划线，且不能以 `TUIST_` 开头，因为这是 Tuist 自身设置的。值最大可达 32 KB，一个账户最多可保存 100 个密钥。

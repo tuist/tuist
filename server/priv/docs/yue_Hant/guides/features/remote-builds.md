@@ -70,6 +70,6 @@ tuist runner secret list                      # names only; values never leave T
 tuist runner secret delete GITHUB_TOKEN
 ```
 
-建置只會喺啟動者有權管理 secrets 嘅情況下先會接收佢哋：即係帳戶管理員，或具有 `account:runners:write` 權限嘅 token。建置會執行啟動者傳送嘅腳本，因此任何能夠帶住 secrets 啟動建置嘅人都可以讀取佢哋。Agents 使用 `account:remote_builds:write` 權限啟動嘅建置，包括 Amp orbs 同 Claude Code sessions，都唔會接收呢啲 secrets。只有帳戶成員先可以列出 secret 名稱，即使帳戶係公開嘅都一樣。
+建置只有在啟動者能夠管理機密時才會接收機密：即帳戶管理員，或擁有 `account:runners:write` 權限範圍且可存取所有專案的權杖。權限僅限於部分專案的權杖永遠不會接收機密，因為機密屬於整個帳戶。建置會執行啟動者傳送的腳本，因此任何能夠帶著機密啟動建置的人都可以讀取這些機密。由代理使用 `account:remote_builds:write` 啟動的建置（包括 Amp orbs 和 Claude Code 工作階段）不會接收機密。只有帳戶成員可以列出機密名稱，即使帳戶設為公開。
 
 Secret 嘅值會喺 job 嘅 log 入面被遮蔽。名稱必須以字母或底線開頭，只包含字母、數字同底線，並且唔能夠以 `TUIST_` 開頭，因為呢個係 Tuist 自己設定嘅。一個值最大可以容納 32 KB，一個帳戶最多可以容納 100 個 secrets。

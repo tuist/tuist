@@ -4351,5 +4351,5 @@ msgstr "초대가 더 이상 유효하지 않습니다"
 
 #: lib/tuist_web/live/accept_invitation_live.ex:237
 #, elixir-autogen, elixir-format
-msgid "The person who invited you is no longer an admin of the organization. Please ask a current admin to resend the invitation."
-msgstr "초대한 사용자가 더 이상 조직의 관리자가 아닙니다. 현재 관리자에게 초대를 다시 요청해 주세요."
+msgid "The person who invited you can no longer invite people with this role. Please ask an admin of the organization to resend the invitation."
+msgstr "초대한 사용자가 더 이상 해당 역할로 초대할 수 없습니다. 조직 관리자에게 초대를 다시 보내달라고 요청해 주세요."

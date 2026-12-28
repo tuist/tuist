@@ -422,7 +422,7 @@ tuist auth login --url https://tuist.dev
 | `list_runner_job_steps` | 檢查單一作業的步驟名稱、耗時與結果。 | `account_handle`, `workflow_job_id` |
 | `list_runner_job_metrics` | 檢查單一作業的 CPU、記憶體、磁碟、網路與記憶體不足事件。 | `account_handle`, `workflow_job_id` |
 | `list_runner_job_logs` | 列出持續整合執行器作業擷取的最多 500 行日誌。 | `account_handle`, `workflow_job_id` |
-| `start_remote_build` | 在帳號的 runner 上，針對已推送至其連線 GitHub 儲存庫的 commit 建置或測試專案，如同 `tuist xcodebuild --remote` (`action` 為 `build` 或 `test`，並搭配 `scheme`) 以及 `tuist gradle --remote` (`action` `gradle` 搭配 `arguments`) 會執行哪些操作，並回傳作業。建置完成的應用程式會成為私人 Preview；Gradle 建置會將其 APK 與最新的 Tuist 版本分享。需要帳戶管理權限或 `account:remote_builds:write` 範圍；只有在呼叫者可管理機密時，建置才會接收帳戶的建置機密。 | `account_handle`, `project_handle`, `action`, `commit_sha` |
+| `start_remote_build` | 在帳號的 runner 上，針對已推送至其連線 GitHub 儲存庫的 commit 建置或測試專案，如同 `tuist xcodebuild --remote` (`action` 為 `build` 或 `test`，並搭配 `scheme`) 以及 `tuist gradle --remote` (`action` `gradle`（搭配 `arguments`）會執行的操作，並回傳該作業。建置完成的 App 會成為私人預覽版；Gradle 建置會將其 APK 分享至最新版的 Tuist。需要帳戶管理權限或 `account:remote_builds:write` 權限範圍；該建置只有在呼叫者為管理員，或為具有所有專案存取權限的 `account:runners:write` 權杖時，才會接收帳戶的建置秘密。 | `account_handle`, `project_handle`, `action`, `commit_sha` |
 | `run_runner_job_command` | 在已宣告或執行中的執行器作業 VM 內，以作業使用者身分透過作業的互動式 Shell 執行 bash 指令，並傳回其結束狀態及最多 64 KiB 的輸出。超過 `timeout_seconds` （預設 30，最多 120）。當有人在此作業開啟終端機時會拒絕執行；關閉後，會先等待最多 60 秒讓其重新連線。需要具有互動式執行器存取權的已登入帳號成員；每次呼叫都會記錄在日誌中。 | `account_handle`, `workflow_job_id`, `command` |
 | `list_runner_workflows` | 列出帳號的持續整合工作流程彙總。 | `account_handle` |
 | `list_runner_profiles` | 列出帳號的持續整合執行器設定檔，以及其 `runs-on` 各自的標籤。 | `account_handle` |

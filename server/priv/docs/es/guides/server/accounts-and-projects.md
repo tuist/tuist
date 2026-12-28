@@ -26,7 +26,7 @@ Los usuarios pueden convertirse en miembros de la organización mediante una inv
 
 Autenticarse con el proveedor de identidad de una organización no otorga la membresía por sí solo. La <.localized_link href="/guides/integrations/authentication/sso#choose-an-enrollment-policy">política de inscripción de inicio de sesión único</.localized_link> de la organización determina si un usuario de su dominio de confianza necesita una invitación o puede unirse automáticamente.
 
-Los administradores pueden invitar a un miembro desde el panel de control o con <.localized_link href="/cli/organization/invite">`tuist organization invite`</.localized_link>. Pasa `--role admin` o `--role viewer` para asignar al invitado un rol distinto a `user` cuando acepte.
+Los administradores pueden invitar a un miembro desde el panel o con <.localized_link href="/cli/organization/invite">`tuist organization invite`</.localized_link>. Pasa `--role admin` o `--role viewer` para asignar al invitado un rol distinto a `user` cuando acepte. Una invitación solo es válida mientras quien la envió pueda seguir invitando a personas con ese rol. Si su rol cambia, otro administrador puede reenviarla desde **Miembros**. Eliminar a un miembro borra las invitaciones que envió.
 
 ### Roles {#roles}
 
