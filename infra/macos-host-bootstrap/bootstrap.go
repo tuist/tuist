@@ -2572,6 +2572,10 @@ func installTailscale(ctx context.Context, client *ssh.Client, cfg Config) error
 	if reason == "" {
 		return nil
 	}
+	if err := ctx.Err(); err != nil {
+		// The update is over: a reinstall could not start.
+		return err
+	}
 	logr.FromContextOrDiscard(ctx).Info("reinstalling tailscale, which takes the host off the tailnet", "reason", reason)
 
 	// Stage 1: write the auth key. See function-level comment for the

@@ -91,10 +91,14 @@ var tailscaleProbeTimeout = 30 * time.Second
 // probeTailscale says why installTailscale has to reinstall, or "" when the
 // host already runs exactly what cfg asks for and is online.
 func probeTailscale(ctx context.Context, client *ssh.Client, cfg Config, want tailscaleWant) string {
-	ctx, cancel := context.WithTimeout(ctx, tailscaleProbeTimeout)
+	probeCtx, cancel := context.WithTimeout(ctx, tailscaleProbeTimeout)
 	defer cancel()
-	probe, err := RunCommandOutput(ctx, client, renderTailscaleProbeScript(hostTailscaleLayout), nil)
+	probe, err := RunCommandOutput(probeCtx, client, renderTailscaleProbeScript(hostTailscaleLayout), nil)
 	switch {
+	case err != nil && ctx.Err() != nil:
+		// The update's own deadline or cancellation, which can come sooner
+		// than the probe's.
+		return "the update ended during the probe: " + ctx.Err().Error()
 	case errors.Is(err, context.DeadlineExceeded):
 		return fmt.Sprintf("the probe did not finish within %s", tailscaleProbeTimeout)
 	case err != nil:

@@ -185,9 +185,30 @@ func TestTailscaleProbe_LeavesAConvergedOnlineHostAlone(t *testing.T) {
 	}
 }
 
+// A takeover's reinstall writes the marker the next ordinary push compares
+// against. The script digest leaves out per-host settings such as the
+// takeover's --force-reauth, so that push leaves the host alone.
+func TestTailscaleProbe_LeavesAHostAloneAfterItsTakeover(t *testing.T) {
+	for _, shell := range loginShells(t) {
+		h := newTailscaleTestHost(t)
+		takeover := h.cfg
+		takeover.TakeOver = true
+		want, err := wantTailscale(takeover)
+		if err != nil {
+			t.Fatal(err)
+		}
+		h.want = want
+		h.recordApplied(t, shell)
+		if got := h.reason(t, shell, h.cfg); got != "" {
+			t.Errorf("%s: the push after a takeover restarts tailscaled: %s", shell, got)
+		}
+	}
+}
+
 // Each case changes one thing a reinstall sets, on the host or in the
 // config, and must restart tailscaled.
 func TestTailscaleProbe_RestartsWhenAnythingDiffers(t *testing.T) {
+	originalReinstallScript := tailscaleReinstallScript
 	for _, tc := range []struct {
 		name   string
 		change func(t *testing.T, h *tailscaleTestHost, cfg *Config)
@@ -282,11 +303,10 @@ func TestTailscaleProbe_RestartsWhenAnythingDiffers(t *testing.T) {
 		}, "tailnet DNS is off"},
 		// The reinstall itself: a host that ran the previous script gets the new one.
 		{"reinstall script edited", func(t *testing.T, h *tailscaleTestHost, cfg *Config) {
-			previous := tailscaleReinstallScript
 			tailscaleReinstallScript = func(cfg Config) string {
-				return strings.Replace(previous(cfg), "--ssh=false", "--ssh=false --shields-up=false", 1)
+				return strings.Replace(originalReinstallScript(cfg), "--ssh=false", "--ssh=false --shields-up=false", 1)
 			}
-			t.Cleanup(func() { tailscaleReinstallScript = previous })
+			t.Cleanup(func() { tailscaleReinstallScript = originalReinstallScript })
 		}, "credential, ephemeral setting or tailnet config differs"},
 		{"marker missing", func(t *testing.T, h *tailscaleTestHost, cfg *Config) {
 			if err := os.Remove(h.layout.Marker); err != nil {
@@ -324,18 +344,22 @@ func TestTailscaleProbe_RestartsWhenAnythingDiffers(t *testing.T) {
 		}, "prefs are unreadable"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			// A subtest per shell, so what a change swaps in is put back
+			// before the next shell's host is built.
 			for _, shell := range loginShells(t) {
-				h := newTailscaleTestHost(t)
-				h.recordApplied(t, shell)
-				cfg := h.cfg
-				tc.change(t, h, &cfg)
-				got := h.reason(t, shell, cfg)
-				if got == "" {
-					t.Fatalf("%s: the host is left alone after: %s", shell, tc.name)
-				}
-				if !strings.Contains(got, tc.want) {
-					t.Errorf("%s: reason = %q, want it to mention %q", shell, got, tc.want)
-				}
+				t.Run(filepath.Base(shell), func(t *testing.T) {
+					h := newTailscaleTestHost(t)
+					h.recordApplied(t, shell)
+					cfg := h.cfg
+					tc.change(t, h, &cfg)
+					got := h.reason(t, shell, cfg)
+					if got == "" {
+						t.Fatalf("%s: the host is left alone after: %s", shell, tc.name)
+					}
+					if !strings.Contains(got, tc.want) {
+						t.Errorf("%s: reason = %q, want it to mention %q", shell, got, tc.want)
+					}
+				})
 			}
 		})
 	}
@@ -367,7 +391,10 @@ func TestRenderTailscaleScript_WritesTheProbedPlistAndClearsTheMarkerFirst(t *te
 // waiting forever while launchd still reports the job running. The probe
 // gives up and reports a difference, so the reinstall restarts the daemon
 // instead of the update waiting out its deadline on every push.
-func TestProbeTailscale_ReinstallsWhenTheProbeHangs(t *testing.T) {
+// hangingSSHClient connects to a server that accepts every exec and never
+// sends its exit status.
+func hangingSSHClient(t *testing.T) *ssh.Client {
+	t.Helper()
 	l := listenSSH(t)
 	hostSigner, _ := clientSigner(t)
 	server := &ssh.ServerConfig{NoClientAuth: true}
@@ -406,7 +433,12 @@ func TestProbeTailscale_ReinstallsWhenTheProbeHangs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer client.Close()
+	t.Cleanup(func() { _ = client.Close() })
+	return client
+}
+
+func TestProbeTailscale_ReinstallsWhenTheProbeHangs(t *testing.T) {
+	client := hangingSSHClient(t)
 	previous := tailscaleProbeTimeout
 	tailscaleProbeTimeout = 200 * time.Millisecond
 	t.Cleanup(func() { tailscaleProbeTimeout = previous })
@@ -419,5 +451,22 @@ func TestProbeTailscale_ReinstallsWhenTheProbeHangs(t *testing.T) {
 	})
 	if !strings.Contains(reason, "did not finish within 200ms") {
 		t.Fatalf("reason = %q, want the probe's timeout", reason)
+	}
+}
+
+// An update whose own deadline is sooner than the probe's ends the probe
+// first, and the reason names the update rather than the probe's 30 seconds.
+func TestProbeTailscale_NamesTheUpdatesDeadline(t *testing.T) {
+	client := hangingSSHClient(t)
+	h := newTailscaleTestHost(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	var reason string
+	_ = returnsWithin(t, 5*time.Second, func() error {
+		reason = probeTailscale(ctx, client, h.cfg, h.want)
+		return nil
+	})
+	if !strings.Contains(reason, "the update ended during the probe") || strings.Contains(reason, "did not finish within") {
+		t.Fatalf("reason = %q, want the update's deadline", reason)
 	}
 }
