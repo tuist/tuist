@@ -18,6 +18,8 @@ defmodule TuistWeb.Oauth.TokenController do
   alias Tuist.Authentication.RefreshReplays
   alias Tuist.Environment
 
+  require Logger
+
   defmodule CapturedTokenResponse do
     @moduledoc false
     @behaviour TokenApplication
@@ -162,59 +164,95 @@ defmodule TuistWeb.Oauth.TokenController do
       {:ok, response} ->
         oauth_json(conn, response)
 
-      {:error, :invalid_target} ->
+      {:error, reason} = error ->
+        log_refused_workload_authorization_grant(assertion, reason)
+        workload_authorization_grant_error(conn, error, tenant)
+    end
+  end
+
+  # Refused exchanges are logged with the grant's unverified identifiers so an
+  # operator can see who tried; the grant itself is never logged.
+  defp log_refused_workload_authorization_grant(assertion, reason) do
+    hints = Accounts.workload_authorization_grant_hints(assertion)
+
+    Logger.warning("Refused a workload authorization grant: #{reason}",
+      wag_outcome: to_string(reason),
+      wag_issuer: hints["iss"],
+      wag_subject: hints["sub"],
+      wag_tenant: hints["aud_tenant"],
+      wag_jti: hints["jti"]
+    )
+  end
+
+  defp workload_authorization_grant_error(conn, {:error, reason}, tenant) do
+    case reason do
+      :invalid_target ->
         oauth_error(
           conn,
           "invalid_target",
           "Workload authorization grants are only accepted for the MCP server at resource=#{Accounts.workload_authorization_grant_mcp_resource()}."
         )
 
-      {:error, :invalid_scope} ->
+      :invalid_scope ->
         oauth_error(conn, "invalid_scope", "Workload authorization grants can only receive the mcp scope.")
 
-      {:error, reason} when reason in [:untrusted_issuer, :missing_tenant, :no_matching_policy] ->
-        oauth_error(conn, "invalid_grant", workload_policy_error(reason, tenant), workload_policy_error_uri())
+      # Depends only on the grant's own shape, so it reveals nothing.
+      :missing_tenant ->
+        oauth_error(
+          conn,
+          "invalid_grant",
+          "The grant has no valid aud_tenant. Set aud_tenant on the agent platform's credential to the Tuist account handle.",
+          workload_policy_error_uri()
+        )
 
-      {:error, :replay_detected} ->
+      # Only a verified grant gets this far, so naming the account is no oracle.
+      :no_matching_policy ->
+        oauth_error(
+          conn,
+          "invalid_grant",
+          "No trust policy of the Tuist account #{tenant} admits this agent. " <>
+            "An administrator of that account must update its trust policies.",
+          workload_policy_error_uri()
+        )
+
+      :replay_detected ->
         oauth_error(conn, "invalid_grant", "This grant was already exchanged. The agent platform must sign a new grant.")
 
-      {:error, _reason} ->
-        oauth_error(conn, "invalid_grant", "The grant is invalid or expired. The agent platform must sign a valid grant.")
+      # Everything decided before the signature verifies, a missing trust
+      # policy included, shares one answer: otherwise an unsigned grant would
+      # reveal which accounts trust which issuers.
+      _reason ->
+        oauth_error(
+          conn,
+          "invalid_grant",
+          "The grant is invalid or expired, or the Tuist account it names in aud_tenant has no trust policy " <>
+            "for its issuer. Check aud_tenant and the account's AI agent platform trust policies.",
+          workload_policy_error_uri()
+        )
     end
   end
 
   # The exchange is unauthenticated and verifying a grant can query the
-  # database and fetch keys, so it is limited per caller address and named
-  # account. Keying by account too keeps agents of different accounts on a
-  # platform's shared egress addresses from exhausting each other's budget, and
-  # keeps this limit apart from the endpoint's other grants.
+  # database and fetch keys. Each caller address gets a budget per named
+  # account, so agents of different accounts on a platform's shared egress
+  # addresses don't exhaust each other's, and an overall budget, since the
+  # named account is unverified and rotating it would otherwise lift the limit.
   defp rate_limit_workload_authorization_grant!(conn, tenant) do
-    key = "oauth2:wag:#{TuistWeb.RemoteIp.get(conn)}:#{tenant}"
+    address = TuistWeb.RemoteIp.get(conn)
 
     if Environment.tuist_hosted?() and
-         match?(
-           {:deny, _limit},
-           TuistWeb.RateLimit.hit(key, limit: 300, window: to_timeout(minute: 1), failure_policy: :local)
-         ) do
+         (rate_limited?("oauth2:wag:#{address}", 1_200) or rate_limited?("oauth2:wag:#{address}:#{tenant}", 300)) do
       raise TuistWeb.Errors.TooManyRequestsError,
         message: "Too many workload authorization grants. Please try again later."
     end
   end
 
-  defp workload_policy_error(:untrusted_issuer, tenant),
-    do:
-      "The Tuist account #{tenant} has no AI agent platform trust policy for this issuer. " <>
-        "Check that aud_tenant on the agent platform's credential is the account handle, " <>
-        "or ask an administrator of that account to add a trust policy for the issuer."
-
-  defp workload_policy_error(:missing_tenant, _tenant),
-    do:
-      "The grant has no valid aud_tenant. Set aud_tenant on the agent platform's credential to the Tuist account handle."
-
-  defp workload_policy_error(:no_matching_policy, tenant),
-    do:
-      "No trust policy of the Tuist account #{tenant} admits this agent. " <>
-        "An administrator of that account must update its trust policies."
+  defp rate_limited?(key, limit) do
+    match?(
+      {:deny, _limit},
+      TuistWeb.RateLimit.hit(key, limit: limit, window: to_timeout(minute: 1), failure_policy: :local)
+    )
+  end
 
   defp workload_policy_error_uri,
     do: "https://tuist.dev/en/docs/guides/features/agentic-coding/mcp#workload-authorization-grants"

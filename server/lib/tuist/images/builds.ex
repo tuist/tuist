@@ -12,6 +12,7 @@ defmodule Tuist.Images.Builds do
 
   alias Ecto.Changeset
   alias Tuist.Accounts.Account
+  alias Tuist.Accounts.Audit
   alias Tuist.Environment
   alias Tuist.Images
   alias Tuist.Images.Build
@@ -122,7 +123,7 @@ defmodule Tuist.Images.Builds do
       end
   end
 
-  def request(%Account{} = account, id) do
+  def request(%Account{} = account, id, actor \\ nil) do
     # An update's candidate builds too (`Images.update_source/4`).
     with {:ok, id} <- Ecto.UUID.cast(id),
          true <- Repo.exists?(from i in Image, where: i.id == ^id and i.account_id == ^account.id) || :not_found,
@@ -133,9 +134,25 @@ defmodule Tuist.Images.Builds do
         Repo.one!(from a in Account, where: a.id == ^account.id, lock: "FOR UPDATE")
 
         case Repo.get_by(Image, id: id, account_id: account.id) do
-          nil -> Repo.rollback(:not_found)
-          %Image{state: "registered"} = image -> enqueue(image, account, builder)
-          image -> image
+          nil ->
+            Repo.rollback(:not_found)
+
+          %Image{state: "registered"} = image ->
+            image = enqueue(image, account, builder)
+
+            Audit.record!(
+              account.id,
+              "build_requested",
+              "account_image",
+              image.id,
+              actor,
+              Map.put(Images.image_metadata(image), "build_id", image.build_id)
+            )
+
+            image
+
+          image ->
+            image
         end
       end)
     else

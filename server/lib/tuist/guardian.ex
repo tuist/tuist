@@ -68,7 +68,10 @@ defmodule Tuist.Guardian do
                agent_registration_id: claims["agent_registration_id"],
                resource: claims["resource"],
                connection: connection(claims),
-               github_run: claims["github_run"]
+               github_run: claims["github_run"],
+               workload_issuer: claims["workload_issuer"],
+               workload_subject: claims["workload_subject"],
+               oidc_trust_policy_id: claims["oidc_trust_policy_id"]
              }}
         end
 

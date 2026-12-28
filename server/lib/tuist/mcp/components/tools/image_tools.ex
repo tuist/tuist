@@ -285,7 +285,11 @@ defmodule Tuist.MCP.Components.Tools.RegisterAccountImage do
   def call(conn, arguments) do
     with :ok <- MCPTool.validate_input(__MODULE__, arguments),
          {:ok, account} <- ImageTools.authorize_account(arguments, conn.assigns) do
-      case Images.register(account, Map.take(arguments, ["name", "source", "dockerfile"])) do
+      case Images.register(
+             account,
+             Map.take(arguments, ["name", "source", "dockerfile"]),
+             MCPTool.authenticated_subject(conn.assigns)
+           ) do
         {:ok, image} -> MCPTool.json_response(Images.serialize(image), __MODULE__)
         {:error, changeset} -> EMCP.Tool.error(Images.registration_error_message(changeset))
       end
@@ -330,15 +334,15 @@ defmodule Tuist.MCP.Components.Tools.BuildAccountImage do
   def call(conn, arguments) do
     with :ok <- MCPTool.validate_input(__MODULE__, arguments),
          {:ok, account} <- ImageTools.authorize_account(arguments, conn.assigns),
-         {:ok, image} <- build(account, arguments["image_id"]) do
+         {:ok, image} <- build(account, arguments["image_id"], MCPTool.authenticated_subject(conn.assigns)) do
       MCPTool.json_response(Images.serialize(image), __MODULE__)
     else
       {:error, message} -> EMCP.Tool.error(message)
     end
   end
 
-  defp build(account, id) do
-    case Builds.request(account, id) do
+  defp build(account, id, actor) do
+    case Builds.request(account, id, actor) do
       {:ok, image} -> {:ok, image}
       {:error, :not_found} -> {:error, "Image not found."}
       {:error, :builds_disabled} -> {:error, "Image builds are not enabled."}
@@ -386,7 +390,7 @@ defmodule Tuist.MCP.Components.Tools.DeleteAccountImage do
   def call(conn, arguments) do
     with :ok <- MCPTool.validate_input(__MODULE__, arguments),
          {:ok, account} <- ImageTools.authorize_account(arguments, conn.assigns),
-         :ok <- delete(account, arguments["image_id"]) do
+         :ok <- delete(account, arguments["image_id"], MCPTool.authenticated_subject(conn.assigns)) do
       MCPTool.json_response(%{deleted: true}, __MODULE__)
     else
       {:error, message} -> EMCP.Tool.error(message)
@@ -395,8 +399,8 @@ defmodule Tuist.MCP.Components.Tools.DeleteAccountImage do
 
   defp in_use_message({:ok, image}), do: image |> Images.references_of() |> Images.in_use_message()
 
-  defp delete(account, id) do
-    case Images.delete(account, id) do
+  defp delete(account, id, actor) do
+    case Images.delete(account, id, actor) do
       :ok -> :ok
       {:error, :not_found} -> {:error, "Image not found."}
       {:error, :build_in_progress} -> {:error, "Wait for the image build to finish before deleting it."}

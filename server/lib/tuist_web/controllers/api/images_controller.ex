@@ -77,7 +77,7 @@ defmodule TuistWeb.API.ImagesController do
     }
 
   def create(%{assigns: %{selected_account: account}, body_params: body} = conn, _params) do
-    case Images.register(account, body) do
+    case Images.register(account, body, Authentication.authenticated_subject(conn)) do
       {:ok, image} ->
         conn |> put_status(:created) |> json(serialize(image))
 
@@ -122,7 +122,7 @@ defmodule TuistWeb.API.ImagesController do
     }
 
   def build(%{assigns: %{selected_account: account}, params: %{image_id: id}} = conn, _params) do
-    case Builds.request(account, id) do
+    case Builds.request(account, id, Authentication.authenticated_subject(conn)) do
       {:ok, image} ->
         conn |> put_status(:accepted) |> json(serialize(image))
 
@@ -300,7 +300,7 @@ defmodule TuistWeb.API.ImagesController do
     }
 
   def delete(%{assigns: %{selected_account: account}, params: %{image_id: id}} = conn, _params) do
-    case Images.delete(account, id) do
+    case Images.delete(account, id, Authentication.authenticated_subject(conn)) do
       :ok ->
         send_resp(conn, :no_content, "")
 

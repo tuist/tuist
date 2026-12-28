@@ -1,0 +1,152 @@
+defmodule Tuist.Accounts.AuditTest do
+  use TuistTestSupport.Cases.ConnCase, async: true
+  use Mimic
+
+  alias Tuist.Accounts
+  alias Tuist.Accounts.Audit
+  alias Tuist.Accounts.AuthenticatedAccount
+  alias Tuist.Environment
+  alias TuistTestSupport.Fixtures.AccountsFixtures
+
+  @source "docker.io/library/ubuntu@sha256:#{String.duplicate("ab", 32)}"
+  @builder "ghcr.io/tuist/tuist-sandbox-template@sha256:#{String.duplicate("b", 64)}"
+
+  setup %{conn: conn} do
+    user = AccountsFixtures.user_fixture(preload: [:account])
+
+    %{
+      user: user,
+      account: user.account,
+      conn: conn |> TuistWeb.Authentication.put_current_user(user) |> put_req_header("content-type", "application/json")
+    }
+  end
+
+  defp events(account), do: account |> Audit.list() |> Enum.map(&{&1.resource_type, &1.action, &1.actor})
+
+  test "trust policy changes record the user who made them", %{user: user, account: account} do
+    {:ok, policy} =
+      Accounts.create_oidc_trust_policy(
+        account,
+        %{
+          "name" => "Agents",
+          "issuer" => "https://identity.anthropic.com/issuers/iss_abc",
+          "grant_profile" => "wag",
+          "claims" => %{"tenant" => "iss_abc"}
+        },
+        user
+      )
+
+    {:ok, _} = Accounts.delete_oidc_trust_policy(account, policy.id, user)
+
+    actor = %{"type" => "user", "id" => user.id}
+
+    assert Enum.sort(events(account)) ==
+             Enum.sort([{"oidc_trust_policy", "created", actor}, {"oidc_trust_policy", "deleted", actor}])
+
+    assert Enum.all?(Audit.list(account), &(&1.metadata["issuer"] == "https://identity.anthropic.com/issuers/iss_abc"))
+  end
+
+  test "a refused trust policy change records nothing", %{user: user, account: account} do
+    assert {:error, _} =
+             Accounts.create_oidc_trust_policy(
+               account,
+               %{"name" => "Agents", "issuer" => "https://identity.anthropic.com/agents", "grant_profile" => "wag"},
+               user
+             )
+
+    assert Audit.list(account) == []
+  end
+
+  test "webhook endpoint changes over the API record the actor and URLs, never the signing secret", %{
+    conn: conn,
+    user: user,
+    account: account
+  } do
+    created =
+      conn
+      |> post(~p"/api/accounts/#{account.name}/webhooks", %{
+        name: "events",
+        url: "https://ampcode.com/webhooks/example",
+        event_types: ["automation.triggered"]
+      })
+      |> json_response(201)
+
+    id = created["endpoint"]["id"]
+    secret = created["signing_secret"]
+
+    conn
+    |> put(~p"/api/accounts/#{account.name}/webhooks/#{id}", %{url: "https://elsewhere.example/hook"})
+    |> json_response(200)
+
+    conn |> delete(~p"/api/accounts/#{account.name}/webhooks/#{id}") |> response(204)
+
+    actor = %{"type" => "user", "id" => user.id}
+
+    assert Enum.sort(events(account)) ==
+             Enum.sort([
+               {"webhook_endpoint", "created", actor},
+               {"webhook_endpoint", "updated", actor},
+               {"webhook_endpoint", "deleted", actor}
+             ])
+
+    update = Enum.find(Audit.list(account), &(&1.action == "updated"))
+    assert update.metadata["before"]["url"] == "https://ampcode.com/webhooks/example"
+    assert update.metadata["after"]["url"] == "https://elsewhere.example/hook"
+
+    stored = account |> Audit.list() |> inspect(limit: :infinity)
+    refute stored =~ secret
+    refute stored =~ String.slice(secret, -4, 4) <> "\""
+  end
+
+  test "an account token's change names the token, and an agent's names the agent", %{account: account} do
+    subject = %AuthenticatedAccount{
+      account: account,
+      scopes: ["account:webhooks:write"],
+      token_id: AccountsFixtures.account_token_fixture(account: account).id,
+      workload_issuer: "https://identity.anthropic.com/issuers/iss_abc",
+      workload_subject: "agent/agent_011",
+      oidc_trust_policy_id: 7
+    }
+
+    {:ok, endpoint, _secret} =
+      Tuist.Webhooks.create_endpoint(
+        account.id,
+        %{"name" => "events", "url" => "https://ampcode.com/hook", "event_types" => ["automation.triggered"]},
+        subject
+      )
+
+    assert [%{resource_id: resource_id, actor: actor}] = Audit.list(account)
+    assert resource_id == endpoint.id
+    assert actor["type"] == "account_token"
+    assert actor["token_id"] == subject.token_id
+    assert actor["workload_subject"] == "agent/agent_011"
+    assert actor["oidc_trust_policy_id"] == 7
+  end
+
+  test "account image registration, build requests and deletion are recorded", %{
+    conn: conn,
+    user: user,
+    account: account
+  } do
+    stub(Environment, :account_image_builder, fn -> @builder end)
+    path = "/api/accounts/#{account.name}/images"
+
+    image = conn |> post(path, %{name: "ubuntu", source: @source}) |> json_response(201)
+    # Replaying a registration changes nothing and records nothing.
+    conn |> post(path, %{name: "ubuntu", source: @source}) |> json_response(201)
+    conn |> post("#{path}/#{image["id"]}/build") |> json_response(202)
+
+    other = conn |> post(path, %{name: "other", source: @source}) |> json_response(201)
+    conn |> delete("#{path}/#{other["id"]}") |> response(204)
+
+    actor = %{"type" => "user", "id" => user.id}
+
+    assert Enum.sort(events(account)) ==
+             Enum.sort([
+               {"account_image", "registered", actor},
+               {"account_image", "registered", actor},
+               {"account_image", "build_requested", actor},
+               {"account_image", "deleted", actor}
+             ])
+  end
+end

@@ -5,6 +5,7 @@ defmodule Tuist.Accounts.OIDCTrustPolicies do
 
   alias Ecto.Changeset
   alias Tuist.Accounts.Account
+  alias Tuist.Accounts.Audit
   alias Tuist.Accounts.OIDCTrustPolicy
   alias Tuist.Repo
 
@@ -12,7 +13,7 @@ defmodule Tuist.Accounts.OIDCTrustPolicies do
     Repo.all(from p in OIDCTrustPolicy, where: p.account_id == ^account_id, order_by: p.id)
   end
 
-  def create(%Account{id: account_id}, attrs) do
+  def create(%Account{id: account_id}, attrs, actor \\ nil) do
     changeset = OIDCTrustPolicy.changeset(%OIDCTrustPolicy{account_id: account_id}, attrs)
 
     if changeset.valid? do
@@ -25,8 +26,12 @@ defmodule Tuist.Accounts.OIDCTrustPolicies do
         end
 
         case Repo.insert(changeset) do
-          {:ok, policy} -> policy
-          {:error, changeset} -> Repo.rollback(changeset)
+          {:ok, policy} ->
+            Audit.record!(account_id, "created", "oidc_trust_policy", policy.id, actor, policy_metadata(policy))
+            policy
+
+          {:error, changeset} ->
+            Repo.rollback(changeset)
         end
       end)
     else
@@ -34,11 +39,35 @@ defmodule Tuist.Accounts.OIDCTrustPolicies do
     end
   end
 
-  def delete(%Account{id: account_id}, policy_id) do
+  def delete(%Account{id: account_id}, policy_id, actor \\ nil) do
     case Repo.get_by(OIDCTrustPolicy, id: policy_id, account_id: account_id) do
-      nil -> {:error, :not_found}
-      policy -> Repo.delete(policy)
+      nil ->
+        {:error, :not_found}
+
+      policy ->
+        Repo.transaction(fn ->
+          case Repo.delete(policy) do
+            {:ok, policy} ->
+              Audit.record!(account_id, "deleted", "oidc_trust_policy", policy.id, actor, policy_metadata(policy))
+              policy
+
+            {:error, changeset} ->
+              Repo.rollback(changeset)
+          end
+        end)
     end
+  end
+
+  # Policies hold only public identifiers: issuer, key URL, audience, claims.
+  defp policy_metadata(policy) do
+    %{
+      "name" => policy.name,
+      "grant_profile" => to_string(policy.grant_profile),
+      "issuer" => policy.issuer,
+      "jwks_url" => policy.jwks_url,
+      "audience" => policy.audience,
+      "claims" => policy.claims
+    }
   end
 
   def account_for_identity(%{account_handle: account_handle, grants: grants}) do

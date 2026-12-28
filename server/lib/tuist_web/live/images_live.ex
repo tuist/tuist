@@ -337,7 +337,7 @@ defmodule TuistWeb.ImagesLive do
           do: %{name: name, dockerfile: blank_to_nil(socket.assigns.form_dockerfile)},
           else: %{name: name, source: String.trim(socket.assigns.form_source)}
 
-      case Images.register(account, attrs) do
+      case Images.register(account, attrs, socket.assigns.current_user) do
         {:ok, image} ->
           {:noreply,
            socket
@@ -354,7 +354,7 @@ defmodule TuistWeb.ImagesLive do
   def handle_event("build", _params, %{assigns: %{selected: %{id: id}}} = socket) do
     with_authorized(socket, fn account ->
       socket =
-        case Builds.request(account, id) do
+        case Builds.request(account, id, socket.assigns.current_user) do
           {:ok, _image} ->
             push_patch(socket, to: build_tab_path(socket))
 
@@ -377,7 +377,7 @@ defmodule TuistWeb.ImagesLive do
 
   def handle_event("delete", _params, %{assigns: %{selected: %{id: id}}} = socket) do
     with_authorized(socket, fn account ->
-      case Images.delete(account, id) do
+      case Images.delete(account, id, socket.assigns.current_user) do
         result when result in [:ok, {:error, :not_found}] ->
           {:noreply, push_navigate(socket, to: ~p"/#{account.name}/images")}
 

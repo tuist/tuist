@@ -545,7 +545,9 @@ defmodule Tuist.MCP.Components.Tools.UpdateWebhookEndpoint do
   def call(conn, arguments) do
     with :ok <- MCPTool.validate_input(__MODULE__, arguments),
          {:ok, endpoint} <- WebhookWriteTools.endpoint(arguments, conn.assigns) do
-      endpoint |> Webhooks.update_endpoint(WebhookWriteTools.attrs(arguments)) |> WebhookWriteTools.respond(__MODULE__)
+      endpoint
+      |> Webhooks.update_endpoint(WebhookWriteTools.attrs(arguments), MCPTool.authenticated_subject(conn.assigns))
+      |> WebhookWriteTools.respond(__MODULE__)
     else
       {:error, message} -> EMCP.Tool.error(message)
     end
@@ -594,7 +596,7 @@ defmodule Tuist.MCP.Components.Tools.DeleteWebhookEndpoint do
   def call(conn, arguments) do
     with :ok <- MCPTool.validate_input(__MODULE__, arguments),
          {:ok, endpoint} <- WebhookWriteTools.endpoint(arguments, conn.assigns),
-         {:ok, _} <- Webhooks.delete_endpoint(endpoint) do
+         {:ok, _} <- Webhooks.delete_endpoint(endpoint, MCPTool.authenticated_subject(conn.assigns)) do
       MCPTool.json_response(%{deleted: true}, __MODULE__)
     else
       {:error, %Ecto.Changeset{} = changeset} -> EMCP.Tool.error(WebhookWriteTools.changeset_message(changeset))

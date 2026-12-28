@@ -24,6 +24,10 @@ defmodule Tuist.Accounts.AuthenticatedAccount do
     signed it (`repository`, `repository_id`, `workflow_ref`, `ref`,
     `event_name` and `run_id`). It attributes what the token changes, and lets
     a default branch run quarantine test cases (`Checks.default_branch_run/2`).
+  - `workload_issuer`, `workload_subject`, `oidc_trust_policy_id` - For a token
+    exchanged from a Workload Authorization Grant, the agent (its platform's
+    issuer and subject together) and the trust policy that admitted it, so its
+    requests stay attributable to that agent
   """
   @enforce_keys [:account, :scopes]
   defstruct [
@@ -37,6 +41,9 @@ defmodule Tuist.Accounts.AuthenticatedAccount do
     :agent_registration_id,
     :resource,
     :connection,
-    :github_run
+    :github_run,
+    :workload_issuer,
+    :workload_subject,
+    :oidc_trust_policy_id
   ]
 end

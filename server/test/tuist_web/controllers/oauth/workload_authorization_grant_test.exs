@@ -2,6 +2,8 @@ defmodule TuistWeb.Oauth.WorkloadAuthorizationGrantTest do
   use TuistTestSupport.Cases.ConnCase, async: true
   use Mimic
 
+  import ExUnit.CaptureLog
+
   alias Once.Events.V1.GetArgvHashKeyRequest
   alias Tuist.Accounts
   alias Tuist.Accounts.OIDCTrustPolicy
@@ -37,7 +39,8 @@ defmodule TuistWeb.Oauth.WorkloadAuthorizationGrantTest do
       Accounts.create_oidc_trust_policy(project.account, %{
         "name" => "Claude Managed Agents",
         "issuer" => @issuer,
-        "grant_profile" => "wag"
+        "grant_profile" => "wag",
+        "claims" => %{"tenant" => "iss_abcdefghijklmnopqrstuv"}
       })
 
     %{project: project, account: project.account, policy: policy}
@@ -196,27 +199,102 @@ defmodule TuistWeb.Oauth.WorkloadAuthorizationGrantTest do
     claimant = ProjectsFixtures.project_fixture(preload: [:account]).account
 
     {:ok, _} =
-      Accounts.create_oidc_trust_policy(claimant, %{"name" => "Agents", "issuer" => @issuer, "grant_profile" => "wag"})
+      Accounts.create_oidc_trust_policy(claimant, %{
+        "name" => "Agents",
+        "issuer" => @issuer,
+        "grant_profile" => "wag",
+        "claims" => %{"tenant" => "iss_abcdefghijklmnopqrstuv"}
+      })
 
     response = conn |> exchange(sign(key, account)) |> json_response(200)
     {:ok, claims} = Tuist.Guardian.decode_and_verify(response["access_token"])
     assert claims["sub"] == to_string(account.id)
   end
 
-  test "an aud_tenant naming an account that doesn't trust the issuer tells the administrator to act", %{
+  test "before the signature verifies, an untrusted issuer and a forged grant get the same answer", %{
     conn: conn,
-    key: key
+    key: key,
+    other_key: other_key,
+    account: account
   } do
     other = ProjectsFixtures.project_fixture(preload: [:account]).account
 
-    assert %{"error" => "invalid_grant", "error_description" => description, "error_uri" => error_uri} =
-             conn |> exchange(sign(key, other)) |> json_response(400)
+    describe = fn conn, grant ->
+      conn |> exchange(grant) |> json_response(400) |> Map.take(["error", "error_description"])
+    end
 
-    # A mistyped aud_tenant reads the same as a missing policy, so the
-    # description names the account it looked in.
-    assert description =~ "The Tuist account #{other.name} has no AI agent platform trust policy"
-    assert description =~ "administrator"
-    assert error_uri =~ "/agentic-coding/mcp#workload-authorization-grants"
+    # Unsigned probes must not reveal which accounts trust which issuers.
+    untrusted = describe.(conn, sign(other_key, other))
+    forged = describe.(build_conn(), sign(other_key, account))
+    assert untrusted == forged
+    refute untrusted["error_description"] =~ other.name
+
+    # A validly signed grant for an account without a policy reads the same too.
+    assert describe.(build_conn(), sign(key, other)) == forged
+  end
+
+  test "a grant from another customer of a shared issuer is refused, whatever aud_tenant it names", %{
+    conn: conn,
+    key: key,
+    account: account
+  } do
+    # The platform signed for another customer: same issuer and keys, the
+    # victim's handle in the customer-chosen aud_tenant.
+    grant =
+      sign(key, account, %{
+        "tenant" => "iss_attacker",
+        "sub" => "wimse://identity.anthropic.com/issuers/iss_attacker/agent/agent_evil",
+        "agent_id" => "agent_evil"
+      })
+
+    assert %{"error" => "invalid_grant"} = conn |> exchange(grant) |> json_response(400)
+  end
+
+  test "a policy saved without claims before they were required admits no grant", %{
+    conn: conn,
+    key: key,
+    account: account,
+    policy: policy
+  } do
+    Repo.update!(Ecto.Changeset.change(policy, claims: %{}))
+    assert %{"error" => "invalid_grant"} = conn |> exchange(sign(key, account)) |> json_response(400)
+
+    # Nor does one pinning only claims the platform's customer chooses.
+    Repo.update!(Ecto.Changeset.change(policy, claims: %{"aud_tenant" => account.name}))
+    assert %{"error" => "invalid_grant"} = build_conn() |> exchange(sign(key, account)) |> json_response(400)
+  end
+
+  test "MCP requests with an exchanged token stay attributable to the agent and policy", %{
+    conn: conn,
+    key: key,
+    account: account,
+    policy: policy
+  } do
+    token = conn |> exchange(sign(key, account)) |> json_response(200) |> Map.fetch!("access_token")
+    {:ok, claims} = Tuist.Guardian.decode_and_verify(token)
+    {:ok, subject} = Tuist.Guardian.resource_from_claims(claims)
+
+    assert subject.workload_issuer == @issuer
+    assert subject.workload_subject == "agent/agent_011"
+    assert subject.oidc_trust_policy_id == policy.id
+
+    Tuist.Observability.set_authenticated_subject(subject)
+    assert Logger.metadata()[:auth_workload_issuer] == @issuer
+    assert Logger.metadata()[:auth_workload_subject] == "agent/agent_011"
+    assert Logger.metadata()[:auth_oidc_trust_policy_id] == policy.id
+  end
+
+  test "refused exchanges are logged with the grant's identifiers, never the grant", %{
+    conn: conn,
+    other_key: other_key,
+    account: account
+  } do
+    grant = sign(other_key, account, %{"jti" => "refused-jti"})
+
+    log = capture_log(fn -> assert conn |> exchange(grant) |> json_response(400) end)
+
+    assert log =~ "Refused a workload authorization grant"
+    refute log =~ grant
   end
 
   test "claims narrow a policy to the agents it names", %{conn: conn, key: key, policy: policy, account: account} do
@@ -255,7 +333,8 @@ defmodule TuistWeb.Oauth.WorkloadAuthorizationGrantTest do
         "name" => "Rotating",
         "issuer" => issuer,
         "jwks_url" => jwks_url,
-        "grant_profile" => "wag"
+        "grant_profile" => "wag",
+        "claims" => %{"tenant" => "iss_abcdefghijklmnopqrstuv"}
       })
 
     {:ok, published} = Agent.start_link(fn -> [{key, "old"}] end)
@@ -304,7 +383,8 @@ defmodule TuistWeb.Oauth.WorkloadAuthorizationGrantTest do
         "name" => "Outage",
         "issuer" => issuer,
         "jwks_url" => jwks_url,
-        "grant_profile" => "wag"
+        "grant_profile" => "wag",
+        "claims" => %{"tenant" => "iss_abcdefghijklmnopqrstuv"}
       })
 
     {:ok, available} = Agent.start_link(fn -> true end)
@@ -371,21 +451,29 @@ defmodule TuistWeb.Oauth.WorkloadAuthorizationGrantTest do
     end
   end
 
-  test "the exchange is rate limited per caller and named account on hosted instances", %{
+  test "the exchange is rate limited per caller and named account, and per caller overall", %{
     conn: conn,
     key: key,
     account: account
   } do
     stub(Environment, :tuist_hosted?, fn -> true end)
-    tenant = String.downcase(account.name)
+    {:ok, counts} = Agent.start_link(fn -> %{} end)
 
-    stub(TuistWeb.RateLimit, :hit, fn "oauth2:wag:" <> rest, opts ->
-      assert String.ends_with?(rest, ":" <> tenant)
-      assert opts[:limit] == 300
-      {:deny, 300}
+    # A limiter that allows two hits per key, recording each key's limit.
+    stub(TuistWeb.RateLimit, :hit, fn key, opts ->
+      count = Agent.get_and_update(counts, fn c -> {Map.get(c, key, 0) + 1, Map.update(c, key, 1, &(&1 + 1))} end)
+      if count > 2, do: {:deny, opts[:limit]}, else: {:allow, count}
     end)
 
-    assert_error_sent 429, fn -> exchange(conn, sign(key, account)) end
+    # Rotating the unverified aud_tenant doesn't lift the per-caller budget.
+    assert build_conn() |> exchange(sign(key, account, %{"aud_tenant" => "a"})) |> json_response(400)
+    assert build_conn() |> exchange(sign(key, account, %{"aud_tenant" => "b"})) |> json_response(400)
+    assert_error_sent 429, fn -> exchange(conn, sign(key, account, %{"aud_tenant" => "c"})) end
+
+    ip = conn.remote_ip |> :inet.ntoa() |> to_string()
+    keys = Agent.get(counts, &Map.keys/1)
+    assert "oauth2:wag:#{ip}" in keys
+    assert "oauth2:wag:#{ip}:a" in keys
   end
 
   test "a WAG policy never authorizes the CI token exchange", %{

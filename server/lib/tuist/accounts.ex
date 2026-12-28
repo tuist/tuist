@@ -106,8 +106,8 @@ defmodule Tuist.Accounts do
   ]
 
   defdelegate list_oidc_trust_policies(account), to: OIDCTrustPolicies, as: :list
-  defdelegate create_oidc_trust_policy(account, attrs), to: OIDCTrustPolicies, as: :create
-  defdelegate delete_oidc_trust_policy(account, policy_id), to: OIDCTrustPolicies, as: :delete
+  defdelegate create_oidc_trust_policy(account, attrs, actor \\ nil), to: OIDCTrustPolicies, as: :create
+  defdelegate delete_oidc_trust_policy(account, policy_id, actor \\ nil), to: OIDCTrustPolicies, as: :delete
   defdelegate oidc_trust_candidates(issuer, account_handle, claims), to: OIDCTrustPolicies, as: :candidates
   defdelegate oidc_account_by_grants(identity), to: OIDCTrustPolicies, as: :account_for_identity
 
@@ -120,6 +120,10 @@ defmodule Tuist.Accounts do
   defdelegate workload_authorization_grant_tenant(assertion),
     to: WorkloadAuthorizationGrants,
     as: :authorization_grant_tenant
+
+  defdelegate workload_authorization_grant_hints(assertion),
+    to: WorkloadAuthorizationGrants,
+    as: :authorization_grant_hints
 
   defdelegate workload_authorization_grant_mcp_resource(), to: WorkloadAuthorizationGrants, as: :mcp_resource
 

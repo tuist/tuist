@@ -31,6 +31,7 @@ defmodule Tuist.Accounts.WorkloadAuthorizationGrants do
 
   def authorization_grant?(assertion), do: Workload.authorization_grant?(assertion)
   def authorization_grant_tenant(assertion), do: Workload.authorization_grant_tenant(assertion)
+  def authorization_grant_hints(assertion), do: Workload.authorization_grant_hints(assertion)
 
   def exchange(assertion, resource, scope) do
     issuer = Environment.app_url(route_type: :app)
@@ -73,7 +74,7 @@ defmodule Tuist.Accounts.WorkloadAuthorizationGrants do
     end
   end
 
-  defp issue_access_token(policy, %{"iss" => issuer, "sub" => subject}) do
+  defp issue_access_token(policy, %{"iss" => issuer, "sub" => subject, "jti" => jti} = claims) do
     account = policy.account
 
     {:ok, access_token, _claims} =
@@ -95,7 +96,12 @@ defmodule Tuist.Accounts.WorkloadAuthorizationGrants do
 
     Logger.info(
       "Exchanged a workload authorization grant from #{issuer} for agent #{subject} " <>
-        "through trust policy #{policy.id} of account #{account.id}"
+        "through trust policy #{policy.id} of account #{account.id} (jti #{jti})",
+      wag_outcome: "exchanged",
+      wag_issuer: issuer,
+      wag_subject: subject,
+      wag_tenant: claims["aud_tenant"],
+      wag_jti: jti
     )
 
     {:ok,
