@@ -15,7 +15,6 @@ on:
 
 permissions:
   contents: read
-  actions: read
 
 env:
   CLI_VERSION: ${{ inputs.version }}
@@ -45,8 +44,6 @@ jobs:
     if: needs.source.outputs.archive != ''
     runs-on: windows-2022
     timeout-minutes: 120
-    env:
-      VCPKG_DEFAULT_BINARY_CACHE: D:\native
     steps:
       - run: |
           git config --global core.longpaths true
@@ -72,51 +69,13 @@ jobs:
         with:
           swift-version: swift-6.4.1-release
           swift-build: 6.4.1-RELEASE
-      # Any workflow can write an Actions cache. Only consume immutable artifacts
-      # from successful main canaries.
-      - name: Find a compatible Windows build
-        id: snapshot
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          KEY: windows-x64-swift-6.4.1-v1-${{ hashFiles('Package.swift', 'Package.resolved', '.github/workflows/cli-windows.yml') }}
-        run: |
-          echo "key=$KEY" >> "$GITHUB_OUTPUT"
-          api="repos/$GITHUB_REPOSITORY/actions"
-          runs=$(gh api "$api/workflows/cli-release.yml/runs?branch=main&event=push&status=success&per_page=50" \
-            --jq '.workflow_runs[].id') || exit 0
-          for run in $(gh api "$api/artifacts?name=$KEY" --jq '.artifacts[] | select(.expired == false) | .workflow_run.id'); do
-            if grep -Fxq "$run" <<< "$runs"; then
-              echo "run=$run" >> "$GITHUB_OUTPUT"
-              break
-            fi
-          done
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        id: download
-        if: steps.snapshot.outputs.run != ''
-        continue-on-error: true
-        with:
-          name: ${{ steps.snapshot.outputs.key }}
-          run-id: ${{ steps.snapshot.outputs.run }}
-          github-token: ${{ github.token }}
-          path: ${{ runner.temp }}
-      - name: Restore Swift and vcpkg build state
-        id: restore
-        if: steps.download.outcome == 'success'
-        shell: bash
-        run: |
-          if tar --zstd -xf "$(cygpath -u "$RUNNER_TEMP")/build.tar.zst" -C /d; then
-            echo 'hit=true' >> "$GITHUB_OUTPUT"
-          else
-            echo '::warning::Discarding incomplete Windows build snapshot'
-            rm -rf /d/b /d/native
-          fi
+      # This archive is signed and published, so everything in it compiles here:
+      # never restore build state that another run saved.
       - name: Resolve the shared package graph
         run: swift package --scratch-path D:\b --replace-scm-with-registry --force-resolved-versions resolve
       - name: Install native archive and HTTP/2 libraries
         run: |
-          New-Item -Force -ItemType Directory $env:VCPKG_DEFAULT_BINARY_CACHE
-          vcpkg install zlib:x64-windows 'libzip[core]:x64-windows' 'curl[core,http2,openssl]:x64-windows'
+          vcpkg install --binarysource=clear zlib:x64-windows 'libzip[core]:x64-windows' 'curl[core,http2,openssl]:x64-windows'
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $root = Join-Path $env:VCPKG_INSTALLATION_ROOT 'installed\x64-windows'
           "$root\bin" >> $env:GITHUB_PATH
@@ -172,26 +131,6 @@ jobs:
           path: tuist-windows-x86_64.zip
           if-no-files-found: error
           compression-level: 0
-      - name: Snapshot dependencies after a cold build
-        id: save
-        if: github.event_name == 'push' && inputs.ref == github.sha && steps.restore.outputs.hit != 'true'
-        continue-on-error: true
-        shell: bash
-        run: |
-          # Git Bash cannot restore dangling symlinks. SwiftPM recreates the
-          # products link and fetches binary artifacts during resolution.
-          tar --format=posix --zstd -cf "$(cygpath -u "$RUNNER_TEMP")/build.tar.zst" -C /d \
-            --exclude=b/artifacts --exclude=b/release --exclude=b/debug \
-            --exclude='b/registry/downloads/facebook/zstd/*/tests/cli-tests/bin/unzstd' b native
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        if: steps.save.outcome == 'success'
-        continue-on-error: true
-        with:
-          name: ${{ steps.snapshot.outputs.key }}
-          path: ${{ runner.temp }}/build.tar.zst
-          compression-level: 0
-          retention-days: 3
-          if-no-files-found: error
 
   install:
     needs: windows

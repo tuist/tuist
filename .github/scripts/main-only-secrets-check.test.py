@@ -181,6 +181,23 @@ class LayerCaches(unittest.TestCase):
         self.rejects("restores a cache any job can save", volume, permissions="{contents: write}")
 
 
+    def test_no_job_takes_an_artifact_from_another_run(self):
+        reason = "takes an artifact from another run"
+
+        def on(step):
+            return f"build:\n  runs-on: windows-2022\n  steps:\n    - {step}\n"
+
+        # A called workflow with a read-only token still builds what its caller signs.
+        read_only = {"on": "workflow_call", "permissions": "{contents: read}"}
+        download = "uses: actions/download-artifact@v4\n      with: {name: build"
+        self.rejects(reason, on(download + ", run-id: '${{ steps.snapshot.outputs.run }}'}"), **read_only)
+        self.rejects(reason, on("uses: dawidd6/action-download-artifact@v6"), **read_only)
+        self.rejects(reason, on("run: gh run download 1 --name build"), **read_only)
+        self.rejects(reason, on("run: gh api repos/tuist/tuist/actions/artifacts/$id/zip > build.zip"), **read_only)
+        self.accepts(on(download + "}"), **read_only)
+        self.accepts(on("run: cp app/build/artifacts/Tuist.zip ."), **read_only)
+
+
 class SigningRunners(unittest.TestCase):
     def rejected(self, runner, environment="apple-signing", secret="", job="sign", file="image.yml"):
         body = f"{job}:\n  runs-on: {runner}\n  environment: {environment}\n  steps:\n    - run: sign\n"

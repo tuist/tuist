@@ -46,7 +46,6 @@ on:
         default: ""
 
 permissions:
-  actions: read
   contents: write
   pull-requests: read
   statuses: write

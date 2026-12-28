@@ -771,7 +771,10 @@ corrupts every path inside the static SDK's `musl-*.sdk/<arch>` root.
 Keep one matrix job per architecture: per-architecture compile time is
 dominated by single-threaded release modules, so a shared job serializes them.
 Every release compiles from scratch: do not add a volume for `.build` or the
-SwiftPM downloads. Keep the registry proxy, the resolve retry and the
+SwiftPM downloads, and no job may take an artifact from another run
+(`scripts/main-only-secrets-check.py`), because any job of that run can upload or
+replace it. This covers `cli-windows.yml` too, whose cold build takes 70 to 90
+minutes. Keep the registry proxy, the resolve retry and the
 `cli-linux-<arch>-artifacts` names that `publish-cli` merges.
 
 ## Cloud simulators probe

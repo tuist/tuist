@@ -56,6 +56,11 @@ read them:
   credentials. A job running main's code resolves the input first and hands on
   its output. The check cannot judge how well that job validates the input, and
   leaves server-k8s-* deploys to production-source-guard-check.py.
+- No job takes an artifact from another workflow run. Any job of that run can
+  upload or replace an artifact under any name, so one compromised job would
+  reach every later release. The check sees download-artifact's `run-id`,
+  dawidd6/action-download-artifact, and `gh run download` or an artifact's
+  `/zip` endpoint in a `run:` script, not in a script file it calls.
 
 See infra/credential-rotation.md, "GitHub tokens in CI".
 
@@ -132,6 +137,7 @@ DEFAULT_CACHES = {
     "docker/setup-qemu-action@": ("cache-image", "false"),
     "gradle/actions/setup-gradle@": ("cache-disabled", "true"),
 }
+CROSS_RUN_DOWNLOAD = re.compile(r"\bgh(?:\s|\\\n)+run(?:\s|\\\n)+download\b|/artifacts/[^\s/]+/zip\b|\barchive_download_url\b")
 MAIN_REF = "github.ref == 'refs/heads/main'"
 GIT_CHECKOUT = re.compile(r"\bgit\s+(?:checkout|switch|reset|restore|worktree)\b")
 UNPINNED_CHECKOUT = "<git checkout in a run step>"
@@ -373,6 +379,16 @@ def uploads_artifact(job, github):
     return any(label.rpartition("> ")[2].lower().startswith("actions/upload-artifact@") for label, _ in job_steps(job.get("steps"), github))
 
 
+def cross_run_downloads(job, github):
+    """Yields the label of each step that takes an artifact from another run."""
+    for label, step in job_steps(job.get("steps"), github):
+        uses = label.rpartition("> ")[2].lower()
+        if uses.startswith("actions/download-artifact@") and "run-id" in (step.get("with") or {}):
+            yield label
+        elif uses.startswith("dawidd6/action-download-artifact@") or CROSS_RUN_DOWNLOAD.search(str(step.get("run") or "")):
+            yield label
+
+
 def needed_jobs(job_id, jobs):
     """A job and every job it needs, directly or not."""
     found, queue = set(), [job_id]
@@ -489,6 +505,8 @@ def check(root):
                 if op_token:
                     errors.append(f"{name}: job {job_id} passes {op_token.group(0)} to a reusable workflow")
                 continue
+            for label in cross_run_downloads(job, github):
+                errors.append(f"{name}: job {job_id} takes an artifact from another run, where any job could have uploaded it; build it in this run ({label})")
             if privileged(job, workflow):
                 for uses, reason in mise_cache_uses(job.get("steps"), github):
                     errors.append(f"{name}: job {job_id} {reason} ({uses})")
