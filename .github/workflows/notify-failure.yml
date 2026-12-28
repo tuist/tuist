@@ -132,3 +132,37 @@ jobs:
             -H "X-Hub-Signature-256: sha256=$SIGNATURE" \
             -H "X-Tuist-Previous-Conclusion: $PREVIOUS" \
             --data-binary "@$BODY" "$AMP_CI_WEBHOOK_URL"
+
+  # The listener is one orb thread, so failures of security and production workflows also go to
+  # Slack, and so does any failure the `amp` job could not hand over.
+  slack:
+    needs: amp
+    if: >-
+      always() && needs.amp.result != 'skipped' &&
+      (needs.amp.result != 'success' ||
+      contains(fromJSON('["Secret Scanning", "Container Image Scan", "External Vulnerability Scan", "Elixir Dependency Audit", "Mgmt Cluster Apply", "Server Production Deployment", "Tuist Ops Deployment"]'), github.event.workflow_run.name))
+    runs-on: ubuntu-latest
+    environment: amp-listeners
+    steps:
+      - name: Build Slack payload
+        env:
+          AMP_RESULT: ${{ needs.amp.result }}
+          WORKFLOW_NAME: ${{ github.event.workflow_run.name }}
+          CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+          REPO_URL: ${{ github.server_url }}/${{ github.repository }}
+          THIS_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          # No commit message: it is contributor text, and the run link carries it.
+          TEXT=$(printf ':x: <%s|%s> ended in %s on main for <%s/commit/%s|tuist@%s>' \
+            "$RUN_URL" "$WORKFLOW_NAME" "$CONCLUSION" "$REPO_URL" "$SHA" "${SHA:0:7}")
+          if [ "$AMP_RESULT" != "success" ]; then
+            TEXT=$(printf '%s\nThe Amp CI failure listener did not receive it (<%s|%s>).' "$TEXT" "$THIS_RUN_URL" "$AMP_RESULT")
+          fi
+          jq -n --arg text "$TEXT" '{text: $text}' > "$RUNNER_TEMP/slack-payload.json"
+      - uses: slackapi/slack-github-action@91efab103c0de0a537f72a35f6b8cda0ee76bf0a # v2.1.1
+        with:
+          webhook: ${{ secrets.CI_ALERTS_SLACK_WEBHOOK_URL }}
+          webhook-type: incoming-webhook
+          payload-file-path: ${{ runner.temp }}/slack-payload.json
