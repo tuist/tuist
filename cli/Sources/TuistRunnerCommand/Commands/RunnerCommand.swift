@@ -15,7 +15,6 @@ public struct RunnerCommand: AsyncParsableCommand {
                 RunnerProfileCommand.self,
                 RunnerImageCommand.self,
                 RunnerJobCommand.self,
-                RunnerSecretCommand.self,
             ]
         )
     }

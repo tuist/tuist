@@ -24,7 +24,7 @@ public enum CredentialRedactor {
         "access_url",
     ]
 
-    /// Fields whose values are redacted when they are strings: a runner secret, the value of a name and
+    /// Fields whose values are redacted when they are strings: an account secret, the value of a name and
     /// value pair such as an environment variable or a header, what a command or app reads and prints, a
     /// Dockerfile, text typed into a simulator or shown on its screen, and a recorded HTTP body. Under the
     /// same names, other types are measurements or wrap the response.
