@@ -7,11 +7,12 @@ defmodule TuistWeb.UserPermissionsLive do
 
   The editor groups the permission catalog into switches. A switch is on when
   the role holds every key it covers. What Viewer holds has no switch, because
-  User always includes it. Three more have none, because they hand out more
-  than the role holds: managing sign-on, whose SCIM tokens can make anyone an
-  admin; workload identities, whose trust policies grant account-wide CI access;
-  and agent integrations, whose workspaces also get sandboxes and remote builds.
-  `Tuist.Accounts.OrganizationRole` refuses to store those three.
+  User always includes it. Five more have none. Three hand out more than the
+  role holds: managing sign-on, whose SCIM tokens can make anyone an admin;
+  workload identities, whose trust policies grant account-wide CI access; and
+  agent integrations, whose workspaces also get sandboxes and remote builds.
+  Images and Luft workspaces stay with admins, as before roles held permissions.
+  `Tuist.Accounts.OrganizationRole` refuses to store those five.
 
   Saving writes the role's `Tuist.Accounts.OrganizationRole` row, which
   `Tuist.Authorization.Access` reads on the next request.

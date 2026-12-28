@@ -24,8 +24,9 @@ defmodule Tuist.Accounts.OrganizationRole do
   # Keys the User role never holds, because they hand out more than the role:
   # sign-on's SCIM tokens can make anyone an admin, workload identities' trust
   # policies grant account-wide CI access, and agent integrations' workspaces
-  # also get sandboxes and remote builds.
-  @never_user ~w(account:roles:write account:authentication:write account:workload_identities:write account:agent_integrations:write)
+  # also get sandboxes and remote builds. Images and Luft workspaces stay with
+  # admins, who alone could manage them before roles held permissions.
+  @never_user ~w(account:roles:write account:authentication:write account:workload_identities:write account:agent_integrations:write account:images:write account:luft:write)
 
   @defaults [
     admin: {"Admin", "Full access to the organization."},
