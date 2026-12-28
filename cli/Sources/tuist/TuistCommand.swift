@@ -157,6 +157,7 @@ public struct TuistCommand: AsyncParsableCommand { // swiftlint:disable:this typ
             ProjectCommand.self,
             BundleCommand.self,
             OrganizationCommand.self,
+            SecretCommand.self,
             AuthCommand.self,
         ]
     }

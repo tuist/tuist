@@ -1,0 +1,185 @@
+import Foundation
+import Mockable
+import OpenAPIRuntime
+import TuistHTTP
+
+public typealias ServerVault = Operations.listVaults.Output.Ok.Body.jsonPayload.vaultsPayloadPayload
+
+public enum SecretsServiceError: LocalizedError, Equatable {
+    case refused(String)
+    case notFound(String)
+    case limited
+    case unknownError(Int)
+
+    public var errorDescription: String? {
+        switch self {
+        case let .refused(message), let .notFound(message): message
+        case .limited: "Tuist is limiting requests from this account. Try again in a minute."
+        case let .unknownError(statusCode): "Tuist answered the secrets request with an unexpected status \(statusCode)."
+        }
+    }
+}
+
+/// An account's vaults and their secrets (`/api/accounts/:account_handle/vaults`), whose values never come back.
+///
+/// `project` is a project's handle, or `*` for all of them.
+@Mockable
+public protocol SecretsServicing: Sendable {
+    func listVaults(accountHandle: String, serverURL: URL) async throws -> [ServerVault]
+    func createVault(accountHandle: String, serverURL: URL, name: String) async throws
+    func deleteVault(accountHandle: String, serverURL: URL, name: String) async throws
+    /// Lets the remote builds of `project` receive the vault's secrets.
+    func connectVault(accountHandle: String, serverURL: URL, name: String, project: String) async throws
+    /// Returns the projects whose remote builds still receive the vault's secrets.
+    func disconnectVault(accountHandle: String, serverURL: URL, name: String, project: String) async throws -> [String]
+    /// Creates the secret, or changes its value.
+    func putSecret(accountHandle: String, serverURL: URL, vault: String, name: String, value: String) async throws
+    func deleteSecret(accountHandle: String, serverURL: URL, vault: String, name: String) async throws
+}
+
+public struct SecretsService: SecretsServicing {
+    private let makeClient: @Sendable (URL) -> Client
+
+    public init() {
+        self.init(makeClient: { Client.authenticated(serverURL: $0) })
+    }
+
+    init(makeClient: @escaping @Sendable (URL) -> Client) {
+        self.makeClient = makeClient
+    }
+
+    public func listVaults(accountHandle: String, serverURL: URL) async throws -> [ServerVault] {
+        let response = try await send {
+            try await makeClient(serverURL)
+                .listVaults(.init(path: .init(account_handle: accountHandle)))
+        }
+        switch response {
+        case let .ok(value): return try value.body.json.vaults
+        case let .badRequest(value): throw SecretsServiceError.refused(try value.body.json.message)
+        case let .forbidden(value): throw SecretsServiceError.refused(try value.body.json.message)
+        case let .notFound(value): throw SecretsServiceError.notFound(try value.body.json.message)
+        case .tooManyRequests: throw SecretsServiceError.limited
+        case let .undocumented(statusCode, _): throw SecretsServiceError.unknownError(statusCode)
+        }
+    }
+
+    public func createVault(accountHandle: String, serverURL: URL, name: String) async throws {
+        let response = try await send {
+            try await makeClient(serverURL)
+                .createVault(.init(path: .init(account_handle: accountHandle), body: .json(.init(name: name))))
+        }
+        switch response {
+        case .ok: return
+        case let .badRequest(value): throw SecretsServiceError.refused(try value.body.json.message)
+        case let .forbidden(value): throw SecretsServiceError.refused(try value.body.json.message)
+        case let .notFound(value): throw SecretsServiceError.notFound(try value.body.json.message)
+        case let .unprocessableContent(value): throw SecretsServiceError.refused(try value.body.json.message)
+        case .tooManyRequests: throw SecretsServiceError.limited
+        case let .undocumented(statusCode, _): throw SecretsServiceError.unknownError(statusCode)
+        }
+    }
+
+    public func deleteVault(accountHandle: String, serverURL: URL, name: String) async throws {
+        let response = try await send {
+            try await makeClient(serverURL)
+                .deleteVault(.init(path: .init(account_handle: accountHandle, vault_name: name)))
+        }
+        switch response {
+        case .noContent: return
+        case let .badRequest(value): throw SecretsServiceError.refused(try value.body.json.message)
+        case let .forbidden(value): throw SecretsServiceError.refused(try value.body.json.message)
+        case let .notFound(value): throw SecretsServiceError.notFound(try value.body.json.message)
+        case .tooManyRequests: throw SecretsServiceError.limited
+        case let .undocumented(statusCode, _): throw SecretsServiceError.unknownError(statusCode)
+        }
+    }
+
+    public func connectVault(accountHandle: String, serverURL: URL, name: String, project: String) async throws {
+        let response = try await send {
+            try await makeClient(serverURL)
+                .connectVault(.init(
+                    path: .init(account_handle: accountHandle, vault_name: name),
+                    body: .json(.init(feature: .remote_builds, project: project))
+                ))
+        }
+        switch response {
+        case .ok: return
+        case let .badRequest(value): throw SecretsServiceError.refused(try value.body.json.message)
+        case let .forbidden(value): throw SecretsServiceError.refused(try value.body.json.message)
+        case let .notFound(value): throw SecretsServiceError.notFound(try value.body.json.message)
+        case let .unprocessableContent(value): throw SecretsServiceError.refused(try value.body.json.message)
+        case .tooManyRequests: throw SecretsServiceError.limited
+        case let .undocumented(statusCode, _): throw SecretsServiceError.unknownError(statusCode)
+        }
+    }
+
+    public func disconnectVault(accountHandle: String, serverURL: URL, name: String, project: String) async throws -> [String] {
+        let response = try await send {
+            try await makeClient(serverURL)
+                .disconnectVault(.init(
+                    path: .init(account_handle: accountHandle, vault_name: name),
+                    query: .init(feature: .remote_builds, project: project)
+                ))
+        }
+        switch response {
+        case let .ok(value): return try value.body.json.connections.remote_builds ?? []
+        case let .badRequest(value): throw SecretsServiceError.refused(try value.body.json.message)
+        case let .forbidden(value): throw SecretsServiceError.refused(try value.body.json.message)
+        case let .notFound(value): throw SecretsServiceError.notFound(try value.body.json.message)
+        case let .unprocessableContent(value): throw SecretsServiceError.refused(try value.body.json.message)
+        case .tooManyRequests: throw SecretsServiceError.limited
+        case let .undocumented(statusCode, _): throw SecretsServiceError.unknownError(statusCode)
+        }
+    }
+
+    public func putSecret(
+        accountHandle: String,
+        serverURL: URL,
+        vault: String,
+        name: String,
+        value: String
+    ) async throws {
+        let response = try await send {
+            try await makeClient(serverURL)
+                .putVaultSecret(.init(
+                    path: .init(account_handle: accountHandle, vault_name: vault, secret_name: name),
+                    body: .json(.init(value: value))
+                ))
+        }
+        switch response {
+        case .ok: return
+        case let .badRequest(value): throw SecretsServiceError.refused(try value.body.json.message)
+        case let .forbidden(value): throw SecretsServiceError.refused(try value.body.json.message)
+        case let .notFound(value): throw SecretsServiceError.notFound(try value.body.json.message)
+        case let .unprocessableContent(value): throw SecretsServiceError.refused(try value.body.json.message)
+        case .tooManyRequests: throw SecretsServiceError.limited
+        case let .undocumented(statusCode, _): throw SecretsServiceError.unknownError(statusCode)
+        }
+    }
+
+    public func deleteSecret(accountHandle: String, serverURL: URL, vault: String, name: String) async throws {
+        let response = try await send {
+            try await makeClient(serverURL)
+                .deleteVaultSecret(.init(path: .init(account_handle: accountHandle, vault_name: vault, secret_name: name)))
+        }
+        switch response {
+        case .ok: return
+        case let .badRequest(value): throw SecretsServiceError.refused(try value.body.json.message)
+        case let .forbidden(value): throw SecretsServiceError.refused(try value.body.json.message)
+        case let .notFound(value): throw SecretsServiceError.notFound(try value.body.json.message)
+        case let .unprocessableContent(value): throw SecretsServiceError.refused(try value.body.json.message)
+        case .tooManyRequests: throw SecretsServiceError.limited
+        case let .undocumented(statusCode, _): throw SecretsServiceError.unknownError(statusCode)
+        }
+    }
+
+    /// A proxy's error page in front of Tuist fails the generated client's decoding; report its status instead.
+    private func send<Output>(_ operation: () async throws -> Output) async throws -> Output {
+        do {
+            return try await operation()
+        } catch let error as ClientError {
+            guard let statusCode = error.response?.status.code, statusCode >= 400 else { throw error }
+            throw SecretsServiceError.unknownError(statusCode)
+        }
+    }
+}

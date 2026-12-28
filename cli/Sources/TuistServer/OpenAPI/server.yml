@@ -3871,20 +3871,6 @@ components:
       type: object
       x-struct:
       x-validate:
-    PutRunnerSecret:
-      properties:
-        value:
-          maxLength: 32768
-          minLength: 1
-          type: string
-          x-struct:
-          x-validate:
-      required:
-        - value
-      title: PutRunnerSecret
-      type: object
-      x-struct:
-      x-validate:
     SimulatorRecording:
       additionalProperties: false
       properties:
@@ -20104,36 +20090,6 @@ components:
       type: object
       x-struct:
       x-validate:
-    RunnerSecrets:
-      properties:
-        secrets:
-          items:
-            properties:
-              name:
-                type: string
-                x-struct:
-                x-validate:
-              updated_at:
-                format: date-time
-                type: string
-                x-struct:
-                x-validate:
-            required:
-              - name
-              - updated_at
-            title: RunnerSecret
-            type: object
-            x-struct:
-            x-validate:
-          type: array
-          x-struct:
-          x-validate:
-      required:
-        - secrets
-      title: RunnerSecrets
-      type: object
-      x-struct:
-      x-validate:
     UploadCommitFilesResponse:
       properties:
         reason:
@@ -28190,24 +28146,6 @@ components:
         - remote_blob_transfer_duration_ns
         - upload_drain_duration_ns
       title: CargoBuildCache
-      type: object
-      x-struct:
-      x-validate:
-    RunnerSecret:
-      properties:
-        name:
-          type: string
-          x-struct:
-          x-validate:
-        updated_at:
-          format: date-time
-          type: string
-          x-struct:
-          x-validate:
-      required:
-        - name
-        - updated_at
-      title: RunnerSecret
       type: object
       x-struct:
       x-validate:
@@ -38093,6 +38031,1184 @@ paths:
       summary: Get a build by ID.
       tags:
         - Builds
+  /api/accounts/{account_handle}/vault-events:
+    get:
+      callbacks: {}
+      description: "The log of the account's vaults, newest first: every change, and every job that received a secret or was refused one. It never holds a value. Tokens need the `account:secrets:read` scope."
+      operationId: listVaultEvents
+      parameters:
+        - description: The handle of the account.
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: Only this vault's entries, also once it is deleted.
+          in: query
+          name: vault_name
+          required: false
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: Only entries of secrets with this name, also once they are deleted.
+          in: query
+          name: secret_name
+          required: false
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: Only entries of this type.
+          in: query
+          name: type
+          required: false
+          schema:
+            enum:
+              - vault_created
+              - vault_deleted
+              - connected
+              - disconnected
+              - secret_created
+              - value_changed
+              - secret_deleted
+              - delivered
+              - refused
+            type: string
+            x-struct:
+            x-validate:
+        - description: ''
+          in: query
+          name: page_size
+          required: false
+          schema:
+            default: 20
+            maximum: 100
+            minimum: 1
+            type: integer
+            x-struct:
+            x-validate:
+        - description: The `next_cursor` of the previous page.
+          in: query
+          name: after
+          required: false
+          schema:
+            maximum: 9223372036854775807
+            minimum: 1
+            type: integer
+            x-struct:
+            x-validate:
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                properties:
+                  events:
+                    items:
+                      properties:
+                        commit_sha:
+                          nullable: true
+                          type: string
+                          x-struct:
+                          x-validate:
+                        feature:
+                          nullable: true
+                          type: string
+                          x-struct:
+                          x-validate:
+                        id:
+                          type: integer
+                          x-struct:
+                          x-validate:
+                        inserted_at:
+                          format: date-time
+                          type: string
+                          x-struct:
+                          x-validate:
+                        project:
+                          nullable: true
+                          type: string
+                          x-struct:
+                          x-validate:
+                        repository:
+                          nullable: true
+                          type: string
+                          x-struct:
+                          x-validate:
+                        secret_name:
+                          nullable: true
+                          type: string
+                          x-struct:
+                          x-validate:
+                        source:
+                          description: 'For a change, where it came from: `dashboard`, `cli`, `api`, `mcp` or `system`.'
+                          nullable: true
+                          type: string
+                          x-struct:
+                          x-validate:
+                        token_name:
+                          description: The account token that made the change or started the job.
+                          nullable: true
+                          type: string
+                          x-struct:
+                          x-validate:
+                        type:
+                          description: 'What happened: `vault_created`, `vault_deleted`, `connected`, `disconnected`, `secret_created`, `value_changed`, `secret_deleted`, `delivered`, `refused`. `delivered` and `refused` are builds of a project the vault is connected to: a build is refused when nobody who can manage the secrets started it while signed in.'
+                          type: string
+                          x-struct:
+                          x-validate:
+                        user:
+                          description: The handle of the user who made the change or started the job.
+                          nullable: true
+                          type: string
+                          x-struct:
+                          x-validate:
+                        vault_name:
+                          type: string
+                          x-struct:
+                          x-validate:
+                        workflow_job_id:
+                          description: The runner job.
+                          nullable: true
+                          type: integer
+                          x-struct:
+                          x-validate:
+                      required:
+                        - id
+                        - type
+                        - vault_name
+                        - inserted_at
+                      title: VaultEvent
+                      type: object
+                      x-struct:
+                      x-validate:
+                    type: array
+                    x-struct:
+                    x-validate:
+                  next_cursor:
+                    description: Null on the last page.
+                    nullable: true
+                    type: integer
+                    x-struct:
+                    x-validate:
+                required:
+                  - events
+                  - next_cursor
+                title: VaultEvents
+                type: object
+                x-struct:
+                x-validate:
+          description: Entries
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: The request is invalid
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: No such vault or secret, or runners are not enabled
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: You've made too many unauthorized requests.
+          headers:
+            retry-after:
+              description: Whole seconds to wait before retrying.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+            x-tuist-throttle-reason:
+              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+      summary: List what happened to the account's vaults.
+      tags:
+        - Vaults
+  /api/accounts/{account_handle}/vaults:
+    get:
+      callbacks: {}
+      description: The account's vaults, with the names of their secrets and what receives them. Values are never returned. Tokens need the `account:secrets:read` scope.
+      operationId: listVaults
+      parameters:
+        - description: The handle of the account.
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                properties:
+                  vaults:
+                    items:
+                      properties:
+                        connections:
+                          description: What can receive the vault's secrets, with a key for each feature. Without any, nothing does. More features may be added.
+                          properties:
+                            remote_builds:
+                              description: The handles of the projects whose remote builds receive them. `*` stands for all projects.
+                              items:
+                                type: string
+                                x-struct:
+                                x-validate:
+                              type: array
+                              x-struct:
+                              x-validate:
+                          title: VaultConnections
+                          type: object
+                          x-struct:
+                          x-validate:
+                        name:
+                          type: string
+                          x-struct:
+                          x-validate:
+                        secrets:
+                          items:
+                            properties:
+                              last_used_at:
+                                description: When a job last received it.
+                                format: date-time
+                                nullable: true
+                                type: string
+                                x-struct:
+                                x-validate:
+                              name:
+                                type: string
+                                x-struct:
+                                x-validate:
+                              updated_at:
+                                format: date-time
+                                type: string
+                                x-struct:
+                                x-validate:
+                            required:
+                              - name
+                              - last_used_at
+                              - updated_at
+                            title: VaultSecret
+                            type: object
+                            x-struct:
+                            x-validate:
+                          type: array
+                          x-struct:
+                          x-validate:
+                      required:
+                        - name
+                        - secrets
+                        - connections
+                      title: Vault
+                      type: object
+                      x-struct:
+                      x-validate:
+                    type: array
+                    x-struct:
+                    x-validate:
+                required:
+                  - vaults
+                title: Vaults
+                type: object
+                x-struct:
+                x-validate:
+          description: Vaults
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: The request is invalid
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: No such vault or secret, or runners are not enabled
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: You've made too many unauthorized requests.
+          headers:
+            retry-after:
+              description: Whole seconds to wait before retrying.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+            x-tuist-throttle-reason:
+              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+      summary: List the account's vaults.
+      tags:
+        - Vaults
+    post:
+      callbacks: {}
+      description: Creates an empty vault. Nothing receives its secrets until it is connected. Tokens need the `account:secrets:write` scope.
+      operationId: createVault
+      parameters:
+        - description: The handle of the account.
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              properties:
+                name:
+                  description: Letters, digits, hyphens and underscores, starting with a letter or digit.
+                  maxLength: 64
+                  minLength: 1
+                  type: string
+                  x-struct:
+                  x-validate:
+              required:
+                - name
+              title: CreateVault
+              type: object
+              x-struct:
+              x-validate:
+        description: Vault
+        required: false
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                properties:
+                  connections:
+                    description: What can receive the vault's secrets, with a key for each feature. Without any, nothing does. More features may be added.
+                    properties:
+                      remote_builds:
+                        description: The handles of the projects whose remote builds receive them. `*` stands for all projects.
+                        items:
+                          type: string
+                          x-struct:
+                          x-validate:
+                        type: array
+                        x-struct:
+                        x-validate:
+                    title: VaultConnections
+                    type: object
+                    x-struct:
+                    x-validate:
+                  name:
+                    type: string
+                    x-struct:
+                    x-validate:
+                  secrets:
+                    items:
+                      properties:
+                        last_used_at:
+                          description: When a job last received it.
+                          format: date-time
+                          nullable: true
+                          type: string
+                          x-struct:
+                          x-validate:
+                        name:
+                          type: string
+                          x-struct:
+                          x-validate:
+                        updated_at:
+                          format: date-time
+                          type: string
+                          x-struct:
+                          x-validate:
+                      required:
+                        - name
+                        - last_used_at
+                        - updated_at
+                      title: VaultSecret
+                      type: object
+                      x-struct:
+                      x-validate:
+                    type: array
+                    x-struct:
+                    x-validate:
+                required:
+                  - name
+                  - secrets
+                  - connections
+                title: Vault
+                type: object
+                x-struct:
+                x-validate:
+          description: The vault
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: The request is invalid
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: No such vault or secret, or runners are not enabled
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: The change is invalid
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: You've made too many unauthorized requests.
+          headers:
+            retry-after:
+              description: Whole seconds to wait before retrying.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+            x-tuist-throttle-reason:
+              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+      summary: Create a vault.
+      tags:
+        - Vaults
+  /api/accounts/{account_handle}/vaults/{vault_name}:
+    delete:
+      callbacks: {}
+      description: Deletes the vault with its secrets and connections. Its log stays. Tokens need the `account:secrets:write` scope.
+      operationId: deleteVault
+      parameters:
+        - description: The handle of the account.
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: The vault's name.
+          in: path
+          name: vault_name
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+      responses:
+        '204':
+          description: The vault was deleted
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: The request is invalid
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: No such vault or secret, or runners are not enabled
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: You've made too many unauthorized requests.
+          headers:
+            retry-after:
+              description: Whole seconds to wait before retrying.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+            x-tuist-throttle-reason:
+              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+      summary: Delete a vault.
+      tags:
+        - Vaults
+  /api/accounts/{account_handle}/vaults/{vault_name}/connections:
+    delete:
+      callbacks: {}
+      description: Takes a connection from the vault. One it doesn't have is refused. While the vault is connected to `*`, every project still receives its secrets. Tokens need the `account:secrets:write` scope.
+      operationId: disconnectVault
+      parameters:
+        - description: The handle of the account.
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: The vault's name.
+          in: path
+          name: vault_name
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: ''
+          in: query
+          name: feature
+          required: true
+          schema:
+            description: The feature whose jobs receive the secrets.
+            enum:
+              - remote_builds
+            type: string
+            x-struct:
+            x-validate:
+        - description: ''
+          in: query
+          name: project
+          required: true
+          schema:
+            description: The handle of the project whose remote builds receive the secrets, or `*` for all of them.
+            type: string
+            x-struct:
+            x-validate:
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                properties:
+                  connections:
+                    description: What can receive the vault's secrets, with a key for each feature. Without any, nothing does. More features may be added.
+                    properties:
+                      remote_builds:
+                        description: The handles of the projects whose remote builds receive them. `*` stands for all projects.
+                        items:
+                          type: string
+                          x-struct:
+                          x-validate:
+                        type: array
+                        x-struct:
+                        x-validate:
+                    title: VaultConnections
+                    type: object
+                    x-struct:
+                    x-validate:
+                  name:
+                    type: string
+                    x-struct:
+                    x-validate:
+                  secrets:
+                    items:
+                      properties:
+                        last_used_at:
+                          description: When a job last received it.
+                          format: date-time
+                          nullable: true
+                          type: string
+                          x-struct:
+                          x-validate:
+                        name:
+                          type: string
+                          x-struct:
+                          x-validate:
+                        updated_at:
+                          format: date-time
+                          type: string
+                          x-struct:
+                          x-validate:
+                      required:
+                        - name
+                        - last_used_at
+                        - updated_at
+                      title: VaultSecret
+                      type: object
+                      x-struct:
+                      x-validate:
+                    type: array
+                    x-struct:
+                    x-validate:
+                required:
+                  - name
+                  - secrets
+                  - connections
+                title: Vault
+                type: object
+                x-struct:
+                x-validate:
+          description: The vault
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: The request is invalid
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: No such vault or secret, or runners are not enabled
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: The change is invalid
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: You've made too many unauthorized requests.
+          headers:
+            retry-after:
+              description: Whole seconds to wait before retrying.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+            x-tuist-throttle-reason:
+              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+      summary: Disconnect a vault.
+      tags:
+        - Vaults
+    post:
+      callbacks: {}
+      description: "Lets a project's jobs receive the vault's secrets, now and as they change. Only remote builds started by someone signed in who can manage the account's secrets receive them. Only someone signed in can connect a vault, not an account token."
+      operationId: connectVault
+      parameters:
+        - description: The handle of the account.
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: The vault's name.
+          in: path
+          name: vault_name
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              properties:
+                feature:
+                  description: The feature whose jobs receive the secrets.
+                  enum:
+                    - remote_builds
+                  type: string
+                  x-struct:
+                  x-validate:
+                project:
+                  description: The handle of the project whose remote builds receive the secrets, or `*` for all of them.
+                  type: string
+                  x-struct:
+                  x-validate:
+              required:
+                - feature
+                - project
+              title: ConnectVault
+              type: object
+              x-struct:
+              x-validate:
+        description: Connection
+        required: false
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                properties:
+                  connections:
+                    description: What can receive the vault's secrets, with a key for each feature. Without any, nothing does. More features may be added.
+                    properties:
+                      remote_builds:
+                        description: The handles of the projects whose remote builds receive them. `*` stands for all projects.
+                        items:
+                          type: string
+                          x-struct:
+                          x-validate:
+                        type: array
+                        x-struct:
+                        x-validate:
+                    title: VaultConnections
+                    type: object
+                    x-struct:
+                    x-validate:
+                  name:
+                    type: string
+                    x-struct:
+                    x-validate:
+                  secrets:
+                    items:
+                      properties:
+                        last_used_at:
+                          description: When a job last received it.
+                          format: date-time
+                          nullable: true
+                          type: string
+                          x-struct:
+                          x-validate:
+                        name:
+                          type: string
+                          x-struct:
+                          x-validate:
+                        updated_at:
+                          format: date-time
+                          type: string
+                          x-struct:
+                          x-validate:
+                      required:
+                        - name
+                        - last_used_at
+                        - updated_at
+                      title: VaultSecret
+                      type: object
+                      x-struct:
+                      x-validate:
+                    type: array
+                    x-struct:
+                    x-validate:
+                required:
+                  - name
+                  - secrets
+                  - connections
+                title: Vault
+                type: object
+                x-struct:
+                x-validate:
+          description: The vault
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: The request is invalid
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: No such vault or secret, or runners are not enabled
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: The change is invalid
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: You've made too many unauthorized requests.
+          headers:
+            retry-after:
+              description: Whole seconds to wait before retrying.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+            x-tuist-throttle-reason:
+              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+      summary: Connect a vault.
+      tags:
+        - Vaults
+  /api/accounts/{account_handle}/vaults/{vault_name}/secrets/{secret_name}:
+    delete:
+      callbacks: {}
+      description: Deletes the vault's secret. Its log stays. Tokens need the `account:secrets:write` scope.
+      operationId: deleteVaultSecret
+      parameters:
+        - description: The handle of the account.
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: The vault's name.
+          in: path
+          name: vault_name
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: The secret's name, which is the environment variable jobs see.
+          in: path
+          name: secret_name
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                properties:
+                  connections:
+                    description: What can receive the vault's secrets, with a key for each feature. Without any, nothing does. More features may be added.
+                    properties:
+                      remote_builds:
+                        description: The handles of the projects whose remote builds receive them. `*` stands for all projects.
+                        items:
+                          type: string
+                          x-struct:
+                          x-validate:
+                        type: array
+                        x-struct:
+                        x-validate:
+                    title: VaultConnections
+                    type: object
+                    x-struct:
+                    x-validate:
+                  name:
+                    type: string
+                    x-struct:
+                    x-validate:
+                  secrets:
+                    items:
+                      properties:
+                        last_used_at:
+                          description: When a job last received it.
+                          format: date-time
+                          nullable: true
+                          type: string
+                          x-struct:
+                          x-validate:
+                        name:
+                          type: string
+                          x-struct:
+                          x-validate:
+                        updated_at:
+                          format: date-time
+                          type: string
+                          x-struct:
+                          x-validate:
+                      required:
+                        - name
+                        - last_used_at
+                        - updated_at
+                      title: VaultSecret
+                      type: object
+                      x-struct:
+                      x-validate:
+                    type: array
+                    x-struct:
+                    x-validate:
+                required:
+                  - name
+                  - secrets
+                  - connections
+                title: Vault
+                type: object
+                x-struct:
+                x-validate:
+          description: The vault
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: The request is invalid
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: No such vault or secret, or runners are not enabled
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: The change is invalid
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: You've made too many unauthorized requests.
+          headers:
+            retry-after:
+              description: Whole seconds to wait before retrying.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+            x-tuist-throttle-reason:
+              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+      summary: Delete a secret.
+      tags:
+        - Vaults
+    put:
+      callbacks: {}
+      description: Stores an encrypted value in the vault. Jobs that receive it see it as an environment variable, masked in their logs. Tokens need the `account:secrets:write` scope and can only change the value of a secret that exists. Only someone signed in can create one.
+      operationId: putVaultSecret
+      parameters:
+        - description: The handle of the account.
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: The vault's name.
+          in: path
+          name: vault_name
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: The secret's name, which is the environment variable jobs see.
+          in: path
+          name: secret_name
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              properties:
+                value:
+                  maxLength: 32768
+                  minLength: 1
+                  type: string
+                  x-struct:
+                  x-validate:
+              required:
+                - value
+              title: PutVaultSecret
+              type: object
+              x-struct:
+              x-validate:
+        description: Secret
+        required: false
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                properties:
+                  connections:
+                    description: What can receive the vault's secrets, with a key for each feature. Without any, nothing does. More features may be added.
+                    properties:
+                      remote_builds:
+                        description: The handles of the projects whose remote builds receive them. `*` stands for all projects.
+                        items:
+                          type: string
+                          x-struct:
+                          x-validate:
+                        type: array
+                        x-struct:
+                        x-validate:
+                    title: VaultConnections
+                    type: object
+                    x-struct:
+                    x-validate:
+                  name:
+                    type: string
+                    x-struct:
+                    x-validate:
+                  secrets:
+                    items:
+                      properties:
+                        last_used_at:
+                          description: When a job last received it.
+                          format: date-time
+                          nullable: true
+                          type: string
+                          x-struct:
+                          x-validate:
+                        name:
+                          type: string
+                          x-struct:
+                          x-validate:
+                        updated_at:
+                          format: date-time
+                          type: string
+                          x-struct:
+                          x-validate:
+                      required:
+                        - name
+                        - last_used_at
+                        - updated_at
+                      title: VaultSecret
+                      type: object
+                      x-struct:
+                      x-validate:
+                    type: array
+                    x-struct:
+                    x-validate:
+                required:
+                  - name
+                  - secrets
+                  - connections
+                title: Vault
+                type: object
+                x-struct:
+                x-validate:
+          description: The vault
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: The request is invalid
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: No such vault or secret, or runners are not enabled
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: The change is invalid
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: You've made too many unauthorized requests.
+          headers:
+            retry-after:
+              description: Whole seconds to wait before retrying.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+            x-tuist-throttle-reason:
+              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+      summary: Create or change a secret.
+      tags:
+        - Vaults
   /api/accounts/{account_handle}/webhooks/{webhook_endpoint_id}/delivery-attempts/{delivery_attempt_id}:
     get:
       callbacks: {}
@@ -59889,7 +61005,7 @@ paths:
     post:
       callbacks: {}
       description: |
-        Queues `tuist xcodebuild build` or `test` for a scheme of a project at `commit_sha`, what `tuist xcodebuild --remote` submits. The server writes the job's script: it checks out the commit, from the bundle uploaded with `source_id` when `source_bundle` is true and otherwise from the project's connected GitHub repository, applies the uploaded working-tree patch, runs the repository's `[remote.macos] prepare` script (`[sandbox.macos] boot` by default), `tuist install` and `tuist generate` for a Tuist project, and then `tuist xcodebuild`. The job receives the account's build secrets as environment variables.
+        Queues `tuist xcodebuild build` or `test` for a scheme of a project at `commit_sha`, what `tuist xcodebuild --remote` submits. The server writes the job's script: it checks out the commit, from the bundle uploaded with `source_id` when `source_bundle` is true and otherwise from the project's connected GitHub repository, applies the uploaded working-tree patch, runs the repository's `[remote.macos] prepare` script (`[sandbox.macos] boot` by default), `tuist install` and `tuist generate` for a Tuist project, and then `tuist xcodebuild`. The job receives the secrets of the vaults connected to the project as environment variables when someone signed in who can manage the account's secrets starts it.
 
         The job runs on the account's macOS runner profile whose Xcode (and macOS, when pinned) matches the `[sandbox.macos]` table of `config`, or of the repository's `tuist.toml` on its default branch when `config` is absent, or on the first macOS profile by name. Follow it with `getRunnerJob` and `listRunnerJobLogs`, and stop it with `cancelRunnerJob`.
 
@@ -69081,91 +70197,6 @@ paths:
       summary: Read a sandbox's egress log.
       tags:
         - Sandboxes
-  /api/accounts/{account_handle}/runners/secrets:
-    get:
-      callbacks: {}
-      description: The names of the secrets the account's remote builds receive as environment variables. Values are never returned.
-      operationId: listRunnerSecrets
-      parameters:
-        - description: The account handle.
-          in: path
-          name: account_handle
-          required: true
-          schema:
-            type: string
-            x-struct:
-            x-validate:
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                properties:
-                  secrets:
-                    items:
-                      properties:
-                        name:
-                          type: string
-                          x-struct:
-                          x-validate:
-                        updated_at:
-                          format: date-time
-                          type: string
-                          x-struct:
-                          x-validate:
-                      required:
-                        - name
-                        - updated_at
-                      title: RunnerSecret
-                      type: object
-                      x-struct:
-                      x-validate:
-                    type: array
-                    x-struct:
-                    x-validate:
-                required:
-                  - secrets
-                title: RunnerSecrets
-                type: object
-                x-struct:
-                x-validate:
-          description: Build secrets
-        '403':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-          description: Forbidden
-        '404':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-          description: Runners are not enabled
-        '429':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-          description: You've made too many unauthorized requests.
-          headers:
-            retry-after:
-              description: Whole seconds to wait before retrying.
-              schema:
-                type: string
-                x-struct:
-                x-validate:
-              style: simple
-            x-tuist-throttle-reason:
-              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
-              schema:
-                type: string
-                x-struct:
-                x-validate:
-              style: simple
-      summary: List the account's build secrets.
-      tags:
-        - Runners
   /api/projects/{account_handle}/{project_handle}/bundles/{bundle_id}:
     get:
       callbacks: {}
@@ -92586,171 +93617,6 @@ paths:
       summary: List observed packages using the project's build system, 50 per page
       tags:
         - Dependencies
-  /api/accounts/{account_handle}/runners/secrets/{name}:
-    delete:
-      callbacks: {}
-      operationId: deleteRunnerSecret
-      parameters:
-        - description: The account handle.
-          in: path
-          name: account_handle
-          required: true
-          schema:
-            type: string
-            x-struct:
-            x-validate:
-        - description: The secret's name, an environment variable name.
-          in: path
-          name: name
-          required: true
-          schema:
-            type: string
-            x-struct:
-            x-validate:
-      responses:
-        '204':
-          description: The secret was deleted
-        '403':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-          description: Forbidden
-        '404':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-          description: No such secret, or runners are not enabled
-        '429':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-          description: You've made too many unauthorized requests.
-          headers:
-            retry-after:
-              description: Whole seconds to wait before retrying.
-              schema:
-                type: string
-                x-struct:
-                x-validate:
-              style: simple
-            x-tuist-throttle-reason:
-              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
-              schema:
-                type: string
-                x-struct:
-                x-validate:
-              style: simple
-      summary: Delete a build secret.
-      tags:
-        - Runners
-    put:
-      callbacks: {}
-      description: Stores an encrypted secret that the account's remote builds receive as an environment variable of the same name when a runner picks them up, masked in their logs. Use it for credentials private dependencies need, such as a token a prepare script writes to ~/.netrc.
-      operationId: putRunnerSecret
-      parameters:
-        - description: The account handle.
-          in: path
-          name: account_handle
-          required: true
-          schema:
-            type: string
-            x-struct:
-            x-validate:
-        - description: The secret's name, an environment variable name.
-          in: path
-          name: name
-          required: true
-          schema:
-            type: string
-            x-struct:
-            x-validate:
-      requestBody:
-        content:
-          application/json:
-            schema:
-              properties:
-                value:
-                  maxLength: 32768
-                  minLength: 1
-                  type: string
-                  x-struct:
-                  x-validate:
-              required:
-                - value
-              title: PutRunnerSecret
-              type: object
-              x-struct:
-              x-validate:
-        description: Secret
-        required: false
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                properties:
-                  name:
-                    type: string
-                    x-struct:
-                    x-validate:
-                  updated_at:
-                    format: date-time
-                    type: string
-                    x-struct:
-                    x-validate:
-                required:
-                  - name
-                  - updated_at
-                title: RunnerSecret
-                type: object
-                x-struct:
-                x-validate:
-          description: The stored secret
-        '403':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-          description: Forbidden
-        '404':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-          description: Runners are not enabled
-        '422':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-          description: The name or value is invalid, or the account has 100 secrets
-        '429':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-          description: You've made too many unauthorized requests.
-          headers:
-            retry-after:
-              description: Whole seconds to wait before retrying.
-              schema:
-                type: string
-                x-struct:
-                x-validate:
-              style: simple
-            x-tuist-throttle-reason:
-              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
-              schema:
-                type: string
-                x-struct:
-                x-validate:
-              style: simple
-      summary: Create or replace a build secret.
-      tags:
-        - Runners
   /api/me/push-devices/{installation_id}:
     delete:
       callbacks: {}
