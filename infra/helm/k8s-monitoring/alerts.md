@@ -5492,9 +5492,17 @@ The [Symptoms](../../../symptoms/README.md) evaluator replaces alert rules,
 but its README ("Backstops and watching the watcher") keeps these outside it
 until its shadow precision covers them. They live in
 [`symptoms-backstop-alert-rules.json`](symptoms-backstop-alert-rules.json),
-group `Production availability`, read Grafana Cloud's own Prometheus
-(`grafanacloud-prom`, never Pulse), page through `Incidents`, and are tested by
-`test-symptoms-alerts.sh`. The remaining backstop, the oldest available job
+group `Production availability`, page through `Incidents`, and are tested by
+`test-symptoms-alerts.sh`. The two ingress fast-burn rules read Tuist Pulse
+Metrics (`cg3i1jh2k1v5sb`), since no cluster metric reaches Grafana Cloud after
+November 17, and treat a query error as Normal like the other paging rules on
+Pulse; they were created on 2026-12-28. The cache rule multiplies by
+`(... > bool 1)` instead of `and on (...)`, which Pulse cannot plan. A 7-day
+backtest (21 to 28 December) paged the server rule once, at 08:20 UTC on
+22 December alongside **Tuist production HTTP 5xx rate high**, and never the
+cache rule (highest hourly burn 0.15). The registry and Kura region probe rules
+read Grafana Cloud, where Synthetic Monitoring writes, and are not created yet:
+their checks do not exist. The remaining backstop, the oldest available job
 age on `process_xcresult`, already exists as **Remote processing queue has no
 consumer**, so it is not repeated here.
 
@@ -10717,9 +10725,12 @@ rejection rule goes quiet instead of firing.
 
 Watching the watcher: the [Symptoms](../../../symptoms/README.md) evaluator
 runs in `symptoms-production` and exports its heartbeat and coverage, which
-alloy-metrics scrapes to Grafana Cloud. These rules read Grafana Cloud's own
-Prometheus (`grafanacloud-prom`), outside the cluster being watched, so they
-keep working when the cluster or Pulse does not. They live in
+alloy-metrics scrapes to production's Pulse. Since November 17 no cluster
+metric reaches Grafana Cloud's Prometheus, so these rules read Tuist Pulse
+Metrics (`cg3i1jh2k1v5sb`). Grafana Cloud still evaluates them outside the
+cluster, and they keep their last state on a query error like the other Pulse
+rules: the Pulse watchdogs (`pulse-grafana.md`, "Error states") alert when
+Pulse or its tunnel is unreachable. They live in
 [`symptoms-alert-rules.json`](symptoms-alert-rules.json), group `Symptoms`,
 production only, severity warning with policy routing while production paging
 is off. Pin the two heartbeat rules to `Incidents` when
@@ -10730,7 +10741,7 @@ heartbeat fires at once. `test-symptoms-alerts.sh` tests the PromQL rules.
 | Rule | uid | Query (A) | Fires when |
 | --- | --- | --- | --- |
 | Symptoms evaluator has no successful window | `symptoms-heartbeat-stale` | `time() - max by (cluster) (symptoms_pipeline_last_success_timestamp_seconds{cluster="tuist-production", window_seconds="60"})` | A > 600 for 1 minute |
-| Symptoms evaluator heartbeat missing | `symptoms-heartbeat-missing` | `absent_over_time(symptoms_pipeline_last_success_timestamp_seconds{cluster="tuist-production", window_seconds="60"}[10m])` | A > 0 |
+| Symptoms evaluator heartbeat missing | `symptoms-heartbeat-missing` | `(sum(count_over_time(symptoms_pipeline_last_success_timestamp_seconds{cluster="tuist-production", window_seconds="60"}[10m])) or vector(0)) + 0` | A < 1 |
 | Symptoms evaluator database unreachable | `symptoms-down` | `min by (cluster) (symptoms_up{cluster="tuist-production"})` | A < 1 for 5 minutes |
 | Symptoms evidence coverage low | `symptoms-coverage-low` | `min by (cluster) (symptoms_coverage_ratio{cluster="tuist-production"})` | A < 0.9 for 15 minutes |
 | Symptoms evaluator watches nothing | `symptoms-nothing-watched` | `min by (cluster) (clamp_max(symptoms_sources_configured{cluster="tuist-production"}, 1) * clamp_max(symptoms_entities_expected{cluster="tuist-production"}, 1))` | A < 1 for 15 minutes |
@@ -10738,8 +10749,15 @@ heartbeat fires at once. `test-symptoms-alerts.sh` tests the PromQL rules.
 | Symptoms streams disabled | `symptoms-streams-disabled` | `max by (cluster) (symptoms_streams_disabled{cluster="tuist-production"})` | A > 0 for 30 minutes |
 | Symptoms sees Pulse lagging | `symptoms-pipeline-lag` | `max by (cluster) (symptoms_pipeline_lag_seconds{cluster="tuist-production", window_seconds="60"})` | A > 300 for 10 minutes |
 
-The thresholds are starting points chosen before the evaluator ran; re-derive
-them from a week of its metrics.
+Pulse returns nothing for `absent_over_time()`, so the missing-heartbeat rule
+counts samples instead and carries a static `cluster` label.
+
+The thresholds are starting points chosen before the evaluator ran. A week of
+production's metrics (21 to 28 December) breaks four of them, so those rules
+are paused until their thresholds are re-derived: coverage sat near 0.05,
+`span_edges` kept `symptoms_streams_disabled` at 1, the 1-minute lag ran 500
+to 1,400 seconds and source freshness 400 to 3,000 seconds. The heartbeat,
+missing-heartbeat, database and nothing-watched rules run.
 
 #### Symptoms evaluator has no successful window
 

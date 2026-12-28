@@ -1,14 +1,14 @@
 [
   {
     "annotations": {
-      "description": "symptoms_pipeline_last_success_timestamp_seconds{window_seconds=\"60\"} has not moved for over 10 minutes: the evaluator is running but no 1-minute window finishes, so nothing reaches the board or pages. Read the evaluator's logs in symptoms-production and its Oban jobs; check Pulse and Grafana Cloud reachability (the coverage and freshness rules say which input stopped).",
+      "description": "symptoms_pipeline_last_success_timestamp_seconds{window_seconds=\"60\"} has not moved for over 10 minutes: the evaluator is running but no 1-minute window finishes, so nothing reaches the board or pages. Read the evaluator's logs in symptoms-production and its Oban jobs; check Pulse reachability (the coverage and freshness rules say which input stopped).",
       "runbook_url": "https://github.com/tuist/tuist/blob/main/infra/helm/k8s-monitoring/alerts.md#symptoms-evaluator-has-no-successful-window",
       "summary": "The Symptoms evaluator in {{ $labels.cluster }} has not completed a window for {{ $values.A.Value | humanizeDuration }}"
     },
     "condition": "C",
     "data": [
       {
-        "datasourceUid": "grafanacloud-prom",
+        "datasourceUid": "cg3i1jh2k1v5sb",
         "model": {
           "editorMode": "code",
           "expr": "time() - max by (cluster) (symptoms_pipeline_last_success_timestamp_seconds{cluster=\"tuist-production\", window_seconds=\"60\"})",
@@ -70,7 +70,7 @@
         }
       }
     ],
-    "execErrState": "Error",
+    "execErrState": "KeepLast",
     "folderUID": "df5dn1g4rckxsf",
     "for": "1m",
     "isPaused": false,
@@ -86,17 +86,17 @@
   },
   {
     "annotations": {
-      "description": "No symptoms_pipeline_last_success_timestamp_seconds{window_seconds=\"60\"} sample reached Grafana Cloud in 10 minutes. Either the evaluator is down (kubectl -n symptoms-production get pods), its database is unreachable (the evaluator down rule, on symptoms_up), its metrics are not scraped (prometheus.io/scrape on the pod, the symptoms NetworkPolicy's observability ingress), or the cluster's collectors are down, which the collector rules cover.",
+      "description": "No symptoms_pipeline_last_success_timestamp_seconds{window_seconds=\"60\"} sample reached Pulse in 10 minutes. Either the evaluator is down (kubectl -n symptoms-production get pods), its database is unreachable (the evaluator down rule, on symptoms_up), its metrics are not scraped (prometheus.io/scrape on the pod, the symptoms NetworkPolicy's observability ingress), or the cluster's collectors are down, which the collector rules cover.",
       "runbook_url": "https://github.com/tuist/tuist/blob/main/infra/helm/k8s-monitoring/alerts.md#symptoms-evaluator-heartbeat-missing",
-      "summary": "Grafana Cloud has received no Symptoms evaluator heartbeat from tuist-production for 10 minutes"
+      "summary": "Pulse has received no Symptoms evaluator heartbeat from tuist-production for 10 minutes"
     },
     "condition": "C",
     "data": [
       {
-        "datasourceUid": "grafanacloud-prom",
+        "datasourceUid": "cg3i1jh2k1v5sb",
         "model": {
           "editorMode": "code",
-          "expr": "absent_over_time(symptoms_pipeline_last_success_timestamp_seconds{cluster=\"tuist-production\", window_seconds=\"60\"}[10m])",
+          "expr": "(sum(count_over_time(symptoms_pipeline_last_success_timestamp_seconds{cluster=\"tuist-production\", window_seconds=\"60\"}[10m])) or vector(0)) + 0",
           "instant": true,
           "intervalMs": 1000,
           "legendFormat": "__auto",
@@ -118,9 +118,9 @@
             {
               "evaluator": {
                 "params": [
-                  0
+                  1
                 ],
-                "type": "gt"
+                "type": "lt"
               },
               "operator": {
                 "type": "and"
@@ -155,13 +155,14 @@
         }
       }
     ],
-    "execErrState": "Error",
+    "execErrState": "KeepLast",
     "folderUID": "df5dn1g4rckxsf",
     "for": "0s",
     "isPaused": false,
     "keep_firing_for": "0s",
     "labels": {
-      "severity": "warning"
+      "severity": "warning",
+      "cluster": "tuist-production"
     },
     "noDataState": "OK",
     "orgID": 1,
@@ -178,7 +179,7 @@
     "condition": "C",
     "data": [
       {
-        "datasourceUid": "grafanacloud-prom",
+        "datasourceUid": "cg3i1jh2k1v5sb",
         "model": {
           "editorMode": "code",
           "expr": "min by (cluster) (symptoms_up{cluster=\"tuist-production\"})",
@@ -240,7 +241,7 @@
         }
       }
     ],
-    "execErrState": "Error",
+    "execErrState": "KeepLast",
     "folderUID": "df5dn1g4rckxsf",
     "for": "5m",
     "isPaused": false,
@@ -263,7 +264,7 @@
     "condition": "C",
     "data": [
       {
-        "datasourceUid": "grafanacloud-prom",
+        "datasourceUid": "cg3i1jh2k1v5sb",
         "model": {
           "editorMode": "code",
           "expr": "min by (cluster) (symptoms_coverage_ratio{cluster=\"tuist-production\"})",
@@ -325,10 +326,10 @@
         }
       }
     ],
-    "execErrState": "Error",
+    "execErrState": "KeepLast",
     "folderUID": "df5dn1g4rckxsf",
     "for": "15m",
-    "isPaused": false,
+    "isPaused": true,
     "keep_firing_for": "0s",
     "labels": {
       "severity": "warning"
@@ -348,7 +349,7 @@
     "condition": "C",
     "data": [
       {
-        "datasourceUid": "grafanacloud-prom",
+        "datasourceUid": "cg3i1jh2k1v5sb",
         "model": {
           "editorMode": "code",
           "expr": "min by (cluster) (clamp_max(symptoms_sources_configured{cluster=\"tuist-production\"}, 1) * clamp_max(symptoms_entities_expected{cluster=\"tuist-production\"}, 1))",
@@ -410,7 +411,7 @@
         }
       }
     ],
-    "execErrState": "Error",
+    "execErrState": "KeepLast",
     "folderUID": "df5dn1g4rckxsf",
     "for": "15m",
     "isPaused": false,
@@ -426,14 +427,14 @@
   },
   {
     "annotations": {
-      "description": "The newest input the evaluator has from {{ $labels.source }} is over 15 minutes old. Every entity fed only by it reads unknown. For Pulse sources compare with the Pulse pipeline rules (lag and the Grafana Cloud comparison); for metrics check the Grafana Cloud read token; for Kubernetes events the events watch and its RBAC.",
+      "description": "The newest input the evaluator has from {{ $labels.source }} is over 15 minutes old. Every entity fed only by it reads unknown. For Pulse sources compare with the Pulse pipeline rules (lag and the Grafana Cloud comparison); for metrics check the Pulse read token; for Kubernetes events the events watch and its RBAC.",
       "runbook_url": "https://github.com/tuist/tuist/blob/main/infra/helm/k8s-monitoring/alerts.md#symptoms-input-stale",
       "summary": "Symptoms source {{ $labels.source }} in {{ $labels.cluster }} is {{ $values.A.Value | humanizeDuration }} old"
     },
     "condition": "C",
     "data": [
       {
-        "datasourceUid": "grafanacloud-prom",
+        "datasourceUid": "cg3i1jh2k1v5sb",
         "model": {
           "editorMode": "code",
           "expr": "max by (cluster, source) (symptoms_source_freshness_seconds{cluster=\"tuist-production\"})",
@@ -495,10 +496,10 @@
         }
       }
     ],
-    "execErrState": "Error",
+    "execErrState": "KeepLast",
     "folderUID": "df5dn1g4rckxsf",
     "for": "5m",
-    "isPaused": false,
+    "isPaused": true,
     "keep_firing_for": "0s",
     "labels": {
       "severity": "warning"
@@ -518,7 +519,7 @@
     "condition": "C",
     "data": [
       {
-        "datasourceUid": "grafanacloud-prom",
+        "datasourceUid": "cg3i1jh2k1v5sb",
         "model": {
           "editorMode": "code",
           "expr": "max by (cluster) (symptoms_streams_disabled{cluster=\"tuist-production\"})",
@@ -580,10 +581,10 @@
         }
       }
     ],
-    "execErrState": "Error",
+    "execErrState": "KeepLast",
     "folderUID": "df5dn1g4rckxsf",
     "for": "30m",
-    "isPaused": false,
+    "isPaused": true,
     "keep_firing_for": "0s",
     "labels": {
       "severity": "warning"
@@ -603,7 +604,7 @@
     "condition": "C",
     "data": [
       {
-        "datasourceUid": "grafanacloud-prom",
+        "datasourceUid": "cg3i1jh2k1v5sb",
         "model": {
           "editorMode": "code",
           "expr": "max by (cluster) (symptoms_pipeline_lag_seconds{cluster=\"tuist-production\", window_seconds=\"60\"})",
@@ -665,10 +666,10 @@
         }
       }
     ],
-    "execErrState": "Error",
+    "execErrState": "KeepLast",
     "folderUID": "df5dn1g4rckxsf",
     "for": "10m",
-    "isPaused": false,
+    "isPaused": true,
     "keep_firing_for": "0s",
     "labels": {
       "severity": "warning"

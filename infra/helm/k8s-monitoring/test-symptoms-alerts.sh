@@ -10,7 +10,13 @@ watchers="${directory}/symptoms-alert-rules.json"
 backstops="${directory}/symptoms-backstop-alert-rules.json"
 
 jq -e -s 'add | all(.[];
-  .noDataState == "OK" and .execErrState == "Error" and (.labels.severity | IN("warning", "critical")) and
+  .noDataState == "OK" and (.labels.severity | IN("warning", "critical")) and
+  # Rules on Pulse keep their last state on a query error, as the other Pulse
+  # rules do; the Pulse watchdogs alert when Pulse itself is unreachable.
+  # Paging rules on Pulse treat a query error as Normal instead, as the other
+  # Incidents rules on Pulse do (pulse-grafana.md, "Error states").
+  .execErrState == (if .data[0].datasourceUid != "cg3i1jh2k1v5sb" then "Error"
+    elif .labels.severity == "critical" then "OK" else "KeepLast" end) and
   (if .labels.severity == "critical"
    then .notification_settings.receiver == "Incidents" and (.labels.affected_service | type == "string")
    else has("notification_settings") | not end))' "${watchers}" "${backstops}" >/dev/null
@@ -20,7 +26,7 @@ jq -e 'map(select(.uid | startswith("symptoms-pulse-"))) | length == 2 and all(.
 # A threshold rule is "A <op> value"; the burn-rate rules are "A > 14.4 and
 # B > 14.4" over the same labels.
 jq -s '{groups: [{name: "Symptoms", interval: "1m", rules: (add | map(
-  select(.data | all(.datasourceUid | IN("grafanacloud-prom", "__expr__")))) | map(
+  select(.data | all(.datasourceUid | IN("grafanacloud-prom", "cg3i1jh2k1v5sb", "__expr__")))) | map(
   (.data | map({(.refId): .model}) | add) as $q |
   ($q[.condition]) as $c |
   {alert: .uid, for: .for, labels: .labels, expr:
@@ -50,7 +56,9 @@ jq -n --arg rules "${temporary}/rules.json" '
     # Only the 1-minute pipeline is the heartbeat.
     ["heartbeat_other_window_stuck", "symptoms-heartbeat-stale", [["\(hb("60")),\(p)}", "0+60x60"], ["\(hb("300")),\(p)}", "0x60"]], null],
     ["heartbeat_present", "symptoms-heartbeat-missing", [["\(hb("60")),\(p)}", "0+60x60"]], null],
-    ["heartbeat_absent", "symptoms-heartbeat-missing", [["\(hb("300")),\(p)}", "0+60x60"], ["symptoms_up{\(p)}", "0x60"]], {cluster: "tuist-production", window_seconds: "60"}],
+    ["heartbeat_absent", "symptoms-heartbeat-missing", [["\(hb("300")),\(p)}", "0+60x60"], ["symptoms_up{\(p)}", "0x60"]], {}],
+    # The heartbeat stops mid-test: fires once 10 minutes pass without it.
+    ["heartbeat_stops", "symptoms-heartbeat-missing", [["\(hb("60")),\(p)}", "0+60x20"]], {}],
     ["up", "symptoms-down", [["symptoms_up{\(p)}", "1x60"]], null],
     ["database_down", "symptoms-down", [["symptoms_up{\(p)}", "1x10 0x50"]], {cluster: "tuist-production"}],
     ["coverage_ok", "symptoms-coverage-low", [["symptoms_coverage_ratio{\(p)}", "0.95x60"]], null],
