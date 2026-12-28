@@ -14,8 +14,9 @@ defmodule TuistWeb.UserPermissionsLive do
   Images and Luft workspaces stay with admins, as before roles held permissions.
   `Tuist.Accounts.OrganizationRole` refuses to store those five.
 
-  Saving writes the role's `Tuist.Accounts.OrganizationRole` row, which
-  `Tuist.Authorization.Access` reads on the next request.
+  Each switch saves as it is flipped, to the role's
+  `Tuist.Accounts.OrganizationRole` row, which `Tuist.Authorization.Access`
+  reads on the next request. Resetting to the defaults saves at once too.
   """
   use TuistWeb, :live_view
   use Noora
@@ -47,7 +48,8 @@ defmodule TuistWeb.UserPermissionsLive do
         head_title: "#{dgettext("dashboard_account", "User permissions")} · #{account.name} · Tuist",
         organization: organization,
         can_edit?: may_edit?(user, account),
-        save_error: nil
+        save_error: nil,
+        failed_saves: 0
       )
       |> load_role()
 
@@ -55,26 +57,21 @@ defmodule TuistWeb.UserPermissionsLive do
   end
 
   @impl true
-  def handle_event("toggle", %{"switch" => switch_id}, %{assigns: %{can_edit?: true, draft: draft}} = socket) do
-    case Enum.find(switches(), &(&1.id == switch_id)) do
-      nil -> {:noreply, socket}
-      switch -> {:noreply, assign(socket, draft: toggle(draft, switch), save_error: nil)}
+  def handle_event("toggle", %{"switch" => switch_id}, %{assigns: %{can_edit?: true}} = socket) do
+    switch = Enum.find(switches(), &(&1.id == switch_id))
+
+    cond do
+      is_nil(switch) -> {:noreply, socket}
+      # The page may have been open since before the member stopped being an admin.
+      may_edit?(socket.assigns.current_user, socket.assigns.selected_account) -> {:noreply, flip(socket, switch)}
+      true -> {:noreply, assign(socket, can_edit?: false)}
     end
   end
 
-  def handle_event("discard", _params, socket) do
-    {:noreply, assign(socket, draft: socket.assigns.saved, save_error: nil)}
-  end
-
   def handle_event("reset-defaults", _params, %{assigns: %{can_edit?: true}} = socket) do
-    {:noreply, assign(socket, draft: Permissions.for_preset(:user), save_error: nil)}
-  end
-
-  def handle_event("save", _params, %{assigns: %{can_edit?: true}} = socket) do
-    # The page may have been open since before the member stopped being an admin.
     if may_edit?(socket.assigns.current_user, socket.assigns.selected_account),
-      do: save(socket),
-      else: {:noreply, assign(socket, can_edit?: false, draft: socket.assigns.saved)}
+      do: {:noreply, socket |> load_role() |> save(Permissions.for_preset(:user))},
+      else: {:noreply, assign(socket, can_edit?: false)}
   end
 
   # Members who can't edit see disabled controls; ignore events sent anyway.
@@ -82,24 +79,24 @@ defmodule TuistWeb.UserPermissionsLive do
 
   defp may_edit?(user, account), do: Authorization.authorize(:user_permissions_update, user, account) == :ok
 
-  defp save(%{assigns: %{draft: draft, current_user: user}} = socket) do
+  # Applies what the member saw and flipped to the role as it is stored now, so a
+  # page opened earlier doesn't undo what another admin changed since.
+  defp flip(%{assigns: %{permissions: shown}} = socket, switch) do
+    socket = load_role(socket)
+    save(socket, set(socket.assigns.permissions, switch, not held?(shown, switch)))
+  end
+
+  defp save(%{assigns: %{current_user: user}} = socket, permissions) do
     attrs = %{
-      permissions: Enum.to_list(draft),
+      permissions: Enum.to_list(permissions),
       # The stored row still has a separate agent column; mirror the single
       # set into it, minus the keys that column can never hold.
-      agent_permissions: draft |> MapSet.difference(MapSet.new(@never_agent)) |> Enum.to_list()
+      agent_permissions: permissions |> MapSet.difference(MapSet.new(@never_agent)) |> Enum.to_list()
     }
 
     case Accounts.update_organization_role(socket.assigns.role, attrs, actor: user, source: :dashboard) do
       {:ok, _role} ->
-        {:noreply,
-         socket
-         |> load_role()
-         |> assign(save_error: nil)
-         |> put_flash(
-           :info,
-           dgettext("dashboard_account", "User permissions saved. They apply from each member's next request.")
-         )}
+        socket |> load_role() |> assign(save_error: nil)
 
       {:error, changeset} ->
         message =
@@ -107,26 +104,22 @@ defmodule TuistWeb.UserPermissionsLive do
           |> Ecto.Changeset.traverse_errors(fn {msg, _opts} -> msg end)
           |> Enum.map_join("; ", fn {field, msgs} -> "#{field} #{Enum.join(msgs, ", ")}" end)
 
-        {:noreply, assign(socket, save_error: message)}
+        assign(socket, save_error: message, failed_saves: socket.assigns.failed_saves + 1)
     end
   end
 
   defp load_role(socket) do
     role = socket.assigns.organization |> Accounts.organization_roles() |> Enum.find(&(&1.preset == :user))
-    permissions = MapSet.new(role.permissions)
-
-    assign(socket, role: role, saved: permissions, draft: permissions)
+    assign(socket, role: role, permissions: MapSet.new(role.permissions))
   end
 
   ## Switch rules
 
-  defp toggle(draft, switch) do
-    if held?(draft, switch) do
-      keys = [switch | dependents(switch)] |> Enum.flat_map(& &1.keys) |> MapSet.new()
-      MapSet.difference(draft, keys)
-    else
-      MapSet.union(draft, MapSet.new(with_requirements(switch)))
-    end
+  defp set(permissions, switch, true), do: MapSet.union(permissions, MapSet.new(with_requirements(switch)))
+
+  defp set(permissions, switch, false) do
+    keys = [switch | dependents(switch)] |> Enum.flat_map(& &1.keys) |> MapSet.new()
+    MapSet.difference(permissions, keys)
   end
 
   defp with_requirements(%{requires: nil, keys: keys}), do: keys
@@ -140,10 +133,6 @@ defmodule TuistWeb.UserPermissionsLive do
   end
 
   defp held?(set, switch), do: Enum.all?(switch.keys, &MapSet.member?(set, &1))
-
-  defp changed_count(saved, draft), do: Enum.count(switches(), &switch_changed?(saved, draft, &1))
-
-  defp switch_changed?(saved, draft, switch), do: held?(saved, switch) != held?(draft, switch)
 
   ## Catalog presentation
 
@@ -368,8 +357,6 @@ defmodule TuistWeb.UserPermissionsLive do
 
   @impl true
   def render(assigns) do
-    assigns = assign(assigns, changed: changed_count(assigns.saved, assigns.draft))
-
     ~H"""
     <div id="members">
       <h2 data-part="title">{dgettext("dashboard_account", "Members")}</h2>
@@ -396,29 +383,6 @@ defmodule TuistWeb.UserPermissionsLive do
             <div data-part="content">
               <div id="user-permissions">
                 <.alert
-                  id="user-permissions-info"
-                  status="information"
-                  type="secondary"
-                  size="large"
-                  title={
-                    dgettext("dashboard_account", "These permissions apply only to the User role")
-                  }
-                  description={
-                    dgettext(
-                      "dashboard_account",
-                      "Changes here don't affect members with the Admin or Viewer role."
-                    )
-                  }
-                />
-                <.alert
-                  :if={Phoenix.Flash.get(@flash, :info) && @changed == 0}
-                  id="user-permissions-saved"
-                  status="success"
-                  type="secondary"
-                  size="small"
-                  title={Phoenix.Flash.get(@flash, :info)}
-                />
-                <.alert
                   :if={@save_error}
                   id="user-permissions-error"
                   status="error"
@@ -426,48 +390,10 @@ defmodule TuistWeb.UserPermissionsLive do
                   size="small"
                   title={@save_error}
                 />
-                <.alert
-                  :if={@changed > 0}
-                  id="user-permissions-unsaved"
-                  status="warning"
-                  type="secondary"
-                  size="small"
-                  title={
-                    dngettext(
-                      "dashboard_account",
-                      "%{count} unsaved change. Saving affects every member with the User role.",
-                      "%{count} unsaved changes. Saving affects every member with the User role.",
-                      @changed
-                    )
-                  }
-                />
                 <.card icon="lock" title={dgettext("dashboard_account", "Permissions")}>
-                  <:actions :if={@can_edit?}>
-                    <.button
-                      id="reset-defaults"
-                      label={dgettext("dashboard_account", "Reset to defaults")}
-                      variant="secondary"
-                      size="small"
-                      phx-click="reset-defaults"
-                    />
-                    <.button
-                      id="discard-permissions"
-                      label={dgettext("dashboard_account", "Discard")}
-                      variant="secondary"
-                      size="small"
-                      phx-click="discard"
-                      disabled={@changed == 0}
-                    />
-                    <.button
-                      id="save-permissions"
-                      label={dgettext("dashboard_account", "Save changes")}
-                      size="small"
-                      phx-click="save"
-                      disabled={@changed == 0}
-                    />
-                  </:actions>
-                  <.card_section :for={{area, area_label} <- areas()}>
+                  <.card_section>
                     <.table
+                      :for={{area, area_label} <- areas()}
                       id={"area-#{area}"}
                       rows={Enum.filter(switches(), &(&1.area == area))}
                       row_key={&"switch-#{&1.id}"}
@@ -477,18 +403,16 @@ defmodule TuistWeb.UserPermissionsLive do
                           label={switch.label}
                           description={switch.description}
                           truncate={false}
-                          secondary_description={
-                            if switch_changed?(@saved, @draft, switch),
-                              do: dgettext("dashboard_account", "Unsaved")
-                          }
                         />
                       </:col>
                       <:col :let={switch} label={dgettext("dashboard_account", "Allowed")}>
                         <.button_cell>
                           <:button>
+                            <%!-- A new ID redraws the switch from what is stored after a
+                                 failed save, when the browser already shows it flipped. --%>
                             <.toggle
-                              id={"toggle-#{switch.id}-#{held?(@draft, switch)}-#{@can_edit?}"}
-                              checked={held?(@draft, switch)}
+                              id={"toggle-#{switch.id}-#{@can_edit?}-#{@failed_saves}"}
+                              checked={held?(@permissions, switch)}
                               disabled={not @can_edit?}
                               phx-click="toggle"
                               phx-value-switch={switch.id}
@@ -498,6 +422,22 @@ defmodule TuistWeb.UserPermissionsLive do
                         </.button_cell>
                       </:col>
                     </.table>
+                    <div :if={@can_edit?} data-part="actions">
+                      <.button
+                        id="reset-defaults"
+                        label={dgettext("dashboard_account", "Reset to defaults")}
+                        variant="secondary"
+                        size="medium"
+                        phx-click="reset-defaults"
+                        data-confirm={
+                          dgettext(
+                            "dashboard_account",
+                            "Reset the User role to its default permissions? This applies to every member with the User role."
+                          )
+                        }
+                        disabled={MapSet.equal?(@permissions, Permissions.for_preset(:user))}
+                      />
+                    </div>
                   </.card_section>
                 </.card>
               </div>

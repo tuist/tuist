@@ -43,8 +43,6 @@ defmodule TuistWeb.UserPermissionsLiveTest do
 
     {:ok, view, _html} = conn |> log_in_user(admin) |> live(path)
     toggle(view, "sandboxes-write")
-    assert Authorization.authorize(:sandboxes_write, member, account) == :ok
-    view |> element("#save-permissions") |> render_click()
 
     assert Authorization.authorize(:sandboxes_write, member, account) == {:error, :forbidden}
     assert Authorization.authorize(:sandboxes_write, admin, account) == :ok
@@ -71,10 +69,12 @@ defmodule TuistWeb.UserPermissionsLiveTest do
     grant(organization, "account:members:write")
 
     {:ok, view, _html} = conn |> log_in_user(member) |> live(path)
-    refute has_element?(view, "#save-permissions")
+    assert has_element?(view, "#switch-billing-manage .noora-toggle[data-disabled]")
+    refute has_element?(view, "#reset-defaults")
     render_click(view, "toggle", %{"switch" => "billing-manage"})
-    render_click(view, "save", %{})
+    render_click(view, "reset-defaults")
     refute "account:billing:write" in user_permissions(organization)
+    assert "account:members:write" in user_permissions(organization)
 
     {:ok, members, _html} = conn |> log_in_user(member) |> live("/#{organization.account.name}/members")
     render_click(members, "select-member-role", %{"member_id" => "#{member.id}", "role" => "admin"})
@@ -89,16 +89,67 @@ defmodule TuistWeb.UserPermissionsLiveTest do
     path: path
   } do
     {:ok, view, _html} = conn |> log_in_user(admin) |> live(path)
-    toggle(view, "billing-manage")
 
     other_admin = AccountsFixtures.user_fixture()
     Accounts.add_user_to_organization(other_admin, organization, role: :admin)
     {:ok, _} = Accounts.update_user_role_in_organization(admin, organization, :user, may_change_admins: true)
 
-    view |> element("#save-permissions") |> render_click()
+    toggle(view, "billing-manage")
 
     refute "account:billing:read" in user_permissions(organization)
-    refute has_element?(view, "#save-permissions")
+    assert has_element?(view, "#switch-billing-manage .noora-toggle[data-disabled]")
+  end
+
+  test "a switch flipped on a page opened earlier keeps what another admin changed since", %{
+    conn: conn,
+    admin: admin,
+    organization: organization,
+    path: path
+  } do
+    {:ok, view, _html} = conn |> log_in_user(admin) |> live(path)
+    grant(organization, "account:runners:write")
+    set_user_permissions(organization, user_permissions(organization) -- ["account:sandboxes:write"])
+
+    # The page still shows this switch on, so flipping it means off.
+    toggle(view, "sandboxes-write")
+    toggle(view, "projects-delete")
+
+    permissions = user_permissions(organization)
+    assert "account:runners:write" in permissions
+    assert "project:delete" in permissions
+    refute "account:sandboxes:write" in permissions
+  end
+
+  test "an admin resets the User role to its defaults, on the record", %{
+    conn: conn,
+    admin: admin,
+    member: member,
+    organization: organization,
+    path: path
+  } do
+    {:ok, view, _html} = conn |> log_in_user(admin) |> live(path)
+    assert has_element?(view, "#reset-defaults[disabled]")
+
+    toggle(view, "projects-delete")
+    toggle(view, "sandboxes-write")
+    # Changed by another admin after this page was opened.
+    grant(organization, "account:runners:write")
+
+    view |> element("#reset-defaults") |> render_click()
+
+    assert MapSet.new(user_permissions(organization)) == Permissions.for_preset(:user)
+    assert Authorization.authorize(:sandboxes_write, member, organization.account) == :ok
+    assert has_element?(view, "#switch-sandboxes-write [data-state=checked]")
+    refute has_element?(view, "#switch-projects-delete [data-state=checked]")
+    assert has_element?(view, "#reset-defaults[disabled]")
+
+    assert Repo.exists?(
+             from(e in OrganizationRoleEvent,
+               where:
+                 e.organization_id == ^organization.id and e.actor_user_id == ^admin.id and
+                   "account:runners:write" in e.permissions_removed
+             )
+           )
   end
 
   test "has a switch for everything beyond what Viewer holds, except what the page leaves to admins", %{
@@ -115,7 +166,6 @@ defmodule TuistWeb.UserPermissionsLiveTest do
 
     # Turning on a switch also turns on what it requires, so skip those already on.
     for id <- ids, not has_element?(view, "#switch-#{id} [data-state=checked]"), do: toggle(view, id)
-    view |> element("#save-permissions") |> render_click()
 
     assert MapSet.new(user_permissions(organization)) ==
              Permissions.keys()
