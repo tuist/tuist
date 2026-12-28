@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"syscall"
 	"testing"
+	"time"
 )
 
 const artifactQuery = "?X-Amz-Signature=s3cr3t"
@@ -207,5 +208,67 @@ func TestEnsureArtifactRefusesBadArgs(t *testing.T) {
 	}
 	if gets.Load() != 0 {
 		t.Fatalf("refused installs downloaded %d times", gets.Load())
+	}
+}
+
+func TestAccountImagePrunerRemovesUnusedImages(t *testing.T) {
+	install := func(in *Installer, srv *httptest.Server, sum string, boot Template) Template {
+		t.Helper()
+		tmpl, _, err := in.EnsureArtifact(context.Background(), "img-"+sum, sum[:12],
+			Artifact{URL: srv.URL + "/a.tar.gz" + artifactQuery, SHA256: sum}, boot, 1<<20)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tmpl
+	}
+	blob := layerBlob(t, []fakeEntry{{name: "rootfs.ext4", data: []byte("a")}, {name: "metadata.json", data: []byte(`{}`)}})
+	sum := sha256Of(blob)
+	srv, _ := artifactServer(t, blob)
+	in := artifactInstaller(t, srv)
+	boot := bootTemplate(t, in)
+	unused := install(in, srv, sum, boot)
+	// A second image, still used by a sandbox, at another digest.
+	used := Template{Name: "img-" + strings.Repeat("ab", 32), Tag: strings.Repeat("ab", 6)}
+	used.Dir = filepath.Join(in.Store.Dir, used.Name, used.Tag)
+	if err := os.MkdirAll(used.Dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{KernelFile, RootfsFile} {
+		os.WriteFile(filepath.Join(used.Dir, f), []byte(f), 0o644)
+	}
+
+	p := &AccountImagePruner{Store: in.Store, Grace: time.Hour}
+	inUse := func(name, _ string) bool { return name == used.Name }
+	start := time.Now()
+	for _, at := range []time.Duration{0, 59 * time.Minute} {
+		if removed, err := p.Prune(start.Add(at), inUse); err != nil || len(removed) != 0 {
+			t.Fatalf("at %v within the grace: removed %v (%v)", at, removed, err)
+		}
+	}
+	removed, err := p.Prune(start.Add(time.Hour), inUse)
+	if err != nil || len(removed) != 1 || removed[0] != unused.Name {
+		t.Fatalf("after the grace: removed %v (%v)", removed, err)
+	}
+	if _, err := os.Stat(filepath.Join(in.Store.Dir, unused.Name)); !os.IsNotExist(err) {
+		t.Fatalf("unused image's directory is still there (%v)", err)
+	}
+	if _, err := in.Store.Get(used.Name, used.Tag); err != nil {
+		t.Fatalf("image in use was removed: %v", err)
+	}
+	if _, err := in.Store.Get(boot.Name, boot.Tag); err != nil {
+		t.Fatalf("the default template was removed: %v", err)
+	}
+	// Once its sandbox goes, the used image gets the same grace from its last use.
+	later := start.Add(90 * time.Minute)
+	if removed, _ := p.Prune(later, func(string, string) bool { return false }); len(removed) != 0 {
+		t.Fatalf("image removed %v after its last use", removed)
+	}
+	if removed, _ := p.Prune(later.Add(time.Hour), func(string, string) bool { return false }); len(removed) != 1 || removed[0] != used.Name {
+		t.Fatalf("formerly used image: removed %v", removed)
+	}
+	// An image installed again starts a fresh grace.
+	install(in, srv, sum, boot)
+	if removed, _ := p.Prune(later.Add(2*time.Hour), func(string, string) bool { return false }); len(removed) != 0 {
+		t.Fatalf("reinstalled image removed at once: %v", removed)
 	}
 }

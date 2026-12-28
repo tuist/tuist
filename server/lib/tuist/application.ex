@@ -64,6 +64,7 @@ defmodule Tuist.Application do
   def start(_type, _args) do
     CertificateTrust.configure!(Environment.mode(), :os.type())
     Logger.info("Starting Tuist version #{Environment.version()}")
+    Tuist.RuntimeOverrides.log_active()
 
     load_secrets_in_application()
     if Environment.web?() and Environment.tuist_hosted?(), do: Tuist.Authentication.SignupDomains.load!()

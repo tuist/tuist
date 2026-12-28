@@ -342,6 +342,7 @@ spec:
               # broker on the image's Temurin 21 when it has one: the no-deploy
               # revert of ghcr.io/tuist/kafka's Temurin 25 (classical TLS again).
               if [ "${PULSE_KAFKA_JRE:-}" = 21 ] && [ -d /opt/java/openjdk-21 ]; then
+                echo "pulse-kafka: runtime override in effect: PULSE_KAFKA_JRE=21 from pulse-kafka-jre-override, broker on Temurin 21 (classical X25519)" >&2
                 export JAVA_HOME=/opt/java/openjdk-21
               fi
               config=/tmp/server.properties
@@ -356,6 +357,7 @@ spec:
               # broker on the image's Temurin 21 when it has one: the no-deploy
               # revert of ghcr.io/tuist/kafka's Temurin 25 (classical TLS again).
               if [ "${PULSE_KAFKA_JRE:-}" = 21 ] && [ -d /opt/java/openjdk-21 ]; then
+                echo "pulse-kafka: runtime override in effect: PULSE_KAFKA_JRE=21 from pulse-kafka-jre-override, broker on Temurin 21 (classical X25519)" >&2
                 export JAVA_HOME=/opt/java/openjdk-21
               fi
               config=/tmp/server.properties
@@ -377,9 +379,12 @@ spec:
               /opt/kafka/bin/kafka-storage.sh format --ignore-formatted --cluster-id "$CLUSTER_ID" --config "$config"
               exec /opt/kafka/bin/kafka-server-start.sh "$config"
             {{- end }}
-          envFrom:
-            - configMapRef: {name: pulse-kafka-jre-override, optional: true}
           env:
+            # Only this key: envFrom would import every key an operator puts in
+            # the ConfigMap, JAVA_TOOL_OPTIONS and KAFKA_OPTS included, into
+            # the broker JVM.
+            - name: PULSE_KAFKA_JRE
+              valueFrom: {configMapKeyRef: {name: pulse-kafka-jre-override, key: PULSE_KAFKA_JRE, optional: true}}
             - name: POD_NAME
               valueFrom: {fieldRef: {fieldPath: metadata.name}}
             - name: POD_INDEX
@@ -688,17 +693,27 @@ spec:
           image: {{ .Values.image | quote }}
           args: [frontend, start, --config-file, /etc/pulse/config/config.toml, --grpc-server-addr, "$(POD_IP):4001",
             --internal-grpc-server-addr, "$(POD_IP):4010"]
+          {{- if ne (include "pulse.tlsMode" .) "off" }}
+          # The TLS mode, from the chart and then from `pulse-tls-override`,
+          # which only an operator creates: an override key wins at the next
+          # restart and outlives deploys.
+          envFrom:
+            - configMapRef: {name: pulse-frontend-tls}
+          {{- end }}
           env:
             - name: POD_IP
               valueFrom: {fieldRef: {fieldPath: status.podIP}}
           {{- if ne (include "pulse.tlsMode" .) "off" }}
-          # The TLS mode, from the chart and then from `pulse-tls-override`,
-          # which only an operator creates: Kubernetes takes a key from the
-          # last source that has it, so the override wins at the next restart
-          # and outlives deploys.
-          envFrom:
-            - configMapRef: {name: pulse-frontend-tls}
-            - configMapRef: {name: pulse-tls-override, optional: true}
+            # The operator's override, key by key: `env` beats envFrom, and an
+            # absent optional key sets nothing, so the chart's value stands.
+            # envFrom of the override would also import any other
+            # PULSE_FRONTEND__* setting an operator put there.
+            - name: PULSE_FRONTEND__HTTP__TLS__MODE
+              valueFrom: {configMapKeyRef: {name: pulse-tls-override, key: PULSE_FRONTEND__HTTP__TLS__MODE, optional: true}}
+            {{- if include "pulse.postgres" . }}
+            - name: PULSE_FRONTEND__POSTGRES__TLS__MODE
+              valueFrom: {configMapKeyRef: {name: pulse-tls-override, key: PULSE_FRONTEND__POSTGRES__TLS__MODE, optional: true}}
+            {{- end }}
           {{- end }}
           ports:
             - {name: http, containerPort: 4000}

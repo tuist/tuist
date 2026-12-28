@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tuist/tuist/infra/sandboxd/internal/safepath"
 	"github.com/tuist/tuist/infra/sandboxd/internal/vm"
 )
 
@@ -117,6 +118,67 @@ func (i *Installer) installArtifact(ctx context.Context, name, tag string, artif
 	return i.place(ctx, name, tag, staging, rootfsBytes, map[string]any{
 		"boot_template": boot.Name, "boot_tag": boot.Tag, "artifact_sha256": artifact.SHA256,
 	})
+}
+
+// AccountImagePruner removes account image templates from the node once
+// nothing on it has used them for Grace. Each one is a single tag that is
+// also its current tag, so the tag pruning that keeps a template's current
+// tag never removes it, and without this every image any account ever ran on
+// the node stayed on its disk. A create needs the template only between the
+// server's install_template and the sandbox it registers, and the server
+// installs it again on a node that no longer reports it, so the grace only
+// covers that window and a burst of creates.
+type AccountImagePruner struct {
+	Store *Store
+	Grace time.Duration
+
+	// lastUsed is when each template was last in use, or first seen: a
+	// restarted daemon gives every image a full grace period.
+	lastUsed map[string]time.Time
+}
+
+// Prune removes every account image template that inUse has not reported
+// for Grace, and returns the names it removed.
+func (p *AccountImagePruner) Prune(now time.Time, inUse func(name, tag string) bool) ([]string, error) {
+	if p.lastUsed == nil {
+		p.lastUsed = map[string]time.Time{}
+	}
+	templates, err := p.Store.List()
+	if err != nil {
+		return nil, err
+	}
+	seen := map[string]bool{}
+	for _, t := range templates {
+		if !strings.HasPrefix(t.Name, AccountImagePrefix) {
+			continue
+		}
+		seen[t.Name] = true
+		if inUse(t.Name, t.Tag) {
+			p.lastUsed[t.Name] = now
+		} else if _, ok := p.lastUsed[t.Name]; !ok {
+			p.lastUsed[t.Name] = now
+		}
+	}
+	var removed []string
+	for name, last := range p.lastUsed {
+		if !seen[name] {
+			delete(p.lastUsed, name)
+			continue
+		}
+		if now.Sub(last) < p.Grace {
+			continue
+		}
+		dir, err := safepath.Under(p.Store.Dir, name)
+		if err != nil {
+			continue
+		}
+		if err := os.RemoveAll(dir); err != nil {
+			return removed, err
+		}
+		delete(p.lastUsed, name)
+		removed = append(removed, name)
+	}
+	return removed, nil
 }
 
 // fetchArtifact downloads the artifact without following redirects and

@@ -239,15 +239,13 @@
 		// only mint that tag, so the dst is wider than the proxies alone.
 		//   :5432  CNPG pooler proxy (postgresql-cnpg-pooler.yaml), for the
 		//          xcresult-processor VMs.
-		//   :8123  the ClickHouse proxy (clickhouse-managed.yaml). The
-		//          xcresult processor writes the test tables and is the one
-		//          writer not on the pod network, so it reaches the database
-		//          this way or not at all. Without this port the VM cannot
-		//          connect, which is silent: its logs reach neither kubectl
-		//          nor Loki.
-		//   :8443  the same ClickHouse over HTTPS, which the xcresult VMs
-		//          move to at clickhouse.managed.tls.mode `use`. Granted
-		//          ahead of that step; 8123 goes once every env is at `only`.
+		//   :8443  the ClickHouse proxy over HTTPS (clickhouse-managed.yaml).
+		//          The xcresult processor writes the test tables and is the
+		//          one writer not on the pod network, so it reaches the
+		//          database this way or not at all. Without this port the VM
+		//          cannot connect, which is silent: its logs reach neither
+		//          kubectl nor Loki. Plaintext 8123 is gone: every env runs
+		//          clickhouse.managed.tls.mode `only`.
 		//   :4317  the Alloy receiver's OTLP gRPC intake, for the xcresult
 		//          VMs' spans (TUIST_OTEL_EXPORTER_OTLP_ENDPOINT in
 		//          values-managed-production.yaml).
@@ -261,23 +259,23 @@
 		// which was removed in #12535; images are pulled from and pushed to
 		// GHCR over the public internet.
 		//
-		// 5432 and 8123 are the reason runner hosts get their own tag: the
+		// 5432 and 8443 are the reason runner hosts get their own tag: the
 		// xcresult fleet needs them, a host running customer build code does
 		// not.
 		{
 			"src": ["tag:tuist-macmini-staging"],
 			"dst": ["tag:tuist-k8s-staging"],
-			"ip":  ["tcp:5432", "tcp:8123", "tcp:8443", "tcp:4317", "tcp:3100"],
+			"ip":  ["tcp:5432", "tcp:8443", "tcp:4317", "tcp:3100"],
 		},
 		{
 			"src": ["tag:tuist-macmini-canary"],
 			"dst": ["tag:tuist-k8s-canary"],
-			"ip":  ["tcp:5432", "tcp:8123", "tcp:8443", "tcp:4317", "tcp:3100"],
+			"ip":  ["tcp:5432", "tcp:8443", "tcp:4317", "tcp:3100"],
 		},
 		{
 			"src": ["tag:tuist-macmini-production"],
 			"dst": ["tag:tuist-k8s-production"],
-			"ip":  ["tcp:5432", "tcp:8123", "tcp:8443", "tcp:4317", "tcp:3100"],
+			"ip":  ["tcp:5432", "tcp:8443", "tcp:4317", "tcp:3100"],
 		},
 		{
 			// The in-cluster ClickHouse as a Tailscale Service, served by the
@@ -287,7 +285,7 @@
 			// cover.
 			"src": ["tag:tuist-macmini-production"],
 			"dst": ["svc:tuist-clickhouse-production"],
-			"ip":  ["tcp:8123", "tcp:8443"],
+			"ip":  ["tcp:8443"],
 		},
 		{
 			// The Tigris-backed VM image registry (infra/helm/vm-image-registry),
@@ -313,12 +311,12 @@
 			// The same for staging's and canary's in-cluster ClickHouse.
 			"src": ["tag:tuist-macmini-staging"],
 			"dst": ["svc:tuist-clickhouse-staging"],
-			"ip":  ["tcp:8123", "tcp:8443"],
+			"ip":  ["tcp:8443"],
 		},
 		{
 			"src": ["tag:tuist-macmini-canary"],
 			"dst": ["svc:tuist-clickhouse-canary"],
-			"ip":  ["tcp:8123", "tcp:8443"],
+			"ip":  ["tcp:8443"],
 		},
 		{
 			// The CNPG pooler, for when it is served the same way
@@ -1068,7 +1066,6 @@
 			"src": "tag:tuist-macmini-staging",
 			"accept": [
 				"tag:tuist-k8s-staging:5432",
-				"tag:tuist-k8s-staging:8123",
 				"tag:tuist-k8s-staging:8443",
 				"tag:tuist-k8s-staging:4317",
 				"tag:tuist-k8s-staging:3100",
@@ -1076,6 +1073,8 @@
 				"10.128.0.10:53",
 			],
 			"deny": [
+				// Plaintext ClickHouse: every env is at clickhouse.managed.tls.mode only.
+				"tag:tuist-k8s-staging:8123",
 				"tag:tuist-k8s-staging:443",
 				"tag:tuist-k8s-staging:80",
 				"tag:tuist-k8s-production:5432",
@@ -1093,13 +1092,14 @@
 			"src": "tag:tuist-macmini-canary",
 			"accept": [
 				"tag:tuist-k8s-canary:5432",
-				"tag:tuist-k8s-canary:8123",
 				"tag:tuist-k8s-canary:8443",
 				"tag:tuist-k8s-canary:4317",
 				"tag:tuist-k8s-canary:3100",
 				"tag:tuist-vm-images-production:5000",
 			],
 			"deny": [
+				// Plaintext ClickHouse: every env is at clickhouse.managed.tls.mode only.
+				"tag:tuist-k8s-canary:8123",
 				"tag:tuist-k8s-production:5432",
 				"tag:tuist-k8s-staging:5432",
 				"tag:tuist-vm-images-production:22",
@@ -1110,13 +1110,14 @@
 			"src": "tag:tuist-macmini-production",
 			"accept": [
 				"tag:tuist-k8s-production:5432",
-				"tag:tuist-k8s-production:8123",
 				"tag:tuist-k8s-production:8443",
 				"tag:tuist-k8s-production:4317",
 				"tag:tuist-k8s-production:3100",
 				"tag:tuist-rack-node:5000",
 			],
 			"deny": [
+				// Plaintext ClickHouse: every env is at clickhouse.managed.tls.mode only.
+				"tag:tuist-k8s-production:8123",
 				"tag:tuist-k8s-production:443",
 				"tag:tuist-k8s-production:80",
 				"tag:tuist-k8s-production:9000",

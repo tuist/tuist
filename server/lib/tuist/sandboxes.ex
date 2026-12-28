@@ -3323,8 +3323,14 @@ defmodule Tuist.Sandboxes do
   end
 
   defp delete_locked(%Sandbox{id: id} = sandbox) do
+    retry? = sandbox.state == :error
+
     with {:ok, sandbox} <-
-           update_sandbox(sandbox, %{state: :deleted, residency_work_id: nil, delete_requested_at: now()}),
+           update_sandbox(sandbox, %{
+             state: :deleted,
+             residency_work_id: nil,
+             delete_requested_at: sandbox.delete_requested_at || now()
+           }),
          :ok <- delete_on_node(sandbox),
          :ok <- Archives.delete_object(sandbox) do
       with {:ok, deleted} <- Repo.delete(sandbox) do
@@ -3335,10 +3341,16 @@ defmodule Tuist.Sandboxes do
       # From the row as it is now, `deleted`: a changeset on the row read
       # before the delete changes nothing when that row already said this
       # error, and left the row `deleted`, which nothing retries
-      # (production, 2026-11-26 and 12-02).
+      # (production, 2026-11-26 and 12-02). An errored row's run already
+      # ended with its `failed` event, so a retry that fails records none.
       {:error, reason} ->
+        current = get_sandbox_by_id(id) || sandbox
+        attrs = %{state: :error, error_message: error_message(reason)}
+
         {:ok, _} =
-          update_sandbox(get_sandbox_by_id(id) || sandbox, %{state: :error, error_message: error_message(reason)})
+          if retry?,
+            do: current |> Sandbox.update_changeset(attrs) |> Repo.update(),
+            else: update_sandbox(current, attrs)
 
         {:error, reason}
     end
@@ -4512,6 +4524,11 @@ defmodule Tuist.Sandboxes do
   # again once it is back, so the delete goes again rather than the report
   # reviving the row: adopting a `running` report brought a deleted API
   # sandbox back up, where it stayed paused (production, 2026-12-07).
+  # The first retry goes on the next report, so a node that reconnects
+  # finishes the delete at once. Later ones wait as long as the delete has
+  # already been failing, up to a minute: retrying on every report, every
+  # 5 s, sent two sandboxes' deletes to their Macs 12,000 times while the
+  # cluster's etcd refused writes for 7 hours (production, 2026-12-26).
   defp reconcile_reported(
          %Sandbox{state: :error, delete_requested_at: %DateTime{}, node_name: node_name, id: id} = sandbox,
          node_name,
@@ -4519,18 +4536,7 @@ defmodule Tuist.Sandboxes do
        ) do
     # Off the socket process, which `Nodes.call/4` would deadlock, and under
     # the lock so a delete that already removed the row is not repeated.
-    Tasks.run_async(fn ->
-      # An expiring Mac that crashed may still hold simulators whose saved
-      # copy is whole; deleting it would take their rows.
-      if sandbox.simulator_host, do: Simulators.settle_host(sandbox)
-
-      with_sandbox_lock(id, fn ->
-        case get_sandbox_by_id(id) do
-          %Sandbox{state: :error, delete_requested_at: %DateTime{}} = sandbox -> delete(sandbox)
-          _ -> :ok
-        end
-      end)
-    end)
+    if delete_retry_due?(sandbox), do: Tasks.run_async(fn -> retry_requested_delete(sandbox, id) end)
 
     :ok
   end
@@ -4653,6 +4659,19 @@ defmodule Tuist.Sandboxes do
     if idle_orb?(sandbox, attrs), do: enqueue_idle_orb_pause(sandbox)
 
     :ok
+  end
+
+  defp retry_requested_delete(sandbox, id) do
+    # An expiring Mac that crashed may still hold simulators whose saved
+    # copy is whole; deleting it would take their rows.
+    if sandbox.simulator_host, do: Simulators.settle_host(sandbox)
+
+    with_sandbox_lock(id, fn ->
+      case get_sandbox_by_id(id) do
+        %Sandbox{state: :error, delete_requested_at: %DateTime{}} = sandbox -> delete(sandbox)
+        _ -> :ok
+      end
+    end)
   end
 
   # A sandbox whose VM holds more than its request, which may need its
@@ -4976,6 +4995,15 @@ defmodule Tuist.Sandboxes do
       )
 
     count
+  end
+
+  @max_delete_retry_wait_seconds 60
+
+  # `delete/1` keeps the first request's time, and each failure updates the
+  # row, so the wait doubles from the first retry to the cap.
+  defp delete_retry_due?(%Sandbox{delete_requested_at: requested_at, updated_at: failed_at}) do
+    failing_for = DateTime.diff(failed_at, requested_at, :second)
+    DateTime.diff(now(), failed_at, :second) >= min(failing_for, @max_delete_retry_wait_seconds)
   end
 
   defp maybe_put(attrs, _key, nil), do: attrs

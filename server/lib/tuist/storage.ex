@@ -824,7 +824,14 @@ defmodule Tuist.Storage do
     |> String.to_integer()
   end
 
-  def available?(%S3Target{} = target) do
+  def available?(%S3Target{} = target), do: probe(target) == :ok
+
+  @doc """
+  A signed HEAD on the target's bucket: `:ok`, or `{:error, reason}` with the
+  HTTP or transport reason, so a caller can tell a certificate it refused from
+  an endpoint that did not answer.
+  """
+  def probe(%S3Target{} = target) do
     {config, bucket} = s3_config_and_bucket(target)
 
     config =
@@ -832,9 +839,12 @@ defmodule Tuist.Storage do
       |> Map.put(:retries, max_attempts: 1)
       |> with_http_opts(receive_timeout: 1000, pool_timeout: 1000, retry: false, redirect: false)
 
-    match?({:ok, _}, ExAws.request(ExAws.S3.head_bucket(bucket), config))
+    case ExAws.request(ExAws.S3.head_bucket(bucket), config) do
+      {:ok, _} -> :ok
+      {:error, reason} -> {:error, reason}
+    end
   rescue
-    _ -> false
+    exception -> {:error, exception}
   end
 
   defp presign_config_and_bucket(%S3Target{presign_config: %{} = config, bucket: bucket}), do: {config, bucket}

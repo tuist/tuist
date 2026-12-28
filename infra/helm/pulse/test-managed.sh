@@ -203,8 +203,12 @@ jq -e '
   (one("StatefulSet"; "pulse-etcd") | .spec.replicas == 3 and spread("etcd")) and
   (one("StatefulSet"; "pulse-kafka") | .spec.replicas == 3 and spread("kafka") and
     (.spec.template.spec.containers[0].image | test("^(docker.io/apache/kafka:[0-9.]+|ghcr.io/tuist/kafka:[0-9.]+-tuist[.][0-9]+)@sha256:[0-9a-f]{64}$")) and
-    # The no-deploy revert of the Temurin 25 image reads this ConfigMap.
-    .spec.template.spec.containers[0].envFrom[0].configMapRef == {name:"pulse-kafka-jre-override",optional:true}) and
+    # The no-deploy revert of the Temurin 25 image reads one key of this
+    # ConfigMap, never the whole of it (JAVA_TOOL_OPTIONS, KAFKA_OPTS).
+    (.spec.template.spec.containers[0] | .envFrom == null and
+      ([.env[] | select(.valueFrom.configMapKeyRef.name == "pulse-kafka-jre-override")] ==
+        [{name: "PULSE_KAFKA_JRE", valueFrom: {configMapKeyRef: {name: "pulse-kafka-jre-override", key: "PULSE_KAFKA_JRE", optional: true}}}]) and
+      (.args[0] | contains("runtime override in effect")))) and
   (one("Deployment"; "pulse-metasrv") | .spec.replicas == 3 and spread("metasrv") and
     # Topic creation runs once per leader: wait for the WAL or every broker.
     .spec.template.spec.initContainers[0].name == "wait-for-wal" and
@@ -334,8 +338,12 @@ for mode in serve only; do
     (one("ConfigMap"; "pulse-frontend-tls").data ==
       {PULSE_FRONTEND__HTTP__TLS__MODE: (if $mode == "only" then "require" else "prefer" end),
        PULSE_FRONTEND__POSTGRES__TLS__MODE: (if $mode == "only" then "require" else "prefer" end)}) and
-    (one("Deployment"; "pulse-frontend").spec.template.spec.containers[0].envFrom ==
-      [{configMapRef: {name: "pulse-frontend-tls"}}, {configMapRef: {name: "pulse-tls-override", optional: true}}]) and
+    (one("Deployment"; "pulse-frontend").spec.template.spec.containers[0] |
+      .envFrom == [{configMapRef: {name: "pulse-frontend-tls"}}] and
+      # The override only by its two keys, never envFrom of the whole ConfigMap.
+      ([.env[] | select(.valueFrom.configMapKeyRef.name == "pulse-tls-override") | .name] ==
+        ["PULSE_FRONTEND__HTTP__TLS__MODE", "PULSE_FRONTEND__POSTGRES__TLS__MODE"]) and
+      all(.env[] | select(.valueFrom.configMapKeyRef != null); .valueFrom.configMapKeyRef.optional == true)) and
     (one("Deployment"; "pulse-frontend").spec.template.spec |
       ([.volumes[] | select(.name == "tls").secret.items[].key] == ["tls.crt", "tls.key"]) and ([.volumes[] | select(.name == "tls").secret.secretName] == ["pulse-frontend-cert"]) and
       ((.containers[0].readinessProbe.httpGet.scheme // "HTTP") == (if $mode == "only" then "HTTPS" else "HTTP" end))) and
@@ -380,7 +388,7 @@ for environment in staging canary production; do
     all($internal[]; .kind != "Secret") and
     ($off | tostring | contains("pulse-kafka-tls") or contains("9094") | not) and
     ($serve | kafka | .metadata.annotations["tuist.dev/kafka-tls-mode"] == "serve" and
-      (.spec.template.spec.containers[0] | .envFrom == [{configMapRef: {name: "pulse-kafka-jre-override", optional: true}}] and
+      (.spec.template.spec.containers[0] | .envFrom == null and
         any(.ports[]; .containerPort == 9094)) and
       [.spec.template.spec.volumes[] | select(.name == "tls").secret | .secretName, [.items[].key]] ==
         ["pulse-kafka-cert", ["tls.crt", "tls.key"]]) and

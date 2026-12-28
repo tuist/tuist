@@ -84,6 +84,8 @@ MAIN_ONLY_SECRETS = {
     "AMP_CI_WEBHOOK_SECRET": {"amp-listeners"},
     "AMP_SUPPORT_WEBHOOK_URL": {"amp-listeners"},
     "AMP_SUPPORT_WEBHOOK_SECRET": {"amp-listeners"},
+    # Posts CI failures and production deploys to the team's Slack.
+    "CI_ALERTS_SLACK_WEBHOOK_URL": {"amp-listeners"},
     # The Tuist Translations App's key; the App may push to main.
     "L10N_APP_PRIVATE_KEY": {"l10n-publish"},
 }

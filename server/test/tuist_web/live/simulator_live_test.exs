@@ -54,7 +54,7 @@ defmodule TuistWeb.SimulatorLiveTest do
     {:ok, view, html} = live(conn, ~p"/#{account.name}/simulators/#{simulator.id}")
     assert html =~ "iPhone 18 Pro"
     assert has_element?(view, "#simulator-device[phx-hook='SimulatorScreen']")
-    render_async(view)
+    render_async(view, 1_000)
 
     assert_push_event(view, "simulator-view", %{url: url, token: token})
     %URI{scheme: "wss", host: host, query: query} = URI.parse(url)
@@ -83,7 +83,7 @@ defmodule TuistWeb.SimulatorLiveTest do
 
     booting |> Ecto.Changeset.change(state: :ready, sandbox_id: simulator.sandbox_id) |> Repo.update!()
     send(view.pid, :poll_boot)
-    render_async(view)
+    render_async(view, 1_000)
     assert_push_event(view, "simulator-view", %{url: url})
     assert url =~ "wss://"
   end
@@ -114,7 +114,7 @@ defmodule TuistWeb.SimulatorLiveTest do
 
     paused |> Ecto.Changeset.change(state: :ready, sandbox_id: simulator.sandbox_id, paused_at: nil) |> Repo.update!()
     send(view.pid, :poll_boot)
-    render_async(view)
+    render_async(view, 1_000)
     assert_push_event(view, "simulator-view", %{url: url})
     assert url =~ "wss://"
   end
@@ -240,7 +240,7 @@ defmodule TuistWeb.SimulatorLiveTest do
     stub(Sandboxes, :exec, fn _sandbox, _cmd, _opts -> {:ok, %{exit_code: 0, stdout: "running\n", stderr: ""}} end)
 
     {:ok, view, _html} = live(conn, ~p"/#{account.name}/simulators/#{simulator.id}")
-    render_async(view)
+    render_async(view, 1_000)
     assert_push_event(view, "simulator-view", %{})
 
     # The Mac's day ends: the simulator is saved and the Mac goes, dropping the stream.
@@ -261,7 +261,7 @@ defmodule TuistWeb.SimulatorLiveTest do
     )
 
     send(view.pid, :poll_boot)
-    render_async(view)
+    render_async(view, 1_000)
     assert_push_event(view, "simulator-view", %{url: "wss://" <> _})
   end
 
@@ -423,7 +423,7 @@ defmodule TuistWeb.SimulatorLiveTest do
     host_id = simulator.sandbox_id
 
     {:ok, view, _} = live(conn, ~p"/#{account.name}/simulators/#{simulator.id}")
-    render_async(view)
+    render_async(view, 1_000)
 
     simulator |> Ecto.Changeset.change(state: :paused, sandbox_id: nil) |> Repo.update!()
 
@@ -510,7 +510,7 @@ defmodule TuistWeb.SimulatorLiveTest do
     refute has_element?(view, "#simulator-launching [data-determinate]")
 
     send(install_pid, :finish)
-    render_async(view)
+    render_async(view, 1_000)
     refute has_element?(view, "#simulator-launching")
     refute render(view) =~ "The preview was installed and launched."
     assert has_element?(view, "#simulator-activity li", "Installed dev.tuist.Runnable")
@@ -574,7 +574,7 @@ defmodule TuistWeb.SimulatorLiveTest do
     assert view |> element("#simulator-launching") |> render() =~ "Launching the preview"
 
     send(install_pid, :finish)
-    render_async(view)
+    render_async(view, 1_000)
     assert_push_event(view, "simulator-view", %{url: "wss://" <> _})
     refute has_element?(view, "#simulator-launching")
     refute render(view) =~ "The preview was installed and launched."
@@ -652,7 +652,7 @@ defmodule TuistWeb.SimulatorLiveTest do
     expect(Simulators, :install, fn _simulator, {:preview, "missing"}, _opts -> {:error, :preview_not_found} end)
 
     {:ok, view, _} = live(conn, ~p"/#{account.name}/simulators/#{simulator.id}?preview=missing")
-    render_async(view)
+    render_async(view, 1_000)
     assert render(view) =~ "No Preview with that ID"
     assert_push_event(view, "simulator-view", %{url: "wss://" <> _})
   end
@@ -1057,9 +1057,9 @@ defmodule TuistWeb.SimulatorLiveTest do
     assert has_element?(view, "#simulator-activity li [data-part='activity-source']", "CLI")
 
     # Opening the live view counts once, however often the hook reopens it.
-    render_async(view)
+    render_async(view, 1_000)
     render_hook(view, "reopen", %{})
-    render_async(view)
+    render_async(view, 1_000)
 
     # An agent's action shows up while the page is open.
     Simulators.record_activity(simulator, "tap",

@@ -414,6 +414,8 @@ jobs:
       statuses: write
       packages: write
     uses: ./.github/workflows/server-release-stage.yml
+    with:
+      capi-operator-digest: ${{ needs.build-capi-operator.outputs.digest }}
     secrets: inherit
 
 
@@ -749,6 +751,15 @@ jobs:
       needs.check-releases.outputs.capi-scaleway-should-release == 'true'
     runs-on: tuist-linux-publish-large
     timeout-minutes: 30
+    # Only what the build needs: the workflow's contents and statuses writes
+    # would reach the build's dependencies too.
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      # The release stage tags this digest, never the mutable sha- tag: any
+      # same-repository pull request job with packages: write can push that.
+      digest: ${{ steps.build-push.outputs.digest || steps.build-push-retry.outputs.digest }}
     env:
       IMAGE: ghcr.io/tuist/capi-provider-scaleway-applesilicon
       # Reused layers include OpenSSH and Tailscale, built from source.
@@ -758,6 +769,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           submodules: false
+          persist-credentials: false
       - id: tag
         env:
           DEPLOY_SHA: ${{ github.sha }}
@@ -785,7 +797,8 @@ jobs:
       - name: Wait before retrying build and push CAPI operator image
         if: steps.build-push.outcome == 'failure'
         run: sleep 30
-      - name: Retry build and push CAPI operator image
+      - id: build-push-retry
+        name: Retry build and push CAPI operator image
         if: steps.build-push.outcome == 'failure'
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:

@@ -341,8 +341,8 @@ hybrid post-quantum key exchange; one that does not gets X25519.
 
 The frontends read the mode as env (`PULSE_FRONTEND__HTTP__TLS__MODE` and
 `PULSE_FRONTEND__POSTGRES__TLS__MODE`) from ConfigMap `pulse-frontend-tls`,
-then from `pulse-tls-override`, which the chart never renders. Kubernetes keeps
-the last source's value, and `config.toml` leaves `mode` out because Pulse
+then from those two keys of `pulse-tls-override`, which the chart never renders
+and reads key by key (other keys there are ignored). An override key wins, and `config.toml` leaves `mode` out because Pulse
 ranks its config file above env. So each step reverts without a deploy, and the
 revert survives later deploys (`observability` write; canary and production
 need an elevation):
@@ -448,7 +448,11 @@ Kafka setting. Every environment runs it since 19 December 2026.
 The image keeps upstream's Temurin 21 at `/opt/java/openjdk-21`. ConfigMap
 `pulse-kafka-jre-override` with `PULSE_KAFKA_JRE=21`, which only an operator
 creates, starts the brokers on it (classical X25519 again) without a deploy,
-and every later deploy keeps it:
+and every later deploy keeps it. The brokers read only that key (never
+envFrom, so the ConfigMap cannot set `JAVA_TOOL_OPTIONS` or `KAFKA_OPTS`), log
+`runtime override in effect` at start, and the **TLS runtime override** alert
+(`infra/helm/k8s-monitoring/tls-downgrade-alert-rules.json`) fires while the
+ConfigMap exists:
 
 ```sh
 kubectl -n observability create configmap pulse-kafka-jre-override --from-literal=PULSE_KAFKA_JRE=21

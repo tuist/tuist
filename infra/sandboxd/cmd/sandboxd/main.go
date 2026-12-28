@@ -613,7 +613,29 @@ func main() {
 	// (template.Store.Resolve), so its older tags serve only the sandboxes
 	// and disk snapshots that still record them. A template no installer
 	// manages (no current file) is left alone.
+	imagePruner := &template.AccountImagePruner{Store: store, Grace: accountImageGrace}
 	pruneOtherTemplates := func() {
+		removed, err := imagePruner.Prune(time.Now(), func(name, tag string) bool {
+			if installer != nil && installer.Installing(name, tag) {
+				return true
+			}
+			for _, sb := range manager.List() {
+				if sb.Template == name {
+					return true
+				}
+			}
+			for _, snap := range manager.DiskSnapshots() {
+				if snap.Template == name {
+					return true
+				}
+			}
+			return false
+		})
+		if err != nil {
+			logger.Warn("removing unused account images", "removed", removed, "error", err)
+		} else if len(removed) > 0 {
+			logger.Info("removed unused account images", "templates", removed)
+		}
 		templates, err := store.List()
 		if err != nil {
 			logger.Warn("listing templates", "error", err)
@@ -1077,6 +1099,10 @@ var (
 	templateFollowInterval = 30 * time.Second
 	templateRetryAfter     = 10 * time.Minute
 )
+
+// accountImageGrace is how long an account image stays on the node after
+// nothing on it last used it.
+const accountImageGrace = time.Hour
 
 // followTemplate moves the daemon's default template to the tag the
 // installer completed last. The prebuilt shapes are built first, so the
