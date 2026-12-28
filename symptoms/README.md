@@ -227,7 +227,7 @@ Main gets 34–152 commits and 8–25 production deploys a day.
 
 | Part | Cadence |
 | --- | --- |
-| Catalogue (routes, queues, span names, log templates) | Continuously, within minutes. A new entity borrows its service family's baseline and counts only for novelty in its first hour. Retirement requires explicit code-removal metadata; automatic per-template removal tracking is not implemented. Disappearance evidence stays disabled without removal metadata, rather than relying on a temporary deploy guard |
+| Catalogue (routes, queues, span names, log templates) | Continuously, within minutes. A new entity borrows its service family's baseline and counts only for novelty in its first hour. A source expects an entity, and fills in a zero record for it each window, for a day after it last observed samples for it (a record with `n` absent or above 0); its own zero records don't extend that day. Retirement requires explicit code-removal metadata; automatic per-template removal tracking is not implemented. Disappearance evidence stays disabled without removal metadata, rather than relying on a temporary deploy guard |
 | Baselines | Rolling, re-anchored per accepted version. A failed history read preserves the entire source's last good snapshot and timestamp, returns an error and fails the refresh job; a successful empty history is valid data |
 | Source weights within a phenomenon | Daily from outcome labels, each weight between 0.5 and 2 times the equal weight |
 | Beta-binomial variance and calibrators | Weekly on the trailing 28 days of null history |

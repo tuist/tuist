@@ -580,6 +580,28 @@ defmodule Symptoms.PipelineTest do
              Enum.map(0..4, &DateTime.shift(~U[2026-11-16 10:00:00.000000Z], minute: &1))
   end
 
+  test "a record with n = 0 does not keep its entity expected" do
+    quiet = %{service: "tuist-server", kind: "k8s_event", key: "FailedScheduling"}
+
+    run_with_n = fn at, n ->
+      Process.put(:fake_source, fn window ->
+        {:ok, [%{hd(FakeSource.records(window, [quiet], 0.5)) | n: n} | FakeSource.records(window, [@route], 0.5)]}
+      end)
+
+      Pipeline.run_window(60, at, sources: [FakeSource])
+    end
+
+    expected_keys = fn at -> "fake" |> Store.expected_entities(at) |> Enum.map(& &1.key) end
+
+    # Seen at 10:00, then only filled in as quiet at 10:30 the next day. At
+    # 11:00 the next day the last sighting is 25 hours old, past the one-day
+    # window; @route (n absent) was reported at 10:30 and stays.
+    run_with_n.(window(0), 3)
+    run_with_n.(DateTime.shift(@t0, hour: 24, minute: 30), 0)
+
+    assert expected_keys.(DateTime.shift(@t0, hour: 25)) == ["POST /api/runs"]
+  end
+
   test "an unknown entity is marked, not quiet" do
     Process.put(:fake_source, fn _window -> {:unknown, [@route]} end)
     Pipeline.run_window(60, window(0), sources: [FakeSource])
