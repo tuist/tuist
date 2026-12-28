@@ -80,6 +80,7 @@ Los pasos de perfil indexados de Bazel incluyen tiempos nulos por acción para l
 | Listados y llamadas de herramientas MCP externas (solo mediciones de uso) | 30 días para mediciones individuales, 12 meses para agregados diarios |
 | Registros de comandos del sandbox (comando, directorio de trabajo, estado y código de salida) | 7 días después de que finalice el comando |
 | Registro de quién modificó la lista de permitidos de un <.localized_link href="/guides/features/sandboxes#egress">sandbox o una política</.localized_link>, con las reglas antes y después | 365 días |
+| Asignación gratuita de Amp Orb en tuist.dev (ID de creador hasheado y referencia de cuenta) | Hasta la primera limpieza diaria tras finalizar el mes UTC. Eliminar la cuenta borra su referencia de inmediato. |
 | Capturas de pantalla y grabaciones de pantalla del simulador en la nube | 30 días después de haberse realizado, y también después de eliminar el simulador |
 | Los discos, la memoria y el archivo de un sandbox, incluyendo el stdin, stdout y stderr de sus comandos | Hasta que se elimine el sandbox. Tuist elimina un sandbox en pausa o con error tras 14 días, con excepciones para los Amp orbs y los sandboxes persistentes, que se conservan hasta que se eliminen, o para un sandbox persistente con una retención, hasta que haya estado inactivo esa cantidad de días. Consulta la <.localized_link href="/guides/features/sandboxes#security-retention">retención de datos del sandbox</.localized_link> |
 

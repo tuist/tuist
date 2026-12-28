@@ -80,6 +80,7 @@ Bazel 索引分析步驟包含可為空嘅每個動作遠端佇列、輸入抓�
 | 外部 MCP 工具清單與調用（僅限用量測量） | 個別測量保留 30 日，每日匯總保留 12 個月 |
 | Sandbox 命令記錄（命令、工作目錄、狀態及退出碼） | 命令完成後 7 日 |
 | 記錄邊個更改咗<.localized_link href="/guides/features/sandboxes#egress">sandbox 嘅白名單或政策</.localized_link>，包括修改前後嘅規則 | 365 日 |
+| tuist.dev 上嘅免費 Amp Orb 配額（已雜湊嘅建立者 ID 同帳戶參考） | 直至 UTC 月份結束後嘅首次每日清理。刪除帳戶會即時清除其參考。 |
 | 雲端模擬器截圖同螢幕錄影 | 擷取後 30 日，以及模擬器刪除後 |
 | Sandbox 嘅磁碟、記憶體同歸檔，包括其命令嘅 stdin、stdout 同 stderr | 直到沙盒被刪除。Tuist 會刪除暫停或出錯達 14 日嘅沙盒，但 Amp orbs 同持久沙盒除外，佢哋會一直保留直到被刪除；若持久沙盒設有保留期限，則會保留至其休眠相應日數。請參閱<.localized_link href="/guides/features/sandboxes#security-retention">沙盒數據保留</.localized_link> |
 

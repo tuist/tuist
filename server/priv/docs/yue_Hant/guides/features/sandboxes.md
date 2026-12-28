@@ -562,7 +562,11 @@ Linux 沙盒預設可以連接互聯網。若要限制其連線範圍，請為�
 - **<.localized_link href="/guides/features/simulators">雲端模擬器與模擬器</.localized_link>**: $每個 iOS 模擬器或 Android 模擬器每分鐘收費 0.02，由啟動至刪除為止。運行佢嘅 Mac 或 Linux 機器唔會計費。每分鐘 iOS 模擬器會消耗 0.4 分鐘免費 macOS 時間，所以 100 分鐘免費 macOS 時間可以涵蓋 250 分鐘模擬器時間；而模擬器每分鐘就按實際價值消耗免費 Linux 時間。使用量頁面會喺獨立卡片顯示模擬器。
 - **持久沙盒儲存**: 你嘅 [持久沙盒](#persistent) 休眠喺 storage 嘅封存總共免費 10 GiB，之後按儲存大小計算，剩餘部分每 GiB-month 收費 $0.03。兩個 20 GiB 嘅休眠沙盒保留成個月，費用為 (40 − 10) × $0.03 = $0.90。
 
-Sandbox 會同 runner 共用你帳戶每個月嘅免費 <.localized_link href="/guides/features/runners">runner</.localized_link> 分鐘數，包括 100 分鐘 macOS 同 2,500 分鐘 Linux。1 分鐘 Mac 運行會消耗 1 分鐘免費 macOS 分鐘數。Linux 用量會按實際時間消耗免費 Linux 分鐘數，每分鐘 $0.0024。Sandbox 用量會以 runner 運算顯示喺你嘅帳單上，帳戶嘅「用量」頁面會逐月顯示。免費計劃嘅帳戶喺免費分鐘數用完後，無法建立或恢復 sandbox，直到下個月或升級為止。已經運行緊嘅 sandbox 會繼續運行直到暫停，而暫停咗嘅會保留佢哋嘅檔案，保留期同一般 [保留期](#security-retention).
+Sandbox 會共用你帳戶每月免費嘅 <.localized_link href="/guides/features/runners">runner</.localized_link> 分鐘，即 100 分鐘 macOS 同 2,500 分鐘 Linux。Mac 分鐘會消耗一分鐘免費 macOS 時間。Linux 用量會按其價值消耗免費 Linux 分鐘，每分鐘 $0.0024。Sandbox 用量會以 runner 運算顯示喺你嘅帳單上，帳戶入面嘅「用量」頁面會逐月顯示。
+
+當免費帳戶用完額度後，Tuist 會喺下一次用量檢查時取消執行中嘅指令，並暫停佢嘅 sandbox。暫停嘅 sandbox 會如常保留 [保留期](#security-retention)。你可以喺下個月或升級後重新建立同恢復 sandbox。
+
+喺 tuist.dev 上，每位已驗證嘅 Amp 創作者每個 UTC 曆月可以喺一個新 Tuist 帳戶免費執行 Orbs。呢項限制適用於帳戶嘅首 30 日。付費帳戶同有效嘅 runner 試用則不受此限。如果你需要使用另一個新帳戶，請將其升級或聯絡支援團隊進行計費審查。
 
 每個帳戶每分鐘最多可以建立 10 個 sandbox。 [聯絡](mailto:contact@tuist.dev) 當你需要更高嘅限額時。
 

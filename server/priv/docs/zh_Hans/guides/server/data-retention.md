@@ -80,6 +80,7 @@ Bazel 索引的 profile 步骤包含可为空的每个操作的远程队列、�
 | 外部 MCP 工具列表和调用（仅用于使用量统计） | 单项统计保留 30 天，每日汇总保留 12 个月 |
 | 沙盒命令记录（命令、工作目录、状态和退出码） | 命令完成后 7 天 |
 | 记录何人更改了<.localized_link href="/guides/features/sandboxes#egress">沙盒的允许列表或策略</.localized_link>，并包含更改前后的规则 | 365 天 |
+| tuist.dev 上的 Amp Orb 免费额度（哈希后的创建者 ID 和账户引用） | 直到 UTC 月份结束后的首次每日清理。删除账户会立即清除其引用。 |
 | 云端模拟器截图与录屏 | 截取 30 天后，以及模拟器被删除后 |
 | 沙盒的磁盘、内存和归档，包括其命令的标准输入、标准输出和标准错误 | 直到沙盒被删除。对于暂停或出错的沙盒，Tuist 会在 14 天后将其删除，但 Amp orbs 和持久化沙盒除外，它们将一直保留直至被删除；若持久化沙盒配置了保留策略，则在其休眠达到指定天数后删除。详情请参阅<.localized_link href="/guides/features/sandboxes#security-retention">沙盒数据保留</.localized_link>。 |
 
