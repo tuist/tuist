@@ -1798,22 +1798,19 @@ defmodule Tuist.AccountsTest do
       assert event.actor_user_id == inviter.id
     end
 
-    for {ended, role} <- [{"demoted", :user}, {"removed", nil}] do
-      test "refuses an admin invitation once its inviter is #{ended}, until an admin resends it" do
+    for role <- [:admin, :user, :viewer] do
+      test "refuses an invitation (#{role}) once its inviter may not send it, until an admin resends it" do
         # Given
-        %{inviter: inviter, invitee: invitee, organization: organization, admin: admin} = accept = admin_invitation()
-        opts = [actor: admin, source: :dashboard, may_change_admins: true]
+        %{inviter: inviter, invitee: invitee, organization: organization, admin: admin} =
+          accept = admin_invitation(role: unquote(role))
 
-        case unquote(role) do
-          nil -> :ok = Accounts.remove_user_from_organization(inviter, organization, opts)
-          role -> {:ok, _} = Accounts.update_user_role_in_organization(inviter, organization, role, opts)
-        end
+        {:ok, _} = Accounts.update_user_role_in_organization(inviter, organization, :user, may_change_admins: true)
 
         # When
         got = Accounts.accept_invitation(accept)
 
         # Then
-        assert got == {:error, :inviter_not_admin}
+        assert got == {:error, :inviter_not_authorized}
         refute Accounts.belongs_to_organization?(invitee, organization)
 
         # When
@@ -1821,19 +1818,74 @@ defmodule Tuist.AccountsTest do
         {:ok, _} = Accounts.accept_invitation(%{accept | invitation: resent})
 
         # Then
-        assert Accounts.organization_admin?(invitee, organization)
+        assert %{name: unquote(to_string(role))} = Accounts.get_user_role_in_organization(invitee, organization)
         event = Repo.get_by!(OrganizationRoleEvent, organization_id: organization.id, member_user_id: invitee.id)
         assert event.actor_user_id == admin.id
       end
+
+      test "a removed member can't come back through an invitation (#{role}) they sent" do
+        # Given
+        %{inviter: inviter, invitee: invitee, organization: organization, admin: admin} =
+          accept = admin_invitation(role: unquote(role))
+
+        :ok = Accounts.remove_user_from_organization(inviter, organization, actor: admin, may_change_admins: true)
+
+        # When
+        got = Accounts.accept_invitation(accept)
+
+        # Then
+        assert got == {:error, :not_found}
+        refute Accounts.belongs_to_organization?(invitee, organization)
+      end
+
+      test "refuses an invitation (#{role}) left by someone who is no longer a member" do
+        # Given
+        %{invitee: invitee, organization: organization} = accept = admin_invitation(role: unquote(role))
+        former_member = AccountsFixtures.user_fixture()
+        accept.invitation |> Ecto.Changeset.change(inviter_id: former_member.id) |> Repo.update!()
+
+        # When
+        got = Accounts.accept_invitation(accept)
+
+        # Then
+        assert got == {:error, :inviter_not_authorized}
+        refute Accounts.belongs_to_organization?(invitee, organization)
+      end
     end
 
-    test "accepts a user invitation after its inviter is demoted" do
+    test "accepts a user invitation, but no admin one, while the User role lets its inviter invite people" do
       # Given
       %{inviter: inviter, invitee: invitee, organization: organization} = accept = admin_invitation(role: :user)
+      role = organization |> Accounts.organization_roles() |> Enum.find(&(&1.preset == :user))
+      {:ok, _} = Accounts.update_organization_role(role, %{permissions: ["account:invitations:write" | role.permissions]})
       {:ok, _} = Accounts.update_user_role_in_organization(inviter, organization, :user, may_change_admins: true)
+      other_invitee = AccountsFixtures.user_fixture()
+
+      {:ok, admin_invitation} =
+        Accounts.invite_user_to_organization(other_invitee.email, %{inviter: inviter, to: organization, url: & &1},
+          role: :admin
+        )
+
+      # When / Then
+      {:ok, _} = Accounts.accept_invitation(accept)
+      assert Accounts.organization_user?(invitee, organization)
+
+      assert {:error, :inviter_not_authorized} =
+               Accounts.accept_invitation(%{accept | invitation: admin_invitation, invitee: other_invitee})
+    end
+
+    test "accepts an invitation from the organization's owner, whatever role they hold" do
+      # Given
+      owner = AccountsFixtures.user_fixture()
+      invitee = AccountsFixtures.user_fixture()
+      {:ok, organization} = Accounts.get_organization_by_id(owner.account.organization_id)
+      Repo.delete_all(from(r in Role, where: r.resource_type == "Organization" and r.resource_id == ^organization.id))
+
+      {:ok, invitation} =
+        Accounts.invite_user_to_organization(invitee.email, %{inviter: owner, to: organization, url: & &1})
 
       # When
-      {:ok, _} = Accounts.accept_invitation(accept)
+      {:ok, _} = Accounts.accept_invitation(%{invitation: invitation, invitee: invitee, organization: organization})
 
       # Then
       assert Accounts.organization_user?(invitee, organization)
@@ -3793,13 +3845,18 @@ defmodule Tuist.AccountsTest do
 
       refute delete in user_role.().permissions
 
-      assert [%{role: "user", permissions_added: [], permissions_removed: [^delete], actor_user_id: nil}] =
-               Repo.all(
-                 from(e in OrganizationRoleEvent,
-                   where: e.organization_id == ^organization.id and e.source == :system,
-                   where: e.event_type == :role_permissions_changed and e.permissions_added == ^[]
-                 )
-               )
+      event = fn type ->
+        Repo.get_by!(OrganizationRoleEvent,
+          organization_id: organization.id,
+          event_type: type,
+          source: :account_claim,
+          actor_user_id: user.id
+        )
+      end
+
+      assert %{role: "user", permissions_added: [], permissions_removed: [^delete]} = event.(:role_permissions_changed)
+      assert %{previous_role: "admin", member_user_id: removed_id} = event.(:member_removed)
+      assert removed_id == intruder.id
 
       {:ok, organization} = Accounts.get_organization_by_id(organization.id)
       assert Enum.map(Accounts.get_organization_members(organization), & &1.id) == [user.id]
@@ -4558,6 +4615,32 @@ defmodule Tuist.AccountsTest do
                    where: e.member_user_id == ^user.id and e.event_type == :member_removed
                  )
                )
+    end
+
+    test "deletes only the invitations the member sent for that organization" do
+      # Given
+      admin = AccountsFixtures.user_fixture()
+      member = AccountsFixtures.user_fixture()
+      organization = AccountsFixtures.organization_fixture(creator: admin)
+      other_organization = AccountsFixtures.organization_fixture(creator: admin)
+
+      for organization <- [organization, other_organization], do: Accounts.add_user_to_organization(member, organization)
+
+      invite = fn inviter, organization ->
+        email = "invitee-#{System.unique_integer([:positive])}@example.com"
+        {:ok, invitation} = Accounts.invite_user_to_organization(email, %{inviter: inviter, to: organization, url: & &1})
+        invitation.id
+      end
+
+      sent = invite.(member, organization)
+      kept = [invite.(admin, organization), invite.(member, other_organization)]
+
+      # When
+      :ok = Accounts.remove_user_from_organization(member, organization)
+
+      # Then
+      refute Accounts.get_invitation_by_id(sent)
+      assert Enum.all?(kept, &Accounts.get_invitation_by_id/1)
     end
 
     test "refuses to remove the organization's last admin, but removes one of two" do

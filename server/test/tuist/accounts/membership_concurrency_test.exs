@@ -45,42 +45,53 @@ defmodule Tuist.Accounts.MembershipConcurrencyTest do
     end
   end
 
-  test "accepting an admin invitation waits for its inviter's demotion and is then refused" do
-    :ok = Sandbox.checkout(Repo, sandbox: false)
-    owner = user_fixture()
-    inviter = user_fixture()
-    invitee = user_fixture()
-    organization = organization_fixture(creator: owner)
+  for {change, role} <- [demotion: :admin, demotion: :user, removal: :admin, removal: :user] do
+    test "accepting a #{role} invitation waits for its inviter's #{change} and is then refused" do
+      :ok = Sandbox.checkout(Repo, sandbox: false)
+      owner = user_fixture()
+      inviter = user_fixture()
+      invitee = user_fixture()
+      organization = organization_fixture(creator: owner)
 
-    try do
-      Accounts.add_user_to_organization(inviter, organization, role: :admin)
+      try do
+        Accounts.add_user_to_organization(inviter, organization, role: :admin)
 
-      {:ok, invitation} =
-        Accounts.invite_user_to_organization(invitee.email, %{inviter: inviter, to: organization, url: & &1},
-          role: :admin
-        )
+        {:ok, invitation} =
+          Accounts.invite_user_to_organization(invitee.email, %{inviter: inviter, to: organization, url: & &1},
+            role: unquote(role)
+          )
 
-      accept = fn ->
-        Accounts.accept_invitation(%{invitation: invitation, invitee: invitee, organization: organization})
+        accept = fn ->
+          Accounts.accept_invitation(%{invitation: invitation, invitee: invitee, organization: organization})
+        end
+
+        {change, refusal} =
+          case unquote(change) do
+            :demotion ->
+              {fn ->
+                 {:ok, _} =
+                   Accounts.update_user_role_in_organization(inviter, organization, :user, may_change_admins: true)
+               end, :inviter_not_authorized}
+
+            :removal ->
+              {fn -> :ok = Accounts.remove_user_from_organization(inviter, organization, may_change_admins: true) end,
+               :not_found}
+          end
+
+        assert [{:error, ^refusal}] = DatabaseRace.run(change, [accept])
+        refute Accounts.belongs_to_organization?(invitee, organization)
+      after
+        Repo.delete_all(from(r in Role, where: r.resource_type == "Organization" and r.resource_id == ^organization.id))
+        Repo.delete!(organization.account)
+        Repo.delete!(organization)
+
+        for user <- [owner, inviter, invitee] do
+          Repo.delete!(user.account)
+          Repo.delete!(user)
+        end
+
+        Sandbox.checkin(Repo)
       end
-
-      demote = fn ->
-        {:ok, _} = Accounts.update_user_role_in_organization(inviter, organization, :user, may_change_admins: true)
-      end
-
-      assert [{:error, :inviter_not_admin}] = DatabaseRace.run(demote, [accept])
-      refute Accounts.belongs_to_organization?(invitee, organization)
-    after
-      Repo.delete_all(from(r in Role, where: r.resource_type == "Organization" and r.resource_id == ^organization.id))
-      Repo.delete!(organization.account)
-      Repo.delete!(organization)
-
-      for user <- [owner, inviter, invitee] do
-        Repo.delete!(user.account)
-        Repo.delete!(user)
-      end
-
-      Sandbox.checkin(Repo)
     end
   end
 

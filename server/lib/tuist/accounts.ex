@@ -43,6 +43,7 @@ defmodule Tuist.Accounts do
   alias Tuist.Accounts.Workers.EvaluateSignupWorker
   alias Tuist.Accounts.WorkloadAuthorizationGrants
   alias Tuist.Authentication.TokenVerificationCache
+  alias Tuist.Authorization
   alias Tuist.Authorization.Permissions
   alias Tuist.Base64
   alias Tuist.Billing
@@ -2175,7 +2176,8 @@ defmodule Tuist.Accounts do
   `enforce_last_admin: false`, since the identity provider stays authoritative
   over who else belongs to the organization, and `unlink_sso_identity: false` to
   keep the organization's SSO identity linked. `:actor` and `:source`
-  attribute the audit entry.
+  attribute the audit entry. The invitations the user sent for the organization
+  are deleted, so they can't return through one.
 
   Removing a current admin is refused with `{:error, :admin_required}` unless
   `:may_change_admins` is true. Callers acting for someone pass whether that
@@ -2191,6 +2193,8 @@ defmodule Tuist.Accounts do
       Repo.transaction(fn ->
         if Keyword.get(opts, :enforce_last_admin, true), do: hold_organization(organization_id)
         hold_member(user_id)
+        # Before the role, in the order `accept_held_invitation/1` takes them.
+        Repo.delete_all(from(i in Invitation, where: i.inviter_id == ^user_id and i.organization_id == ^organization_id))
 
         case Repo.one(from([u, r] in membership_query(user_id, organization_id), select: %{user_role: u, role: r})) do
           nil ->
@@ -2474,7 +2478,7 @@ defmodule Tuist.Accounts do
 
   @doc """
   Sends the invitation again with a new token. `inviter`, who resends it,
-  becomes its inviter: an admin invitation needs one who is still an admin.
+  becomes its inviter, who has to be allowed to send it when it is accepted.
   """
   def resend_invitation(%Invitation{} = invitation, %{url: url_fun, inviter: %User{} = inviter}, opts \\ [])
       when is_function(url_fun, 1) do
@@ -2598,9 +2602,10 @@ defmodule Tuist.Accounts do
 
   Returns `{:error, :credentials_revoked}` when the owner of the invitee's
   address claimed the account since `invitee` was read, so that whoever held
-  the account before can't accept for them, and `{:error, :inviter_not_admin}`
-  when the invitation grants the Admin role and its inviter no longer
-  administers the organization.
+  the account before can't accept for them, and
+  `{:error, :inviter_not_authorized}` when its inviter could no longer send it:
+  they left the organization, or their role doesn't allow inviting people or,
+  for an admin invitation, making someone an admin.
   """
   def accept_invitation(%{invitee: %User{} = invitee} = attrs) do
     with {:ok, _} = accepted <- issue_account_access(invitee, fn -> accept_held_invitation(attrs) end) do
@@ -2636,8 +2641,8 @@ defmodule Tuist.Accounts do
           Invitation.expired?(invitation) ->
             {:error, :expired}
 
-          invitation.role == "admin" and not hold_admin?(inviter, organization) ->
-            {:error, :inviter_not_admin}
+          not inviter_authorized?(inviter, invitation.role, organization) ->
+            {:error, :inviter_not_authorized}
 
           true ->
             # The event's member accepted; its actor is who granted the role.
@@ -2652,18 +2657,15 @@ defmodule Tuist.Accounts do
     end
   end
 
-  # Whether the user administers the organization. Share-locks their membership,
-  # so a demotion or removal under way commits before this reads it, and a later
-  # one waits for the caller's transaction.
-  defp hold_admin?(%User{id: user_id} = user, %Organization{id: organization_id} = organization) do
-    query =
-      from([_u, r] in membership_query(user_id, organization_id),
-        where: r.name == "admin",
-        select: r.id,
-        lock: "FOR SHARE"
-      )
+  # Whether the inviter may still send an invitation for the role. Share-locks
+  # their membership first, so a demotion or removal under way commits before
+  # this reads it, and a later one waits for the caller's transaction.
+  defp inviter_authorized?(%User{id: user_id} = inviter, role, %Organization{id: organization_id} = organization) do
+    Repo.all(from([_u, r] in membership_query(user_id, organization_id), select: r.id, lock: "FOR SHARE"))
+    account = %{get_account_from_organization(organization) | organization: organization}
 
-    not is_nil(Repo.one(query)) or account_owner?(user, organization)
+    Authorization.authorize(:invitation_create, inviter, account) == :ok and
+      (role != "admin" or Authorization.authorize(:admin_role_assign, inviter, account) == :ok)
   end
 
   def delete_invitation(%{invitation: %Invitation{} = invitation}) do
@@ -3738,7 +3740,8 @@ defmodule Tuist.Accounts do
       remove_user_from_organization(user, organization,
         enforce_last_admin: false,
         may_change_admins: true,
-        actor: user
+        actor: user,
+        source: :account_claim
       )
     end
 
@@ -3922,11 +3925,14 @@ defmodule Tuist.Accounts do
 
   # Whoever held the account before its owner proved the address could let others
   # into its organization, or make its sign-in depend on a provider they control.
+  # The audit entries name the owner, whose claim ends that access.
   defp revoke_organization_access(%Organization{id: organization_id} = organization, owner) do
+    attribution = [actor: owner, source: :account_claim]
     Repo.delete_all(from(i in Invitation, where: i.organization_id == ^organization_id))
 
     for member <- get_organization_members(organization), member.id != owner.id do
-      :ok = remove_user_from_organization(member, organization, enforce_last_admin: false, may_change_admins: true)
+      opts = [enforce_last_admin: false, may_change_admins: true] ++ attribution
+      :ok = remove_user_from_organization(member, organization, opts)
     end
 
     Repo.update_all(from(o in Organization, where: o.id == ^organization_id),
@@ -3956,7 +3962,7 @@ defmodule Tuist.Accounts do
 
     for role <- replaced do
       %{permissions: permissions} = Enum.find(defaults, &(&1.preset == role.preset))
-      record_permissions_change!(organization, role, permissions, source: :system)
+      record_permissions_change!(organization, role, permissions, attribution)
     end
 
     # Agents send code to these providers. Models and routes go with them.

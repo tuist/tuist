@@ -85,8 +85,7 @@ defmodule TuistWeb.API.InvitationsController do
         |> put_status(:not_found)
         |> json(%{message: "Organization #{organization_name} was not found."})
 
-      Authorization.authorize(:invitation_create, subject, organization.account) != :ok or
-          (role == "admin" and Authorization.authorize(:admin_role_assign, subject, organization.account) != :ok) ->
+      not may_invite?(subject, role, organization.account) ->
         conn
         |> put_status(:forbidden)
         |> json(%{message: "The authenticated subject is not authorized to perform this action"})
@@ -96,12 +95,12 @@ defmodule TuistWeb.API.InvitationsController do
         |> put_status(:forbidden)
         |> json(%{message: "The authenticated subject is not authorized to perform this action"})
 
-      # An account token outlives its creator's admin role, but the invitation
-      # it sends in their name couldn't be accepted.
-      role == "admin" and Authorization.authorize(:admin_role_assign, inviter, organization.account) != :ok ->
+      # An account token outlives its creator's role, but the invitation it
+      # sends in their name couldn't be accepted.
+      not may_invite?(inviter, role, organization.account) ->
         conn
         |> put_status(:forbidden)
-        |> json(%{message: "The creator of the token must be an admin of the organization to invite an admin."})
+        |> json(%{message: "The creator of the token is no longer allowed to invite someone with this role."})
 
       !is_nil(
         Accounts.get_invitation_by_invitee_email_and_organization(
@@ -240,6 +239,11 @@ defmodule TuistWeb.API.InvitationsController do
         |> put_status(:no_content)
         |> json(%{})
     end
+  end
+
+  defp may_invite?(subject, role, account) do
+    Authorization.authorize(:invitation_create, subject, account) == :ok and
+      (role != "admin" or Authorization.authorize(:admin_role_assign, subject, account) == :ok)
   end
 
   defp inviter_from_subject(%User{} = user), do: user

@@ -222,21 +222,21 @@ defmodule TuistWeb.AcceptInvitationLive do
                     )
                   }
                 />
-              <% @invitee_state == :inviter_not_admin -> %>
+              <% @invitee_state == :inviter_not_authorized -> %>
                 <div data-part="header">
                   <h1 data-part="title">
                     {dgettext("dashboard_account", "Invitation no longer valid")}
                   </h1>
                 </div>
                 <.alert
-                  id="invitation-inviter-not-admin"
+                  id="invitation-inviter-not-authorized"
                   type="secondary"
                   status="error"
                   size="small"
                   title={
                     dgettext(
                       "dashboard_account",
-                      "The person who invited you is no longer an admin of the organization. Please ask a current admin to resend the invitation."
+                      "The person who invited you can no longer invite people with this role. Please ask an admin of the organization to resend the invitation."
                     )
                   }
                 />
@@ -262,7 +262,7 @@ defmodule TuistWeb.AcceptInvitationLive do
 
             <div
               :if={
-                @invitee_state in [:not_found, :expired, :inviter_not_admin] or
+                @invitee_state in [:not_found, :expired, :inviter_not_authorized] or
                   match?({:mismatched, _}, @invitee_state) or
                   @accepted or
                   @declined
@@ -325,8 +325,8 @@ defmodule TuistWeb.AcceptInvitationLive do
       {{:error, :not_found}, _path} ->
         resume_or_assign_invitation_state(socket, :not_found)
 
-      {{:error, :inviter_not_admin}, _path} ->
-        resume_or_assign_invitation_state(socket, :inviter_not_admin)
+      {{:error, :inviter_not_authorized}, _path} ->
+        resume_or_assign_invitation_state(socket, :inviter_not_authorized)
 
       # The owner of the address claimed the account, which ended this session.
       {{:error, :credentials_revoked}, _path} ->

@@ -7,7 +7,9 @@ defmodule TuistWeb.AcceptInvitationLiveTest do
 
   alias Tuist.Accounts
   alias Tuist.Accounts.Invitation
+  alias Tuist.MCP.Components.Tools.InviteOrganizationMember
   alias TuistTestSupport.Fixtures.AccountsFixtures
+  alias TuistWeb.Authentication
 
   describe "/auth/invitations/:token" do
     test "redirects unauthenticated visitors to log in", %{conn: conn} do
@@ -378,6 +380,32 @@ defmodule TuistWeb.AcceptInvitationLiveTest do
       refute Accounts.organization_user?(invitee, organization)
     end
 
+    for {invited, removed} <- [{:dashboard, :api}, {:api, :dashboard}, {:mcp, :api}] do
+      test "a member who invited their second address (#{invited}) can't come back once removed (#{removed})", %{
+        conn: conn
+      } do
+        admin = AccountsFixtures.user_fixture()
+        member = AccountsFixtures.user_fixture()
+        second_address = AccountsFixtures.user_fixture()
+        organization = AccountsFixtures.organization_fixture(creator: admin)
+        Accounts.add_user_to_organization(member, organization, role: :admin)
+
+        invite(unquote(invited), conn, member, organization, second_address.email)
+        invitation = Accounts.get_invitation_by_invitee_email_and_organization(second_address.email, organization)
+        assert {invitation.role, invitation.inviter_id} == {"user", member.id}
+        {:ok, lv, _html} = conn |> log_in_user(second_address) |> live(~p"/auth/invitations/#{invitation.token}")
+
+        remove(unquote(removed), conn, admin, organization, member)
+        refute Accounts.belongs_to_organization?(member, organization)
+
+        lv |> element("button", "Accept invitation") |> render_click()
+        refute Accounts.belongs_to_organization?(second_address, organization)
+
+        {:ok, _lv, html} = conn |> log_in_user(second_address) |> live(~p"/auth/invitations/#{invitation.token}")
+        assert html =~ "Invitation not found"
+      end
+    end
+
     test "does not accept an admin invitation whose inviter is no longer an admin", %{conn: conn} do
       inviter = AccountsFixtures.user_fixture()
       organization = AccountsFixtures.organization_fixture()
@@ -463,5 +491,37 @@ defmodule TuistWeb.AcceptInvitationLiveTest do
       refute Accounts.organization_user?(other_user, organization)
       assert {:ok, _} = Accounts.get_invitation_by_token(invitation.token)
     end
+  end
+
+  defp invite(:dashboard, conn, user, organization, email) do
+    {:ok, lv, _html} = conn |> log_in_user(user) |> live(~p"/#{organization.account.name}/members")
+    render_hook(lv, "invite-members", %{"invitation" => %{"invitee_email" => email}})
+  end
+
+  defp invite(:api, conn, user, organization, email) do
+    conn
+    |> Authentication.put_current_user(user)
+    |> put_req_header("content-type", "application/json")
+    |> post(~p"/api/organizations/#{organization.account.name}/invitations", invitee_email: email)
+    |> json_response(:ok)
+  end
+
+  defp invite(:mcp, _conn, user, organization, email) do
+    InviteOrganizationMember.call(%Plug.Conn{assigns: %{current_user: user}}, %{
+      "organization_handle" => organization.account.name,
+      "email" => email
+    })
+  end
+
+  defp remove(:dashboard, conn, user, organization, member) do
+    {:ok, lv, _html} = conn |> log_in_user(user) |> live(~p"/#{organization.account.name}/members")
+    render_hook(lv, "confirm-remove-member", %{"member-id" => to_string(member.id)})
+  end
+
+  defp remove(:api, conn, user, organization, member) do
+    conn
+    |> Authentication.put_current_user(user)
+    |> delete(~p"/api/organizations/#{organization.account.name}/members/#{member.account.name}")
+    |> json_response(:no_content)
   end
 end

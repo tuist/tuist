@@ -924,7 +924,7 @@ defmodule Tuist.SCIMTest do
         assert {:error, :not_found} = SCIM.get_user(organization, user.id)
         assert {:error, :email_taken} = SCIM.provision_user(organization, %{user_name: user.email})
 
-        assert %{source: :system, previous_role: "user", actor_user_id: actor_id} =
+        assert %{source: :account_claim, previous_role: "user", actor_user_id: actor_id} =
                  Repo.get_by!(OrganizationRoleEvent, member_user_id: user.id, event_type: :member_removed)
 
         assert actor_id == user.id
