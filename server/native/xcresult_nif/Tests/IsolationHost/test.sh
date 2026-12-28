@@ -71,6 +71,18 @@ output="$(isolated "$ROOT/job" 60 poisoned)"
 expect uid 480 "$output"
 expect found_note false "$output"
 expect widened false "$output"
+expect temporary_writable true "$output"
+
+echo "== a supervisor killed while it empties the account's folders leaves the account usable"
+sudo "$PROBE" isolate "$ROOT/job" 120 fill & supervisor=$!
+until sudo grep -q filled=true "$ROOT/job/xcresult-worker.log" 2>/dev/null; do sleep 0.05; done
+sleep 0.3
+sudo pkill -KILL -f "^$PROBE isolate"
+wait "$supervisor" || true
+sudo rm -rf "$ROOT/job" && sudo mkdir -m 0755 "$ROOT/job"
+output="$(isolated "$ROOT/job" 60 poisoned)"
+expect uid 480 "$output"
+expect temporary_writable true "$output"
 
 echo "== nothing outlives the job"
 output="$(isolated "$ROOT/job" 60 linger "$ROOT/job")"
