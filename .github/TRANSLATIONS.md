@@ -26,10 +26,16 @@ the workflow never merges it automatically.
 - Disable the Glossia app's translation automation for this repository before
   enabling this workflow so two engines cannot write the same catalogs.
 
-Atlas is only the inference relay. The action restores and saves `.l10n/cache`
-through GitHub Actions. Unit memory is written only after the whole file passes
-validation; completed files remain reusable if another file later fails. A cache
-save does not preserve partial progress inside an unfinished file.
+Atlas is only the inference relay. Translation memory comes from the
+`l10n/translations-checkpoints` branch, which only the Tuist Translations App can
+push; completed files remain reusable if another file later fails. The job sets
+`cache-mode: none`, so the action's Actions cache steps do nothing: any job of a
+main run can save that cache, and a restored archive can write any file on the
+runner that holds the App's key. An unfinished file therefore starts over.
+
+Translations reach main without review, so the server never trusts them as HTML.
+Render one that carries markup or links with `TuistWeb.Helpers.TranslatedHTML`,
+never with `raw/1`.
 Optional translation caching through Struo is disabled in this workflow; root
 `struo.toml` remains the Atlas application's build-cache configuration and is not
 reused for translations. The completion timeout defaults to 600 seconds and can

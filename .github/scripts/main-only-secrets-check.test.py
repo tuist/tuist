@@ -253,5 +253,17 @@ class DispatchedSources(unittest.TestCase):
         self.assertEqual(self.rejected(self.prepare("${{ inputs.ref }}", "  environment: apple-signing\n"), on="{workflow_call: {inputs: {ref: {}}}}"), [])
 
 
+class TranslationsKey(unittest.TestCase):
+    def found(self, mode):
+        body = "translate:\n  environment: l10n-publish\n" + (f"  cache-mode: {mode}\n" if mode else "")
+        body += "  steps:\n    - uses: tuist/l10n@0.4.0\n      with: {key: '${{ secrets.L10N_APP_PRIVATE_KEY }}'}\n"
+        return errors(body, permissions="{contents: write}")
+
+    def test_its_job_has_no_access_to_the_actions_cache(self):
+        self.assertEqual(self.found("none"), [])
+        for mode in (None, "read", "write", "write-only"):
+            self.assertTrue(any("cache-mode: none" in error for error in self.found(mode)), mode)
+
+
 if __name__ == "__main__":
     unittest.main()

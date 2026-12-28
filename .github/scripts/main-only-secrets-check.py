@@ -61,6 +61,9 @@ read them:
   reach every later release. The check sees download-artifact's `run-id`,
   dawidd6/action-download-artifact, and `gh run download` or an artifact's
   `/zip` endpoint in a `run:` script, not in a script file it calls.
+- A job that holds the Translations App's key sets `cache-mode: none`: tuist/l10n
+  always restores an Actions cache, and its archive could replace the tools that
+  later receive the key.
 
 See infra/credential-rotation.md, "GitHub tokens in CI".
 
@@ -84,6 +87,8 @@ MAIN_ONLY_SECRETS = {
     # The Tuist Translations App's key; the App may push to main.
     "L10N_APP_PRIVATE_KEY": {"l10n-publish"},
 }
+# Used with an action that restores an Actions cache unless the job's token cannot.
+UNCACHED_SECRETS = {"L10N_APP_PRIVATE_KEY"}
 SIGNING_ENVIRONMENTS = re.compile(r"(?<![\w-])(?:apple-signing(?:-renewal)?|app-release|desktop-release|google-play|gradle-plugin-portal)(?![\w-])")
 SIGNING_SECRETS = re.compile(r"secrets\.RELEASE_OP_SERVICE_ACCOUNT_TOKEN\b")
 # Exact labels, because our self-hosted image builders carry labels like `macos-27`.
@@ -529,6 +534,8 @@ def check(root):
                         f"{name}: job {job_id} uses {secret} with environment {environment!r}; it must name one of "
                         f"{sorted(allowed)} literally or as ${{{{ github.ref == 'refs/heads/main' && '<name>' || '' }}}}"
                     )
+                if secret in UNCACHED_SECRETS and job.get("cache-mode") != "none":
+                    errors.append(f"{name}: job {job_id} uses {secret} and could restore a cache any main job can save; set cache-mode: none")
                 if f"secrets.{secret}" in text(job.get("env")):
                     errors.append(f"{name}: job {job_id} puts {secret} in job-level env")
             op_token = OP_TOKEN.search(body)

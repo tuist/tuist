@@ -29,6 +29,11 @@ jobs:
     # Main-only environment: the only place the Tuist Translations App's key
     # exists. Every branch's workflows can read repository secrets.
     environment: l10n-publish
+    # The action restores translation memory from the Actions cache, which any
+    # job of a main run can save, and restoring an archive can write any file on
+    # the runner. This job holds a key that pushes to main, so it gets no cache:
+    # memory comes from the checkpoint branch, which only the App can push.
+    cache-mode: none
     timeout-minutes: 360
     permissions:
       contents: write
@@ -42,6 +47,8 @@ jobs:
         with:
           ref: main
           fetch-depth: 0
+          # l10n authenticates as the App and create-pull-request with its token.
+          persist-credentials: false
 
       - name: Resolve Atlas profile
         env:
