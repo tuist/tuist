@@ -171,6 +171,25 @@ Describe 'Kura runtime safety'
       "$SUITE_TMP_DIR/node-0.log")" = "$announced" ]
   }
 
+  # Every CI run holds a token that writes, so writing alone must not empty the cache.
+  cleaning_follows_the_clean_flag() {
+    local flag=$1 clean_status=$2 url token
+    start_node 0 http KURA_AUTH_TUIST_URL=http://127.0.0.1:1 \
+      KURA_AUTH_JWT_ALGORITHM=HS256 KURA_AUTH_JWT_SECRET=kura-auth-jwt-secret
+    wait_for_node_ready "$SOURCE" || return 1
+    url=$(artifact_url "$SOURCE" kept)
+    token="Authorization: Bearer $(jwt_for_namespace ios "$flag")" || return 1
+    head -c 1024 /dev/urandom >"$SUITE_TMP_DIR/kept" || return 1
+    [ "$(upload "$url" "$SUITE_TMP_DIR/kept" -H "$token")" = 204 ] || return 1
+    [ "$(status_only --max-time 5 -X DELETE -H "$token" \
+      "$SOURCE/api/cache/clean?tenant_id=default&namespace_id=ios")" = "$clean_status" ] || return 1
+    if [ "$clean_status" = 403 ]; then
+      exact_download "$url" "$SUITE_TMP_DIR/kept" -H "$token"
+    else
+      [ "$(status_only --max-time 5 -H "$token" "$url")" = 404 ]
+    fi
+  }
+
   migration_call() {
     curl --fail-with-body -sS --max-time 10 "${PEER_CURL[@]}" -H 'content-type: application/json' \
       --data "$2" "$SOURCE_PEER/_internal/migration/$1"
@@ -297,6 +316,21 @@ Describe 'Kura runtime safety'
 
   It 'stays quiet about a node opened on purpose and cleans its cache'
     When call run_case open_node 0 204 KURA_AUTH_ENABLED=false
+    The status should be success
+  End
+
+  It 'refuses to clean for a token that may only write, and keeps the artifacts'
+    When call run_case cleaning_follows_the_clean_flag false 403
+    The status should be success
+  End
+
+  It 'cleans for a token whose grants allow it'
+    When call run_case cleaning_follows_the_clean_flag true 204
+    The status should be success
+  End
+
+  It 'cleans for a writer whose server predates the clean flag'
+    When call run_case cleaning_follows_the_clean_flag '' 204
     The status should be success
   End
 

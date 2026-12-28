@@ -33,6 +33,13 @@ pub struct GrantBucket {
     pub read: Vec<String>,
     #[serde(default)]
     pub write: Vec<String>,
+    /// Whether the handles in `write` may also be cleaned. `None` is a server
+    /// that predates the flag, where every writer could clean; reading it as a
+    /// refusal would stop everyone from cleaning until that server is upgraded.
+    /// Make absence a refusal once the oldest supported self-hosted server
+    /// sends it.
+    #[serde(default)]
+    pub clean: Option<bool>,
 }
 
 impl GrantBucket {
@@ -40,6 +47,12 @@ impl GrantBucket {
         Self {
             read: normalized_handles(value.and_then(|bucket| bucket.get("read"))),
             write: normalized_handles(value.and_then(|bucket| bucket.get("write"))),
+            clean: value
+                .and_then(|bucket| bucket.get("clean"))
+                .filter(|clean| !clean.is_null())
+                // Only absence is a server that predates the flag. Any other
+                // value than `true` allows nothing.
+                .map(|clean| clean == &Value::Bool(true)),
         }
     }
 
@@ -47,6 +60,8 @@ impl GrantBucket {
         let granted = match action {
             Action::Read => &self.read,
             Action::Write => &self.write,
+            Action::Clean if self.clean == Some(false) => return false,
+            Action::Clean => &self.write,
         };
         if granted.iter().any(|handle| handle == identifier) {
             return true;
@@ -118,7 +133,9 @@ impl CacheGrants {
     /// The level these grants give one target: write implies read, so the
     /// answer is the highest action the buckets name it for.
     pub fn level(&self, target: &RequestTarget<'_>) -> Access {
-        if self.allow(target, &Action::Write) {
+        if self.allow(target, &Action::Clean) {
+            Access::Clean
+        } else if self.allow(target, &Action::Write) {
             Access::ReadWrite
         } else if self.allow(target, &Action::Read) {
             Access::Read
@@ -294,6 +311,34 @@ mod tests {
     }
 
     #[test]
+    fn only_an_absent_clean_flag_falls_back_to_write_access() {
+        for (bucket, level) in [
+            (json!({ "write": ["acme/ios"] }), Access::Clean),
+            (
+                json!({ "write": ["acme/ios"], "clean": null }),
+                Access::Clean,
+            ),
+            (
+                json!({ "write": ["acme/ios"], "clean": true }),
+                Access::Clean,
+            ),
+            (
+                json!({ "write": ["acme/ios"], "clean": false }),
+                Access::ReadWrite,
+            ),
+            (
+                json!({ "write": ["acme/ios"], "clean": "true" }),
+                Access::ReadWrite,
+            ),
+            (json!({ "read": ["acme/ios"], "clean": true }), Access::Read),
+        ] {
+            let grants = CacheGrants::from_body(&json!({ "cache_grants": { "project": bucket } }));
+
+            assert_eq!(grants.level(&target(Scope::Project, "acme/ios")), level);
+        }
+    }
+
+    #[test]
     fn does_not_let_a_reader_write() {
         let grants = CacheGrants::from_body(&json!({
             "cache_grants": { "project": { "read": ["acme/ios"] } }
@@ -323,7 +368,7 @@ mod tests {
     fn the_level_is_the_highest_action_granted() {
         let grants = CacheGrants::from_body(&json!({
             "cache_grants": {
-                "project": { "read": ["acme/web"], "write": ["acme/ios"] }
+                "project": { "read": ["acme/web"], "write": ["acme/ios"], "clean": false }
             }
         }));
 

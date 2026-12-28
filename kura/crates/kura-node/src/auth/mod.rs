@@ -42,6 +42,8 @@ pub enum Access {
     PaymentFailed,
     Read,
     ReadWrite,
+    /// `ReadWrite`, and may also delete the target's whole cache.
+    Clean,
 }
 
 impl Access {
@@ -50,6 +52,7 @@ impl Access {
         match action {
             target::Action::Read => Self::Read,
             target::Action::Write => Self::ReadWrite,
+            target::Action::Clean => Self::Clean,
         }
     }
 
