@@ -597,7 +597,7 @@ defmodule Symptoms.PipelineTest do
     # 11:00 the next day the last sighting is 25 hours old, past the one-day
     # window; @route (n absent) was reported at 10:30 and stays.
     run_with_n.(window(0), 3)
-    run_with_n.(DateTime.shift(@t0, hour: 24, minute: 30), 0)
+    run_with_n.(DateTime.shift(@t0, day: 1, minute: 30), 0)
 
     assert expected_keys.(DateTime.shift(@t0, hour: 25)) == ["POST /api/runs"]
   end
