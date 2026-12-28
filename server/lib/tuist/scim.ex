@@ -56,7 +56,7 @@ defmodule Tuist.SCIM do
 
   # The identity provider stays authoritative over membership, so SCIM may
   # demote or remove an organization's last admin.
-  @scim_role_change [enforce_last_admin: false, source: :scim]
+  @scim_role_change [enforce_last_admin: false, may_change_admins: true, source: :scim]
 
   ## Tokens
 

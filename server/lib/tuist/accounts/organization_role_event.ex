@@ -4,7 +4,11 @@ defmodule Tuist.Accounts.OrganizationRoleEvent do
   (`member_added`), their role changed (`member_role_changed`), or their
   membership removed (`member_removed`), or what a role allows changed
   (`role_permissions_changed`, with the permission keys added and removed), with
-  the acting user when there is one and the surface it came through.
+  the acting user when there is one and the surface it came through. When a
+  member joins through an invitation, the acting user is its inviter; entries
+  from before inviters were recorded name the member themselves. When someone
+  proves they own an account and that ends access set up before (`account_claim`),
+  the acting user is that owner.
   """
   use Ecto.Schema
 
@@ -16,7 +20,8 @@ defmodule Tuist.Accounts.OrganizationRoleEvent do
     field :event_type, Ecto.Enum,
       values: [:member_added, :member_role_changed, :member_removed, :role_permissions_changed]
 
-    field :source, Ecto.Enum, values: [:dashboard, :api, :mcp, :scim, :invitation, :sso, :organization_created, :system]
+    field :source, Ecto.Enum,
+      values: [:dashboard, :api, :mcp, :scim, :invitation, :sso, :organization_created, :account_claim, :system]
 
     field :previous_role, :string
     field :role, :string

@@ -352,6 +352,20 @@ defmodule TuistWeb.API.ReportReplayTest do
       assert generation["id"] == body.id
     end
 
+    test "is refused while ClickHouse can't show the owner's run", %{conn: conn, user: user, project: project, body: body} do
+      report = fn -> post_json(conn, "/api/analytics?project_id=#{user.account.name}/#{project.name}", body) end
+
+      # As until the owner's run leaves the ingestion buffer.
+      stub(ClickHouseRepo, :all, fn _query -> [] end)
+      assert json_response(report.(), :bad_request)
+
+      stub(ClickHouseRepo, :all, fn _query -> raise DBConnection.ConnectionError, "unavailable" end)
+      assert json_response(report.(), :bad_request)
+
+      flush_buffers()
+      assert count(Event, project) == 0
+    end
+
     test "doesn't stop the owner from reporting its id again once the claim expired", %{
       owner: owner,
       owner_project: owner_project,

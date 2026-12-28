@@ -345,10 +345,7 @@ enum WorkspaceRestorer {
         )
 
         do {
-            try await SystemProcess.run(
-                "/usr/bin/unzip",
-                ["-q", archivePath.path, "-d", temp.path]
-            )
+            try await SystemProcess.unzip(archivePath, into: temp)
             // Strip the macOS resource-fork sidecar that Finder-zipped archives carry. It
             // contains a shadow copy of each bundle (no Info.plist) which downstream scanners
             // would otherwise pick up and reject as a malformed xcframework.
@@ -570,7 +567,7 @@ enum WorkspaceRestorer {
         canonicalize: Bool
     ) -> URL {
         let artifactPath: URL
-        if path.hasPrefix("/") {
+        if path.isAbsoluteFilePath {
             artifactPath = URL(fileURLWithPath: path)
         } else {
             artifactPath = packagePath
@@ -1411,7 +1408,7 @@ enum WorkspaceRestorer {
     private static func removeGitMetadata(in source: URL) async throws {
         for path in try await submodulePaths(in: source) {
             let child = source.appendingPathComponent(path).syntacticallyStandardizedFileURL
-            guard child.path.hasPrefix(source.syntacticallyStandardizedFileURL.path + "/"),
+            guard child.isDescendant(of: source.syntacticallyStandardizedFileURL),
                   fileSystem.isDirectoryAndNotSymlink(child) else { continue }
             try await removeGitMetadata(in: child)
         }

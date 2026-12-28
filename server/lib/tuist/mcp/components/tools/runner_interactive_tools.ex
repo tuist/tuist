@@ -5,6 +5,8 @@ defmodule Tuist.MCP.Components.Tools.RunnerInteractiveTools do
   alias Tuist.MCP.Tool, as: MCPTool
   alias Tuist.Runners.InteractiveSessions
   alias Tuist.Runners.Jobs
+  alias Tuist.Runners.RemoteBuilds
+  alias Tuist.Runners.RemoteBuilds.RemoteBuild
   alias Tuist.Runners.ShellCommands
   alias Tuist.Sandboxes
 
@@ -22,7 +24,8 @@ defmodule Tuist.MCP.Components.Tools.RunnerInteractiveTools do
          {:runners, true} <- {:runners, Environment.runners_available?()},
          {:user, %User{} = user} <- {:user, conn.assigns[:current_user]},
          {:ok, job} <- Jobs.get_for_account(account.id, args["workflow_job_id"]),
-         :ok <- requestable(job) do
+         :ok <- requestable(job),
+         :ok <- without_secrets(account, job) do
       # Logged before it runs, like a sandbox guest action, and again with its
       # outcome: the session row records the user, and these lines the client
       # and what ran. The command is identified by its hash and length only,
@@ -77,6 +80,15 @@ defmodule Tuist.MCP.Components.Tools.RunnerInteractiveTools do
     end
   end
 
+  # An agent must not read the account's secrets out of a build that someone
+  # else started. People keep the dashboard terminal.
+  defp without_secrets(account, job) do
+    case RemoteBuilds.get(account.id, job.workflow_job_id) do
+      %RemoteBuild{receives_secrets: true} -> {:error, :holds_secrets}
+      _ -> :ok
+    end
+  end
+
   defp outcome_text({:ok, %{timed_out: true}}), do: "timed out"
   defp outcome_text({:ok, %{exit_status: status}}), do: "exit status #{status}"
   defp outcome_text({:error, reason}), do: "failed (#{inspect(reason)})"
@@ -92,6 +104,10 @@ defmodule Tuist.MCP.Components.Tools.RunnerInteractiveTools do
     do: "code: job_not_running\nThe job is not claimed or running, so nothing runs to reach into."
 
   defp error_text(:unsupported_platform), do: "code: unsupported_platform\nCommands need a macOS or Linux runner job."
+
+  defp error_text(:holds_secrets),
+    do:
+      "code: holds_secrets\nThis remote build may hold the account's secrets, so agents can't run commands in it. Read its log, or ask the user to open its terminal on the dashboard."
 
   defp error_text(:pod_unavailable), do: "code: pod_unavailable\nThe job has no runner VM yet. Try again shortly."
 
@@ -163,7 +179,7 @@ defmodule Tuist.MCP.Components.Tools.RunRunnerJobCommand do
   @impl EMCP.Tool
   def description,
     do:
-      "Run a bash command in a claimed or running CI runner job's VM, as the job's user, and return its exit status and output, such as to see why a job or a UI test is stuck: `ps`, `log show --last 2m`, `xcrun simctl list devices booted`. On macOS runners, `/opt/axe/axe describe-ui --udid <udid>` prints a booted simulator's on-screen UI as an accessibility tree, which tells what a UI test is looking at without a screenshot. The command reaches everything the job can, including its secrets, and can change the job's outcome, so run only what the user's task needs. Each call opens the job's interactive shell; it fails with `shell_in_use` while a person has a terminal open on the job, and after a person closes one it first waits up to 60 seconds for them to reconnect. The shell is hung up when the command returns, so don't leave processes running in the background. Every call is logged. Requires an account member with interactive runner access."
+      "Run a bash command in a claimed or running CI runner job's VM, as the job's user, and return its exit status and output, such as to see why a job or a UI test is stuck: `ps`, `log show --last 2m`, `xcrun simctl list devices booted`. On macOS runners, `/opt/axe/axe describe-ui --udid <udid>` prints a booted simulator's on-screen UI as an accessibility tree, which tells what a UI test is looking at without a screenshot. The command reaches everything the job can, including its secrets, and can change the job's outcome, so run only what the user's task needs. Each call opens the job's interactive shell; it fails with `shell_in_use` while a person has a terminal open on the job, and after a person closes one it first waits up to 60 seconds for them to reconnect. The shell is hung up when the command returns, so don't leave processes running in the background. Remote builds that receive the account's secrets are refused. Every call is logged. Requires an account member with interactive runner access."
 
   @impl EMCP.Tool
   def call(conn, args) do

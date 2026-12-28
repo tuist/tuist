@@ -6,6 +6,8 @@ import Foundation
     import Glibc
 #elseif canImport(Musl)
     import Musl
+#elseif os(Windows)
+    import WinSDK
 #endif
 
 /// Bounds the shared cache the way Tuist bounds its module cache: an entry's modification time
@@ -81,9 +83,12 @@ enum CachePruner {
     /// and `git` only report it in their output, which the error carries.
     static func isOutOfSpace(_ error: any Error) -> Bool {
         let nsError = error as NSError
-        if (nsError.domain == NSPOSIXErrorDomain && nsError.code == Int(ENOSPC))
-            || (nsError.domain == NSCocoaErrorDomain && nsError.code == CocoaError.Code.fileWriteOutOfSpace.rawValue)
-        {
+        #if os(Windows)
+            if nsError.domain == "NSWin32ErrorDomain", nsError.code == Int(ERROR_DISK_FULL) { return true }
+        #else
+            if nsError.domain == NSPOSIXErrorDomain, nsError.code == Int(ENOSPC) { return true }
+        #endif
+        if nsError.domain == NSCocoaErrorDomain, nsError.code == CocoaError.Code.fileWriteOutOfSpace.rawValue {
             return true
         }
         if let underlying = nsError.userInfo[NSUnderlyingErrorKey] as? any Error, isOutOfSpace(underlying) {
@@ -260,12 +265,12 @@ enum CachePruner {
         var sizes: [URL: Int] = [:]
         var unmeasured: [(entry: Entry, inode: UInt64)] = []
         for entry in entries {
-            guard let status = status(entry.url) else { continue }
+            guard let status = fileSystem.sizeAndIdentity(entry.url) else { continue }
             guard entry.isDirectory else {
-                sizes[entry.url] = Int(status.st_size)
+                sizes[entry.url] = status.size
                 continue
             }
-            let inode = UInt64(status.st_ino)
+            let inode = status.inode
             if let data = try? await fileSystem.readFile(at: sizeRecord(for: entry.url).absolutePath) {
                 let fields = String(decoding: data, as: UTF8.self).split(separator: " ").map(String.init)
                 if fields.count == 2, UInt64(fields[0], radix: 10) == inode, let size = Int(fields[1], radix: 10) {
@@ -289,23 +294,26 @@ enum CachePruner {
     }
 
     private static func diskUsage(_ urls: [URL]) async throws -> [String: Int] {
-        // A path that went away meanwhile fails the batch; its entries are measured next time.
-        guard let result = try? await SystemProcess.run("/usr/bin/du", ["-sk", "--"] + urls.map(\.path)) else {
-            return [:]
-        }
-        var sizes: [String: Int] = [:]
-        for line in String(decoding: result.stdout, as: UTF8.self).split(separator: "\n") {
-            let fields = line.split(separator: "\t", maxSplits: 1).map(String.init)
-            if fields.count == 2, let kilobytes = Int(fields[0]) {
-                sizes[fields[1]] = kilobytes * 1024
+        #if os(Windows)
+            var sizes: [String: Int] = [:]
+            for url in urls {
+                sizes[url.path] = try await fileSystem.directorySize(url)
             }
-        }
-        return sizes
-    }
-
-    private static func status(_ url: URL) -> stat? {
-        var status = stat()
-        return lstat(url.path, &status) == 0 ? status : nil
+            return sizes
+        #else
+            // A path that went away meanwhile fails the batch; its entries are measured next time.
+            guard let result = try? await SystemProcess.run("/usr/bin/du", ["-sk", "--"] + urls.map(\.path)) else {
+                return [:]
+            }
+            var sizes: [String: Int] = [:]
+            for line in String(decoding: result.stdout, as: UTF8.self).split(separator: "\n") {
+                let fields = line.split(separator: "\t", maxSplits: 1).map(String.init)
+                if fields.count == 2, let kilobytes = Int(fields[0]) {
+                    sizes[fields[1]] = kilobytes * 1024
+                }
+            }
+            return sizes
+        #endif
     }
 
     static func sizeRecord(for entry: URL) -> URL {

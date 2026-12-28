@@ -2,6 +2,8 @@ defmodule Tuist.TasksTest do
   use ExUnit.Case, async: true
   use Mimic
 
+  import ExUnit.CaptureLog
+
   alias Tuist.Accounts.Account
   alias Tuist.Environment
   alias Tuist.Observability
@@ -133,6 +135,37 @@ defmodule Tuist.TasksTest do
 
       assert {:ok, _pid} = Tasks.run_async(fn -> :ok end)
       assert Logger.metadata()[:sentry] == sentry
+    end
+  end
+
+  describe "run_async/2 when its supervisor is gone" do
+    setup do
+      stub(Tasks, :sync?, fn -> false end)
+      :ok
+    end
+
+    test "runs the work in the caller once the supervisor has stopped" do
+      caller = self()
+      assert {:ok, ^caller} = Tasks.run_async(fn -> send(caller, {:ran_in, self()}) end, __MODULE__.Stopped)
+      assert_received {:ran_in, ^caller}
+    end
+
+    test "runs the work in the caller when the supervisor stops during the call" do
+      # A supervisor stopping its children answers no call and exits with :shutdown.
+      supervisor = spawn(fn -> receive do: ({:"$gen_call", _from, _request} -> exit(:shutdown)) end)
+      caller = self()
+
+      assert {:ok, ^caller} = Tasks.run_async(fn -> send(caller, :ran) end, supervisor)
+      assert_received :ran
+    end
+
+    test "logs a failure of the work instead of raising it in the caller" do
+      log =
+        capture_log(fn ->
+          assert {:ok, _} = Tasks.run_async(fn -> raise "follow-up failed" end, __MODULE__.Stopped)
+        end)
+
+      assert log =~ "follow-up failed"
     end
   end
 end

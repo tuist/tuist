@@ -933,7 +933,9 @@ defmodule Tuist.Release do
       # fan-out dedup keys. Columns, not the table, so callback URLs and signing
       # secrets stay out of reach.
       "GRANT SELECT (account_id, event_name, project_id, refresh_before) ON TABLE #{quoted_schema}.mcp_event_subscriptions TO #{role}",
-      "GRANT SELECT, INSERT ON TABLE #{quoted_schema}.mcp_event_job_keys TO #{role}"
+      "GRANT SELECT, INSERT ON TABLE #{quoted_schema}.mcp_event_job_keys TO #{role}",
+      # Build ingestion reserves an id it cannot find stored yet.
+      "GRANT SELECT, INSERT ON TABLE #{quoted_schema}.idempotent_requests TO #{role}"
     ]
   end
 

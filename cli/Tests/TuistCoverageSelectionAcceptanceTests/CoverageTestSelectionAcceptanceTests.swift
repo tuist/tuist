@@ -238,7 +238,7 @@ private struct Shop {
                 fullHandle: "\(fullHandle)",
                 testInsights: .testInsights(
                     coverage: .coverage(upload: true),
-                    selectiveTesting: .selectiveTesting(strategy: .coverage())
+                    selectiveTesting: .selectiveTesting(strategy: .coverage(local: true))
                 ),
                 url: "\(serverURL.absoluteString)",
                 project: .tuist()

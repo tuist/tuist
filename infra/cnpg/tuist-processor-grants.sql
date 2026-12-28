@@ -73,6 +73,9 @@ GRANT SELECT, UPDATE (compressed, state, error, updated_at) ON TABLE :"tuist_sch
 GRANT SELECT (account_id, event_name, project_id, refresh_before) ON TABLE :"tuist_schema".mcp_event_subscriptions TO tuist_processor;
 GRANT SELECT, INSERT ON TABLE :"tuist_schema".mcp_event_job_keys TO tuist_processor;
 
+-- Build ingestion reserves an id it cannot find stored yet.
+GRANT SELECT, INSERT ON TABLE :"tuist_schema".idempotent_requests TO tuist_processor;
+
 COMMIT;
 
 -- Sanity check.

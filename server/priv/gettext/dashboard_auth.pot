@@ -585,6 +585,7 @@ msgstr ""
 #: lib/tuist_web/controllers/user_passkey_html/settings.html.heex:61
 #: lib/tuist_web/live/authentication_settings_live.html.heex:204
 #: lib/tuist_web/live/authentication_settings_live.html.heex:304
+#: lib/tuist_web/live/ssh_connection_live.ex:68
 #: lib/tuist_web/live/ssh_key_link_live.ex:173
 #, elixir-autogen, elixir-format
 msgid "Cancel"
@@ -1419,6 +1420,7 @@ msgid "Sends access to"
 msgstr ""
 
 #: lib/tuist_web/controllers/oauth/authorize_html/consent.html.heex:32
+#: lib/tuist_web/live/ssh_connection_live.ex:48
 #, elixir-autogen, elixir-format
 msgid "Signed in as"
 msgstr ""
@@ -1528,6 +1530,7 @@ msgstr ""
 msgid "Connected from"
 msgstr ""
 
+#: lib/tuist_web/live/ssh_connection_live.ex:51
 #: lib/tuist_web/live/ssh_key_link_live.ex:88
 #: lib/tuist_web/live/ssh_key_link_live.ex:125
 #, elixir-autogen, elixir-format
@@ -1732,6 +1735,7 @@ msgstr ""
 msgid "Approve key"
 msgstr ""
 
+#: lib/tuist_web/live/ssh_connection_live.ex:87
 #: lib/tuist_web/live/ssh_key_link_live.ex:84
 #, elixir-autogen, elixir-format
 msgid "Code"
@@ -1762,4 +1766,44 @@ msgstr ""
 #: lib/tuist_web/live/user_registration_live.ex:398
 #, elixir-autogen, elixir-format
 msgid "We couldn't verify your sign-up. Please reload the page and try again."
+msgstr ""
+
+#: lib/tuist_web/live/ssh_connection_live.ex:30
+#, elixir-autogen, elixir-format
+msgid "Check that you signed in as the key owner, then run SSH again."
+msgstr ""
+
+#: lib/tuist_web/live/ssh_connection_live.ex:14
+#, elixir-autogen, elixir-format
+msgid "Confirm SSH connection"
+msgstr ""
+
+#: lib/tuist_web/live/ssh_connection_live.ex:37
+#, elixir-autogen, elixir-format
+msgid "Connect to %{account} over SSH?"
+msgstr ""
+
+#: lib/tuist_web/live/ssh_connection_live.ex:76
+#, elixir-autogen, elixir-format
+msgid "Enter this code in your terminal"
+msgstr ""
+
+#: lib/tuist_web/live/ssh_connection_live.ex:63
+#, elixir-autogen, elixir-format
+msgid "Get confirmation code"
+msgstr ""
+
+#: lib/tuist_web/live/ssh_connection_live.ex:40
+#, elixir-autogen, elixir-format
+msgid "Only continue if you started this connection. It can access this workspace’s sandboxes for up to eight hours."
+msgstr ""
+
+#: lib/tuist_web/live/ssh_connection_live.ex:28
+#, elixir-autogen, elixir-format
+msgid "This connection is unavailable"
+msgstr ""
+
+#: lib/tuist_web/live/ssh_connection_live.ex:78
+#, elixir-autogen, elixir-format
+msgid "Use only the terminal where you started SSH for %{account}. Never share this code."
 msgstr ""

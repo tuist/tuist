@@ -145,7 +145,10 @@
     color: var(--noora-surface-label-primary);
     text-decoration: underline;
   }
+}
 
+/* The FAQ frame, shared with the sandboxes page. */
+:is(#marketing-switch, #marketing-sandboxes) {
   & > [data-part="faq"] {
     display: flex;
     flex-direction: column;

@@ -17,7 +17,17 @@ let xcodeMetadataDependency: Target.Dependency = "XcodeMetadata"
 let xcodeGraphMapperDependency: Target.Dependency = "XcodeGraphMapper"
 let xcodeProjDependency: Target.Dependency = .product(name: "XcodeProj", package: "tuist.XcodeProj")
 let mockableDependency: Target.Dependency = .product(name: "Mockable", package: "kolos65.Mockable")
-let zipFoundationDependency: Target.Dependency = .product(name: "ZIPFoundation", package: "tuist.ZIPFoundation")
+#if os(Windows)
+let archiveDependency: Target.Dependency = "TuistWindowsArchive"
+let coverageCompressionDependency: Target.Dependency = "CWindowsZlib"
+let casExclusions = ["AGENTS.md", "Services/CacheProxyJobStore.swift", "Services/XcodeCacheInstallationStore.swift"]
+#else
+let archiveDependency: Target.Dependency = .product(name: "ZIPFoundation", package: "tuist.ZIPFoundation")
+let coverageCompressionDependency: Target.Dependency = .product(
+    name: "ZIPFoundation", package: "tuist.ZIPFoundation", condition: .when(platforms: [.linux])
+)
+let casExclusions = ["AGENTS.md"]
+#endif
 let stencilDependency: Target.Dependency = .product(name: "Stencil", package: "stencilproject.Stencil")
 let graphVizDependency: Target.Dependency = .product(name: "GraphViz", package: "tuist.GraphViz")
 let differenceDependency: Target.Dependency = .product(name: "Difference", package: "krzysztofzablocki.Difference")
@@ -29,7 +39,7 @@ let systemPackageDependency: Target.Dependency = .product(name: "SystemPackage",
 let swifterPMCoreDependency: Target.Dependency = "SwifterPMCore"
 let rosalindDependency: Target.Dependency = .target(
     name: "Rosalind",
-    condition: .when(platforms: [.macOS, .linux])
+    condition: .when(platforms: [.macOS, .linux, .windows])
 )
 
 // MARK: - Targets
@@ -71,7 +81,7 @@ var tuistDependencies: [Target.Dependency] = [
     fileSystemDependency,
     swiftToolsSupportDependency,
 ]
-#if os(Linux)
+#if os(Linux) || os(Windows)
 let tuistCargoCacheDependency: Target.Dependency = "TuistCoreCache"
 #else
 let tuistCargoCacheDependency: Target.Dependency = "TuistCore"
@@ -203,15 +213,21 @@ var tuistREAPIDependencies: [Target.Dependency] = [
     "TuistConstants",
     "TuistEnvironment",
     "TuistHTTP",
-    .product(name: "NIOCore", package: "apple.swift-nio"),
-    .product(name: "NIOSSL", package: "apple.swift-nio-ssl"),
     "TuistLogging",
     .product(name: "GRPCCore", package: "grpc.grpc-swift-2"),
     .product(name: "GRPCProtobuf", package: "grpc.grpc-swift-protobuf"),
-    .product(name: "GRPCNIOTransportHTTP2", package: "grpc.grpc-swift-nio-transport"),
     .product(name: "SwiftProtobuf", package: "apple.swift-protobuf"),
     mockableDependency,
 ]
+#if os(Windows)
+tuistREAPIDependencies.append("CTuistREAPI")
+#else
+tuistREAPIDependencies += [
+    .product(name: "NIOCore", package: "apple.swift-nio"),
+    .product(name: "NIOSSL", package: "apple.swift-nio-ssl"),
+    .product(name: "GRPCNIOTransportHTTP2", package: "grpc.grpc-swift-nio-transport"),
+]
+#endif
 var tuistAccountCommandDependencies: [Target.Dependency] = [
     pathDependency,
     argumentParserDependency,
@@ -564,7 +580,7 @@ tuistInspectCommandDependencies.append(contentsOf: [
     xcodeGraphDependency,
 ])
 #endif
-#if os(Linux)
+#if os(Linux) || os(Windows)
 tuistDependencies.append("TuistDumpCommand")
 #endif
 
@@ -590,7 +606,7 @@ var targets: [Target] = [
         name: "SwifterPMCore",
         dependencies: [
             argumentParserDependency,
-            .product(name: "Crypto", package: "apple.swift-crypto", condition: .when(platforms: [.linux])),
+            .product(name: "Crypto", package: "apple.swift-crypto", condition: .when(platforms: [.linux, .windows])),
             subprocessDependency,
             fileSystemDependency,
             pathDependency,
@@ -655,7 +671,7 @@ var targets: [Target] = [
             .product(name: "MachOKit", package: "p-x9.MachOKit", condition: .when(platforms: [.macOS])),
             .product(name: "SwiftProtobuf", package: "apple.swift-protobuf"),
             loggingDependency,
-            zipFoundationDependency,
+            archiveDependency,
             mockableDependency,
         ],
         path: "cli/Sources/Rosalind",
@@ -796,8 +812,8 @@ var targets: [Target] = [
     .target(
         name: "TuistCoverageMapping",
         dependencies: [
-            .product(name: "Crypto", package: "apple.swift-crypto", condition: .when(platforms: [.linux])),
-            .product(name: "ZIPFoundation", package: "tuist.ZIPFoundation", condition: .when(platforms: [.linux])),
+            .product(name: "Crypto", package: "apple.swift-crypto", condition: .when(platforms: [.linux, .windows])),
+            coverageCompressionDependency,
         ],
         path: "cli/Sources/TuistCoverageMapping"
     ),
@@ -977,7 +993,7 @@ var targets: [Target] = [
         name: "TuistCAS",
         dependencies: tuistCASDependencies,
         path: "cli/Sources/TuistCAS",
-        exclude: ["AGENTS.md"],
+        exclude: casExclusions,
         swiftSettings: [
             .define("MOCKING", .when(configuration: .debug)),
         ]
@@ -1122,7 +1138,7 @@ var targets: [Target] = [
             pathDependency,
             loggingDependency,
             swiftToolsSupportDependency,
-            zipFoundationDependency,
+            archiveDependency,
             mockableDependency,
             fileSystemDependency,
             processDependency,
@@ -1419,7 +1435,7 @@ var targets: [Target] = [
             "TuistServer",
             argumentParserDependency,
             mockableDependency,
-            .product(name: "Crypto", package: "apple.swift-crypto", condition: .when(platforms: [.linux])),
+            .product(name: "Crypto", package: "apple.swift-crypto", condition: .when(platforms: [.linux, .windows])),
             .product(name: "TestCoverageAttribution", package: "tuist.TestCoverageAttribution"),
         ],
         path: "cli/Tests/TuistSandboxCommandTests"
@@ -1549,8 +1565,20 @@ targets.append(contentsOf: [
     ),
 ])
 
+#if os(Windows)
+targets += [
+    .target(
+        name: "CTuistREAPI", path: "cli/Sources/CTuistREAPI",
+        linkerSettings: [.linkedLibrary("libcurl"), .linkedLibrary("libssl"), .linkedLibrary("libcrypto")]
+    ),
+    .systemLibrary(name: "CLibZip", path: "cli/Sources/CLibZip"),
+    .systemLibrary(name: "CWindowsZlib", path: "cli/Sources/CWindowsZlib"),
+    .target(name: "TuistWindowsArchive", dependencies: ["CLibZip"], path: "cli/Sources/TuistWindowsArchive"),
+]
+#endif
+
 // A separate module keeps canImport(TuistCore) reserved for Xcode-specific functionality.
-#if os(Linux)
+#if os(Linux) || os(Windows)
 targets.append(
     .target(
         name: "TuistCoreCache",

@@ -11,6 +11,18 @@ config :logger, :console,
     :auth_client,
     :user_sub,
     :session_id,
+    # Use of organization plugins (`LuftServer.Plugins.Events`).
+    :plugin_event,
+    :plugin_outcome,
+    :organization_id,
+    :account,
+    :plugin,
+    :plugin_collection,
+    :plugin_action,
+    :plugin_offset,
+    :plugin_returned,
+    :thread_id,
+    :approved_by,
     # Where the request came from (`LuftServerWeb.Plugs.ClientContext`). The
     # user agent goes last: it has spaces, which end a logfmt value early.
     :client_address,

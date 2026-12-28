@@ -517,7 +517,7 @@ msgstr "Google ile oturum açma işlemi tamamlanamadı. Lütfen tekrar oturum a�
 msgid "Already linked"
 msgstr "Zaten bağlı"
 
-#: lib/tuist_web/components/user_security.ex:86 lib/tuist_web/components/user_security.ex:144 lib/tuist_web/components/user_security.ex:212 lib/tuist_web/components/user_security.ex:293 lib/tuist_web/components/user_security.ex:346 lib/tuist_web/controllers/device_code_html/confirm.html.heex:51 lib/tuist_web/controllers/github_connect_html/show.html.heex:46 lib/tuist_web/controllers/integration_installation_html/show.html.heex:39 lib/tuist_web/controllers/oauth/authorize_html/consent.html.heex:57 lib/tuist_web/controllers/sso_link_html/show.html.heex:46 lib/tuist_web/controllers/user_mfa_html/settings.html.heex:189 lib/tuist_web/controllers/user_passkey_html/confirm_delete.html.heex:58 lib/tuist_web/controllers/user_passkey_html/settings.html.heex:61 lib/tuist_web/live/authentication_settings_live.html.heex:204 lib/tuist_web/live/authentication_settings_live.html.heex:304 lib/tuist_web/live/ssh_key_link_live.ex:173
+#: lib/tuist_web/components/user_security.ex:86 lib/tuist_web/components/user_security.ex:144 lib/tuist_web/components/user_security.ex:212 lib/tuist_web/components/user_security.ex:293 lib/tuist_web/components/user_security.ex:346 lib/tuist_web/controllers/device_code_html/confirm.html.heex:51 lib/tuist_web/controllers/github_connect_html/show.html.heex:46 lib/tuist_web/controllers/integration_installation_html/show.html.heex:39 lib/tuist_web/controllers/oauth/authorize_html/consent.html.heex:57 lib/tuist_web/controllers/sso_link_html/show.html.heex:46 lib/tuist_web/controllers/user_mfa_html/settings.html.heex:189 lib/tuist_web/controllers/user_passkey_html/confirm_delete.html.heex:58 lib/tuist_web/controllers/user_passkey_html/settings.html.heex:61 lib/tuist_web/live/authentication_settings_live.html.heex:204 lib/tuist_web/live/authentication_settings_live.html.heex:304 lib/tuist_web/live/ssh_connection_live.ex:68 lib/tuist_web/live/ssh_key_link_live.ex:173
 #, elixir-autogen, elixir-format
 msgid "Cancel"
 msgstr "İptal"
@@ -1292,7 +1292,7 @@ msgstr "Yalnızca bu uygulamayı Tuist'e kendiniz bağladıysanız devam edin."
 msgid "Sends access to"
 msgstr "Erişim şuraya sağlanır:"
 
-#: lib/tuist_web/controllers/oauth/authorize_html/consent.html.heex:32
+#: lib/tuist_web/controllers/oauth/authorize_html/consent.html.heex:32 lib/tuist_web/live/ssh_connection_live.ex:48
 #, elixir-autogen, elixir-format
 msgid "Signed in as"
 msgstr "Şu hesapla oturum açıldı:"
@@ -1397,7 +1397,7 @@ msgstr "Bu SSH anahtarını profilinize eklemek ister misiniz?"
 msgid "Connected from"
 msgstr "Bağlanılan yer"
 
-#: lib/tuist_web/live/ssh_key_link_live.ex:88 lib/tuist_web/live/ssh_key_link_live.ex:125
+#: lib/tuist_web/live/ssh_connection_live.ex:51 lib/tuist_web/live/ssh_key_link_live.ex:88 lib/tuist_web/live/ssh_key_link_live.ex:125
 #, elixir-autogen, elixir-format
 msgid "Key"
 msgstr "Anahtar"
@@ -1599,7 +1599,7 @@ msgstr "Tuist'in bu sürümü, %{date} tarihinde çalışmayı durduracak bir ba
 msgid "Approve key"
 msgstr "Anahtarı onayla"
 
-#: lib/tuist_web/live/ssh_key_link_live.ex:84
+#: lib/tuist_web/live/ssh_connection_live.ex:87 lib/tuist_web/live/ssh_key_link_live.ex:84
 #, elixir-autogen, elixir-format
 msgid "Code"
 msgstr "Kod"
@@ -1628,3 +1628,43 @@ msgstr "Bu e-posta adresini kabul edemiyoruz. Lütfen farklı bir iş veya kişi
 #, elixir-autogen, elixir-format
 msgid "We couldn't verify your sign-up. Please reload the page and try again."
 msgstr "Kaydınızı doğrulayamadık. Lütfen sayfayı yenileyip tekrar deneyin."
+
+#: lib/tuist_web/live/ssh_connection_live.ex:30
+#, elixir-autogen, elixir-format
+msgid "Check that you signed in as the key owner, then run SSH again."
+msgstr "Anahtar sahibinin hesabıyla oturum açtığınızdan emin olun, ardından SSH'yi yeniden çalıştırın."
+
+#: lib/tuist_web/live/ssh_connection_live.ex:14
+#, elixir-autogen, elixir-format
+msgid "Confirm SSH connection"
+msgstr "SSH bağlantısını onayla"
+
+#: lib/tuist_web/live/ssh_connection_live.ex:37
+#, elixir-autogen, elixir-format
+msgid "Connect to %{account} over SSH?"
+msgstr "%{account} hesabına SSH ile bağlanılsın mı?"
+
+#: lib/tuist_web/live/ssh_connection_live.ex:76
+#, elixir-autogen, elixir-format
+msgid "Enter this code in your terminal"
+msgstr "Bu kodu terminalinize girin"
+
+#: lib/tuist_web/live/ssh_connection_live.ex:63
+#, elixir-autogen, elixir-format
+msgid "Get confirmation code"
+msgstr "Onay kodunu al"
+
+#: lib/tuist_web/live/ssh_connection_live.ex:40
+#, elixir-autogen, elixir-format
+msgid "Only continue if you started this connection. It can access this workspace’s sandboxes for up to eight hours."
+msgstr "Yalnızca bu bağlantıyı siz başlattıysanız devam edin. Bu bağlantı, bu çalışma alanının sandbox'larına sekiz saate kadar erişebilir."
+
+#: lib/tuist_web/live/ssh_connection_live.ex:28
+#, elixir-autogen, elixir-format
+msgid "This connection is unavailable"
+msgstr "Bu bağlantı kullanılamıyor"
+
+#: lib/tuist_web/live/ssh_connection_live.ex:78
+#, elixir-autogen, elixir-format
+msgid "Use only the terminal where you started SSH for %{account}. Never share this code."
+msgstr "Yalnızca %{account} için SSH'yi başlattığınız terminali kullanın. Bu kodu asla paylaşmayın."

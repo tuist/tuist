@@ -3,7 +3,6 @@ defmodule Tuist.Docs.Sidebar do
   Defines the navigation sidebar tree for the documentation pages.
   """
 
-  alias Tuist.Docs
   alias Tuist.Environment
 
   defmodule Item do
@@ -149,7 +148,6 @@ defmodule Tuist.Docs.Sidebar do
 
   defp localize_tree(tree, locale) do
     maps = Map.get(@translations, locale, %{by_label: %{}, by_path: %{}})
-    slugs = MapSet.new(Docs.compiled_slugs())
 
     Enum.map(tree, fn
       %Group{label: label, items: items} = group ->
@@ -157,37 +155,26 @@ defmodule Tuist.Docs.Sidebar do
           group
           | category: group.category || label,
             label: translate(label, nil, maps),
-            items: Enum.map(items, &localize_item(&1, locale, maps, slugs))
+            items: Enum.map(items, &localize_item(&1, locale, maps))
         }
     end)
   end
 
-  defp localize_item(%Item{slug: nil, label: label, text_path: text_path, items: items} = item, locale, maps, slugs) do
-    %{item | label: translate(label, text_path, maps), items: Enum.map(items, &localize_item(&1, locale, maps, slugs))}
+  defp localize_item(%Item{slug: nil, label: label, text_path: text_path, items: items} = item, locale, maps) do
+    %{item | label: translate(label, text_path, maps), items: Enum.map(items, &localize_item(&1, locale, maps))}
   end
 
-  defp localize_item(
-         %Item{slug: "/en/" <> rest, label: label, text_path: text_path, items: items} = item,
-         locale,
-         maps,
-         slugs
-       ) do
-    slug = "/#{locale}/#{rest}"
-    legacy_slug = String.replace(slug, ~r{/struo(?=-project$|$)}, "/once")
-
-    # English pages moved first; keep existing translations until their slugs catch up.
-    slug = if not MapSet.member?(slugs, slug) and MapSet.member?(slugs, legacy_slug), do: legacy_slug, else: slug
-
+  defp localize_item(%Item{slug: "/en/" <> rest, label: label, text_path: text_path, items: items} = item, locale, maps) do
     %{
       item
-      | slug: slug,
+      | slug: "/#{locale}/#{rest}",
         label: translate(label, text_path, maps),
-        items: Enum.map(items, &localize_item(&1, locale, maps, slugs))
+        items: Enum.map(items, &localize_item(&1, locale, maps))
     }
   end
 
-  defp localize_item(%Item{label: label, text_path: text_path, items: items} = item, locale, maps, slugs) do
-    %{item | label: translate(label, text_path, maps), items: Enum.map(items, &localize_item(&1, locale, maps, slugs))}
+  defp localize_item(%Item{label: label, text_path: text_path, items: items} = item, locale, maps) do
+    %{item | label: translate(label, text_path, maps), items: Enum.map(items, &localize_item(&1, locale, maps))}
   end
 
   defp translate(nil, _text_path, _maps), do: nil

@@ -595,6 +595,19 @@ defmodule Atlas.MCP do
 
   def list_pending_tool_approvals(%User{} = user, opts \\ []), do: list_tool_approvals(user, "pending", opts)
 
+  @doc "One of the person's own requests in any state, or `nil`, including for another person's request."
+  def get_tool_approval(%User{id: user_id}, id, opts \\ []) do
+    case Ecto.UUID.cast(id) do
+      {:ok, id} ->
+        from(a in ToolApproval, where: a.id == ^id and a.user_id == ^user_id)
+        |> filter_servers(opts)
+        |> Repo.one()
+
+      :error ->
+        nil
+    end
+  end
+
   defp filter_servers(query, opts) do
     query = if names = opts[:server_names], do: from(a in query, where: a.server_name in ^names), else: query
 

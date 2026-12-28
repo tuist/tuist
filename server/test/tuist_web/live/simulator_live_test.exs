@@ -170,8 +170,10 @@ defmodule TuistWeb.SimulatorLiveTest do
       {:ok, teammate, _} = live(conn, ~p"/#{account.name}/simulators/#{simulator.id}")
       set_simulator(simulator.id, state: :paused, sandbox_id: nil, paused_at: DateTime.utc_now(:second))
 
+      # Rendering waits for the page to handle the message before its push is asserted.
       for page <- [view, teammate] do
         send(page.pid, :simulator_pausing)
+        render(page)
         assert_push_event(page, "simulator-paused", %{state: "paused"})
       end
 
@@ -183,8 +185,10 @@ defmodule TuistWeb.SimulatorLiveTest do
 
       view |> element("#simulator-resume-button") |> render_click()
 
-      for page <- [view, teammate],
-          do: assert_push_event(page, "simulator-status", %{message: "Restoring the simulator… " <> _})
+      for page <- [view, teammate] do
+        render(page)
+        assert_push_event(page, "simulator-status", %{message: "Restoring the simulator… " <> _})
+      end
     end
 
     test "says when the save failed and keeps streaming", %{conn: conn, account: account, simulator: simulator} do
@@ -852,7 +856,7 @@ defmodule TuistWeb.SimulatorLiveTest do
       assert_received {:network, "list"}
 
       {:ok, organization} = Accounts.get_organization_by_id(account.organization_id)
-      Accounts.remove_user_from_organization(user, organization, enforce_last_admin: false)
+      Accounts.remove_user_from_organization(user, organization, enforce_last_admin: false, may_change_admins: true)
 
       send(view.pid, :poll_network)
       render_async(view, 1_000)

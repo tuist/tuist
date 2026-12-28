@@ -36,6 +36,7 @@
 
 - **복제본이 아닌 여러분의 소스 코드.** CLI는 현재 있는 커밋과 추적되지 않은 파일을 포함한 커밋되지 않은 변경 사항의 패치를 업로드합니다. 러너는 저장소를 복제하지 않으므로 비공개 저장소와 여러분의 머신에만 존재하는 커밋에 대해 빌드가 작동합니다. 업로드된 소스는 빌드 후 약 하루 뒤에 삭제됩니다.
 - **CI의 캐시, 읽기 전용.** 작업은 CI가 Tuist Runners에 유지하는 캐시를 연결하여 캐시 히트 상태로 시작합니다. 변경 사항이 아직 검토되지 않았으므로 캐시를 읽기만 하고 저장하지는 않습니다.
+- **멤버 전용 Previews.** 빌드가 생성하는 Preview에는 커밋되지 않은 작업이 포함되어 있으므로, 프로젝트가 공개 상태이더라도 해당 프로젝트에 접근 권한이 있는 멤버만 열 수 있습니다.
 - **여러분의 설정.** 저장소의 스크립트가 러너를 준비하고, 계정의 [빌드 시크릿](#secrets) 을 통해 비공개 의존성에 접근할 수 있습니다.
 
 작업은 최대 60분 동안 실행될 수 있으며, 계정의 Runners 대시보드에서 CI 작업과 함께 표시됩니다.
@@ -52,7 +53,7 @@
 
 ## 에이전트, API 및 MCP {#agents}
 
-에이전트는 여러분과 동일한 방식으로 `tuist xcodebuild --remote` 또는 `tuist gradle --remote`를 사용하여 원격 빌드를 시작합니다. 빌드를 시작하려면 계정 관리자 권한이나 `account:remote_builds:write` 범위가 필요합니다. 이 범위는 러너 프로필, 시크릿 또는 볼륨을 관리하지 않고도 계정의 원격 빌드를 시작, 팔로우 및 취소할 수 있습니다. 계정에 연결된 환경의 <.localized_link href="/guides/server/authentication#amp-orbs">Amp orbs</.localized_link> 및 <.localized_link href="/guides/server/authentication#claude-code-sessions">Claude Code sessions</.localized_link>는 로그인할 때 이 범위를 얻으므로 여러분의 토큰이 필요하지 않습니다.
+에이전트도 여러분과 마찬가지로 `tuist xcodebuild --remote` 또는 `tuist gradle --remote`를 사용해 원격 빌드를 시작합니다. 빌드를 시작하려면 계정 관리자 권한이나 `account:remote_builds:write` 스코프가 필요합니다. 이 스코프는 러너 프로필, 시크릿, 볼륨을 관리하지 않고 계정의 원격 빌드를 시작, 추적, 취소할 수 있으며, 특정 프로젝트로 제한된 토큰은 해당 프로젝트의 빌드만 추적하고 취소할 수 있습니다. 이 스코프로 시작하는 빌드는 계정의 [빌드 시크릿](#secrets). <.localized_link href="/guides/server/authentication#amp-orbs">Amp orbs</.localized_link> 및 <.localized_link href="/guides/server/authentication#claude-code-sessions">Claude Code sessions</.localized_link> 등 계정에 연결된 환경은 로그인할 때 이를 받으므로 별도의 토큰이 필요하지 않습니다.
 
 다른 도구도 CLI와 동일한 엔드포인트를 사용할 수 있습니다. `createRemoteBuild`는 빌드를 대기열에 추가하고 `getRemoteBuild`는 해당 작업과 Preview를 반환합니다. 자세한 내용은 [API 레퍼런스](https://tuist.dev/api/docs).
 
@@ -60,7 +61,7 @@
 
 ## 빌드 시크릿 {#secrets}
 
-비공개 의존성에는 비공개 패키지 저장소의 토큰과 같은 자격 증명이 필요합니다. 이를 계정의 빌드 시크릿으로 저장하면 모든 원격 빌드에서 환경 변수로 수신합니다.
+비공개 의존성에는 비공개 패키지 저장소의 토큰과 같은 자격 증명이 필요합니다. 이러한 자격 증명은 계정의 빌드 시크릿으로 저장하며, 원격 빌드에서는 환경 변수로 전달됩니다.
 
 ```bash
 tuist runner secret set GITHUB_TOKEN          # prompts for the value without echoing it
@@ -68,5 +69,7 @@ printf %s "$TOKEN" | tuist runner secret set GITHUB_TOKEN
 tuist runner secret list                      # names only; values never leave Tuist
 tuist runner secret delete GITHUB_TOKEN
 ```
+
+빌드는 시작한 사용자가 시크릿을 관리할 수 있을 때만 시크릿을 전달받습니다. 즉, 계정 관리자이거나 `account:runners:write` 스코프와 모든 프로젝트 접근 권한을 가진 토큰인 경우입니다. 특정 프로젝트로 제한된 토큰은 시크릿이 전체 계정에 속하므로 절대 전달받지 않습니다. 빌드는 시작한 사용자가 전송한 스크립트를 실행하므로, 시크릿을 포함해 빌드를 시작할 수 있는 사용자는 누구나 시크릿을 읽을 수 있습니다. `account:remote_builds:write` 스코프로 에이전트가 시작하는 빌드(Amp orbs 및 Claude Code 세션 포함)는 시크릿 없이 실행됩니다. 계정이 공개 상태여도 계정 멤버만 시크릿 이름을 조회할 수 있습니다.
 
 시크릿 값은 작업 로그에서 마스킹됩니다. 이름은 문자나 밑줄로 시작해야 하며, 문자, 숫자, 밑줄만 포함할 수 있고, Tuist가 자체적으로 설정하는 `TUIST_`로 시작할 수 없습니다. 값은 최대 32KB를 저장할 수 있으며, 계정당 최대 100개의 시크릿을 저장할 수 있습니다.

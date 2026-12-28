@@ -69,6 +69,7 @@ extension SwifterPM {
         _ environment: [String: String],
         request: () async throws -> SwifterPMResolutionRequest
     ) async throws -> SwifterPMNativeCredentials {
+        let environment = Environment.normalized(environment)
         let hasCredential = ["SWIFTPM_SOURCE_CONTROL_TOKEN", "SWIFTPM_NETRC_DATA"].contains { !(environment[$0] ?? "").isEmpty }
         guard hasCredential else { return SwifterPMNativeCredentials(environment: environment) }
         let parsed: SwifterPMResolutionRequest?

@@ -51,11 +51,14 @@ defmodule TuistWeb.AmpOrbsController do
     |> send_resp(:forbidden, "#{name} Orbs are not enabled for this account")
   end
 
-  # Final for this month: a free account spent the free runner minutes.
+  # Final for this month: the account or verified creator has no free allowance.
   defp respond(conn, {:error, :allowance_exhausted}) do
     conn
     |> put_resp_header("x-tuist-orb-refusal", "allowance-exhausted")
-    |> send_resp(:forbidden, "The account has used its free runner minutes for this month")
+    |> send_resp(
+      :forbidden,
+      "Free compute is unavailable for this Orb this month. Upgrade to Pro or contact support for billing review."
+    )
   end
 
   defp respond(conn, {:error, reason}) when reason in [:sandbox_concurrency_limit, :sandbox_macos_concurrency_limit] do

@@ -123,7 +123,7 @@ defmodule Tuist.Images.Builds do
   end
 
   def request(%Account{} = account, id) do
-    # An update's candidate builds too (`Images.update_source/3`).
+    # An update's candidate builds too (`Images.update_source/4`).
     with {:ok, id} <- Ecto.UUID.cast(id),
          true <- Repo.exists?(from i in Image, where: i.id == ^id and i.account_id == ^account.id) || :not_found,
          builder when is_binary(builder) <- Environment.account_image_builder(),

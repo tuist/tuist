@@ -346,7 +346,7 @@ defmodule Tuist.Runners.PrepaidNotificationsTest do
     expect(UserNotifier, :deliver_runner_prepaid_notification, fn _, _, _ -> {:error, :timeout} end)
     assert {:error, :timeout} = perform_job(PrepaidNotificationWorker, %{notification_id: admin_notice.id})
     assert :ok = perform_job(PrepaidNotificationWorker, %{notification_id: owner_notice.id})
-    Accounts.update_user_role_in_organization(admin, organization, :user)
+    Accounts.update_user_role_in_organization(admin, organization, :user, may_change_admins: true)
     reject(UserNotifier, :deliver_runner_prepaid_notification, 3)
     assert :ok = perform_job(PrepaidNotificationWorker, %{notification_id: admin_notice.id})
     refute Repo.reload!(admin_notice).delivered_at

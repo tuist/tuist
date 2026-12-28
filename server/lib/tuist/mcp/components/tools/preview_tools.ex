@@ -13,12 +13,18 @@ defmodule Tuist.MCP.Components.Tools.PreviewSerializer do
   alias Tuist.AppBuilds
   alias Tuist.AppBuilds.Preview
   alias Tuist.Environment
+  alias Tuist.MCP.Authorization
   alias Tuist.MCP.Formatter
   alias Tuist.Storage
 
   @download_url_expires_in 3600
 
   def download_url_expires_in, do: @download_url_expires_in
+
+  @doc "Whether the caller may read the previews of the project's remote builds."
+  def remote_builds_readable?(conn, project) do
+    Authorization.authorize_request(conn.assigns, :read, project, :remote_build_preview)
+  end
 
   def supported_platform_values do
     Preview
@@ -274,7 +280,7 @@ defmodule Tuist.MCP.Components.Tools.ListPreviews do
     do:
       "List previews (shareable app builds) for a project. Each preview includes temporary download URLs for its builds, valid for #{div(PreviewSerializer.download_url_expires_in(), 60)} minutes. To show the user an install card for a preview, call get_preview with its id."
 
-  def execute(_conn, args, project) do
+  def execute(conn, args, project) do
     with {:ok, supported_platforms} <- PreviewSerializer.cast_supported_platforms(Map.get(args, "supported_platforms")) do
       {previews, meta} =
         AppBuilds.list_previews(
@@ -287,6 +293,7 @@ defmodule Tuist.MCP.Components.Tools.ListPreviews do
           },
           distinct: distinct(args),
           supported_platforms: supported_platforms,
+          remote_builds: PreviewSerializer.remote_builds_readable?(conn, project),
           preload: [:app_builds, :created_by_account]
         )
 
@@ -378,8 +385,13 @@ defmodule Tuist.MCP.Components.Tools.GetPreview do
              :read,
              :preview,
              "Preview not found: #{preview_id}"
-           ) do
+           ),
+         true <-
+           not AppBuilds.remote_build_preview?(preview) or PreviewSerializer.remote_builds_readable?(conn, project) do
       {:ok, PreviewSerializer.serialize(preview, project)}
+    else
+      false -> {:error, "Preview not found: #{preview_id}"}
+      error -> error
     end
   end
 
@@ -437,9 +449,10 @@ defmodule Tuist.MCP.Components.Tools.GetLatestPreview do
     do:
       "Given the binary ID and build version of a running app, get the latest preview on the same track (same bundle identifier and git branch). Returns null when no matching build is known. In clients that support MCP Apps, the result also renders as an install card with a QR code; you cannot tell whether the client showed it, so also give the user the preview's url."
 
-  def execute(_conn, %{"binary_id" => binary_id, "build_version" => build_version}, project) do
+  def execute(conn, %{"binary_id" => binary_id, "build_version" => build_version}, project) do
     case AppBuilds.latest_preview_for_binary_id_and_build_version(binary_id, build_version, project,
-           preload: [:app_builds, :created_by_account]
+           preload: [:app_builds, :created_by_account],
+           remote_builds: PreviewSerializer.remote_builds_readable?(conn, project)
          ) do
       {:ok, preview} -> {:ok, %{preview: PreviewSerializer.serialize(preview, project)}}
       {:error, :not_found} -> {:ok, %{preview: nil}}

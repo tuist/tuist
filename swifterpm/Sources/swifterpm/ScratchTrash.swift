@@ -1,13 +1,5 @@
 import Foundation
 
-#if canImport(Darwin)
-    import Darwin
-#elseif canImport(Glibc)
-    import Glibc
-#elseif canImport(Musl)
-    import Musl
-#endif
-
 /// Directory trees a restore replaces, such as the private copies `NativeWorkspace` made.
 /// Deleting a tree costs a metadata operation per file, which on large graphs dominates the
 /// install that follows a native run. Renaming it into the scratch directory's trash is a single
@@ -31,10 +23,9 @@ struct ScratchTrash: Sendable {
         }
         try await fileSystem.makeDirectory(at: directory.absolutePath, options: [.createTargetParentDirectories])
         let destination = directory.appendingPathComponent(UUID().uuidString)
-        let result = url.path.withCString { source in
-            destination.path.withCString { rename(source, $0) }
-        }
-        if result != 0 {
+        do {
+            try fileSystem.renameItem(from: url, to: destination)
+        } catch {
             try await fileSystem.removePath(url)
         }
     }
@@ -47,10 +38,26 @@ struct ScratchTrash: Sendable {
               let entries = try? await fileSystem.contentsOfDirectory(at: directory),
               !entries.isEmpty
         else { return }
-        if waiting {
-            _ = try? await SystemProcess.run("/bin/rm", ["-rf", "--"] + entries.map(\.path))
-        } else {
-            await SystemProcess.spawnDetached("/bin/rm", ["-rf", "--"] + entries.map(\.path))
+        #if os(Windows)
+            /// Only pass our own UUID names to the command interpreter, never a user-supplied path.
+            let names = entries.compactMap { UUID(uuidString: $0.lastPathComponent)?.uuidString }
+            let executable = "cmd"
+            /// cmd.exe limits a command line to 8191 characters.
+            let batches = stride(from: 0, to: names.count, by: 200).map { start in
+                ["/d", "/c", "rd", "/s", "/q"] + names[start ..< min(start + 200, names.count)]
+            }
+            let workingDirectory: URL? = directory
+        #else
+            let executable = "/bin/rm"
+            let batches = [["-rf", "--"] + entries.map(\.path)]
+            let workingDirectory: URL? = nil
+        #endif
+        for arguments in batches {
+            if waiting {
+                _ = try? await SystemProcess.run(executable, arguments, workingDirectory: workingDirectory)
+            } else {
+                await SystemProcess.spawnDetached(executable, arguments, workingDirectory: workingDirectory)
+            }
         }
     }
 }

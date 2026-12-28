@@ -7,7 +7,9 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshotsTest do
   import TuistTestSupport.Fixtures.ProjectsFixtures
   import TuistTestSupport.Fixtures.SandboxesFixtures
 
+  alias Tuist.Accounts.AuthenticatedAccount
   alias Tuist.Accounts.User
+  alias Tuist.Authentication
   alias Tuist.GitHub
   alias Tuist.Projects
   alias Tuist.Repo
@@ -128,13 +130,15 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshotsTest do
     assert create.sandbox_id == build.id
 
     # One detached command clones as the runner's user and runs the script.
-    # The token travels only in its environment, never in the recorded command.
+    # Only the clone reads the token: it is neither in the recorded command
+    # nor in the environment, which the script could read with sudo.
     command = start.env["TUIST_COMMAND"]
     assert command =~ "git clone --quiet"
     assert command =~ "'/workspace/claude-code/acme/app' 'https://github.com/acme/app'"
     assert command =~ "'mise install && mix compile\n'"
-    assert start.env["GIT_CONFIG_VALUE_0"] =~ "AUTHORIZATION: basic "
-    refute command =~ Base.encode64("x-access-token:ghs_secret_token")
+    token = Base.encode64("x-access-token:ghs_secret_token")
+    assert start.env["TUIST_COMMAND_SECRETS"] =~ "GIT_CONFIG_VALUE_0=AUTHORIZATION: basic #{token}\n"
+    refute Enum.any?(Map.delete(start.env, "TUIST_COMMAND_SECRETS"), fn {_name, value} -> value =~ token end)
     assert start.env["TUIST_URL"] == Tuist.Environment.app_url()
     refute Map.has_key?(start.env, "TUIST_OIDC_TOKEN")
     assert %SandboxCommand{command: ^command, status: :running} = Repo.get!(SandboxCommand, build.id)
@@ -276,11 +280,12 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshotsTest do
     assert {:ok, %{sandbox_command: claims}} = CommandCredentials.claims(start.env["TUIST_OIDC_TOKEN"])
     assert {:ok, %{id: account_id}, grant} = CommandCredentials.account_grant(claims)
     assert account_id == account.id
-    assert grant == %{"all_projects" => true, "scopes" => ["ci"]}
+    assert grant == %{"all_projects" => true, "scopes" => ["ci"], "snapshot_build_command_id" => build.id}
     # It drains the compilation cache's publications before stopping every
     # Tuist launch agent, and fails when a record remains.
     assert command =~ ~r/tuist-cas-proxy.* --drain .*exit 1\n  fi\ndone\nagents=\$\(launchctl list/s
-    assert command =~ ~S|rm -rf "${XDG_CONFIG_HOME:-$HOME/.config}/tuist/credentials"|
+    assert command =~ ~S|for config in "${TUIST_XDG_CONFIG_HOME:-}" "${XDG_CONFIG_HOME:-}" "$HOME/.config"; do|
+    assert command =~ ~S|find "$HOME" /private/tmp -type f -path |
     # It keeps DerivedData, compilation cache included, and flushes it to
     # disk once the cache's writers, and whatever `lsof` still finds in it,
     # have exited.
@@ -288,7 +293,7 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshotsTest do
              ~r/pgrep -x XCBBuildService.*lsof -n -w -t \+D "\$store".*find "\$derived_data" -type f -exec perl .*fcntl\(\$f, 51, 0\)/s
 
     refute command =~ "rm -rf \"$derived_data\""
-    assert command =~ "unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 GIT_TERMINAL_PROMPT\n"
+    assert command =~ "unset GIT_TERMINAL_PROMPT\n"
     # It deletes the simulators the script created and keeps the image's,
     # which a session's Mac boots.
     assert command =~ ~r/image_devices=\$\(devices\)\n.* sh "\$script".*grep -qxF "\$device" \|\| xcrun simctl delete/s
@@ -643,6 +648,29 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshotsTest do
     build =
       Repo.one!(from(d in DiskSnapshot, where: d.state == :building and d.platform == :linux and d.id != ^agent_build.id))
 
+    # The prebuild signs in with the CI preset on the account's cache, and,
+    # since any member's sandbox boots from its disks, the build removes the
+    # session the CLI stored before saving them.
+    node_calls()
+    assert {:snooze, 30} = advance(build)
+    assert {:exec, start} = List.keyfind(node_calls(), :exec, 0)
+    command = start.env["TUIST_COMMAND"]
+    assert command =~ "'/workspace/amp/repo' 'https://github.com/acme/app'"
+    stub(Tuist.FeatureFlags, :sandboxes_enabled?, fn _account -> true end)
+    assert {:ok, %{sandbox_command: claims}} = CommandCredentials.claims(start.env["TUIST_OIDC_TOKEN"])
+
+    assert {:ok, _account, %{"all_projects" => true, "scopes" => ["ci"]} = grant} =
+             CommandCredentials.account_grant(claims)
+
+    assert command =~
+             ~r/sh "\$script" \|\| status=\$\?\n.*kill -\$signal -1.*\nfind \/ \/workspace .* -delete\n/s
+
+    # A copy the removal missed is refused once the build's command ended.
+    {:ok, session, _claims} = Tuist.Guardian.encode_and_sign(account, Map.put(grant, "type", "account"))
+    assert %AuthenticatedAccount{} = Authentication.authenticated_subject(session)
+    finish_command(build, 0)
+    refute Authentication.authenticated_subject(session)
+
     snapshot =
       build
       |> Ecto.Changeset.change(state: :ready, node_name: "node-a", template_tag: "sha-new", commit_sha: "c1")
@@ -707,8 +735,12 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshotsTest do
 
     command = start.env["TUIST_COMMAND"]
     assert command =~ "'/Users/runner/work/App' 'https://gitlab.example.com/iOS/App.git'"
-    assert start.env["GIT_CONFIG_KEY_0"] == "http.https://gitlab.example.com/.extraheader"
-    assert start.env["GIT_CONFIG_VALUE_0"] == "AUTHORIZATION: basic " <> Base.encode64("oauth2:glpat-secret")
+    header = "AUTHORIZATION: basic " <> Base.encode64("oauth2:glpat-secret")
+
+    assert start.env["TUIST_COMMAND_SECRETS"] ==
+             "GIT_CONFIG_COUNT=1\nGIT_CONFIG_KEY_0=http.https://gitlab.example.com/.extraheader\nGIT_CONFIG_VALUE_0=#{header}\n"
+
+    refute Map.has_key?(start.env, "GIT_CONFIG_VALUE_0")
     refute command =~ "glpat-secret"
     assert %DiskSnapshot{commit_sha: "g1"} = Repo.get!(DiskSnapshot, build.id)
 

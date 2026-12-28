@@ -345,10 +345,9 @@
             )}
           </span>
           <span data-part="line">
-            {raw(
-              dgettext("marketing", "Explore the %{companion_apps} for macOS and iOS.",
-                companion_apps: companion_apps_link
-              )
+            {translated_html(
+              &dgettext("marketing", "Explore the %{companion_apps} for macOS and iOS.", &1),
+              companion_apps: raw(companion_apps_link)
             )}
           </span>
         </p>

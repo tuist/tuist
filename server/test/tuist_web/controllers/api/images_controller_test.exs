@@ -133,6 +133,24 @@ defmodule TuistWeb.API.ImagesControllerTest do
     assert [_] = Images.list(account)
   end
 
+  test "logs who changes an image's source", %{conn: conn, path: path, account: account, user: user} do
+    stub(Tuist.Environment, :account_image_builder, fn ->
+      "ghcr.io/tuist/tuist-sandbox-template@sha256:#{String.duplicate("b", 64)}"
+    end)
+
+    image = json_response(post(conn, path, @attrs), 201)
+    new_source = "ghcr.io/example/image@sha256:#{String.duplicate("12", 32)}"
+    Logger.put_module_level(Images, :info)
+    on_exit(fn -> Logger.delete_module_level(Images) end)
+
+    log =
+      ExUnit.CaptureLog.capture_log([level: :info], fn ->
+        json_response(patch(conn, "#{path}/#{image["id"]}", %{source: new_source}), 202)
+      end)
+
+    assert log =~ "images: update of image #{image["id"]} of account #{account.id} to #{new_source} by user #{user.id}"
+  end
+
   test "lists versions and reports usage across them", %{conn: conn, path: path, account: account} do
     {:ok, image} = Images.register(account, @attrs)
     old_source = "docker.io/library/ubuntu@sha256:#{String.duplicate("ef", 32)}"

@@ -43,7 +43,12 @@ defmodule TuistWeb.PublicOverviewCacheTest do
     end)
 
     stub(Projects, :get_project_by_account_and_project_handles, fn _, _ -> project end)
-    stub(Authorization, :authorize, fn :dashboard_read, _, _ -> :ok end)
+
+    stub(Authorization, :authorize, fn
+      :dashboard_read, _, _ -> :ok
+      :remote_build_preview_read, nil, _ -> {:error, :forbidden}
+    end)
+
     socket = %Socket{assigns: %{__changed__: %{}, selected_project: project, cached_public_overview: true}}
     %{socket: socket, project: project, values: values, pool: pool}
   end

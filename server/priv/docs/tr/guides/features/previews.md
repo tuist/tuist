@@ -70,7 +70,7 @@ Alıcıların, önizlemeyi üreten derleme sistemine ihtiyacı yoktur. Uyumlu bi
 
 ## Görünürlük {#visibility}
 
-Önizlemeler, projenin varsayılan görünürlüğünü kullanır. Özel önizlemeler kimlik doğrulama ve proje erişimi gerektirir. Önizlemeleri yalnızca derleme herkesle paylaşılabildiğinde proje ayarlarında herkese açık yapın. Herkese açık görünürlük, platform imzalama veya cihaz kurulum gereksinimlerini atlamaz.
+Önizlemeler, projenin varsayılan görünürlüğünü kullanır. Özel önizlemeler kimlik doğrulama ve proje erişimi gerektirir. <.localized_link href="/guides/features/remote-builds">Uzaktan derlemeler</.localized_link> ile oluşturulan önizlemeler, herkese açık bir projede bile her zaman özeldir. Önizlemeleri yalnızca derleme herkesle paylaşılabildiğinde proje ayarlarından herkese açık yapın. Herkese açık görünürlük, platform imzalama veya cihaza yükleme gereksinimlerini atlamaz.
 
 ## Kanallar {#tracks}
 

@@ -112,6 +112,9 @@ case "$CHANNEL" in
 
   rc)
     target="$(line_from_branch "$BRANCH").0"
+    # From the remote, like promote: the workflow checks out main, never the branch.
+    SHA=$(git ls-remote --exit-code --heads origin "refs/heads/${BRANCH}" | cut -f1) ||
+      die "Release branch ${BRANCH} does not exist."
     tag_exists "$target" && die "${TAG_PREFIX}${target} is already stable; the RC line is closed."
     n=$(highest_prerelease_n "$target" rc)
     [[ -z "$n" ]] && die "No existing RC for ${target}. Cut the line first via the 'rc-new' channel."

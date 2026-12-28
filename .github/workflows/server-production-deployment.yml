@@ -100,7 +100,11 @@ env:
 jobs:
   check-releases:
     name: Check for releasable changes
-    if: github.repository == 'tuist/tuist'
+    # Translation commits translations.yml pushes to main do not deploy; every
+    # other job here needs this one, so the whole run is skipped. The next
+    # run's deployable diff starts from production's last deploy, so it ships
+    # the translations.
+    if: github.repository == 'tuist/tuist' && github.actor != 'tuist-translations[bot]'
     runs-on: tuist-linux
     timeout-minutes: 5
     # Read-only, because it restores a cache any main job can save.
@@ -160,7 +164,8 @@ jobs:
       # a newer push's already follows stops here instead of building images:
       # the newer run's deployable diff starts from production's last deploy,
       # so it carries this push's changes. Dispatches (a runner image rolling
-      # out) always run, since their change is not in the diff.
+      # out) always run, since their change is not in the diff. A translation
+      # push's run is skipped, so it carries nothing and supersedes nothing.
       - id: supersede
         env:
           GH_TOKEN: ${{ github.token }}
@@ -172,7 +177,7 @@ jobs:
           newer=0
           if [ "$EVENT_NAME" = "push" ]; then
             newer="$(gh api "repos/$REPO/actions/workflows/server-production-deployment.yml/runs?branch=main&event=push&per_page=20" \
-              --jq "[.workflow_runs[] | select(.id > $RUN_ID and .conclusion != \"cancelled\")] | length")" || newer=0
+              --jq "[.workflow_runs[] | select(.id > $RUN_ID and .conclusion != \"cancelled\" and .actor.login != \"tuist-translations[bot]\")] | length")" || newer=0
           fi
           if [ "${newer:-0}" -gt 0 ]; then
             echo "::notice title=Superseded::A newer push's run follows this one and deploys its changes."

@@ -382,7 +382,7 @@ msgstr "مرحبًا %{name}، يمكنك إعادة تعيين كلمة الم�
 msgid "If you didn't make this request, feel free to ignore this email."
 msgstr "إذا لم تقم بهذا الطلب، فلا تتردد في تجاهل هذا البريد الإلكتروني."
 
-#: lib/tuist_web/live/accept_invitation_live.ex:228
+#: lib/tuist_web/live/accept_invitation_live.ex:246
 #, elixir-autogen, elixir-format
 msgid "Invitation not found"
 msgstr "لم يتم العثور على الدعوة"
@@ -1062,7 +1062,7 @@ msgstr "OAuth2"
 msgid "This invitation is addressed to %{email}. Log out and sign in with that account to accept it."
 msgstr "هذه الدعوة موجهة إلى %{email}. سجّل الخروج وادخل بهذا الحساب لقبولها."
 
-#: lib/tuist_web/live/accept_invitation_live.ex:237
+#: lib/tuist_web/live/accept_invitation_live.ex:255
 #, elixir-autogen, elixir-format
 msgid "We could not find the invitation you are trying to accept. Please ask the inviter to send a new invitation."
 msgstr "لم نتمكن من العثور على الدعوة التي تحاول قبولها. يرجى طلب إرسال دعوة جديدة من المُرسِل."
@@ -1102,7 +1102,7 @@ msgstr "نسخ الرمز المميز"
 msgid "Created"
 msgstr "تاريخ الإنشاء"
 
-#: lib/tuist_web/live/accept_invitation_live.ex:256
+#: lib/tuist_web/live/accept_invitation_live.ex:275
 #, elixir-autogen, elixir-format
 msgid "Dashboard"
 msgstr "لوحة التحكم"
@@ -4378,3 +4378,13 @@ msgstr "يسجّل الأعضاء الدخول بحسابات Google من هذا
 #, elixir-autogen, elixir-format
 msgid "Only an admin can change another admin's role or remove them."
 msgstr "يمكن للمسؤول فقط تغيير دور مسؤول آخر أو إزالته."
+
+#: lib/tuist_web/live/accept_invitation_live.ex:228
+#, elixir-autogen, elixir-format
+msgid "Invitation no longer valid"
+msgstr "الدعوة لم تعد صالحة"
+
+#: lib/tuist_web/live/accept_invitation_live.ex:237
+#, elixir-autogen, elixir-format
+msgid "The person who invited you can no longer invite people with this role. Please ask an admin of the organization to resend the invitation."
+msgstr "لم يعد بإمكان الشخص الذي دعاك دعوة أشخاص بهذا الدور. يرجى التواصل مع مسؤول في المنظمة لإعادة إرسال الدعوة."

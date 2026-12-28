@@ -49,9 +49,11 @@ defmodule Tuist.Runners.RemoteBuilds do
   alias Tuist.Accounts
   alias Tuist.Accounts.Account
   alias Tuist.Accounts.AuthenticatedAccount
+  alias Tuist.AppBuilds
   alias Tuist.AppBuilds.AppBuild
   alias Tuist.AppBuilds.Preview
   alias Tuist.Authorization
+  alias Tuist.Authorization.Checks
   alias Tuist.Environment
   alias Tuist.GitHub.Client, as: GitHubClient
   alias Tuist.Projects.Project
@@ -64,6 +66,8 @@ defmodule Tuist.Runners.RemoteBuilds do
   alias Tuist.Sandboxes.RepositorySetups
   alias Tuist.Storage
   alias Tuist.VCS.GitHubAppInstallation
+
+  require Logger
 
   @actions ~w(build test)
   @max_gradle_arguments 100
@@ -225,7 +229,9 @@ defmodule Tuist.Runners.RemoteBuilds do
   the job checks out instead of cloning), `config` (the repository's
   `tuist.toml`, read from GitHub when absent), `preview` (false skips the
   Preview) and `idempotency_key`, and who queued
-  it: `created_by_user_id` and `created_by_token_id`.
+  it: `created_by_user_id`, `created_by_token_id` and `receives_secrets`, true
+  when they may receive the account's build secrets (`runners`
+  `:remote_build_secrets`).
 
   Returns what `APIJobs.create_job/2` returns, or `{:error, reason}` where
   reason is `{:invalid, field}`, `:repository_not_connected`,
@@ -267,7 +273,8 @@ defmodule Tuist.Runners.RemoteBuilds do
             source_id: request.source_id,
             source_bundle: request.source_bundle,
             created_by_user_id: attrs[:created_by_user_id],
-            created_by_token_id: attrs[:created_by_token_id]
+            created_by_token_id: attrs[:created_by_token_id],
+            receives_secrets: attrs[:receives_secrets] == true
           })
           |> Repo.insert!()
 
@@ -391,12 +398,43 @@ defmodule Tuist.Runners.RemoteBuilds do
   Whether `subject` may read the account's job and its logs, as far as remote
   builds go: a job that is not a remote build is left to the runners read
   policy. A remote build runs a working tree's uncommitted changes, so even a
-  public account's remote builds are its members' only, as their Previews are.
+  public account's remote builds are its members' only, as their Previews are,
+  and an account token limited to some projects follows only their builds.
   """
   def job_readable?(subject, %{id: _} = account, workflow_job_id) do
-    is_nil(get(account.id, workflow_job_id)) or
-      Authorization.authorize(:runners_remote_build_read, subject, account) == :ok
+    case get(account.id, workflow_job_id) do
+      nil ->
+        true
+
+      remote_build ->
+        Authorization.authorize(:runners_remote_build_read, subject, account) == :ok and
+          project_permitted?(subject, remote_build)
+    end
   end
+
+  @doc """
+  Whether `subject` may cancel the account's remote build `workflow_job_id`
+  as whoever may start it: the account's `:remote_build_write` and the
+  project's `:remote_build`, which limits a token to its projects and to
+  issuers who still administer the account. False for any other job.
+  """
+  def cancelable?(subject, %{id: _} = account, workflow_job_id) do
+    case get(account.id, workflow_job_id) do
+      nil ->
+        false
+
+      remote_build ->
+        %{project: project} = Repo.preload(remote_build, project: :account)
+
+        Authorization.authorize(:runners_remote_build_write, subject, account) == :ok and
+          Authorization.authorize(:project_remote_build, subject, project) == :ok
+    end
+  end
+
+  defp project_permitted?(%AuthenticatedAccount{} = subject, remote_build),
+    do: Checks.project_access_permitted(subject, Repo.preload(remote_build, :project).project)
+
+  defp project_permitted?(_subject, _remote_build), do: true
 
   @doc """
   Adds to a claimed job's payload what a remote build needs besides the
@@ -452,7 +490,7 @@ defmodule Tuist.Runners.RemoteBuilds do
         # `Secrets` refuses anyway.
         secrets =
           (payload["secrets"] || %{})
-          |> Map.merge(Secrets.values(account.id))
+          |> Map.merge(build_secrets(remote_build))
           |> Map.put("TUIST_TOKEN", value)
 
         {payload, secrets} =
@@ -469,6 +507,22 @@ defmodule Tuist.Runners.RemoteBuilds do
       _ ->
         {:error, :remote_build_token_unavailable}
     end
+  end
+
+  # The script that receives them is the creator's to write (its `prepare`
+  # comes from the request's config or patch), so a build gets the secrets
+  # only when its creator could manage them for all the account's projects.
+  defp build_secrets(%RemoteBuild{receives_secrets: false}), do: %{}
+
+  defp build_secrets(%RemoteBuild{} = remote_build) do
+    secrets = Secrets.values(remote_build.account_id)
+
+    Logger.info(
+      "remote build #{remote_build.workflow_job_id} of project #{remote_build.project_id} received build secrets " <>
+        (secrets |> Map.keys() |> Enum.sort() |> Enum.join(", "))
+    )
+
+    secrets
   end
 
   # The patch's URL reaches the script as a secret; the bundle's, the job
@@ -496,6 +550,30 @@ defmodule Tuist.Runners.RemoteBuilds do
   def preview_upload(_subject), do: nil
 
   @doc """
+  The Preview a remote build's upload goes to: `{:ok, {preview, :reused | :remote_build}}`.
+  A remote build shares one Preview, private whatever the project's default
+  visibility, since it is built from uncommitted work. Each platform's upload
+  of the same build joins it, but never a shared Preview the build adopted.
+  """
+  # The lock makes uploads running at once share one Preview. Creating it and
+  # recording it commit together, because readers tell it from a shared one by
+  # its record.
+  def find_or_create_preview(%RemoteBuild{workflow_job_id: workflow_job_id}, attrs) do
+    Repo.transaction(fn ->
+      remote_build = Repo.one!(from(r in RemoteBuild, where: r.workflow_job_id == ^workflow_job_id, lock: "FOR UPDATE"))
+      current = remote_build.preview_id && Repo.get(Preview, remote_build.preview_id)
+
+      if current && AppBuilds.remote_build_preview?(current) do
+        {current, :reused}
+      else
+        {:ok, preview} = AppBuilds.create_preview(Map.merge(attrs, %{track: attrs.track || "", visibility: :private}))
+        {:ok, _remote_build} = put_preview(remote_build, preview.id)
+        {preview, :remote_build}
+      end
+    end)
+  end
+
+  @doc """
   Points a remote build at the project's Preview that already holds its app,
   when its upload repeats an existing app build (the same binary ID and build
   version, as a rebuild of unchanged source makes), and deletes the empty
@@ -516,8 +594,12 @@ defmodule Tuist.Runners.RemoteBuilds do
       )
 
     if existing do
-      {:ok, _remote_build} = put_preview(remote_build, existing)
-      Repo.delete!(created)
+      # Together: `created` without its record would read as a shared preview.
+      {:ok, _created} =
+        Repo.transaction(fn ->
+          {:ok, _remote_build} = put_preview(remote_build, existing)
+          Repo.delete!(created)
+        end)
     end
 
     :ok
@@ -525,9 +607,9 @@ defmodule Tuist.Runners.RemoteBuilds do
 
   def adopt_existing_preview(_remote_build, _created, _binary_id, _build_version), do: :ok
 
-  @doc "Records the Preview a remote build created."
-  def put_preview(%RemoteBuild{} = remote_build, preview_id) do
-    remote_build |> Ecto.Changeset.change(preview_id: preview_id) |> Repo.update()
+  # Forced, since the caller's struct can be older than the record.
+  defp put_preview(%RemoteBuild{} = remote_build, preview_id) do
+    remote_build |> Ecto.Changeset.change() |> Ecto.Changeset.force_change(:preview_id, preview_id) |> Repo.update()
   end
 
   defp validate(%{action: "gradle"} = attrs) do

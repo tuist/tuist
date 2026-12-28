@@ -27,7 +27,7 @@ defmodule TuistWeb.Marketing.MarketingProductPagesTest do
         else
           extra_sections =
             case path do
-              "/sandboxes" -> ["use-cases", "agent-context", "pricing"]
+              "/sandboxes" -> ["use-cases", "agent-context", "pricing", "faq"]
               "/runners" -> ["pricing"]
               _ -> []
             end

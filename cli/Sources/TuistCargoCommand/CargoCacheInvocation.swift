@@ -75,7 +75,7 @@ struct CargoCacheInvocation: CargoCacheAction { // swiftlint:disable:this type_b
                       || $0.hasPrefix("--codegen") || $0.hasPrefix("--library-path")
                       || $0.hasPrefix("-l") || $0.hasPrefix("-o") || $0 == "--test"
               }),
-              let executable = compilerArguments.first, URL(fileURLWithPath: executable).lastPathComponent == "rustc",
+              let executable = compilerArguments.first, CargoProcess.programName(executable) == "rustc",
               let manifest = environment["CARGO_MANIFEST_DIR"],
               let name = option("--crate-name", in: compilerArguments),
               let kind = option("--crate-type", in: compilerArguments), ["lib", "rlib"].contains(kind),
@@ -139,7 +139,7 @@ struct CargoCacheInvocation: CargoCacheAction { // swiftlint:disable:this type_b
         let externs = try CargoCacheInputs.resolveExterns(
             arguments: arguments, environment: environment, directory: directory, inputHasher: inputHasher
         )
-        let compiler = toolchain.appendingPathComponent("bin/rustc")
+        let compiler = toolchain.appendingPathComponent("bin/rustc" + CargoProcess.suffix)
         guard let launcher = resolve(executable, environment: environment, directory: directory) else { return nil }
         if launcher != compiler.resolvingSymlinksInPath() {
             guard environment["RUSTUP_TOOLCHAIN"].map({ !$0.isEmpty }) == true,
@@ -314,6 +314,10 @@ struct CargoCacheInvocation: CargoCacheAction { // swiftlint:disable:this type_b
             inputs += try snapshot(package, budget: &budget, inspectSources: true)
         }
         let libraries = toolchain.appendingPathComponent("lib")
+        #if os(Windows)
+            // rustc loads its driver and LLVM DLLs from bin rather than lib.
+            inputs += try snapshot(toolchain.appendingPathComponent("bin"), budget: &budget, recursive: false)
+        #endif
         inputs += try inputHasher.withSharedDigests(under: libraries) {
             // The compiler's own libraries, then the host target's standard library and runtime support.
             // Its `bin` directory only serves linking, which library compilations never perform.
@@ -436,12 +440,19 @@ struct CargoCacheInvocation: CargoCacheAction { // swiftlint:disable:this type_b
     }
 
     static func dependencies(_ text: String) throws -> [String] {
+        #if os(Windows)
+            /// rustc escapes spaces but emits literal drive colons and backslashes in Windows dep-info.
+            let text = CargoWindows.depInfo(text)
+        #endif
         var result: [String] = []
         for line in text.replacingOccurrences(of: "\\\n", with: " ").split(separator: "\n") where !line.hasPrefix("#") {
             var escaped = false
             var separator: String.SubSequence.Index?
             for index in line.indices {
                 let character = line[index]
+                #if os(Windows)
+                    if character == ":", line[index...].hasPrefix(":/") { continue }
+                #endif
                 if !escaped, character == ":" { separator = index; break }
                 escaped = !escaped && character == "\\"
             }
@@ -526,10 +537,14 @@ struct CargoCacheInvocation: CargoCacheAction { // swiftlint:disable:this type_b
 
     private static func resolve(_ executable: String, environment: [String: String], directory: AbsolutePath) -> URL? {
         let base = URL(fileURLWithPath: directory.pathString, isDirectory: true)
-        let candidates = executable.contains("/") ? [URL(fileURLWithPath: executable, relativeTo: base)] :
-            (environment["PATH"] ?? "").components(separatedBy: ":").map {
-                URL(fileURLWithPath: $0.isEmpty ? "." : $0, relativeTo: base).appendingPathComponent(executable)
-            }
+        #if os(Windows)
+            let candidates = CargoWindows.executables(executable, environment: environment, relativeTo: base)
+        #else
+            let candidates = executable.contains("/") ? [URL(fileURLWithPath: executable, relativeTo: base)] :
+                (environment["PATH"] ?? "").components(separatedBy: ":").map {
+                    URL(fileURLWithPath: $0.isEmpty ? "." : $0, relativeTo: base).appendingPathComponent(executable)
+                }
+        #endif
         return candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0.path) })?
             .standardizedFileURL.resolvingSymlinksInPath()
     }

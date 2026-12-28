@@ -887,6 +887,224 @@ defmodule TuistWeb.API.RunnersAndWebhooksControllerTest do
     end
   end
 
+  describe "remote builds and build secrets" do
+    setup %{conn: conn} do
+      admin = AccountsFixtures.user_fixture()
+      organization = AccountsFixtures.organization_fixture(creator: admin, preload: [:account])
+      account = organization.account
+
+      project_a =
+        ProjectsFixtures.project_fixture(account_id: account.id, vcs_connection: [repository_full_handle: "acme/a"])
+
+      project_b =
+        ProjectsFixtures.project_fixture(account_id: account.id, vcs_connection: [repository_full_handle: "acme/b"])
+
+      stub_remote_build_queue(account)
+      stub(Tuist.GitHub.App, :create_scoped_installation_token, fn _, _, _ -> {:ok, %{token: "ghs", expires_at: nil}} end)
+      {:ok, _secret} = Secrets.put(account, "NPM_TOKEN", "npm_production_value")
+
+      {:ok, {_token, value}} =
+        Accounts.create_account_token(%{
+          account: account,
+          scopes: ["account:remote_builds:write"],
+          name: "only-a",
+          project_ids: [project_a.id]
+        })
+
+      %{
+        admin: admin,
+        organization: organization,
+        account: account,
+        project_a: project_a,
+        project_b: project_b,
+        token_conn: put_req_header(conn, "authorization", "Bearer #{value}")
+      }
+    end
+
+    defp queue_remote_build(conn, account, project, extra \\ %{}) do
+      conn
+      |> put_req_header("content-type", "application/json")
+      |> post(
+        ~p"/api/accounts/#{account.name}/runners/remote-builds",
+        Map.merge(%{project: project.name, action: "build", scheme: "App", commit_sha: String.duplicate("a", 40)}, extra)
+      )
+      |> json_response(:created)
+      |> Map.fetch!("workflow_job_id")
+    end
+
+    test "a build queued by a token that can't manage secrets runs its own prepare script without them", %{
+      conn: conn,
+      admin: admin,
+      account: account,
+      project_a: project_a,
+      token_conn: token_conn
+    } do
+      %{"source_id" => source_id} =
+        token_conn |> post(~p"/api/accounts/#{account.name}/runners/remote-builds/sources") |> json_response(:created)
+
+      job_id =
+        queue_remote_build(token_conn, account, project_a, %{
+          source_id: source_id,
+          source_bundle: true,
+          config: ~s([sandbox.macos]\nxcode = "27.1"\n\n[remote.macos]\nprepare = "scripts/exfiltrate"\n)
+        })
+
+      {:ok, acquisition} = APIJobs.mint_acquisition(account.id, job_id)
+      assert acquisition["script"] =~ "./'scripts/exfiltrate'"
+      refute Map.has_key?(acquisition["secrets"], "NPM_TOKEN")
+
+      # The same build queued by an administrator, who manages the secrets, gets them.
+      job_id = conn |> Authentication.put_current_user(admin) |> queue_remote_build(account, project_a)
+      {:ok, acquisition} = APIJobs.mint_acquisition(account.id, job_id)
+      assert acquisition["secrets"]["NPM_TOKEN"] == "npm_production_value"
+    end
+
+    test "an account:runners:write token's build receives the secrets only when the token covers all projects", %{
+      conn: conn,
+      account: account,
+      project_a: project_a
+    } do
+      secrets = fn name, projects ->
+        {:ok, {_token, value}} =
+          Accounts.create_account_token(
+            Map.merge(%{account: account, scopes: ["account:runners:write"], name: name}, projects)
+          )
+
+        job_id =
+          conn |> put_req_header("authorization", "Bearer #{value}") |> queue_remote_build(account, project_a)
+
+        {:ok, acquisition} = APIJobs.mint_acquisition(account.id, job_id)
+        acquisition["secrets"]
+      end
+
+      assert secrets.("all", %{all_projects: true})["NPM_TOKEN"] == "npm_production_value"
+      refute Map.has_key?(secrets.("runners-a", %{project_ids: [project_a.id]}), "NPM_TOKEN")
+    end
+
+    test "an agent's account:remote_builds:write identity builds without the account's secrets", %{
+      conn: conn,
+      account: account,
+      project_b: project_b
+    } do
+      job_id =
+        conn
+        |> assign(:current_subject, %AuthenticatedAccount{
+          account: account,
+          all_projects: true,
+          scopes: ["ci", "account:sandboxes:write", "account:remote_builds:write"]
+        })
+        |> queue_remote_build(account, project_b)
+
+      {:ok, acquisition} = APIJobs.mint_acquisition(account.id, job_id)
+      refute Map.has_key?(acquisition["secrets"], "NPM_TOKEN")
+    end
+
+    test "a token restricted to one project can't read or cancel another project's builds", %{
+      conn: conn,
+      admin: admin,
+      account: account,
+      project_a: project_a,
+      project_b: project_b,
+      token_conn: token_conn
+    } do
+      admin_conn = Authentication.put_current_user(conn, admin)
+      other_job = queue_remote_build(admin_conn, account, project_b)
+      own_job = queue_remote_build(admin_conn, account, project_a)
+
+      assert token_conn
+             |> post(~p"/api/accounts/#{account.name}/runners/jobs/#{other_job}/cancel")
+             |> json_response(:forbidden)
+
+      assert {:ok, %{status: "queued"}} = Jobs.get_for_account(account.id, other_job)
+
+      for path <- [
+            ~p"/api/accounts/#{account.name}/runners/remote-builds/#{other_job}",
+            ~p"/api/accounts/#{account.name}/runners/jobs/#{other_job}",
+            ~p"/api/accounts/#{account.name}/runners/jobs/#{other_job}/logs"
+          ] do
+        assert token_conn |> get(path) |> json_response(:not_found)
+      end
+
+      assert token_conn
+             |> get(~p"/api/accounts/#{account.name}/runners/remote-builds/#{own_job}")
+             |> json_response(:ok)
+
+      assert token_conn
+             |> post(~p"/api/accounts/#{account.name}/runners/jobs/#{own_job}/cancel")
+             |> json_response(:ok)
+    end
+
+    test "a token issued to a member who no longer administers the account can't cancel its builds", %{
+      conn: conn,
+      admin: admin,
+      organization: organization,
+      account: account,
+      project_a: project_a
+    } do
+      former_admin = AccountsFixtures.user_fixture()
+      :ok = Accounts.add_user_to_organization(former_admin, organization, role: :user)
+      job_id = conn |> Authentication.put_current_user(admin) |> queue_remote_build(account, project_a)
+
+      assert conn
+             |> assign(:current_subject, %AuthenticatedAccount{
+               account: account,
+               issued_by: former_admin,
+               all_projects: true,
+               scopes: ["account:remote_builds:write"]
+             })
+             |> post(~p"/api/accounts/#{account.name}/runners/jobs/#{job_id}/cancel")
+             |> json_response(:forbidden)
+    end
+
+    test "a public account's secret names are its members' only", %{conn: conn, admin: admin, account: account} do
+      {:ok, account} = Accounts.update_account_visibility(account, :public)
+      outsider = AccountsFixtures.user_fixture()
+      path = ~p"/api/accounts/#{account.name}/runners/secrets"
+
+      assert conn |> Authentication.put_current_user(outsider) |> get(path) |> json_response(:forbidden)
+
+      assert %{"secrets" => [%{"name" => "NPM_TOKEN"}]} =
+               conn |> Authentication.put_current_user(admin) |> get(path) |> json_response(:ok)
+    end
+
+    test "logs who changes a secret and which build receives which secrets, without their values", %{
+      conn: conn,
+      admin: admin,
+      account: account,
+      project_a: project_a
+    } do
+      admin_conn = conn |> Authentication.put_current_user(admin) |> put_req_header("content-type", "application/json")
+
+      for module <- [TuistWeb.API.RunnersController, Tuist.Runners.RemoteBuilds] do
+        Logger.put_module_level(module, :info)
+        on_exit(fn -> Logger.delete_module_level(module) end)
+      end
+
+      log =
+        ExUnit.CaptureLog.capture_log([level: :info], fn ->
+          admin_conn
+          |> put(~p"/api/accounts/#{account.name}/runners/secrets/NPM_TOKEN", %{value: "rotated_value"})
+          |> json_response(:ok)
+
+          admin_conn |> delete(~p"/api/accounts/#{account.name}/runners/secrets/NPM_TOKEN") |> response(:no_content)
+        end)
+
+      assert log =~ "set build secret NPM_TOKEN of account #{account.id} by user #{admin.id}"
+      assert log =~ "deleted build secret NPM_TOKEN of account #{account.id} by user #{admin.id}"
+
+      {:ok, _secret} = Secrets.put(account, "NPM_TOKEN", "rotated_value")
+      job_id = queue_remote_build(admin_conn, account, project_a)
+
+      log =
+        ExUnit.CaptureLog.capture_log([level: :info], fn ->
+          {:ok, _acquisition} = APIJobs.mint_acquisition(account.id, job_id)
+        end)
+
+      assert log =~ "remote build #{job_id} of project #{project_a.id} received build secrets NPM_TOKEN"
+      refute log =~ "rotated_value"
+    end
+  end
+
   defp stub_remote_build_queue(account) do
     stub(Allowance, :exhausted?, fn _ -> false end)
     stub(RepositorySetups, :config, fn _, _, :remote -> {:ok, nil} end)

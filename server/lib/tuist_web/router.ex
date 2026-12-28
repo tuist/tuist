@@ -2105,6 +2105,20 @@ defmodule TuistWeb.Router do
     end
   end
 
+  scope "/auth", TuistWeb do
+    pipe_through [:browser_app, :require_authenticated_user, :require_member_sso_authentication]
+
+    live_session :ssh_connection,
+      session: {TuistWeb.RemoteIp, :live_session, []},
+      on_mount: [
+        {TuistWeb.Authentication, :ensure_authenticated},
+        {TuistWeb.Authentication, :require_member_sso_authentication},
+        {TuistWeb.Locale, :assign_locale}
+      ] do
+      live "/ssh/:account_handle/:id", SSHConnectionLive, :new
+    end
+  end
+
   # Anonymous Turnstile challenge shown before public-project and
   # public-account dashboard pages when the feature flag is armed.
   # Kept OUTSIDE the `:project` / `:public_account` scopes so the

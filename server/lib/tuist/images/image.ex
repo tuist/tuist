@@ -31,7 +31,7 @@ defmodule Tuist.Images.Image do
     field :build_message, :string
     field :artifact, :map
     # Set on an update's candidate: the image whose source it replaces once it
-    # converts (`Tuist.Images.update_source/3`). Candidates are not images of
+    # converts (`Tuist.Images.update_source/4`). Candidates are not images of
     # their own; every account-facing lookup leaves them out.
     field :replaces_id, UUIDv7
     belongs_to :account, Account

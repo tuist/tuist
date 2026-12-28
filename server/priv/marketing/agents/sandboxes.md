@@ -37,8 +37,22 @@ You pay while a sandbox runs; paused and archived sandboxes are free. macOS cost
 | Approach | Good fit | Tradeoff |
 | --- | --- | --- |
 | Tuist Sandboxes | Agents that build and test Xcode, Gradle, Bazel, Rust, or Elixir projects and benefit from a shared cache and macOS. | Account and per-member limits apply; build-system support differs by feature. |
-| Generic cloud containers | Agents whose work needs no shared build cache or macOS. | Builds and dependency fetches start from scratch, disconnected from CI. |
+| General-purpose agent sandboxes, such as E2B or Daytona | Agents that run generated code, start many environments from an SDK, or need features such as GPUs. | Check how your build cache and CI history reach the sandbox. |
+| CI platforms with agent machines, such as Namespace Devboxes | Teams that want agent machines and CI runners from one provider. | Check which build systems the cache supports and what test history agents can read. |
 | Developer laptops | One agent at a time on a machine you already have. | Sessions stop when the laptop sleeps, and parallel agents compete for one machine. |
+
+## How Tuist Sandboxes compare with E2B, Daytona, and Namespace Devboxes
+
+All four give an agent an isolated cloud machine that can keep its files between tasks. They differ in the operating systems they run and in what the machine already knows about your builds. Each entry comes from the provider's own documentation, checked on **2026-12-27**; it is written by Tuist and is not a ranking.
+
+| Option | Operating systems | What survives when idle | What it documents for reusing work |
+| --- | --- | --- | --- |
+| [Daytona](https://www.daytona.com/docs/en/sandboxes) | Linux, Windows, and macOS, with GPUs on Linux | [Files, and memory after a pause](https://www.daytona.com/docs/en/persistence), for persistent sandboxes | [Volumes](https://www.daytona.com/docs/en/volumes) share files between sandboxes |
+| [E2B](https://docs.e2b.dev/sandbox) | Linux | [Files and memory](https://docs.e2b.dev/sandbox/persistence) when paused | [Templates](https://docs.e2b.dev/template/quickstart) start sandboxes from a prepared environment |
+| [Namespace Devboxes](https://namespace.so/docs/devbox) | Linux and macOS, with Windows in early access | [Files](https://namespace.so/docs/devbox/persistence), not memory | [Remote caches](https://namespace.so/docs/devbox/caching) for Bazel, Gradle, Turborepo, Pants, sccache, and Buck2 |
+| [Tuist Sandboxes](/en/docs-markdown/guides/features/sandboxes) | Linux and macOS | Files, and memory while paused on its machine | [Shared cache](/en/docs-markdown/guides/features/cache) for Xcode, Gradle, Bazel, Rust, and Elixir, used by CI and laptops too |
+
+Choose Tuist when an agent has to build and test a real project, especially one with Xcode, and should reuse what CI already built and see why a test failed. For more detail, read [Tuist vs Namespace](/marketing-markdown/compare/namespace) and the [macOS sandbox options](/marketing-markdown/compare/macos-agent-sandboxes).
 
 ## Start with one repository
 
@@ -56,6 +70,10 @@ Every Tuist account. Free-plan accounts share their monthly free runner minutes 
 
 Each session runs in a separate virtual machine with its own kernel, filesystem, and encrypted disks. Organization admins can cap running sandboxes per member and limit access to each sandbox's creator. See [Security](/en/docs-markdown/guides/features/sandboxes#security).
 
+### Can a coding agent build and test iOS apps in a sandbox?
+
+Yes. A macOS sandbox runs on Apple silicon with the Xcode version you choose and the iOS Simulator. An agent can work entirely on the Mac, or stay on Linux and use a Mac only to build, test, and take screenshots.
+
 ### What happens to an idle sandbox?
 
-It pauses and keeps its checkout, tools, and build products for the next message. A sandbox paused for 14 days is deleted with its disks.
+It pauses and keeps its checkout, tools, and build products for the next message. A sandbox paused for 30 days is deleted with its disks, unless you created it as a [persistent sandbox](/en/docs-markdown/guides/features/sandboxes#persistent).

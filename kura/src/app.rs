@@ -349,6 +349,7 @@ async fn initialize_and_serve(
         metrics,
         runtime,
         auth,
+        open_on_purpose: crate::auth::config::open_on_purpose(),
         analytics,
         bazel_test_artifacts,
         usage,
@@ -405,6 +406,9 @@ async fn initialize_and_serve(
     spawn_segment_promotion_task(state.clone());
     spawn_supervised("segment_reclamation", state.clone(), |state| async move {
         state.store.run_segment_reclamation_worker().await;
+    });
+    spawn_supervised("index_budget", state.clone(), |state| async move {
+        run_index_budget_worker(state).await;
     });
     spawn_supervised("relaxed_durability", state.clone(), |state| async move {
         state.store.run_relaxed_durability_worker().await;
@@ -1308,6 +1312,50 @@ fn spawn_action_cache_expiry_task(state: Arc<AppState>) {
         }
         .in_current_span(),
     );
+}
+
+/// Rounds compact the index, so each is followed by a pause of its own length,
+/// and one that found nothing to delete by the longest pause. Write admission
+/// is still decided every second: it protects the volume from filling between
+/// rounds.
+async fn run_index_budget_worker(state: Arc<AppState>) {
+    const TICK: Duration = Duration::from_secs(1);
+    const MAX_PAUSE: Duration = Duration::from_secs(60);
+
+    let mut next_round = tokio::time::Instant::now();
+    loop {
+        tokio::time::sleep(TICK).await;
+        match state.store.refresh_index_admission() {
+            Ok(true) if tokio::time::Instant::now() >= next_round => {}
+            Ok(true) => continue,
+            Ok(false) => {
+                // Pauses only separate rounds of one overrun.
+                next_round = tokio::time::Instant::now();
+                continue;
+            }
+            Err(error) => {
+                warn!("index admission check failed: {error}");
+                continue;
+            }
+        }
+        let started = tokio::time::Instant::now();
+        let round_state = state.clone();
+        let round =
+            tokio::task::spawn_blocking(move || round_state.store.enforce_index_budget()).await;
+        let pause = match round {
+            Ok(Ok(deleted)) if deleted > 0 => started.elapsed().clamp(TICK, MAX_PAUSE),
+            Ok(Ok(_)) => MAX_PAUSE,
+            Ok(Err(error)) => {
+                warn!("index budget round failed: {error}");
+                MAX_PAUSE
+            }
+            Err(error) => {
+                warn!("index budget round panicked: {error}");
+                MAX_PAUSE
+            }
+        };
+        next_round = tokio::time::Instant::now() + pause;
+    }
 }
 
 fn spawn_multipart_janitor_task(state: Arc<AppState>) {

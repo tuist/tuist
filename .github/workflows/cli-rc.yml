@@ -73,23 +73,37 @@ jobs:
       github.event.workflow_run.conclusion == 'success'))
     runs-on: tuist-linux
     timeout-minutes: 10
-    # The workflow's permissions without id-token: this job runs the input
-    # branch's code, which could sign in to Tuist as a run of main.
     permissions:
-      contents: write
-      pull-requests: read
-      statuses: write
-      packages: write
+      contents: read
     outputs:
       version: ${{ steps.resolve.outputs.version }}
       sha: ${{ steps.resolve.outputs.sha }}
       branch: ${{ steps.resolve.outputs.branch }}
       changelog_from: ${{ steps.resolve.outputs.changelog_from }}
     steps:
-      # Cutting a new line resolves off main; iterating resolves off the branch.
+      # Checked here, in main's copy of this workflow, and before any checkout:
+      # the build jobs run the branch's code next to signing and publishing
+      # credentials, and a branch's own scripts cannot vouch for it.
+      - name: Require a protected release branch
+        if: inputs.branch != ''
+        env:
+          BRANCH: ${{ inputs.branch }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$BRANCH" =~ ^releases/[0-9]+\.[0-9]+\.x$ ]]; then
+            echo "::error::The branch must be named releases/<major>.<minor>.x."
+            exit 1
+          fi
+          if [ "$(gh api "repos/$GITHUB_REPOSITORY/branches/$BRANCH" --jq .protected)" != true ]; then
+            echo "::error::$BRANCH is not a protected branch of this repository."
+            exit 1
+          fi
+      # Always main, also to iterate a line: the resolver reads the branch's HEAD
+      # from the remote, so no code of the branch runs here.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          ref: ${{ inputs.branch == '' && github.event.repository.default_branch || inputs.branch }}
+          ref: ${{ github.event.repository.default_branch }}
           fetch-depth: 0
       - uses: ./.github/actions/mise
         with:

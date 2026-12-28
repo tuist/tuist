@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"time"
 
@@ -165,9 +166,13 @@ func (g *Gateway) memory(parent context.Context, account, project, auth string, 
 					}
 					break
 				}
+				err = status.Errorf(codes.Code(response.Responses[0].GetStatus().GetCode()), "unusable blob: %s", response.Responses[0].GetStatus().GetMessage())
 			}
 			select {
 			case <-ctx.Done():
+				// The client only learns that the read failed; why (a cache
+				// this host cannot reach, a refusal) is for the operator.
+				log.Printf("reading the action failed: project=%s/%s endpoint=%s error=%v", account, project, url, err)
 				return 0, false, nil, status.Error(codes.Unavailable, "reading the action")
 			case <-time.After(delay):
 			}

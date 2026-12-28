@@ -70,7 +70,7 @@ Los destinatarios no necesitan el sistema de compilación que produjo la vista p
 
 ## Visibilidad {#visibility}
 
-Las vistas previas usan la visibilidad predeterminada del proyecto. Las vistas previas privadas requieren autenticación y acceso al proyecto. Haz que las vistas previas sean públicas en la configuración del proyecto solo cuando el build pueda compartirse con cualquiera. La visibilidad pública no omite los requisitos de firma de la plataforma ni de instalación en el dispositivo.
+Los Previews utilizan la visibilidad predeterminada del proyecto. Los previews privados requieren autenticación y acceso al proyecto. Los Previews generados por <.localized_link href="/guides/features/remote-builds">builds remotos</.localized_link> siempre son privados, incluso en un proyecto público. Haz públicos los previews en la configuración del proyecto solo cuando el build pueda compartirse con cualquier persona. La visibilidad pública no omite los requisitos de firma de la plataforma ni de instalación en el dispositivo.
 
 ## Tracks {#tracks}
 

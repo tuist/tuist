@@ -137,6 +137,14 @@ defmodule Tuist.Storage do
     storage_provider(actor) == :s3
   end
 
+  @doc """
+  Whether whoever holds a multipart part URL can write the object itself with
+  it. S3 signs the upload and part into the URL. An Azure SAS leaves out the
+  query parameters that make the request a block upload, so without them it
+  writes the whole blob.
+  """
+  def part_urls_can_write_object?(actor), do: storage_provider(actor) == :azure_blob
+
   def multipart_complete_upload(object_key, upload_id, parts, actor) do
     {time, result} =
       Performance.measure_time_in_milliseconds(fn ->

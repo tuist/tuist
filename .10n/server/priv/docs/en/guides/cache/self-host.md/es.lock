@@ -1,8 +1,8 @@
 {
-  "hash": "08bd4e9c8b36644492621ee40d0e3914a27016b45fd64e5bfc4fef98161a21f4",
+  "hash": "b89d4491bbe57c47be9dcc3005612b12a0778f64efcad7e8257b3f2d3d71934a",
   "source_path": "server/priv/docs/en/guides/cache/self-host.md",
   "output_path": "server/priv/docs/es/guides/cache/self-host.md",
-  "output_hash": "4ffdc13c216d15028aaf5af90ac0f50cf1c8f5f853e7abca792d9b5317871aeb",
+  "output_hash": "73830e187a3ba1836edcbc8fd008268fa413860ffad61aa07e9e370ab0903ab4",
   "hash_tree": {
     "root": {
       "kind": "translation_input",
@@ -13,10 +13,10 @@
           "kind": "source",
           "label": "server/priv/docs/en/guides/cache/self-host.md",
           "metadata": {
-            "content_hash": "839d8604354507424d8f403ce9c6ca5a9e83dfc52ab9020b7608e38e3530f224"
+            "content_hash": "8201508d0dc115bf70ec5394b734261f357ce2ed0e7d51274fd79f584ebf377d"
           },
           "children": [],
-          "hash": "1c001dec9337e2900b0e130f153f8345e9fd9f9c9e53a2990990b0846e4a6209"
+          "hash": "b5edb0de8cb7741e2d7f0d374fa907cf1fcf8dab2f49769d1d02aa91e364f7d2"
         },
         {
           "kind": "translation_config",
@@ -48,7 +48,7 @@
           "hash": "750c41c3bc49c8f1fc3018b6ac2ae4e9c506accba7058f4df8cce32f6b7471ca"
         }
       ],
-      "hash": "08bd4e9c8b36644492621ee40d0e3914a27016b45fd64e5bfc4fef98161a21f4"
+      "hash": "b89d4491bbe57c47be9dcc3005612b12a0778f64efcad7e8257b3f2d3d71934a"
     }
   },
   "baseline_schema_version": 1,
@@ -56,7 +56,7 @@
   "protection_state": "recorded",
   "provider": "openai-compatible",
   "server_context": null,
-  "source_commit_sha": "6ed6a4b19504c545c9a78c1004c8ba4940de9c21",
-  "translated_at": "2026-12-26T18:37:29Z",
+  "source_commit_sha": "ef1de5306b3e0291e171a080f6e530ee492f3393",
+  "translated_at": "2026-12-27T00:07:25Z",
   "translation_session_id": null
 }

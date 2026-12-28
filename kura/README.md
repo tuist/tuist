@@ -196,7 +196,7 @@ curl \
 Kura splits storage into two planes:
 
 - 🪨 RocksDB stores metadata, keyvalue payloads, multipart state, tombstones, segment lifecycle state, and the replication arrival feed.
-- 📦 Segment files store large immutable binary artifacts for the hot path. The segment ring's capacity derives from the data-dir filesystem size (or `KURA_CAS_CAPACITY_BYTES`), and rotating in a new segment evicts the oldest one once the budget is reached. Quota pressure can reduce the effective ring: rotation requests supervised background cleanup and refuses allocation until enough space is available. Cleanup preserves the active writer, pending writes/promotions, and the five-segment minimum. Backfill uses effective capacity; storage snapshots retain the configured budget for claim sizing. Pressure events are separately attributed and cannot justify automatic claim resizing.
+- 📦 Segment files store large immutable binary artifacts for the hot path. The segment ring's capacity derives from the data-dir filesystem size (or `KURA_CAS_CAPACITY_BYTES`), and rotating in a new segment evicts the oldest one once the budget is reached. Quota pressure can reduce the effective ring: rotation requests supervised background cleanup and refuses allocation until enough space is available. Cleanup preserves the active writer, pending writes/promotions, and the five-segment minimum. The metadata index has its own budget, what the volume has left beside a full ring (at least 10% of it): over it, the oldest inline records, such as action-cache entries, are deleted first. Backfill uses effective capacity; storage snapshots retain the configured budget for claim sizing. Pressure events are separately attributed and cannot justify automatic claim resizing.
 
 Replication is leaderless and eventually consistent, and every node pulls (see `docs/replication-design.md`):
 
@@ -876,8 +876,13 @@ Core env vars:
   two; a connect budget under about a second fails on a single dropped SYN,
   because TCP does not retransmit one until then.
 
-A node given none of these does not authorize at all, so leaving them unset
-serves the cache to anyone who can reach it.
+A node given neither `KURA_AUTH_TUIST_URL` nor `KURA_AUTH_ENABLED` does not
+authorize at all, so it serves the cache to anyone who can reach it. It logs a
+warning on every start and refuses `DELETE /api/cache/clean` with `403`, because
+the delete reaches every peer and nothing says who asked. A later version will
+not start in this state. `KURA_AUTH_ENABLED=false`, with the URL unset, says the node is open on
+purpose: it starts without the warning and lets anyone who can reach it clean
+the cache too.
 
 ### Network-trusted self-hosted caches
 
@@ -916,9 +921,9 @@ local check rather than a round trip, so none of the outage behaviour applies
 to it.
 
 What an evaluation settles is held as one **access level** per credential and
-target — `Refused`, `Read` or `ReadWrite`. The level is ordered and write
-implies read, so the one confirmed for a read of a project also answers the
-write the build issues next, and the other way round. Each fresh answer
+target — `Refused`, `Read`, `ReadWrite` or `Clean`. The level is ordered and
+write implies read, so the one confirmed for a read of a project also answers
+the write the build issues next, and the other way round. Each fresh answer
 **replaces** the entry outright — nothing held earlier survives it — so what
 the server takes away stays taken away.
 
@@ -927,6 +932,20 @@ outright: the server may still allow it through a route the level knows nothing
 about, so the node asks, and the answer replaces the entry. For a short window
 after any evaluation the refusal is answered from the entry alone, so a
 read-only credential retrying uploads does not hammer the server.
+
+`DELETE /api/cache/clean` needs `Clean`, not `ReadWrite`: every CI run holds a
+credential that writes, including one for a pull request. The server says which
+credentials may clean through a `clean` flag beside the handles in
+`cache_grants`, and the node allows a clean only when the project is in `write`
+and the flag is `true`. An explicit refusal is final and is not asked about
+again elsewhere. Grants with no flag come from a server that predates it, where
+every writer could clean, and still allow it.
+
+The server and the nodes can be upgraded in either order, but the rule holds
+only once both are: an older node ignores the flag, and a node cannot refuse
+what an older server does not tell it. Upgrade every node of a mesh, because a
+clean accepted by one is replicated to all of them. Hosted Tuist sends
+`"clean": false` for CI tokens from 4 January 2027 at 08:00 UTC.
 
 A refusal about one target says nothing about the next, and is held against
 that target alone. A refusal about the credential itself — a 401, where the

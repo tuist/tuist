@@ -18,11 +18,14 @@ defmodule TuistWeb.API.RunnersController do
   alias Tuist.Runners.Profiles
   alias Tuist.Runners.RemoteBuilds
   alias Tuist.Runners.Secrets
+  alias Tuist.Sandboxes
   alias TuistWeb.API.Authorization.AuthorizationPlug
   alias TuistWeb.API.Responses
   alias TuistWeb.API.Schemas.Error
   alias TuistWeb.API.Schemas.PaginationMetadata
   alias TuistWeb.Authentication
+
+  require Logger
 
   plug(TuistWeb.Plugs.LoaderPlug)
 
@@ -59,9 +62,12 @@ defmodule TuistWeb.API.RunnersController do
               :index_job_logs,
               :index_workflows,
               :index_profiles,
-              :index_secrets,
               :catalog
             ]
+
+  # Secret names say what an account builds with, so even a public account's
+  # stay with its members, as its remote builds do.
+  plug AuthorizationPlug, {:account, :runners, :remote_build_read} when action in [:index_secrets]
 
   plug :authorize_remote_build_read
        when action in [:show_remote_build, :show_job, :index_job_steps, :index_job_metrics, :index_job_logs]
@@ -857,7 +863,8 @@ defmodule TuistWeb.API.RunnersController do
           case subject do
             %AuthenticatedAccount{token_id: id} -> id
             _subject -> nil
-          end
+          end,
+        receives_secrets: Authorization.authorize(:runners_remote_build_secrets, subject, account) == :ok
       })
 
     with true <- Environment.runners_available?(),
@@ -991,10 +998,7 @@ defmodule TuistWeb.API.RunnersController do
          %{assigns: %{selected_account: account}, params: %{workflow_job_id: workflow_job_id}} = conn,
          _opts
        ) do
-    subject = Authentication.authenticated_subject(conn)
-
-    if not is_nil(RemoteBuilds.get(account.id, workflow_job_id)) and
-         AuthorizationPlug.authorize(subject, :remote_build_write, account, :runners) do
+    if RemoteBuilds.cancelable?(Authentication.authenticated_subject(conn), account, workflow_job_id) do
       conn
     else
       AuthorizationPlug.call(conn, {:account, :runners, :update})
@@ -1557,6 +1561,7 @@ defmodule TuistWeb.API.RunnersController do
       ) do
     with true <- Environment.runners_available?(),
          {:ok, secret} <- Secrets.put(account, name, value) do
+      log_secret_change(conn, "set", account, name)
       json(conn, serialize_secret(secret))
     else
       false ->
@@ -1585,11 +1590,19 @@ defmodule TuistWeb.API.RunnersController do
   def delete_secret(%{assigns: %{selected_account: account}, path_params: %{"name" => name}} = conn, _params) do
     with true <- Environment.runners_available?(),
          :ok <- Secrets.delete(account, name) do
+      log_secret_change(conn, "deleted", account, name)
       send_resp(conn, :no_content, "")
     else
       false -> runners_unavailable(conn)
       {:error, :not_found} -> conn |> put_status(:not_found) |> json(%{message: "The account has no secret #{name}."})
     end
+  end
+
+  defp log_secret_change(conn, change, account, name) do
+    Logger.info(
+      "runners: #{change} build secret #{name} of account #{account.id} by " <>
+        Sandboxes.guest_actor(Authentication.authenticated_subject(conn), nil)
+    )
   end
 
   defp serialize_secret(secret), do: %{name: secret.name, updated_at: secret.updated_at}

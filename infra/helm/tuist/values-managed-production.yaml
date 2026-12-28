@@ -189,11 +189,14 @@ server:
       keyIds: [k2026-11]
       currentKeyId: k2026-11
       legacyKey: false
-    # Token signing key rotation, step (a) of infra/credential-rotation.md: the
-    # next key, in SECRET_KEYS/tokens_previous, only verifies until the swap.
+    # Token signing key rotation, see infra/credential-rotation.md:
+    # SECRET_KEYS/tokens_previous holds the key that only verifies.
     # The field must exist first: a missing one fails the whole sync.
     previousTokensKey:
       enabled: true
+      # Step (b), the swap: `tokens_previous` is now the retired key. From this
+      # time it verifies only refresh tokens.
+      accessUntil: "2026-12-29T00:00:00+00:00"
     originAppKey:
       enabled: true
     # LEGACY_BITRISE_ACCOUNTS/account_ids must exist in this env's vault
@@ -1794,9 +1797,14 @@ rackFleet:
   enabled: true
   site: ber1
   env: production
+  # macOS kills node_exporter at launch on larch-runner-a02 and ber1-runner-b03
+  # over its code signature. On the three ber1 Macs the host sensors job has
+  # stopped writing readings.
+  metricsJobRepairHosts: [larch-runner-a02, ber1-runner-b03, ber1-runner-b05, ber1-runner-b06]
   # Pins each VM's port on the shared network bridge to its own MAC and address,
   # so one VM cannot take a sibling's address towards the Actions cache (X5-06).
-  # The Macs of the ber1 rack report first, then enforce in batches, as b03 does.
+  # Every ber1 and larch rack Mac that serves production enforces; `observe`
+  # only reports.
   # See "VM network guard" in infra/tart-kubelet/AGENTS.md. Roll back with
   # `off`, not an older binary.
   vmNetworkGuard:
@@ -1804,21 +1812,41 @@ rackFleet:
     ber1-runner-b04: enforce
     ber1-runner-b05: enforce
     ber1-runner-b06: enforce
-    ber1-runner-b07: observe
+    ber1-runner-b07: enforce
     ber1-runner-b08: enforce
-    ber1-runner-b09: observe
+    ber1-runner-b09: enforce
     ber1-runner-b10: enforce
-    ber1-runner-b11: observe
-    ber1-runner-b12: observe
-    ber1-runner-b13: observe
+    ber1-runner-b11: enforce
+    ber1-runner-b12: enforce
+    ber1-runner-b13: enforce
     ber1-runner-b14: enforce
-    ber1-runner-b15: observe
-    ber1-runner-b16: observe
+    ber1-runner-b15: enforce
+    ber1-runner-b16: enforce
     alder-runner-b17: enforce
-    alder-runner-b18: observe
-    alder-runner-b19: observe
-    alder-runner-b20: observe
-    alder-runner-b21: observe
+    alder-runner-b18: enforce
+    alder-runner-b19: enforce
+    alder-runner-b20: enforce
+    alder-runner-b21: enforce
+    larch-runner-a01: enforce
+    larch-runner-a02: enforce
+    larch-runner-a03: enforce
+    larch-runner-a04: enforce
+    larch-runner-a05: enforce
+    larch-runner-a06: enforce
+    larch-runner-a07: enforce
+    larch-runner-a08: enforce
+    larch-runner-a09: enforce
+    larch-runner-a10: enforce
+    larch-runner-b01: enforce
+    larch-runner-b02: enforce
+    larch-runner-b03: enforce
+    larch-runner-b04: enforce
+    larch-runner-b05: enforce
+    larch-runner-b06: enforce
+    larch-runner-b07: enforce
+    larch-runner-b08: enforce
+    larch-runner-b09: enforce
+    larch-runner-b10: enforce
   # The envs whose rack pools production lends hosts to (`lendTo` below), each
   # with the borrowing env's rack-lender kubeconfig, stored once in this vault
   # (see "Lending a host to another env" in infra/rack-nodes/AGENTS.md). Until

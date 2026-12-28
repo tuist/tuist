@@ -184,7 +184,7 @@ msgstr "Wygenerowane projekty"
 msgid "Get help when you need it through various support channels."
 msgstr "Uzyskaj pomoc, gdy jej potrzebujesz, korzystając z różnych kanałów wsparcia."
 
-#: lib/tuist_web/marketing/controllers/marketing_html/about.html.heex:210 lib/tuist_web/marketing/controllers/marketing_html/case_study.html.heex:162 lib/tuist_web/marketing/controllers/marketing_html/download.html.heex:1191 lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:55 lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:1093 lib/tuist_web/marketing/controllers/marketing_html/newsletter.html.heex:144 lib/tuist_web/marketing/controllers/marketing_html/previews.html.heex:638 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:14 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:681 lib/tuist_web/marketing/controllers/marketing_html/runners.html.heex:36 lib/tuist_web/marketing/controllers/marketing_html/runners/runners_cta.html.heex:29 lib/tuist_web/marketing/controllers/marketing_html/runners_provider.html.heex:18 lib/tuist_web/marketing/controllers/marketing_html/sandboxes.html.heex:33 lib/tuist_web/marketing/controllers/marketing_html/sandboxes.html.heex:405 lib/tuist_web/marketing/controllers/marketing_html/tests.html.heex:386 lib/tuist_web/marketing/live/marketing_blog_post_live/blog_post.html.heex:118 lib/tuist_web/marketing/live/marketing_cache_live/cache.html.heex:36 lib/tuist_web/marketing/live/marketing_customers_live/customers.html.heex:109
+#: lib/tuist_web/marketing/controllers/marketing_html/about.html.heex:210 lib/tuist_web/marketing/controllers/marketing_html/case_study.html.heex:162 lib/tuist_web/marketing/controllers/marketing_html/download.html.heex:1191 lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:55 lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:1093 lib/tuist_web/marketing/controllers/marketing_html/newsletter.html.heex:144 lib/tuist_web/marketing/controllers/marketing_html/previews.html.heex:638 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:14 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:681 lib/tuist_web/marketing/controllers/marketing_html/runners.html.heex:36 lib/tuist_web/marketing/controllers/marketing_html/runners/runners_cta.html.heex:29 lib/tuist_web/marketing/controllers/marketing_html/runners_provider.html.heex:18 lib/tuist_web/marketing/controllers/marketing_html/sandboxes.html.heex:33 lib/tuist_web/marketing/controllers/marketing_html/sandboxes.html.heex:431 lib/tuist_web/marketing/controllers/marketing_html/tests.html.heex:386 lib/tuist_web/marketing/live/marketing_blog_post_live/blog_post.html.heex:118 lib/tuist_web/marketing/live/marketing_cache_live/cache.html.heex:36 lib/tuist_web/marketing/live/marketing_customers_live/customers.html.heex:109
 #, elixir-autogen, elixir-format
 msgid "Get started"
 msgstr "Rozpocznij"
@@ -279,7 +279,7 @@ msgstr "Mastodon"
 msgid "Newsletter"
 msgstr "Newsletter"
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1487 lib/tuist_web/marketing/controllers/marketing_html/newsletter_verify.html.heex:12
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1509 lib/tuist_web/marketing/controllers/marketing_html/newsletter_verify.html.heex:12
 #, elixir-autogen, elixir-format
 msgid "Newsletter Verification Failed"
 msgstr "Weryfikacja newslettera nie powiodła się"
@@ -314,7 +314,7 @@ msgstr "Płacisz tylko za to, z czego korzystasz w ramach danej funkcji"
 msgid "Please check your email to confirm your subscription."
 msgstr "Sprawdź swoją skrzynkę e-mail, aby potwierdzić subskrypcję."
 
-#: lib/tuist_web/marketing/components/marketing_layout_components/footer.html.heex:22 lib/tuist_web/marketing/components/marketing_layout_components/navbar.html.heex:35 lib/tuist_web/marketing/controllers/marketing_controller.ex:1244 lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:597 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:105
+#: lib/tuist_web/marketing/components/marketing_layout_components/footer.html.heex:22 lib/tuist_web/marketing/components/marketing_layout_components/navbar.html.heex:35 lib/tuist_web/marketing/controllers/marketing_controller.ex:1266 lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:597 lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:105
 #, elixir-autogen, elixir-format
 msgid "Previews"
 msgstr "Previews"
@@ -464,7 +464,7 @@ msgstr "Numer wydania newslettera %{issue_number} nie jest prawidłową liczbą.
 msgid "Track and reduce app size by spotting duplicate assets and bloated resources."
 msgstr "Śledź i zmniejszaj rozmiar aplikacji, wykrywając zduplikowane zasoby i nadmiarowe pliki."
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:481 lib/tuist_web/marketing/controllers/marketing_controller.ex:554 lib/tuist_web/marketing/controllers/marketing_controller.ex:597 lib/tuist_web/marketing/controllers/marketing_controller.ex:652 lib/tuist_web/marketing/controllers/marketing_controller.ex:1048 lib/tuist_web/marketing/controllers/marketing_controller.ex:1148 lib/tuist_web/marketing/controllers/marketing_controller.ex:1273 lib/tuist_web/marketing/controllers/marketing_controller.ex:1288 lib/tuist_web/marketing/live/marketing_blog_post_live.ex:87 lib/tuist_web/marketing/live/marketing_changelog_entry_live.ex:61
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:481 lib/tuist_web/marketing/controllers/marketing_controller.ex:554 lib/tuist_web/marketing/controllers/marketing_controller.ex:597 lib/tuist_web/marketing/controllers/marketing_controller.ex:652 lib/tuist_web/marketing/controllers/marketing_controller.ex:1048 lib/tuist_web/marketing/controllers/marketing_controller.ex:1148 lib/tuist_web/marketing/controllers/marketing_controller.ex:1295 lib/tuist_web/marketing/controllers/marketing_controller.ex:1310 lib/tuist_web/marketing/live/marketing_blog_post_live.ex:87 lib/tuist_web/marketing/live/marketing_changelog_entry_live.ex:61
 #, elixir-autogen, elixir-format
 msgid "Tuist"
 msgstr "Tuist"
@@ -714,7 +714,7 @@ msgstr "Klienci"
 msgid "Tuist Customers"
 msgstr "Klienci Tuist"
 
-#: lib/tuist_web/marketing/components/marketing_layout_components/footer.html.heex:18 lib/tuist_web/marketing/components/marketing_layout_components/navbar.html.heex:29 lib/tuist_web/marketing/controllers/marketing_controller.ex:1228 lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:534
+#: lib/tuist_web/marketing/components/marketing_layout_components/footer.html.heex:18 lib/tuist_web/marketing/components/marketing_layout_components/navbar.html.heex:29 lib/tuist_web/marketing/controllers/marketing_controller.ex:1250 lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:534
 #, elixir-autogen, elixir-format
 msgid "Tests"
 msgstr "Testy"
@@ -1239,7 +1239,7 @@ msgstr "Tuist sprawił, że git worktrees stały się praktyczne w naszej ogromn
 msgid "Upload artifacts"
 msgstr "Prześlij artefakty"
 
-#: lib/tuist_web/marketing/controllers/marketing_html/case_study.html.heex:159 lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:1088 lib/tuist_web/marketing/controllers/marketing_html/newsletter.html.heex:139 lib/tuist_web/marketing/controllers/marketing_html/previews.html.heex:635 lib/tuist_web/marketing/controllers/marketing_html/runners/runners_cta.html.heex:24 lib/tuist_web/marketing/controllers/marketing_html/sandboxes.html.heex:398 lib/tuist_web/marketing/controllers/marketing_html/tests.html.heex:383 lib/tuist_web/marketing/live/marketing_blog_post_live/blog_post.html.heex:113
+#: lib/tuist_web/marketing/controllers/marketing_html/case_study.html.heex:159 lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:1088 lib/tuist_web/marketing/controllers/marketing_html/newsletter.html.heex:139 lib/tuist_web/marketing/controllers/marketing_html/previews.html.heex:635 lib/tuist_web/marketing/controllers/marketing_html/runners/runners_cta.html.heex:24 lib/tuist_web/marketing/controllers/marketing_html/sandboxes.html.heex:424 lib/tuist_web/marketing/controllers/marketing_html/tests.html.heex:383 lib/tuist_web/marketing/live/marketing_blog_post_live/blog_post.html.heex:113
 #, elixir-autogen, elixir-format
 msgid "What are you waiting for?"
 msgstr "Na co czekasz?"
@@ -1534,12 +1534,12 @@ msgstr "Aktualny plan"
 msgid "Explore what is making your builds slow and speed up your builds."
 msgstr "Sprawdź, co spowalnia Twoje buildy i przyspiesz je."
 
-#: lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:633 lib/tuist_web/marketing/controllers/marketing_html/runners_provider.html.heex:34
+#: lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:633 lib/tuist_web/marketing/controllers/marketing_html/runners_provider.html.heex:34 lib/tuist_web/marketing/controllers/marketing_html/sandboxes.html.heex:380
 #, elixir-autogen, elixir-format
 msgid "FAQs"
 msgstr "Najczęstsze pytania"
 
-#: lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:635 lib/tuist_web/marketing/controllers/marketing_html/runners_provider.html.heex:36
+#: lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:635 lib/tuist_web/marketing/controllers/marketing_html/runners_provider.html.heex:36 lib/tuist_web/marketing/controllers/marketing_html/sandboxes.html.heex:382
 #, elixir-autogen, elixir-format
 msgid "Frequently asked questions"
 msgstr "Najczęściej zadawane pytania"
@@ -2434,12 +2434,12 @@ msgstr "Rosnące koszty CI"
 msgid "See how Tuist works with your build system"
 msgstr "Zobacz, jak Tuist współpracuje z Twoim systemem buildów"
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1234
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1256
 #, elixir-autogen, elixir-format
 msgid "Share iOS and Android app builds from a link. Run them on compatible simulators, emulators, or devices, subject to platform and signing requirements."
 msgstr "Udostępniaj buildy aplikacji iOS i Android za pomocą linku. Uruchamiaj je na kompatybilnych symulatorach, emulatorach lub urządzeniach, z zachowaniem wymagań dotyczących platformy i podpisywania."
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1240
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1262
 #, elixir-autogen, elixir-format
 msgid "Share iOS and Android app previews from a link · Tuist"
 msgstr "Udostępniaj podglądy aplikacji iOS i Android za pomocą linku · Tuist"
@@ -2519,7 +2519,7 @@ msgstr "Wykorzystuj ponownie kompatybilne wyniki buildów w środowisku dewelope
 msgid "Reuse what you've"
 msgstr "Wykorzystaj ponownie to, co"
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1221
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1243
 #, elixir-autogen, elixir-format
 msgid "Test insights, sharding, and trustworthy feedback · Tuist"
 msgstr "Analiza testów, sharding i wiarygodny feedback · Tuist"
@@ -2529,7 +2529,7 @@ msgstr "Analiza testów, sharding i wiarygodny feedback · Tuist"
 msgid "Tuist Blog: engineering and build infrastructure"
 msgstr "Blog Tuist: inżynieria i infrastruktura buildów"
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1214
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1236
 #, elixir-autogen, elixir-format
 msgid "Understand slow and flaky tests, distribute test work, and use selective testing where supported. Keep your CI and adopt Tuist incrementally."
 msgstr "Analizuj powolne i niestabilne testy, rozkładaj obciążenie testowe i korzystaj z testów selektywnych, gdzie są obsługiwane. Zachowaj swoje CI i wdrażaj Tuist stopniowo."
@@ -2789,7 +2789,7 @@ msgstr "Transfer wychodzący to dane pobierane przez Twoje kompilacje z pamięci
 msgid "Already caching?"
 msgstr "Korzystasz już z pamięci podręcznej?"
 
-#: lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:1100 lib/tuist_web/marketing/controllers/marketing_html/runners/runners_cta.html.heex:36 lib/tuist_web/marketing/controllers/marketing_html/sandboxes.html.heex:412 lib/tuist_web/marketing/live/marketing_cache_live/cache.html.heex:181
+#: lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:1100 lib/tuist_web/marketing/controllers/marketing_html/runners/runners_cta.html.heex:36 lib/tuist_web/marketing/controllers/marketing_html/sandboxes.html.heex:438 lib/tuist_web/marketing/live/marketing_cache_live/cache.html.heex:181
 #, elixir-autogen, elixir-format
 msgid "Book a call"
 msgstr "Umów rozmowę"
@@ -2934,7 +2934,7 @@ msgstr "Daj agentowi Maca"
 msgid "Give your agent a dedicated machine to edit, build, and test your project."
 msgstr "Zapewnij swojemu agentowi dedykowaną maszynę do edycji, kompilacji i testowania projektu."
 
-#: lib/tuist_web/marketing/controllers/marketing_html/sandboxes.html.heex:400
+#: lib/tuist_web/marketing/controllers/marketing_html/sandboxes.html.heex:426
 #, elixir-autogen, elixir-format
 msgid "Give your agents a machine that knows your build"
 msgstr "Zapewnij swoim agentom maszynę, która zna Twój build"
@@ -3074,12 +3074,12 @@ msgstr "Godziny pracy miesięcznie"
 msgid "Sandbox usage"
 msgstr "Wykorzystanie sandboxów"
 
-#: lib/tuist_web/marketing/components/marketing_layout_components/footer.html.heex:10 lib/tuist_web/marketing/components/marketing_layout_components/navbar.html.heex:12 lib/tuist_web/marketing/controllers/marketing_controller.ex:1202 lib/tuist_web/marketing/controllers/marketing_controller.ex:1208 lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:433
+#: lib/tuist_web/marketing/components/marketing_layout_components/footer.html.heex:10 lib/tuist_web/marketing/components/marketing_layout_components/navbar.html.heex:12 lib/tuist_web/marketing/controllers/marketing_controller.ex:1224 lib/tuist_web/marketing/controllers/marketing_controller.ex:1230 lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:433
 #, elixir-autogen, elixir-format
 msgid "Sandboxes"
 msgstr "Sandboxy"
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1196
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1218
 #, elixir-autogen, elixir-format
 msgid "Sandboxes for coding agents · Tuist"
 msgstr "Sandboxy dla agentów kodujących · Tuist"
@@ -3198,3 +3198,33 @@ msgstr "Zbyt wiele prób rejestracji. Spróbuj ponownie później."
 #, elixir-autogen, elixir-format
 msgid "Please complete the security check below."
 msgstr "Wykonaj poniższą weryfikację bezpieczeństwa."
+
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1197
+#, elixir-autogen, elixir-format
+msgid "All four give an agent an isolated cloud machine that can keep its files between tasks. E2B runs Linux. Daytona and Namespace also document macOS and Windows machines. Tuist Sandboxes run Linux and macOS and share one build cache for Xcode, Gradle, Bazel, Rust, and Elixir with your CI and laptops, so an agent can reuse what they already built and ask why a test failed. See <a href=\"%{namespace_url}\">Tuist and Namespace compared</a> and the <a href=\"%{macos_url}\">macOS sandbox options</a>."
+msgstr "Wszystkie cztery rozwiązania zapewniają agentowi izolowaną maszynę w chmurze, która zachowuje pliki między zadaniami. E2B działa na Linuksie. Daytona i Namespace dokumentują również maszyny z macOS i Windows. Tuist Sandboxes działają na Linuksie i macOS, współdzieląc jedną pamięć podręczną kompilacji dla Xcode, Gradle, Bazel, Rust i Elixir z Twoim CI i laptopami, dzięki czemu agent może ponownie wykorzystać to, co już skompilował, i sprawdzić, dlaczego test nie powiódł się. Zobacz <a href=\"%{namespace_url}\">porównanie Tuist i Namespace</a> oraz <a href=\"%{macos_url}\">opcje sandboxów macOS</a>."
+
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1203
+#, elixir-autogen, elixir-format
+msgid "Can a coding agent build and test iOS apps in a sandbox?"
+msgstr "Czy agent kodujący może kompilować i testować aplikacje iOS w sandboxie?"
+
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1196
+#, elixir-autogen, elixir-format
+msgid "How do Tuist Sandboxes compare with E2B, Daytona, and Namespace Devboxes?"
+msgstr "Jak Tuist Sandboxes mają się do E2B, Daytona i Namespace Devboxes?"
+
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1208
+#, elixir-autogen, elixir-format
+msgid "What happens to an idle sandbox?"
+msgstr "Co się dzieje z nieaktywnym sandboxem?"
+
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1204
+#, elixir-autogen, elixir-format
+msgid "Yes. A macOS sandbox runs on Apple silicon with the Xcode version you choose and the iOS Simulator. An agent can work entirely on the Mac, or stay on Linux and use a Mac only to build, test, and take screenshots."
+msgstr "Tak. Sandbox macOS działa na układach Apple Silicon z wybraną wersją Xcode i symulatorem iOS. Agent może pracować w całości na Macu lub pozostać na Linuksie i używać Maca tylko do kompilacji, testów i wykonywania zrzutów ekranu."
+
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1209
+#, elixir-autogen, elixir-format
+msgid "It pauses and keeps its checkout, tools, and build products for the next message. A sandbox paused for 30 days is deleted with its disks, unless you created it as a persistent sandbox."
+msgstr "Zostaje wstrzymany i zachowuje pobrany kod, narzędzia oraz artefakty kompilacji na potrzeby kolejnej wiadomości. Sandbox wstrzymany na 30 dni jest usuwany wraz z dyskami, chyba że utworzono go jako sandbox trwały."

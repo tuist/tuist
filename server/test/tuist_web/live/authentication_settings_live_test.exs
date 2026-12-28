@@ -150,7 +150,13 @@ defmodule TuistWeb.AuthenticationSettingsLiveTest do
     {:ok, lv, _} = live(conn, ~p"/#{account.name}/settings/authentication")
     assert has_element?(lv, "#sso-form")
     assert has_element?(lv, ~s([data-part="scim-card"]))
-    {:ok, _} = Accounts.update_user_role_in_organization(user, organization, :viewer, enforce_last_admin: false)
+
+    {:ok, _} =
+      Accounts.update_user_role_in_organization(user, organization, :viewer,
+        enforce_last_admin: false,
+        may_change_admins: true
+      )
+
     Process.flag(:trap_exit, true)
     assert catch_exit(render_hook(lv, "save_sso", %{}))
   end
@@ -166,7 +172,11 @@ defmodule TuistWeb.AuthenticationSettingsLiveTest do
 
     # When — demoted without reloading. The socket outlives the role that opened
     # it, so mount's answer must not be what the write is checked against.
-    {:ok, _} = Accounts.update_user_role_in_organization(user, organization, :viewer, enforce_last_admin: false)
+    {:ok, _} =
+      Accounts.update_user_role_in_organization(user, organization, :viewer,
+        enforce_last_admin: false,
+        may_change_admins: true
+      )
 
     # Then
     Process.flag(:trap_exit, true)
@@ -187,7 +197,11 @@ defmodule TuistWeb.AuthenticationSettingsLiveTest do
     {:ok, lv, _html} = live(conn, ~p"/#{account.name}/settings/authentication")
 
     # When
-    {:ok, _} = Accounts.update_user_role_in_organization(user, organization, :viewer, enforce_last_admin: false)
+    {:ok, _} =
+      Accounts.update_user_role_in_organization(user, organization, :viewer,
+        enforce_last_admin: false,
+        may_change_admins: true
+      )
 
     # Then
     Process.flag(:trap_exit, true)

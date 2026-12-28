@@ -351,7 +351,11 @@ defmodule Symptoms.Pipeline do
     case safely(fn -> source.collect(window, opts) end) do
       {:ok, records} ->
         source_status(name, now, window_end, nil)
-        Store.touch_source_entities(name, Enum.map(records, & &1.entity), now)
+        # A record with n = 0 is a source filling in an expected entity it did
+        # not see (a quiet Kubernetes reason, error issue or telemetry type).
+        # It must not count as a sighting, or the entity stays expected
+        # forever and writes a record every window.
+        Store.touch_source_entities(name, for(%{n: n} = r <- records, n != 0, do: r.entity), now)
         Enum.map(records, &{source, &1})
 
       {:unknown, entities} ->

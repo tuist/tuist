@@ -9,6 +9,8 @@ import TuistServer
     import Glibc
 #elseif canImport(Musl)
     import Musl
+#elseif os(Windows)
+    import WinSDK
 #endif
 
 enum RemoteXcodeBuildError: LocalizedError, Equatable {
@@ -167,10 +169,10 @@ struct RemoteXcodeBuildService {
         while true {
             if FileManager.default.fileExists(atPath: current.appendingPathComponent("gradlew").path) {
                 guard current.path != root.path else { return "." }
-                guard current.path.hasPrefix(root.path + "/") else { break }
-                return String(current.path.dropFirst(root.path.count + 1))
+                guard current.pathComponents.starts(with: root.pathComponents) else { break }
+                return current.pathComponents.dropFirst(root.pathComponents.count).joined(separator: "/")
             }
-            guard current.path.hasPrefix(root.path + "/") else { break }
+            guard current.path != root.path, current.pathComponents.starts(with: root.pathComponents) else { break }
             current = current.deletingLastPathComponent()
         }
         throw RemoteXcodeBuildError.missingGradleWrapper
@@ -294,8 +296,21 @@ struct RemoteJobFollower {
 
     /// Returns the job's conclusion.
     func follow(cancelOnInterrupt: Bool) async throws -> String {
-        let interrupts = cancelOnInterrupt ? onInterrupt() : []
-        defer { interrupts.forEach { $0.cancel() } }
+        #if os(Windows)
+            if cancelOnInterrupt {
+                Self.lock.withLock { Self.active = self }
+                SetConsoleCtrlHandler(Self.handler, true)
+            }
+            defer {
+                if cancelOnInterrupt {
+                    SetConsoleCtrlHandler(Self.handler, false)
+                    Self.lock.withLock { Self.active = nil }
+                }
+            }
+        #else
+            let interrupts = cancelOnInterrupt ? onInterrupt() : []
+            defer { interrupts.forEach { $0.cancel() } }
+        #endif
 
         var offset = 0
         while true {
@@ -331,24 +346,41 @@ struct RemoteJobFollower {
         return message[..<range.lowerBound] + pathRewrite.to + "/" + rest[2]
     }
 
-    private func onInterrupt() -> [any DispatchSourceSignal] {
-        let service = remoteBuildsService
-        let (accountHandle, serverURL, jobID) = (accountHandle, serverURL, jobID)
-        return [SIGINT, SIGTERM].map { signalNumber in
-            signal(signalNumber, SIG_IGN)
-            let source = DispatchSource.makeSignalSource(signal: signalNumber, queue: .global())
-            source.setEventHandler {
-                Task {
-                    FileHandle.standardError.write(Data("\nCancelling job \(jobID)...\n".utf8))
-                    try? await service.cancelRunnerJob(accountHandle: accountHandle, serverURL: serverURL, jobID: jobID)
-                    exit(128 + signalNumber)
-                }
+    #if os(Windows)
+        private static let lock = NSLock()
+        private static var active: RemoteJobFollower?
+        private static let handler: PHANDLER_ROUTINE = { event in
+            guard event == CTRL_C_EVENT || event == CTRL_BREAK_EVENT,
+                  let job = RemoteJobFollower.lock.withLock({ RemoteJobFollower.active }) else { return false }
+            Task {
+                FileHandle.standardError.write(Data("\nCancelling job \(job.jobID)...\n".utf8))
+                try? await job.remoteBuildsService.cancelRunnerJob(
+                    accountHandle: job.accountHandle, serverURL: job.serverURL, jobID: job.jobID
+                )
+                ExitProcess(130)
             }
-            source.setCancelHandler { signal(signalNumber, SIG_DFL) }
-            source.resume()
-            return source
+            return true
         }
-    }
+    #else
+        private func onInterrupt() -> [any DispatchSourceSignal] {
+            let service = remoteBuildsService
+            let (accountHandle, serverURL, jobID) = (accountHandle, serverURL, jobID)
+            return [SIGINT, SIGTERM].map { signalNumber in
+                signal(signalNumber, SIG_IGN)
+                let source = DispatchSource.makeSignalSource(signal: signalNumber, queue: .global())
+                source.setEventHandler {
+                    Task {
+                        FileHandle.standardError.write(Data("\nCancelling job \(jobID)...\n".utf8))
+                        try? await service.cancelRunnerJob(accountHandle: accountHandle, serverURL: serverURL, jobID: jobID)
+                        exit(128 + signalNumber)
+                    }
+                }
+                source.setCancelHandler { signal(signalNumber, SIG_DFL) }
+                source.resume()
+                return source
+            }
+        }
+    #endif
 }
 
 /// The Git a remote build needs: HEAD as a bundle of that commit alone, and a binary patch from it to the worktree,
@@ -378,7 +410,16 @@ struct RemoteGit {
     }
 
     func relative(_ path: String, root: String) throws -> String {
-        let absolute = path.hasPrefix("/") ? path : URL(fileURLWithPath: directory).appendingPathComponent(path).standardized.path
+        #if os(Windows)
+            let base = URL(fileURLWithPath: directory, isDirectory: true)
+            let absolute = URL(fileURLWithPath: path, relativeTo: base).standardized.path.replacingOccurrences(
+                of: "\\",
+                with: "/"
+            )
+        #else
+            let absolute = path.hasPrefix("/") ? path : URL(fileURLWithPath: directory).appendingPathComponent(path).standardized
+                .path
+        #endif
         guard absolute.hasPrefix(root + "/") else { return path }
         return String(absolute.dropFirst(root.count + 1))
     }
@@ -436,8 +477,19 @@ struct RemoteGit {
 
     private func runData(_ arguments: [String], in directory: String, environment: [String: String] = [:]) throws -> Data {
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-        process.arguments = ["git", "-C", directory] + arguments
+        #if os(Windows)
+            let path = ProcessInfo.processInfo.environment.first { $0.key.uppercased() == "PATH" }?.value ?? ""
+            guard let executable = path.split(separator: ";").lazy.map({
+                URL(fileURLWithPath: String($0)).appendingPathComponent("git.exe")
+            }).first(where: { FileManager.default.fileExists(atPath: $0.path) }) else {
+                throw RemoteXcodeBuildError.git("Could not find git.exe on PATH.")
+            }
+            process.executableURL = executable
+            process.arguments = ["-C", directory] + arguments
+        #else
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+            process.arguments = ["git", "-C", directory] + arguments
+        #endif
         process.environment = ProcessInfo.processInfo.environment.merging(environment) { $1 }
         let output = Pipe()
         let error = Pipe()

@@ -778,6 +778,9 @@ spec:
             {{- end }}
             {{- end }}
             {{- end }}
+            {{- with .Values.rackFleet.metricsJobRepairHosts }}
+            - --rackhost-metrics-job-repair-hosts={{ join "," . }}
+            {{- end }}
             {{- range $host, $mode := .Values.rackFleet.vmNetworkGuard }}
             {{- /* YAML reads an unquoted off as false. */}}
             - {{ printf "--rackhost-vm-network-guard=%s=%s" $host (ternary "off" (toString $mode) (eq (toString $mode) "false")) | quote }}

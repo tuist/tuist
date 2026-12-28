@@ -103,6 +103,46 @@ defmodule Tuist.Sandboxes.DevinIntegrationsTest do
              DevinIntegrations.connect(account.id, user, %{"api_token" => "cog_a", "xcode_version" => "1.0"})
   end
 
+  test "connecting and disconnecting log who did it, without the token", %{user: user, account: account} do
+    stub(Client, :outposts, fn _ -> {:ok, [outpost("op_l", "tuist-linux"), outpost("op_m", "tuist-macos")]} end)
+    token = "cog_#{Ecto.UUID.generate()}"
+    Logger.put_module_level(Sandboxes, :info)
+    on_exit(fn -> Logger.delete_module_level(Sandboxes) end)
+
+    log =
+      ExUnit.CaptureLog.capture_log([level: :info], fn ->
+        assert {:ok, _} = DevinIntegrations.connect(account.id, user, %{"api_token" => token})
+        assert {:ok, _} = DevinIntegrations.disconnect(account.id, user)
+      end)
+
+    integration = DevinIntegrations.get(account.id)
+    assert log =~ "sandboxes: Devin integration #{integration.id} connected of account #{account.id} by user #{user.id}"
+
+    assert log =~
+             "sandboxes: Devin integration #{integration.id} disconnected of account #{account.id} by user #{user.id}"
+
+    refute log =~ token
+  end
+
+  test "a connection is stamped when it starts, not when a connected integration is saved again", %{
+    user: user,
+    account: account
+  } do
+    stub(Client, :outposts, fn _ -> {:ok, [outpost("op_l", "tuist-linux"), outpost("op_m", "tuist-macos")]} end)
+
+    assert {:ok, %{connected_at: %DateTime{} = first}} =
+             DevinIntegrations.connect(account.id, user, %{"api_token" => "cog_a"})
+
+    stale = DateTime.add(first, -3600)
+    account.id |> DevinIntegrations.get() |> Ecto.Changeset.change(connected_at: stale) |> Repo.update!()
+
+    assert {:ok, %{connected_at: ^stale}} = DevinIntegrations.connect(account.id, user, %{"api_token" => "cog_a"})
+
+    assert {:ok, _} = DevinIntegrations.disconnect(account.id, user)
+    assert {:ok, %{connected_at: reconnected}} = DevinIntegrations.connect(account.id, user, %{"api_token" => "cog_a"})
+    assert DateTime.after?(reconnected, stale)
+  end
+
   test "disconnecting queues the cleanup of the integration's sandboxes", %{user: user, account: account} do
     stub(Client, :outposts, fn _ -> {:ok, [outpost("op_l", "tuist-linux"), outpost("op_m", "tuist-macos")]} end)
     {:ok, integration} = DevinIntegrations.connect(account.id, user, %{"api_token" => "cog_a"})

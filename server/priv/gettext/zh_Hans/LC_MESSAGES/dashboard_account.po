@@ -382,7 +382,7 @@ msgstr "你好 %{name}，点击下方按钮即可重置密码："
 msgid "If you didn't make this request, feel free to ignore this email."
 msgstr "如果你没有发起此请求，请忽略此邮件。"
 
-#: lib/tuist_web/live/accept_invitation_live.ex:228
+#: lib/tuist_web/live/accept_invitation_live.ex:246
 #, elixir-autogen, elixir-format
 msgid "Invitation not found"
 msgstr "未找到邀请"
@@ -1062,7 +1062,7 @@ msgstr "OAuth2"
 msgid "This invitation is addressed to %{email}. Log out and sign in with that account to accept it."
 msgstr "此邀请发送至 %{email}。请注销并使用该账号登录以接受邀请。"
 
-#: lib/tuist_web/live/accept_invitation_live.ex:237
+#: lib/tuist_web/live/accept_invitation_live.ex:255
 #, elixir-autogen, elixir-format
 msgid "We could not find the invitation you are trying to accept. Please ask the inviter to send a new invitation."
 msgstr "找不到你要接受的邀请。请让邀请人重新发送邀请。"
@@ -1102,7 +1102,7 @@ msgstr "复制令牌"
 msgid "Created"
 msgstr "创建时间"
 
-#: lib/tuist_web/live/accept_invitation_live.ex:256
+#: lib/tuist_web/live/accept_invitation_live.ex:275
 #, elixir-autogen, elixir-format
 msgid "Dashboard"
 msgstr "控制台"
@@ -4343,3 +4343,13 @@ msgstr "成员使用此域下的 Google 账号登录。除非开启自动注册�
 #, elixir-autogen, elixir-format
 msgid "Only an admin can change another admin's role or remove them."
 msgstr "只有管理员才能更改其他管理员的角色或将其移除。"
+
+#: lib/tuist_web/live/accept_invitation_live.ex:228
+#, elixir-autogen, elixir-format
+msgid "Invitation no longer valid"
+msgstr "邀请已失效"
+
+#: lib/tuist_web/live/accept_invitation_live.ex:237
+#, elixir-autogen, elixir-format
+msgid "The person who invited you can no longer invite people with this role. Please ask an admin of the organization to resend the invitation."
+msgstr "邀请您的人已无法再邀请具有此角色的人员。请联系组织管理员重新发送邀请。"

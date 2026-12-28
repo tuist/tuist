@@ -62,14 +62,20 @@ defmodule Tuist.Sandboxes.DevinIntegrations do
 
       save = fn ->
         mutate(account_id, user, fn account ->
-          (get(account.id) || %DevinIntegration{account_id: account.id})
+          existing = get(account.id)
+
+          (existing || %DevinIntegration{account_id: account.id})
           |> DevinIntegration.changeset(attrs)
+          |> stamp_connection(existing)
           |> Repo.insert_or_update()
         end)
       end
 
       # The user's sign-in may have been revoked during the calls to Devin.
-      with {:error, :credentials_revoked} <- Accounts.issue_account_access(user, save), do: {:error, :forbidden}
+      case Accounts.issue_account_access(user, save) do
+        {:error, :credentials_revoked} -> {:error, :forbidden}
+        result -> log_change(result, "connected", user)
+      end
     end
   end
 
@@ -78,7 +84,9 @@ defmodule Tuist.Sandboxes.DevinIntegrations do
   integration disabled at their next check and delete their sandboxes.
   """
   def disconnect(account_id, user) do
-    mutate(account_id, user, fn account -> revoke(account.id) end)
+    account_id
+    |> mutate(user, fn account -> revoke(account.id) end)
+    |> log_change("disconnected", user)
   end
 
   @doc """
@@ -123,6 +131,44 @@ defmodule Tuist.Sandboxes.DevinIntegrations do
       end
     end)
   end
+
+  # The row records no actor, and a connection gives the account's Devin
+  # sessions CI access, so who changed it is logged (never the token).
+  defp log_change({:ok, %DevinIntegration{} = integration} = result, change, user) do
+    Sandboxes.log_account_action(integration.account_id, "Devin integration #{integration.id} #{change}", user)
+    result
+  end
+
+  defp log_change(result, _change, _user), do: result
+
+  # A new connection, or one after a disconnect, starts now. Saving a
+  # connected integration again keeps its stamp, so its sessions' grants stand.
+  defp stamp_connection(changeset, %DevinIntegration{enabled: true}), do: changeset
+
+  defp stamp_connection(changeset, _existing),
+    do: Ecto.Changeset.put_change(changeset, :connected_at, DateTime.utc_now(:second))
+
+  @doc """
+  Whether an exchanged Devin grant (`devin_integration_id` and
+  `devin_org_id` in its claims, issued at `issued_at`, its `iat`) still
+  stands: its integration is connected to the account, to the Devin
+  organization the grant was issued for, since before the grant was issued.
+  Reconnecting keeps the row, so the organization and the connection's
+  start are what tell a later connection apart. A row connected before the
+  stamp existed has none.
+  """
+  def grant_stands?(id, account_id, org_id, issued_at) when is_integer(issued_at) do
+    issued_at = DateTime.from_unix!(issued_at)
+
+    Repo.exists?(
+      from i in DevinIntegration,
+        where:
+          i.id == ^id and i.account_id == ^account_id and i.devin_org_id == ^org_id and i.enabled and
+            not is_nil(i.api_token) and (is_nil(i.connected_at) or i.connected_at <= ^issued_at)
+    )
+  end
+
+  def grant_stands?(_id, _account_id, _org_id, _issued_at), do: false
 
   @doc """
   The integration's sandboxes that still exist, running, paused or failed,
@@ -172,7 +218,7 @@ defmodule Tuist.Sandboxes.DevinIntegrations do
     query =
       from i in DevinIntegration,
         join: s in Sandbox,
-        on: s.devin_integration_id == i.id and s.devin_session_id == ^devin_id,
+        on: s.devin_integration_id == i.id and s.devin_session_id == ^devin_id and s.state != :deleted,
         where: i.devin_org_id == ^org_id and i.enabled and not is_nil(i.api_token),
         limit: 1,
         preload: [:account],

@@ -1,6 +1,6 @@
 defmodule Tuist.Ops.HourlySlackReportWorker do
   @moduledoc """
-  Reports new organizations and users to #gtm for the UTC hour preceding job insertion.
+  Reports new organizations, users and billing review alerts to #gtm for the UTC hour preceding job insertion.
   Retries retain the original window, and large reports include a bounded preview.
   A user whose sign-up Stripe Radar evaluated (`Tuist.Accounts.SignupEvaluation`)
   carries the score, from 0 to 100, that they already have other accounts, or
@@ -12,6 +12,7 @@ defmodule Tuist.Ops.HourlySlackReportWorker do
   alias Tuist.Accounts.Organization
   alias Tuist.Accounts.SignupEvaluation
   alias Tuist.Accounts.User
+  alias Tuist.Ops.BillingReview
   alias Tuist.Slack
 
   @max_accounts 20
@@ -29,30 +30,57 @@ defmodule Tuist.Ops.HourlySlackReportWorker do
     organizations_and_users =
       Accounts.new_organizations_in_period(start_at, end_at) ++ Accounts.new_users_in_period(start_at, end_at)
 
-    if organizations_and_users == [] do
+    alerts = BillingReview.alerts(start_at, end_at, @max_accounts)
+    window = "#{Calendar.strftime(start_at, "%Y-%m-%d %H:%M")} – #{Calendar.strftime(end_at, "%Y-%m-%d %H:%M")} UTC"
+
+    sections =
+      review_sections(alerts, window) ++ signup_sections(organizations_and_users, @max_accounts - length(alerts), window)
+
+    if sections == [] do
       :ok
     else
-      [first_lines | more_lines] =
-        organizations_and_users
-        |> Enum.take(@max_accounts)
-        |> Enum.map(&account_line/1)
-        |> Enum.chunk_every(@lines_per_section)
-        |> Enum.map(&Enum.join(&1, "\n"))
-
-      omitted_count = max(length(organizations_and_users) - @max_accounts, 0)
-      overflow = if omitted_count > 0, do: ["… #{omitted_count} more accounts not shown."], else: []
-
-      header = """
-      The following organizations and users have been created in #{Tuist.Environment.env()}:
-      #{Calendar.strftime(start_at, "%Y-%m-%d %H:%M")} – #{Calendar.strftime(end_at, "%Y-%m-%d %H:%M")} UTC
-      """
-
       Slack.send_message(
-        Enum.map([header <> first_lines | more_lines ++ overflow], fn text ->
+        Enum.map(sections, fn text ->
           %{type: "section", text: %{type: "plain_text", text: text <> "\n"}}
         end),
         channel: "#gtm"
       )
+    end
+  end
+
+  defp review_sections([], _window), do: []
+
+  defp review_sections([[_, _, _, total] | _] = alerts, window) do
+    header = "Manual billing verification review in #{Tuist.Environment.env()}:\n#{window}"
+
+    lines =
+      for [id, reasons, escalated, _] <- alerts do
+        priority = if escalated, do: "Priority (elevated/highest Radar) — ", else: ""
+        "• #{priority}Account #{id}: #{Enum.map_join(reasons, "; ", &reason/1)}"
+      end
+
+    sections(header, lines, total)
+  end
+
+  defp reason("token"), do: "same-domain broad token pattern within 5 min of signup"
+  defp reason("amp"), do: "verified Amp creator shared across fresh accounts"
+  defp reason("air"), do: "100% of an Air allowance within 72 hours"
+
+  defp signup_sections([], _limit, _window), do: []
+
+  defp signup_sections(accounts, limit, window) do
+    header = "The following organizations and users have been created in #{Tuist.Environment.env()}:\n#{window}"
+    lines = accounts |> Enum.take(limit) |> Enum.map(&account_line/1)
+    sections(header, lines, length(accounts))
+  end
+
+  defp sections(header, lines, total) do
+    omitted = total - length(lines)
+    overflow = if omitted > 0, do: ["… #{omitted} more accounts not shown."], else: []
+
+    case lines |> Enum.chunk_every(@lines_per_section) |> Enum.map(&Enum.join(&1, "\n")) do
+      [] -> [header | overflow]
+      [first | rest] -> [header <> "\n" <> first | rest ++ overflow]
     end
   end
 

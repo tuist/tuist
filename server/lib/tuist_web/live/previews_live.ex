@@ -12,14 +12,19 @@ defmodule TuistWeb.PreviewsLive do
 
   alias Noora.Filter
   alias Tuist.AppBuilds
+  alias Tuist.Authorization
   alias Tuist.Projects
   alias TuistWeb.Helpers.OpenGraph
   alias TuistWeb.Utilities.Query
   alias TuistWeb.Utilities.SHA
 
   def mount(_params, _session, %{assigns: %{selected_project: project}} = socket) do
+    remote_builds =
+      Authorization.authorize(:remote_build_preview_read, socket.assigns[:current_user], project) == :ok
+
     {:ok,
      socket
+     |> assign(:remote_builds, remote_builds)
      |> assign(
        :head_title,
        "#{dgettext("dashboard_previews", "Previews")} · #{Projects.get_project_slug_from_id(project.id)} · Tuist"
@@ -32,7 +37,7 @@ defmodule TuistWeb.PreviewsLive do
      )
      |> assign(
        :latest_app_previews,
-       AppBuilds.latest_previews_with_distinct_bundle_ids(project)
+       AppBuilds.latest_previews_with_distinct_bundle_ids(project, remote_builds: remote_builds)
      )
      |> assign(
        :user_agent,
@@ -41,14 +46,19 @@ defmodule TuistWeb.PreviewsLive do
      |> assign(:available_filters, define_filters())}
   end
 
-  def handle_params(_params, uri, %{assigns: %{selected_project: project, available_filters: available_filters}} = socket) do
+  def handle_params(
+        _params,
+        uri,
+        %{assigns: %{selected_project: project, available_filters: available_filters, remote_builds: remote_builds}} =
+          socket
+      ) do
     params = uri |> Query.query_params() |> Query.clear_incompatible_cursors([:inserted_at])
 
     uri = URI.new!("?" <> URI.encode_query(params))
     filters = Filter.Operations.decode_filters_from_query(params, available_filters)
     filter_name = params["name"] || ""
 
-    {next_previews, next_previews_meta} = assign_previews(project, filters, params)
+    {next_previews, next_previews_meta} = assign_previews(project, filters, params, remote_builds)
 
     {
       :noreply,
@@ -60,7 +70,7 @@ defmodule TuistWeb.PreviewsLive do
       |> assign(:previews_meta, next_previews_meta)
       |> assign(
         :latest_app_previews,
-        AppBuilds.latest_previews_with_distinct_bundle_ids(project)
+        AppBuilds.latest_previews_with_distinct_bundle_ids(project, remote_builds: remote_builds)
       )
     }
   end
@@ -118,7 +128,7 @@ defmodule TuistWeb.PreviewsLive do
     {:noreply, socket}
   end
 
-  defp assign_previews(project, filters, params) do
+  defp assign_previews(project, filters, params, remote_builds) do
     base_flop_filters = [%{field: :project_id, op: :==, value: project.id}]
     filter_flop_filters = build_flop_filters(filters)
 
@@ -148,6 +158,7 @@ defmodule TuistWeb.PreviewsLive do
 
     AppBuilds.list_previews(options,
       search: String.split(params["name"] || ""),
+      remote_builds: remote_builds,
       preload: [:created_by_account, :app_builds, project: :account]
     )
   end

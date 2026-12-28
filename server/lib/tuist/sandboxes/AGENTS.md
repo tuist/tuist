@@ -844,7 +844,7 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   holds at that moment, so a session's project drifted from the snapshot's
   without any source change, and an edited module moved all its dependents
   from binary to source. Keep the two in step. After the script the build
-  deletes the CLI's stored session (`~/.config/tuist/credentials`) and the
+  deletes the CLI's stored session (`tuist/credentials` under any config home) and the
   simulator devices the script created, shuts the image's down and stops the
   simulator services, since runtimes mount at new paths on each boot and a
   Mac restored with the builder's devices and simulator state lost its iOS
@@ -998,7 +998,11 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   run in an Orb's default shape (`AmpOrbs.orb_type("linux")`), clone to
   `/workspace/amp/repo`, where Amp keeps an Orb's primary checkout, and run
   as `:snapshot_build` for the cache grant; age rebuilds follow the same
-  project schedule. Amp's spawn names no repository, so a Linux Orb's pause
+  project schedule. A prebuild can read every process of its guest (the
+  runner's user has sudo), so a credential only the clone needs goes through
+  `Commands.start/2`'s `:secrets`, never its `:env`. The account token a
+  build exchanges carries `snapshot_build_command_id`, and `Tuist.Guardian`
+  refuses it once that command ended, whatever the saved disks still hold. Amp's spawn names no repository, so a Linux Orb's pause
   with `ORB_SNAPSHOT_ID` reads its checkout's `origin` and records the ID in
   `sandboxes.amp_paused_snapshot_id` with `repository`; a spawn naming that
   ID boots from the repository's ready prebuild instead of Amp's snapshot,
@@ -1806,7 +1810,10 @@ socket, the poller and the caller share a replica:
   `Allowance.exhausted?/1` counts them: `create_sandbox/3` refuses an
   account without a paid plan that spent the pool (`allowance_exhausted`,
   403), and so does every resume a use of the sandbox causes
-  (`running_or_resume/1`); running sandboxes keep running until they pause. Runners and remote execution spend the pool first
+  (`running_or_resume/1`). The minute sweep cancels active commands and
+  pauses spent agent sandboxes with their files intact. For hosted Amp
+  Orbs, only the signed creator ID can link new accounts for the monthly
+  free allowance. Runners and remote execution spend the pool first
   (`Allowance.sandbox_charges/3`). Usage before
   `TUIST_SANDBOXES_BILLING_STARTS_AT` (Helm `sandboxes.billingStartsAt`),
   and all of it while that is unset, is early access: never reported,

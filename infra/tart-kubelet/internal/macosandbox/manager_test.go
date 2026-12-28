@@ -328,6 +328,72 @@ func TestOtherWorkRunsWhileACreateWaitsForCapacity(t *testing.T) {
 	}
 }
 
+// A delete while the create waits for capacity cancels the create, which
+// boots nothing and holds nothing afterwards, even when its reservation
+// was granted meanwhile (the fake ignores the cancel). The create fails
+// with an error the server does not take for a capacity refusal, so it
+// does not place the deleted sandbox on another host.
+func TestDeleteCancelsACreateWaitingForCapacity(t *testing.T) {
+	m, r, c, a := harness(t)
+	ctx := context.Background()
+	deleted := make(chan error, 1)
+	c.onReserve = func() {
+		go func() { deleted <- m.Delete(ctx, a.SandboxID) }()
+		waitUntil(t, func() bool {
+			m.Gate.Lock()
+			defer m.Gate.Unlock()
+			return m.reserving[a.SandboxID].deleted
+		})
+	}
+	err := m.Create(ctx, a)
+	if !errors.Is(err, errDeletedWhileReserving) || errors.Is(err, ErrCapacity) {
+		t.Fatalf("create deleted during its wait: %v", err)
+	}
+	if err := <-deleted; err != nil {
+		t.Fatalf("delete during the wait: %v", err)
+	}
+	if r.creates != 0 || len(c.held) != 0 || len(m.Snapshot()) != 0 {
+		t.Fatalf("after the delete: creates=%d held=%v %+v", r.creates, c.held, m.Snapshot())
+	}
+	if _, err := os.Stat(filepath.Join(m.Root, a.SandboxID+".json")); !os.IsNotExist(err) {
+		t.Fatalf("journal after the delete: %v", err)
+	}
+}
+
+// A create queued behind another create's wait is cancelled at once, not
+// once that wait, up to ciWait, ends.
+func TestDeleteCancelsACreateQueuedBehindAnotherReservation(t *testing.T) {
+	m, r, _, a := harness(t)
+	ctx := context.Background()
+	m.reserveSlot = make(chan struct{}, 1)
+	m.reserveSlot <- struct{}{}
+	created := make(chan error, 1)
+	go func() { created <- m.Create(ctx, a) }()
+	waitUntil(t, func() bool {
+		m.Gate.Lock()
+		defer m.Gate.Unlock()
+		return m.reserving[a.SandboxID] != nil
+	})
+	if err := m.Delete(ctx, a.SandboxID); err != nil {
+		t.Fatalf("delete of a queued create: %v", err)
+	}
+	if err := <-created; !errors.Is(err, errDeletedWhileReserving) {
+		t.Fatalf("queued create: %v", err)
+	}
+	if r.creates != 0 || len(m.Snapshot()) != 0 {
+		t.Fatalf("after the delete: creates=%d %+v", r.creates, m.Snapshot())
+	}
+}
+
+func waitUntil(t *testing.T, done func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); !done(); time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("timed out")
+		}
+	}
+}
+
 // The server places a create the host refused for capacity again after a
 // short wait, under the same sandbox id and often on the same host. Once CI
 // frees the slot, that create boots instead of failing as a duplicate.

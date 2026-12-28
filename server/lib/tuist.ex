@@ -253,6 +253,7 @@ defmodule Tuist do
       Accounts.UserGitHubConnection,
       Accounts.UserMFA,
       Accounts.UserPasskey,
+      Accounts.SSHConnection,
       Accounts.SSHKeyRequest,
       Accounts.UserSSHKey,
       Accounts.UserToken,

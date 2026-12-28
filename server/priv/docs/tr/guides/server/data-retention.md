@@ -80,6 +80,7 @@ Bazel dizinlenmiş profil adımları, bir eylemle güvenle ilişkilendirilebildi
 | Harici MCP araç listelemeleri ve çağrıları (yalnızca kullanım ölçümleri) | Tekil ölçümler için 30 gün, günlük toplamlar için 12 ay |
 | Sandbox komut kayıtları (komut, çalışma dizini, durum ve çıkış kodu) | Komut tamamlandıktan 7 gün sonra |
 | <.localized_link href="/guides/features/sandboxes#egress">Sandbox izin listesi veya bir politikada</.localized_link> değişiklik yapan kişinin kaydı, önceki ve sonraki kurallarıyla birlikte | 365 gün |
+| tuist.dev üzerinde ücretsiz Amp Orb kotası (hashlenmiş oluşturucu kimliği ve hesap referansı) | UTC ayı sona erdikten sonraki ilk günlük temizliğe kadar. Hesabın silinmesi referansını anında temizler. |
 | Bulut simülatörü ekran görüntüleri ve ekran kayıtları | Çekildikten 30 gün sonra, ayrıca simülatör silindikten sonra |
 | Bir sandbox'ın diskleri, belleği ve arşivi; komutlarının stdin, stdout ve stderr'ı dahil | Sandbox silinene kadar. Tuist, 14 gün boyunca duraklatılmış veya hata durumunda olan sandbox'ları siler; Amp orbs ve kalıcı sandbox'lar hariç, bunlar silinene kadar saklanır. Saklama süresi belirlenmiş kalıcı sandbox'lar ise, belirlenen gün sayısı kadar uyku modunda kalana kadar saklanır. <.localized_link href="/guides/features/sandboxes#security-retention">sandbox veri saklama</.localized_link> sayfasına bakın. |
 

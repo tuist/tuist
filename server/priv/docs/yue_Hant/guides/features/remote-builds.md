@@ -36,6 +36,7 @@
 
 - **你嘅 source，唔係 clone。** CLI 會上傳你所在嘅 commit 同埋未提交改動嘅 patch，包括 untracked files。Runner 永遠唔會 clone 個 repository，所以構建適用於私有 repository 以及只存在於你部機嘅 commit。上傳嘅 source 會喺構建完成大約一日後刪除。
 - **CI 嘅快取，唯讀。** Job 會掛載你嘅 CI 喺 Tuist Runners 上保留嘅快取，所以一開始就係熱嘅。佢會讀取快取但永遠唔會儲存，因為你嘅改動仲未經過 review。
+- **僅限成員使用嘅 Previews** Build 產生嘅 Preview 包含未提交嘅工作，所以即使專案係公開，都只有擁有存取權限嘅成員先可以開啟。
 - **你嘅設定。** Repository 入面嘅 script 會準備好 runner，而帳戶嘅 [build secrets](#secrets) 會賦予佢存取私有 dependencies 嘅權限。
 
 一個 job 最多可以運行 60 分鐘，並會同你嘅 CI jobs 一齊顯示喺帳戶嘅 Runners dashboard 入面。
@@ -52,7 +53,7 @@
 
 ## Agents、API 同 MCP {#agents}
 
-Agents 啟動遠端構建嘅方式同你一樣，使用 `tuist xcodebuild --remote` 或 `tuist gradle --remote`。啟動構建需要帳戶管理員或 `account:remote_builds:write` scope。呢個 scope 可以啟動、追蹤同取消帳戶嘅遠端構建，而唔會管理 runner profiles、secrets 或 volumes。連接咗帳戶嘅環境嘅 <.localized_link href="/guides/server/authentication#amp-orbs">Amp orbs</.localized_link> 同 <.localized_link href="/guides/server/authentication#claude-code-sessions">Claude Code sessions</.localized_link> 登入時就會獲得呢個 scope，所以佢哋唔需要你嘅 token。
+Agents 啟動遠端建置嘅方式同你一樣，使用 `tuist xcodebuild --remote` 或 `tuist gradle --remote`。啟動建置需要帳戶管理員或 `account:remote_builds:write` 權限。呢個權限可以啟動、追蹤同取消帳戶嘅遠端建置，但無法管理 runner profiles、secrets 或 volumes，而僅限於某啲專案嘅 token 就只能追蹤同取消嗰啲專案嘅建置。佢啟動嘅建置唔會收到帳戶嘅 [build secrets](#secrets). 連接至帳戶嘅環境所產生嘅 <.localized_link href="/guides/server/authentication#amp-orbs">Amp orbs</.localized_link> 同 <.localized_link href="/guides/server/authentication#claude-code-sessions">Claude Code sessions</.localized_link> 喺登入時就會自動取得呢個權限，所以唔需要你提供自己嘅 token。
 
 其他工具可以使用同 CLI 一樣嘅 endpoints：`createRemoteBuild` 會將構建加入 queue，而 `getRemoteBuild` 會返返佢嘅 job 同 Preview。請參閱 [API 參考](https://tuist.dev/api/docs).
 
@@ -60,7 +61,7 @@ Agents 啟動遠端構建嘅方式同你一樣，使用 `tuist xcodebuild --remo
 
 ## Build secrets {#secrets}
 
-私有 dependencies 需要憑證，例如私有 package repository 嘅 token。將佢哋儲存為帳戶嘅 build secrets，每次遠端構建都會以環境變數嘅形式接收佢哋：
+私有依賴需要憑證，例如私有套件庫嘅 token。請將佢哋儲存為帳戶嘅建置 secrets，遠端建置會以環境變數嘅形式接收佢哋：
 
 ```bash
 tuist runner secret set GITHUB_TOKEN          # prompts for the value without echoing it
@@ -68,5 +69,7 @@ printf %s "$TOKEN" | tuist runner secret set GITHUB_TOKEN
 tuist runner secret list                      # names only; values never leave Tuist
 tuist runner secret delete GITHUB_TOKEN
 ```
+
+建置只有在啟動者能夠管理機密時才會接收機密：即帳戶管理員，或擁有 `account:runners:write` 權限範圍且可存取所有專案的權杖。權限僅限於部分專案的權杖永遠不會接收機密，因為機密屬於整個帳戶。建置會執行啟動者傳送的腳本，因此任何能夠帶著機密啟動建置的人都可以讀取這些機密。由代理使用 `account:remote_builds:write` 啟動的建置（包括 Amp orbs 和 Claude Code 工作階段）不會接收機密。只有帳戶成員可以列出機密名稱，即使帳戶設為公開。
 
 Secret 嘅值會喺 job 嘅 log 入面被遮蔽。名稱必須以字母或底線開頭，只包含字母、數字同底線，並且唔能夠以 `TUIST_` 開頭，因為呢個係 Tuist 自己設定嘅。一個值最大可以容納 32 KB，一個帳戶最多可以容納 100 個 secrets。

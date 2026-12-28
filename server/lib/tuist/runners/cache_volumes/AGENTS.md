@@ -134,7 +134,11 @@ these schemas persist volume identities and per-job uses.
   `gh-readonly-queue/` ref only when the job's profile lets it save and after
   reading, from GitHub, that every pull request
   between the base branch and the ref comes from the repository (cached per ref for
-  an hour). Anything it cannot read, and any other provider's queue build, never saves. A pull request job still reads the run to tell a fork apart, and when
+  an hour). Anything it cannot read, and any other provider's queue build, never saves.
+  `same_repository` stays true for such a job, so it is not enough to trust the
+  job's code: `cache_grant/1` and dispatch also call `Identity.verify_merge_queue/1`
+  before minting the cache-signing grant, whatever the job's profile or event, and
+  log each refusal with its run and reason. A pull request job still reads the run to tell a fork apart, and when
   GitHub cannot answer it attaches read-only (`same_repository` false, no writer
   branch), so its custom volumes and checkout still read and its Docker volume
   stays unavailable. A checkout needs a known default branch.

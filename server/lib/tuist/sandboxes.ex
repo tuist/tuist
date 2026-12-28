@@ -29,6 +29,7 @@ defmodule Tuist.Sandboxes do
   alias Tuist.Sandboxes.AgentEnvironment
   alias Tuist.Sandboxes.AgentSession
   alias Tuist.Sandboxes.AgentSessions
+  alias Tuist.Sandboxes.AmpFreeAllowances
   alias Tuist.Sandboxes.AmpOrbs
   alias Tuist.Sandboxes.Anthropic.ControlPlane
   alias Tuist.Sandboxes.Anthropic.Federation
@@ -957,12 +958,16 @@ defmodule Tuist.Sandboxes do
     dynamic([sandbox: s], is_nil(s.provider_environment_id) or not exists(subquery(thread)))
   end
 
-  def get_sandbox(%Account{id: account_id}, id) do
+  def get_sandbox(%Account{} = account, id), do: get_sandbox_in_accounts([account], id)
+
+  def get_sandbox_in_accounts(accounts, id) do
+    account_ids = Enum.map(accounts, & &1.id)
+
     with {:ok, uuid} <- Ecto.UUID.cast(id),
          %Sandbox{} = sandbox <-
            from(s in Sandbox,
              as: :sandbox,
-             where: s.id == ^uuid and s.account_id == ^account_id and s.purpose == :agent,
+             where: s.id == ^uuid and s.account_id in ^account_ids and s.purpose == :agent,
              where: is_nil(s.bazel_migration_id)
            )
            |> where(^not_thread())
@@ -1054,8 +1059,8 @@ defmodule Tuist.Sandboxes do
   same way, as runner dispatch refuses it a job
   (`Tuist.Runners.Allowance.exhausted?/1`): it has no subscription for the
   excess to be billed on. Resuming a paused or archived sandbox answers the
-  same (`running_or_resume/1`). Sandboxes already running keep running, and
-  asleep ones keep their files until the retention deletes them.
+  same (`running_or_resume/1`). The minute sweep pauses running sandboxes
+  with their files intact once the allowance runs out.
   """
   def create_sandbox(%Account{id: account_id} = account, attrs \\ %{}, opts \\ []) when is_map(attrs) do
     # One wait covers the account's limit and then room on a node.
@@ -1221,7 +1226,13 @@ defmodule Tuist.Sandboxes do
   defp allowance_exhausted?(account, %Sandbox{simulator_host: true}),
     do: Pricing.simulators_billing_started?() and Allowance.exhausted?(account)
 
-  defp allowance_exhausted?(account, _sandbox), do: Pricing.billing_started?() and Allowance.exhausted?(account)
+  defp allowance_exhausted?(account, sandbox) do
+    Pricing.billing_started?() and spent?(Allowance.minutes_left(account), account, sandbox)
+  end
+
+  defp spent?(nil, _account, _sandbox), do: false
+  defp spent?(0, _account, _sandbox), do: true
+  defp spent?(_minutes, account, sandbox), do: AmpFreeAllowances.claimed_elsewhere?(account, sandbox)
 
   # The template the create boots: an Xcode's moves to the image that holds
   # it, on the macOS release `os_version` names when there is one
@@ -1441,30 +1452,34 @@ defmodule Tuist.Sandboxes do
 
         count_refusal(sandbox, :create, :no_capacity)
 
-        sandbox
-        |> Repo.reload!()
-        |> Sandbox.update_changeset(%{
-          state: :error,
-          node_name: nil,
-          hostname: hostname,
-          error_message: error_message(:no_capacity)
-        })
-        |> Repo.update!()
+        unless_deleted(sandbox, sandbox, fn current ->
+          {:ok, _} =
+            current
+            |> Sandbox.update_changeset(%{
+              state: :error,
+              node_name: nil,
+              hostname: hostname,
+              error_message: error_message(:no_capacity)
+            })
+            |> Repo.update()
 
-        {:error, :no_capacity}
+          {:error, :no_capacity}
+        end)
 
-      # Reloaded for the node placement recorded, which the `failed` event
+      # Read for the node placement recorded, which the `failed` event
       # keeps with the error.
       {:error, reason} ->
         Logger.warning("sandboxes: sandbox creation failed", sandbox_id: sandbox.id, reason: inspect(reason))
 
-        {:ok, failed} =
-          sandbox
-          |> Repo.reload!()
-          |> update_sandbox(%{state: :error, hostname: hostname, error_message: error_message(reason)})
-
-        release_failed_create(failed)
-        {:error, reason}
+        with {:ok, failed} <-
+               unless_deleted(
+                 sandbox,
+                 sandbox,
+                 &update_sandbox(&1, %{state: :error, hostname: hostname, error_message: error_message(reason)})
+               ) do
+          release_failed_create(failed)
+          {:error, reason}
+        end
     end
   end
 
@@ -1551,7 +1566,15 @@ defmodule Tuist.Sandboxes do
 
         if System.monotonic_time(:millisecond) + poll_ms < deadline do
           Process.sleep(poll_ms)
-          sandbox |> Repo.reload!() |> release_node() |> place_and_create_waiting(args, source, prefer, deadline)
+
+          # A sandbox deleted while its create waited for room is not placed.
+          case Repo.reload(sandbox) do
+            %Sandbox{state: state} = waiting when state != :deleted ->
+              waiting |> release_node() |> place_and_create_waiting(args, source, prefer, deadline)
+
+            _deleted ->
+              {:error, :deleted}
+          end
         else
           refused
         end
@@ -2947,7 +2970,7 @@ defmodule Tuist.Sandboxes do
       result =
         if DateTime.after?(sandbox.running_since, hard_before),
           do: pause_idle(sandbox.id, wait: false),
-          else: stop_ran_too_long(sandbox)
+          else: stop_run(sandbox, @ran_too_long_note)
 
       with {:ok, %Sandbox{state: :paused}} <- result do
         Logger.info("sandboxes: paused a sandbox running since #{sandbox.running_since}", sandbox_id: sandbox.id)
@@ -2955,13 +2978,52 @@ defmodule Tuist.Sandboxes do
     end)
   end
 
-  defp stop_ran_too_long(%Sandbox{id: id, running_since: since}) do
+  @spent_note "tuist: free compute is unavailable for this run. The command was cancelled and the sandbox paused with its files. Upgrade the account to continue."
+
+  # Simulator hosts have a separate save protocol in Simulators.pause_spent/0.
+  # Check the meter once per account and the verified identity once per creator.
+  def pause_spent_sandboxes do
+    if Pricing.billing_started?() do
+      from(s in Sandbox,
+        as: :sandbox,
+        where: s.state == :running and s.purpose == :agent and not s.simulator_host and not is_nil(s.account_id),
+        where: ^not_thread(),
+        select: struct(s, [:id, :account_id, :running_since, :state, :amp_creator_user_id])
+      )
+      |> Repo.all()
+      |> Repo.preload(account: :subscriptions)
+      |> Enum.group_by(& &1.account_id)
+      |> Enum.each(fn {_id, [first | _] = runs} -> pause_spent_runs(first.account, runs) end)
+    end
+  end
+
+  defp pause_spent_runs(nil, _runs), do: :ok
+
+  defp pause_spent_runs(account, runs) do
+    minutes = Allowance.minutes_left(account)
+
+    runs
+    |> Enum.group_by(& &1.amp_creator_user_id)
+    |> Enum.each(fn {_creator, [first | _] = group} ->
+      if spent?(minutes, account, first), do: Enum.each(group, &stop_run(&1, @spent_note))
+    end)
+  end
+
+  def enforce_amp_allowance(%Sandbox{} = sandbox) do
+    with true <- Pricing.billing_started?(),
+         %Account{} = account <- Repo.get(Account, sandbox.account_id),
+         true <- allowance_exhausted?(account, sandbox) do
+      stop_run(sandbox, @spent_note)
+    end
+  end
+
+  defp stop_run(%Sandbox{id: id, running_since: since}, note) do
     with_sandbox_lock(
       id,
       fn ->
         with_fresh(id, fn
           %Sandbox{state: :running, running_since: ^since} = sandbox ->
-            Commands.cancel_expired(sandbox, @ran_too_long_note)
+            Commands.cancel_expired(sandbox, note)
             do_pause(sandbox, force: true)
 
           _sandbox ->
@@ -3249,28 +3311,37 @@ defmodule Tuist.Sandboxes do
   """
   def delete(%Sandbox{id: id} = sandbox) do
     with_sandbox_lock(id, fn ->
-      sandbox = get_sandbox_by_id(id) || sandbox
-
-      with {:ok, sandbox} <-
-             update_sandbox(sandbox, %{state: :deleted, residency_work_id: nil, delete_requested_at: now()}),
-           :ok <- delete_on_node(sandbox),
-           :ok <- Archives.delete_object(sandbox) do
-        with {:ok, deleted} <- Repo.delete(sandbox) do
-          Events.record(deleted, "deleted")
-          {:ok, deleted}
-        end
-      else
-        # From the row as it is now, `deleted`: a changeset on the row read
-        # before the delete changes nothing when that row already said this
-        # error, and left the row `deleted`, which nothing retries
-        # (production, 2026-11-26 and 12-02).
-        {:error, reason} ->
-          {:ok, _} =
-            update_sandbox(get_sandbox_by_id(id) || sandbox, %{state: :error, error_message: error_message(reason)})
-
-          {:error, reason}
+      case get_sandbox_by_id(id) do
+        # Another delete removed it while this one waited for the lock, as a
+        # client's retried delete does while the first waits on the node.
+        # Updating the copy read before the wait raised StaleEntryError
+        # (production, 2026-12-24).
+        nil -> {:ok, sandbox}
+        current -> delete_locked(current)
       end
     end)
+  end
+
+  defp delete_locked(%Sandbox{id: id} = sandbox) do
+    with {:ok, sandbox} <-
+           update_sandbox(sandbox, %{state: :deleted, residency_work_id: nil, delete_requested_at: now()}),
+         :ok <- delete_on_node(sandbox),
+         :ok <- Archives.delete_object(sandbox) do
+      with {:ok, deleted} <- Repo.delete(sandbox) do
+        Events.record(deleted, "deleted")
+        {:ok, deleted}
+      end
+    else
+      # From the row as it is now, `deleted`: a changeset on the row read
+      # before the delete changes nothing when that row already said this
+      # error, and left the row `deleted`, which nothing retries
+      # (production, 2026-11-26 and 12-02).
+      {:error, reason} ->
+        {:ok, _} =
+          update_sandbox(get_sandbox_by_id(id) || sandbox, %{state: :error, error_message: error_message(reason)})
+
+        {:error, reason}
+    end
   end
 
   # Placement recorded the node (and, for macOS, its incarnation) on the row
@@ -3286,26 +3357,40 @@ defmodule Tuist.Sandboxes do
   # read, computed from the locked row: a `memory_loaded` that beat the create
   # answer may have recorded it loaded.
   defp mark_created(%Sandbox{} = sandbox, %{node_name: node_name} = attrs, boot_event, memory_pending) do
+    sandbox
+    |> unless_deleted(%{sandbox | node_name: node_name}, fn current ->
+      attrs = if memory_pending, do: Map.merge(attrs, Archives.memory_loading_attrs(current)), else: attrs
+      update_sandbox(current, attrs, boot_event)
+    end)
+    |> schedule_idle_pause(:start)
+  end
+
+  # Runs `update` on the create's row, locked, unless a delete was asked for
+  # meanwhile, as `mark_created/4` describes; then it finishes that delete
+  # and answers `{:error, :deleted}`. A failed create checks the same: a Mac
+  # fails the create when a delete cancels its wait for capacity, and the
+  # failure must not be written to the row that delete is removing.
+  defp unless_deleted(%Sandbox{} = sandbox, created, update) do
     {:ok, outcome} =
       Repo.transaction(fn ->
         case Repo.one(from(s in Sandbox, where: s.id == ^sandbox.id, lock: "FOR UPDATE")) do
-          %Sandbox{state: state, delete_requested_at: nil} = current when state != :deleted ->
-            attrs = if memory_pending, do: Map.merge(attrs, Archives.memory_loading_attrs(current)), else: attrs
-            update_sandbox(current, attrs, boot_event)
-
-          current ->
-            {:delete_requested, current}
+          %Sandbox{state: state, delete_requested_at: nil} = current when state != :deleted -> update.(current)
+          current -> {:delete_requested, current}
         end
       end)
 
     case outcome do
       {:delete_requested, current} ->
-        Logger.info("sandboxes: sandbox was deleted while it was being created", sandbox_id: sandbox.id, node: node_name)
-        finish_delete(current, %{sandbox | node_name: node_name})
+        Logger.info("sandboxes: sandbox was deleted while it was being created",
+          sandbox_id: sandbox.id,
+          node: created.node_name
+        )
+
+        finish_delete(current, created)
         {:error, :deleted}
 
       result ->
-        schedule_idle_pause(result, :start)
+        result
     end
   end
 

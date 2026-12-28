@@ -283,7 +283,7 @@ tuist account tokens create account-handle \
 | `project:admin:read` | 讀取專案及其設定 |
 | `project:admin:write` | 建立、更新及刪除專案。建立專案需要具有所有專案存取權限的權杖 |
 | `project:cache:read` | 下載已快取的二進位檔案 |
-| `project:cache:write` | 上傳已快取的二進位檔案 |
+| `project:cache:write` | 上傳已快取的二進位檔，並清理遠端快取 |
 | `project:bundles:read` | 檢視 Bundle |
 | `project:bundles:write` | 上傳 Bundle |
 | `project:tests:read` | 讀取測試結果 |
@@ -296,6 +296,8 @@ tuist account tokens create account-handle \
 ### 範圍群組 {#scope-groups}
 
 範圍群組提供了一種便捷的方式，可透過單一識別碼授予多個相關範圍。當您使用範圍群組時，它會自動展開以包含其中的所有個別範圍。
+
+`ci` 群組與 CI OIDC 驗證可讀寫遠端快取。自 2027 年 1 月 4 日起，它們將無法清理快取，因此請從 CI 管線中移除 `tuist clean --remote`：`tuist cache` 僅會上傳缺少的內容。若需主動清理，請使用專案權杖，或使用具備 `project:cache:write` 權限範圍的帳號權杖。
 
 | 範圍群組 | 包含的範圍 |
 | --- | --- |

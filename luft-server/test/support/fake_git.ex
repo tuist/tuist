@@ -15,6 +15,7 @@ defmodule LuftServer.FakeGit do
         )
 
       if hook, do: hook.()
+      if operation == :object, do: Process.sleep(Agent.get(__MODULE__, &(&1[:object_delay] || 0)))
     end
 
     case Agent.get_and_update(__MODULE__, &handle(&1, operation, request)) do

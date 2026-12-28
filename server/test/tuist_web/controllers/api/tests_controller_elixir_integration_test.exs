@@ -7,7 +7,6 @@ defmodule TuistWeb.API.TestsControllerElixirIntegrationTest do
   use Mimic
 
   import Ecto.Query
-  import Phoenix.ConnTest
 
   alias Tuist.ClickHouseRepo
   alias Tuist.Shards.ShardRun

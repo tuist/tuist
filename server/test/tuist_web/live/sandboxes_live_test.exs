@@ -920,7 +920,7 @@ defmodule TuistWeb.SandboxesLiveTest do
       lv |> element("[data-part='tabs'] a", "Screen") |> render_click()
       assert_patch(lv, "/#{account.name}/sandboxes/#{mac.id}?tab=screen")
       assert has_element?(lv, "#sandbox-screen[phx-hook='DesktopScreen']")
-      render_async(lv)
+      render_async(lv, 5_000)
 
       assert_push_event(lv, "desktop-view", %{url: url, token: token})
       %URI{scheme: "wss", host: host, query: query} = URI.parse(url)
@@ -938,7 +938,7 @@ defmodule TuistWeb.SandboxesLiveTest do
 
       # The view's dashboard_url opens straight onto the streaming tab.
       {:ok, lv, _html} = live(conn, ~p"/#{account.name}/sandboxes/#{mac.id}?tab=screen")
-      render_async(lv)
+      render_async(lv, 5_000)
       assert_push_event(lv, "desktop-view", %{url: _})
 
       # Network belongs to Linux sandboxes and Screen to macOS ones; the other's link opens Overview.

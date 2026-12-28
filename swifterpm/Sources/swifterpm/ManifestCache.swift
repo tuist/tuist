@@ -108,8 +108,8 @@ enum ManifestCache {
     /// directory can reuse it. Directories copied into a scratch directory are not shared.
     static func sharedEntry(packageDir: URL, disableSandbox: Bool) async -> (file: URL, inputs: String)? {
         guard let sharedCacheDirectory else { return nil }
-        let sources = PathCanonicalizer.realpath(sharedCacheDirectory.appendingPathComponent("sources")).path
-        guard PathCanonicalizer.realpath(packageDir).path.hasPrefix(sources + "/"),
+        let sources = PathCanonicalizer.realpath(sharedCacheDirectory.appendingPathComponent("sources"))
+        guard PathCanonicalizer.realpath(packageDir).isDescendant(of: sources),
               var values = try? await inputValues(packageDir: packageDir, disableSandbox: disableSandbox)
         else { return nil }
         values.removeValue(forKey: "packagePath")

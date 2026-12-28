@@ -66,6 +66,19 @@ defmodule Tuist.Runners.CacheGrant do
 
   def mint(_, _), do: nil
 
+  @doc """
+  Logs why a GitHub job gets no grant. The run and reason are in the message
+  because Loki's structured metadata has no field for the run.
+  """
+  def log_refusal(job, reason) do
+    Logger.warning(
+      "runners: cache-signing grant refused for run #{Map.get(job, :workflow_run_id)} of #{Map.get(job, :repository)}: #{reason}",
+      account_id: job.account_id,
+      workflow_job_id: job.workflow_job_id,
+      reason: reason
+    )
+  end
+
   # `kid` lets a CLI that pins several keys pick the one that signed. It is
   # the key's RFC 7638 thumbprint, which the CLI computes from its pinned key
   # the same way. Released CLIs ignore it.

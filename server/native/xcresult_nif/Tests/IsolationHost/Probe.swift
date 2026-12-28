@@ -22,6 +22,11 @@ enum Probe {
             poison(job: arguments[1])
         case "poisoned":
             poisoned()
+        case "fill":
+            // Enough for the supervisor's cleanup of the account's folders to take a while.
+            let temporary = FileManager.default.temporaryDirectory.path
+            for index in 0 ..< 50000 { FileManager.default.createFile(atPath: "\(temporary)/\(index)", contents: nil) }
+            print("filled=true")
         case "multiply":
             // Children of children, each in a session of its own.
             while true { if fork_() == 0 { setsid() } }
@@ -117,6 +122,9 @@ enum Probe {
         print("uid=\(getuid())")
         print("found_note=\(["0/note", "C/note", "T/note", "T/immutable", "T/locked", "old"].contains { access("\(user)/\($0)", F_OK) == 0 })")
         print("widened=\(files.createFile(atPath: "/usr/local/tuist-isolation-probe", contents: Data()) || access("/private/var/log/system.log", R_OK) == 0)")
+        // Where the parser writes `xcresulttool`'s output: Foundation ignores TMPDIR for this.
+        let temporary = files.temporaryDirectory.appendingPathComponent(UUID().uuidString).path
+        print("temporary_writable=\(files.createFile(atPath: temporary, contents: Data()))")
     }
 
     /// Leaves a process behind that keeps trying to swap the job's result after the job ended.

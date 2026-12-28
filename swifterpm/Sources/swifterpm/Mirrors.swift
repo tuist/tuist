@@ -23,7 +23,7 @@ struct MirrorConfig: Sendable {
         let environment = Environment.current
         let localPath: URL
         if let customPath = environment["SWIFTPM_MIRROR_CONFIG"] {
-            guard customPath.hasPrefix("/") else {
+            guard customPath.isAbsoluteFilePath else {
                 throw ToolError.message("SWIFTPM_MIRROR_CONFIG must be an absolute path: \(customPath)")
             }
             localPath = URL(fileURLWithPath: customPath)

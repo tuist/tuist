@@ -75,44 +75,48 @@ jobs:
       sha: ${{ steps.resolve.outputs.sha }}
       changelog_from: ${{ steps.resolve.outputs.changelog_from }}
     steps:
+      # Checked here, in main's copy of this workflow, and before any checkout:
+      # the build jobs run the branch's code next to signing and publishing
+      # credentials, and a branch's own scripts cannot vouch for it.
+      - name: Require a protected release branch
+        env:
+          BRANCH: ${{ inputs.branch }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$BRANCH" =~ ^releases/[0-9]+\.[0-9]+\.x$ ]]; then
+            echo "::error::The branch must be named releases/<major>.<minor>.x."
+            exit 1
+          fi
+          if [ "$(gh api "repos/$GITHUB_REPOSITORY/branches/$BRANCH" --jq .protected)" != true ]; then
+            echo "::error::$BRANCH is not a protected branch of this repository."
+            exit 1
+          fi
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          ref: ${{ inputs.branch }}
           fetch-depth: 0
       - id: resolve
         env:
           BRANCH: ${{ inputs.branch }}
           VERSION_OVERRIDE: ${{ inputs.version }}
-          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           set -euo pipefail
 
-          # 1. Guard the ref: never cut a "patch" off main / the default branch.
-          if [ "$BRANCH" = "main" ] || [ "$BRANCH" = "$DEFAULT_BRANCH" ]; then
-            echo "::error::Refusing to backport from '$BRANCH'. Dispatch with a release branch (e.g. releases/4.192.x)." >&2
-            exit 1
-          fi
-
-          # 2. The branch must follow the releases/<major>.<minor>.x convention.
-          #    The line is taken from the branch name (authoritative), not
-          #    inferred from tags — a non-matching name (typo, arbitrary branch)
-          #    must never be allowed to publish an official CLI release.
-          if ! printf '%s' "$BRANCH" | grep -qE '^releases/[0-9]+\.[0-9]+\.x$'; then
-            echo "::error::Branch must be named releases/<major>.<minor>.x (got '$BRANCH')." >&2
-            exit 1
-          fi
+          # 1. The line is taken from the branch name (authoritative), not
+          #    inferred from tags.
+          SHA=$(git rev-parse --verify "refs/remotes/origin/$BRANCH^{commit}")
           LINE=${BRANCH#releases/}; LINE=${LINE%.x}
           MAJOR=${LINE%.*}
           MINOR=${LINE#*.}
 
-          # 3. Highest tag on the line (must exist).
+          # 2. Highest tag on the line (must exist).
           LATEST_ON_LINE=$(git tag -l | grep -E "^${MAJOR}\.${MINOR}\.[0-9]+$" | sort -V | tail -n1)
           if [ -z "$LATEST_ON_LINE" ]; then
             echo "::error::No CLI release exists on line ${LINE}." >&2
             exit 1
           fi
 
-          # 4. The branch HEAD must be rooted exactly on that latest patch: the
+          # 3. The branch HEAD must be rooted exactly on that latest patch: the
           #    nearest semver tag reachable from HEAD must equal LATEST_ON_LINE.
           #    git describe only considers ancestors, so equality proves HEAD
           #    descends from the line's latest patch and no newer patch exists
@@ -121,18 +125,18 @@ jobs:
           #    downgrade, e.g. 4.192.5 from 4.192.0) and a branch whose HEAD sits
           #    on a newer/other line than its name claims (main is linear, so a
           #    releases/4.197.x rooted on 4.198.1 would otherwise slip through).
-          BASE_TAG=$(git describe --tags --abbrev=0 --match '[0-9]*.[0-9]*.[0-9]*' HEAD 2>/dev/null || true)
+          BASE_TAG=$(git describe --tags --abbrev=0 --match '[0-9]*.[0-9]*.[0-9]*' "$SHA" 2>/dev/null || true)
           if [ "$BASE_TAG" != "$LATEST_ON_LINE" ]; then
             echo "::error::Branch HEAD is rooted on '${BASE_TAG:-<none>}' but the latest release on line ${LINE} is ${LATEST_ON_LINE}. Recreate or rebase the branch on top of ${LATEST_ON_LINE} so the backport stacks on every shipped patch." >&2
             exit 1
           fi
 
-          # 5. Force a PATCH bump off the highest tag on the line. Never use
+          # 4. Force a PATCH bump off the highest tag on the line. Never use
           #    git-cliff/--bumped-version (a feat: would bump minor/major).
           LATEST_PATCH=${LATEST_ON_LINE##*.}
           NEXT_VERSION="${MAJOR}.${MINOR}.$((LATEST_PATCH + 1))"
 
-          # 6. Optional explicit override, pinned to the same line and higher
+          # 5. Optional explicit override, pinned to the same line and higher
           #    than the latest existing tag on it.
           if [ -n "$VERSION_OVERRIDE" ]; then
             if ! printf '%s' "$VERSION_OVERRIDE" | grep -qE "^${MAJOR}\.${MINOR}\.[0-9]+$"; then
@@ -147,13 +151,12 @@ jobs:
             NEXT_VERSION="$VERSION_OVERRIDE"
           fi
 
-          # 7. The computed tag must not already exist.
+          # 6. The computed tag must not already exist.
           if git rev-parse --verify --quiet "refs/tags/${NEXT_VERSION}" >/dev/null; then
             echo "::error::Tag ${NEXT_VERSION} already exists." >&2
             exit 1
           fi
 
-          SHA=$(git rev-parse HEAD)
           echo "Backporting ${LATEST_ON_LINE} -> ${NEXT_VERSION} at ${SHA} (branch ${BRANCH})"
           {
             echo "version=${NEXT_VERSION}"

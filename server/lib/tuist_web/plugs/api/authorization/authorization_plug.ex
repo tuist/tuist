@@ -21,6 +21,7 @@ defmodule TuistWeb.API.Authorization.AuthorizationPlug do
   def init({:account, :runners}), do: {:account, :runners}
   def init({:account, :runners, :update}), do: {:account, :runners, :update}
   def init({:account, :runners, :remote_build_write}), do: {:account, :runners, :remote_build_write}
+  def init({:account, :runners, :remote_build_read}), do: {:account, :runners, :remote_build_read}
 
   def init({:account, :account, action} = opts) when action in @account_actions, do: opts
 
@@ -42,7 +43,7 @@ defmodule TuistWeb.API.Authorization.AuthorizationPlug do
     authorize_account(conn, category)
   end
 
-  def call(conn, {:account, :runners, action}) when action in [:update, :remote_build_write] do
+  def call(conn, {:account, :runners, action}) when action in [:update, :remote_build_write, :remote_build_read] do
     authorize_account(conn, :runners, action)
   end
 
@@ -92,9 +93,7 @@ defmodule TuistWeb.API.Authorization.AuthorizationPlug do
       {:allow, _count} ->
         conn
         |> put_status(:forbidden)
-        |> json(%{
-          message: "#{subject_name(subject)} is not authorized to #{Atom.to_string(action)} #{Atom.to_string(category)}"
-        })
+        |> json(%{message: denial_message(conn, subject, action, category)})
         |> halt()
 
       {:deny, milliseconds_until_next_window} ->
@@ -105,6 +104,16 @@ defmodule TuistWeb.API.Authorization.AuthorizationPlug do
         |> json(%{message: "You have made too many unauthorized requests. Please try again later."})
         |> halt()
     end
+  end
+
+  # Kept the same as the cache nodes' refusal in Kura's `auth/policy.rs`:
+  # `tuist clean --remote` reaches either one and prints what it answers.
+  defp denial_message(%{assigns: %{selected_project: project}}, _subject, :clean, :cache) do
+    "Cleaning the remote cache is not allowed: this credential cannot clean '#{project.account.name}/#{project.name}'. If this runs in CI, remove `tuist clean --remote` from the pipeline: `tuist cache` uploads only what is missing. To clean on purpose, use a project token, or an account token with the project:cache:write scope. Organization members with cache write access can also clean, unless the account only accepts uploads from CI and account tokens."
+  end
+
+  defp denial_message(_conn, subject, action, category) do
+    "#{subject_name(subject)} is not authorized to #{action} #{category}"
   end
 
   defp subject_name(%{account: %{name: name}}), do: name

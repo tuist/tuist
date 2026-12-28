@@ -121,7 +121,8 @@ struct CargoConfiguration: Decodable {
     static func compilerWrapper(directory: URL, arguments: [String], environment: [String: String]) throws -> String? {
         if let wrapper = environment["RUSTC_WRAPPER"] ?? environment["CARGO_BUILD_RUSTC_WRAPPER"] {
             guard !wrapper.isEmpty else { return nil }
-            return wrapper.contains("/") && !wrapper.hasPrefix("/") ? directory.appendingPathComponent(wrapper)
+            return CargoProcess.path(wrapper).contains("/") && !(wrapper as NSString).isAbsolutePath ? directory
+                .appendingPathComponent(CargoProcess.path(wrapper))
                 .standardizedFileURL.path : wrapper
         }
         let paths = configurationDirectories(directory: directory, environment: environment)
@@ -130,8 +131,8 @@ struct CargoConfiguration: Decodable {
             if let value = try TOMLDecoder().decode(CargoConfiguration.self, from: text).build?.rustcWrapper {
                 if value.isEmpty {
                     wrapper = nil
-                } else if value.contains("/"), !value.hasPrefix("/") {
-                    wrapper = base.appendingPathComponent(value).standardizedFileURL.path
+                } else if CargoProcess.path(value).contains("/"), !(value as NSString).isAbsolutePath {
+                    wrapper = base.appendingPathComponent(CargoProcess.path(value)).standardizedFileURL.path
                 } else {
                     wrapper = value
                 }
@@ -205,7 +206,7 @@ struct NextestConfiguration: Decodable {
         let decoded = try TOMLDecoder().decode(NextestConfiguration.self, from: String(contentsOf: config, encoding: .utf8))
         guard let path = decoded.profile?[profile]?.junit?.path ?? decoded.profile?["default"]?.junit?.path
         else { return fallback }
-        if path.hasPrefix("/") { return URL(fileURLWithPath: path) }
+        if (path as NSString).isAbsolutePath { return URL(fileURLWithPath: path) }
         return target.appendingPathComponent("nextest").appendingPathComponent(profile).appendingPathComponent(path)
     }
 }

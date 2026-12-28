@@ -2,6 +2,7 @@ defmodule TuistWeb.Marketing.MarketingHTML do
   use TuistWeb, :html
   use Noora
 
+  import TuistWeb.Helpers.TranslatedHTML
   import TuistWeb.Marketing.MarketingFrameworkLogos
   import TuistWeb.Marketing.MarketingIllustrations
   import TuistWeb.Marketing.MarketingOrgLogos

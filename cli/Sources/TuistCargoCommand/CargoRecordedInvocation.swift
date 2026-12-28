@@ -376,9 +376,13 @@ struct CargoToolchainIdentity: Codable {
     /// toolchain through its link, and an entry inside the target can link elsewhere.
     func admitsLoader(_ environment: [String: String]) -> Bool {
         func resolved(_ path: String) -> String {
-            guard let real = realpath(path, nil) else { return URL(fileURLWithPath: path).standardizedFileURL.path }
-            defer { free(real) }
-            return String(cString: real)
+            #if os(Windows)
+                return URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath().path
+            #else
+                guard let real = realpath(path, nil) else { return URL(fileURLWithPath: path).standardizedFileURL.path }
+                defer { free(real) }
+                return String(cString: real)
+            #endif
         }
         let toolchain = [sysroot.appendingPathComponent("lib").path, targetLibdirPath].map(resolved)
         let target = environment["TUIST_CARGO_TARGET_DIR"].map { resolved($0) + "/" }
@@ -406,7 +410,8 @@ struct CargoToolchainIdentity: Codable {
         // A sysroot's own compiler is the same toolchain whatever rustup would select: build scripts name it by its
         // absolute path in `RUSTC`, and the session's other hooks by `rustc`.
         let named = memo("\(executable)\0\(environment["RUSTUP_TOOLCHAIN"] ?? "")")
-        let own = executable.hasPrefix("/") ? memo("\(CargoRelocation.canonical(executable))\0sysroot compiler") : nil
+        let own = (executable as NSString)
+            .isAbsolutePath ? memo("\(CargoRelocation.canonical(executable))\0sysroot compiler") : nil
         for memo in [own, named].compactMap({ $0 }) {
             if let data = try? Data(contentsOf: memo),
                let identity = try? JSONDecoder().decode(CargoToolchainIdentity.self, from: data) { return identity }
@@ -427,10 +432,11 @@ struct CargoToolchainIdentity: Codable {
             executable, arguments: ["--print", "sysroot", "--print", "target-libdir"], environment: environment,
             directory: directory
         ).split(separator: "\n").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-        guard paths.count == 2, paths.allSatisfy({ $0.hasPrefix("/") }) else { throw CargoCacheInvocation.CacheError.unsupported }
+        guard paths.count == 2,
+              paths.allSatisfy({ ($0 as NSString).isAbsolutePath }) else { throw CargoCacheInvocation.CacheError.unsupported }
         let sysroot = paths[0]
         let root = URL(fileURLWithPath: sysroot).standardizedFileURL
-        let compiler = root.appendingPathComponent("bin/rustc")
+        let compiler = root.appendingPathComponent("bin/rustc" + CargoProcess.suffix)
         // The sysroot's compiler answers without another pass through a rustup proxy.
         let version = try await process.capture(
             FileManager.default.isExecutableFile(atPath: compiler.path) ? compiler.path : executable, arguments: ["-vV"],
@@ -475,13 +481,21 @@ struct CargoToolchainIdentity: Codable {
     /// Without a pinned toolchain a rustup proxy also reads directory overrides, so those sessions probe.
     private static func persistentSelection(_ executable: String, environment: [String: String]) -> [String]? {
         guard let pinned = environment["RUSTUP_TOOLCHAIN"], !pinned.isEmpty, !pinned.contains("/") else { return nil }
-        let program = executable.contains("/") ? executable : (environment["PATH"] ?? "").split(separator: ":")
-            .map { String($0) + "/" + executable }.first { FileManager.default.isExecutableFile(atPath: $0) }
+        #if os(Windows)
+            let program: String? = CargoTestRunner.resolve(executable, environment: environment)
+        #else
+            let program = executable.contains("/") ? executable : (environment["PATH"] ?? "").split(separator: ":")
+                .map { String($0) + "/" + executable }.first { FileManager.default.isExecutableFile(atPath: $0) }
+        #endif
         let home = environment["RUSTUP_HOME"] ?? FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent(".rustup").path
         func status(_ path: String) -> String? {
-            var value = stat()
-            guard lstat(path, &value) == 0 else { return nil }
+            #if os(Windows)
+                guard let value = CargoFileStatus(path) else { return nil }
+            #else
+                var value = stat()
+                guard lstat(path, &value) == 0 else { return nil }
+            #endif
             #if os(Linux)
                 let (modified, changed) = (value.st_mtim, value.st_ctim)
             #else
@@ -563,8 +577,12 @@ struct CargoToolchainIdentity: Codable {
             let sdk = developer + (xcode ? "/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk" : "/SDKs/MacOSX.sdk")
             var identities = [developer]
             for path in [tools + "/clang", tools + "/ld", sdk + "/SDKSettings.json"] {
-                var info = stat()
-                guard stat(path, &info) == 0 else { return nil }
+                #if os(Windows)
+                    guard let info = CargoFileStatus(path) else { return nil }
+                #else
+                    var info = stat()
+                    guard stat(path, &info) == 0 else { return nil }
+                #endif
                 #if os(Linux)
                     let modified = info.st_mtim
                 #else

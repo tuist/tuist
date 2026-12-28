@@ -996,6 +996,39 @@ defmodule Tuist.SandboxesTest do
       assert Repo.get(Sandbox, sandbox.id) == nil
     end
 
+    test "succeeds for a sandbox another delete removed while it waited for the lock" do
+      sandbox = sandbox_fixture(state: :running, node_name: "node-a")
+      Repo.delete!(sandbox)
+      reject(&Nodes.call/4)
+
+      assert {:ok, %Sandbox{}} = Sandboxes.delete(sandbox)
+    end
+
+    test "a create its node failed because the sandbox was deleted meanwhile answers deleted and leaves the delete alone" do
+      account = account_fixture()
+
+      expect(Capacity, :place, fn sandbox ->
+        Repo.update_all(from(s in Sandbox, where: s.id == ^sandbox.id), set: [node_name: "node-a"])
+        {:ok, "node-a"}
+      end)
+
+      # The delete in flight marked the row and waits on the node, which, as a
+      # Mac does when the delete cancels the create's wait for capacity,
+      # fails the create.
+      expect(Nodes, :call, fn "node-a", "create", %{sandbox_id: sandbox_id}, _opts ->
+        Repo.update_all(from(s in Sandbox, where: s.id == ^sandbox_id),
+          set: [state: :deleted, delete_requested_at: DateTime.utc_now(:second)]
+        )
+
+        {:error, "sandbox was deleted while its create waited for capacity"}
+      end)
+
+      assert {:error, :deleted} = Sandboxes.create_sandbox(account, %{})
+
+      assert [%Sandbox{state: :deleted, error_message: nil}] =
+               Repo.all(from(s in Sandbox, where: s.account_id == ^account.id))
+    end
+
     test "a create that finishes after its sandbox was deleted tears its VM down" do
       account = account_fixture()
       test_pid = self()

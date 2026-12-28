@@ -562,7 +562,11 @@ Linux 沙盒的规格即其保证的内存额度。当进程需要更多内存�
 - **<.localized_link href="/guides/features/simulators">云端模拟器</.localized_link>**: $每个 iOS 模拟器或 Android 仿真器每分钟计费 0.02，从启动至删除期间持续计费。运行它的 Mac 或 Linux 机器不计费。每运行一分钟 iOS 模拟器消耗 0.4 分钟免费 macOS 额度，因此 100 分钟免费 macOS 额度可抵扣 250 分钟模拟器时间；而仿真器每分钟按实际价值消耗免费 Linux 额度。用量页面在专属卡片中展示模拟器。
 - **持久化沙盒存储**: 你的 [持久化沙盒](#persistent) 在存储中休眠的归档文件总计 10 GiB 以内免费，超出部分按存储大小收取每 GiB 每月 $0.03 的费用。两个 20 GiB 的休眠沙盒保留整整一个月的费用为 (40 − 10) × $0.03 = $0.90。
 
-沙盒与运行器共享你账户每月的免费<.localized_link href="/guides/features/runners">运行器</.localized_link>时长，包括 100 分钟 macOS 时长和 2,500 分钟 Linux 时长。1 分钟 Mac 时长消耗 1 分钟免费 macOS 时长。Linux 使用量按实际价值消耗免费 Linux 时长，每分钟 0.0024 美元。沙盒使用量在账单中显示为运行器计算资源，账户的“使用量”页面会按月展示明细。免费套餐账户在免费时长用尽后，将无法创建或恢复沙盒，直至下个月重置或升级套餐。已在运行的沙盒会继续运行直至暂停，而暂停的沙盒会按常规保留其文件 [保留期](#security-retention).
+沙盒与 Runner 共享你账户每月免费的 <.localized_link href="/guides/features/runners">Runner</.localized_link> 时长，包括 100 分钟 macOS 和 2,500 分钟 Linux。1 个 Mac 分钟消耗 1 分钟免费 macOS 时长。Linux 使用量按实际耗时扣减免费 Linux 时长，单价为每分钟 $0.0024。沙盒使用量在账单中显示为 Runner 计算资源，账户的“用量”页面会按月展示明细。
+
+当免费账户用完免费额度时，Tuist 会在下一次用量检查时取消正在运行的命令并暂停其沙盒。暂停的沙盒会按常规保留其文件 [保留期](#security-retention)。下个月或升级账户后，你可以重新创建并恢复沙盒。
+
+在 tuist.dev 上，每位经过验证的 Amp 创作者每个 UTC 自然月可在一个新 Tuist 账户上免费运行 Orbs。此限制适用于账户注册后的前 30 天。付费账户和处于有效期的 Runner 试用不受此限制。如需使用其他新账户，请升级该账户或联系支持团队进行账单审核。
 
 每个账户每分钟最多可创建 10 个沙盒。 [联系我们](mailto:contact@tuist.dev) 当你需要更高限额时。
 

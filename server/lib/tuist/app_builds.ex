@@ -6,8 +6,10 @@ defmodule Tuist.AppBuilds do
 
   alias Tuist.AppBuilds.AppBuild
   alias Tuist.AppBuilds.Preview
+  alias Tuist.Authorization
   alias Tuist.Projects.Project
   alias Tuist.Repo
+  alias Tuist.Runners.RemoteBuilds.RemoteBuild
 
   # Longer than a `tuist share` upload of the largest preview takes.
   @abandoned_upload_seconds 3600
@@ -29,7 +31,8 @@ defmodule Tuist.AppBuilds do
   a new one. Returns `{:ok, preview, :created}` when a new row was
   inserted and `{:ok, preview, :reused}` when an existing one was
   returned, so callers (e.g. webhook dispatch) can differentiate the two
-  cases.
+  cases. A remote build's preview never matches: a shared build that joined it
+  would be hidden with it.
   """
   def find_or_create_preview(
         %{
@@ -47,8 +50,9 @@ defmodule Tuist.AppBuilds do
     attrs = Map.put(attrs, :release_notes, release_notes)
 
     preview =
-      from(p in Preview)
+      from(p in Preview, as: :preview)
       |> where([p], p.project_id == ^project_id)
+      |> query_hiding_remote_builds([])
       |> then(&if(is_nil(display_name), do: &1, else: where(&1, [p], p.display_name == ^display_name)))
       |> then(
         &if(is_nil(bundle_identifier),
@@ -109,7 +113,8 @@ defmodule Tuist.AppBuilds do
 
   Only previews that have at least one app build with a matching supported platform are considered.
 
-  Returns `{:ok, preview}` if found, `{:error, :not_found}` otherwise.
+  Returns `{:ok, preview}` if found, `{:error, :not_found}` otherwise. Remote
+  builds' previews count only with `remote_builds: true`, as in `list_previews/2`.
   """
   def latest_preview_for_binary_id_and_build_version(binary_id, build_version, %Project{} = project, opts \\ []) do
     preload = Keyword.get(opts, :preload, [])
@@ -132,21 +137,22 @@ defmodule Tuist.AppBuilds do
           else: dynamic([p], p.git_branch == ^git_branch)
 
       preview =
-        Repo.one(
-          from(p in Preview,
-            join: ab in AppBuild,
-            on: ab.preview_id == p.id,
-            where: p.project_id == ^project.id,
-            where: p.bundle_identifier == ^bundle_identifier,
-            where: ^git_branch_filter,
-            where: p.track == ^normalized_track,
-            where: ab.type in ^supported_types and ab.upload_completed,
-            where: fragment("? && ?", ab.supported_platforms, ^supported_platforms_as_integers),
-            order_by: [desc: p.inserted_at],
-            limit: 1,
-            preload: ^preload
-          )
+        from(p in Preview,
+          as: :preview,
+          join: ab in AppBuild,
+          on: ab.preview_id == p.id,
+          where: p.project_id == ^project.id,
+          where: p.bundle_identifier == ^bundle_identifier,
+          where: ^git_branch_filter,
+          where: p.track == ^normalized_track,
+          where: ab.type in ^supported_types and ab.upload_completed,
+          where: fragment("? && ?", ab.supported_platforms, ^supported_platforms_as_integers),
+          order_by: [desc: p.inserted_at],
+          limit: 1,
+          preload: ^preload
         )
+        |> query_hiding_remote_builds(opts)
+        |> Repo.one()
 
       case preview do
         nil -> {:error, :not_found}
@@ -267,7 +273,7 @@ defmodule Tuist.AppBuilds do
     Repo.all(from(p in Preview, where: p.project_id in ^ids, select: p.project_id, distinct: true))
   end
 
-  def list_preview_tracks(%Project{id: project_id}) do
+  def list_preview_tracks(%Project{id: project_id}, opts \\ []) do
     tracks =
       from(p in Preview,
         as: :preview,
@@ -278,6 +284,7 @@ defmodule Tuist.AppBuilds do
       )
       # Counts only previews `list_previews/2` lists.
       |> query_hiding_previews_without_uploaded_builds()
+      |> query_hiding_remote_builds(opts)
       |> Repo.all()
 
     %{
@@ -286,6 +293,10 @@ defmodule Tuist.AppBuilds do
     }
   end
 
+  @doc """
+  Lists previews. Those of remote builds are left out unless `remote_builds: true`,
+  which only readers `:remote_build_preview_read` authorizes may get.
+  """
   def list_previews(attrs, opts \\ []) do
     preload = Keyword.get(opts, :preload, [])
 
@@ -294,6 +305,7 @@ defmodule Tuist.AppBuilds do
     |> query_with_search_when_needed(opts)
     |> query_with_supported_platforms_when_needed(opts)
     |> query_hiding_previews_without_uploaded_builds()
+    |> query_hiding_remote_builds(opts)
     |> query_with_distinct_when_needed(attrs, opts)
     |> query_hiding_unfinished_uploads_when_needed(opts)
     |> Flop.validate_and_run!(attrs, for: Preview)
@@ -315,14 +327,19 @@ defmodule Tuist.AppBuilds do
   same app has a preview with platforms on the same branch, so apps that only
   have older previews keep their card. Variants come from columns every client
   and server version writes, so they need no migration.
+
+  Remote builds' previews count only with `remote_builds: true`, as in
+  `list_previews/2`.
   """
-  def latest_previews_with_distinct_bundle_ids(%Project{} = project) do
+  def latest_previews_with_distinct_bundle_ids(%Project{} = project, opts \\ []) do
+    remote_builds = Keyword.get(opts, :remote_builds, false)
+
     filters = [
       %{field: :project_id, op: :==, value: project.id}
     ]
 
     filters =
-      if is_nil(latest_preview(project, git_branch: project.default_branch)) do
+      if is_nil(latest_preview(project, git_branch: project.default_branch, remote_builds: remote_builds)) do
         filters
       else
         filters ++ [%{field: :git_branch, op: :==, value: project.default_branch}]
@@ -338,6 +355,7 @@ defmodule Tuist.AppBuilds do
         },
         distinct: @latest_preview_dimensions,
         hide_unfinished_uploads: true,
+        remote_builds: remote_builds,
         preload: [:app_builds, project: :account]
       )
 
@@ -431,6 +449,25 @@ defmodule Tuist.AppBuilds do
     )
   end
 
+  # The condition `remote_build_preview?/1` checks, for a query.
+  defp query_hiding_remote_builds(query, opts) do
+    if Keyword.get(opts, :remote_builds, false) do
+      query
+    else
+      where(
+        query,
+        [p],
+        is_nil(p.visibility) or p.visibility != :private or
+          not exists(
+            from(r in RemoteBuild,
+              where: r.project_id == parent_as(:preview).project_id and r.preview_id == parent_as(:preview).id,
+              where: r.inserted_at <= parent_as(:preview).inserted_at
+            )
+          )
+      )
+    end
+  end
+
   defp distinct_expression(:platform), do: dynamic([variant: v], v.platform)
   defp distinct_expression(:artifact_type), do: dynamic([variant: v], v.artifact_type)
   defp distinct_expression(field), do: dynamic([p], field(p, ^field))
@@ -489,9 +526,10 @@ defmodule Tuist.AppBuilds do
   def latest_preview(%Project{} = project, opts \\ []) do
     git_branch = Keyword.get(opts, :git_branch, project.default_branch)
 
-    Preview
+    from(p in Preview, as: :preview)
     |> where([p], p.project_id == ^project.id)
     |> then(&if(is_nil(git_branch), do: &1, else: where(&1, [p], p.git_branch == ^git_branch)))
+    |> query_hiding_remote_builds(opts)
     |> order_by(desc: :inserted_at)
     |> limit(1)
     |> Repo.one()
@@ -534,6 +572,35 @@ defmodule Tuist.AppBuilds do
         project: %Project{default_previews_visibility: default_visibility}
       }) do
     (visibility || default_visibility) == :public
+  end
+
+  @doc """
+  Whether a remote build (`tuist xcodebuild --remote`) made the preview: it is
+  private and recorded on a build queued before it. Being private is not
+  enough, since published packages and older uploads can be too, nor is being
+  recorded, since a remote build of unchanged source records the shared
+  preview that already holds its app.
+  """
+  def remote_build_preview?(%Preview{visibility: :private} = preview) do
+    Repo.exists?(
+      from(r in RemoteBuild,
+        where: r.project_id == ^preview.project_id and r.preview_id == ^preview.id,
+        where: r.inserted_at <= ^preview.inserted_at
+      )
+    )
+  end
+
+  def remote_build_preview?(%Preview{}), do: false
+
+  @doc """
+  Authorizes `subject` to read a preview of `project`: a public project's
+  previews are everyone's, except those of remote builds, which hold
+  uncommitted work.
+  """
+  def authorize_preview_read(subject, %Preview{} = preview, %Project{} = project) do
+    if remote_build_preview?(preview),
+      do: Authorization.authorize(:remote_build_preview_read, subject, project),
+      else: Authorization.authorize(:preview_read, subject, project)
   end
 
   @doc """

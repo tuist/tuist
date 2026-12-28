@@ -2,6 +2,7 @@ defmodule Tuist.Runners.CacheVolumesTest do
   use TuistTestSupport.Cases.DataCase, async: true
 
   import Ecto.Query, only: [from: 2]
+  import ExUnit.CaptureLog
   import Mimic
 
   alias Tuist.Environment
@@ -23,6 +24,7 @@ defmodule Tuist.Runners.CacheVolumesTest do
   alias Tuist.Runners.Profile
   alias Tuist.Runners.Profiles
   alias Tuist.Runners.RunnerSession
+  alias Tuist.Runners.Sites
   alias Tuist.Runners.VolumeHeads
   alias Tuist.Runners.VolumePlacement
   alias Tuist.Runners.Workers.ExecutionLookupWorker
@@ -2538,7 +2540,7 @@ defmodule Tuist.Runners.CacheVolumesTest do
         {:ok, %{"id" => 123, "full_name" => job.repository, "default_branch" => "main"}}
       end)
 
-      stub(Tuist.Runners.Sites, :shard_storage_site, fn "linux-node" -> "gra" end)
+      stub(Sites, :shard_storage_site, fn "linux-node" -> "gra" end)
 
       insert_job = fn run_id ->
         id = System.unique_integer([:positive])
@@ -3157,6 +3159,49 @@ defmodule Tuist.Runners.CacheVolumesTest do
       assert {:ok, %{default_branch_job: false, may_start_master: true}} =
                CacheVolumes.allocate_checkout(volume_params("queue-pod"))
     end
+
+    test "a queue that may hold a fork's pull request never gets the cache-signing grant", %{job: job, profile: profile} do
+      stub(Sites, :shard_storage_site, fn "node" -> nil end)
+      stub(CacheGrant, :mint, fn _account_id, _opts -> "signed-grant" end)
+
+      for {name, head_repository, event, policy, reason} <- [
+            {"a fork's", 456, "merge_group", %{}, "merge_queue_fork"},
+            {"a fork's in a run its push started", 456, "push", %{}, "merge_queue_fork"},
+            {"a fork's in a run that has no writer branch", 456, "create", %{}, "merge_queue_fork"},
+            {"a fork's when the profile doesn't save the queue", 456, "merge_group", %{cache_writer_all_branches: false},
+             "merge_queue_fork"},
+            {"one GitHub can't read", :unavailable, "merge_group", %{}, "merge_queue_unverified"}
+          ] do
+        set_policy(profile, Map.merge(%{cache_writer_all_branches: true}, policy))
+        stub_queued_pull_request(head_repository)
+        pod = Ecto.UUID.generate()
+        queued = running_job(job, pod, event, @queue_ref)
+
+        log =
+          capture_log(fn ->
+            assert {name, CacheVolumes.cache_grant(%{"pod_name" => pod, "node_name" => "node"})} ==
+                     {name, {:error, :untrusted}}
+          end)
+
+        assert log =~ "refused for run #{queued.workflow_run_id} of org/repo: #{reason}"
+      end
+    end
+
+    test "the repository's own queue gets the cache-signing grant, whether or not its profile saves the queue", %{
+      job: job,
+      profile: profile
+    } do
+      stub(Sites, :shard_storage_site, fn "node" -> nil end)
+      stub(CacheGrant, :mint, fn _account_id, _opts -> "signed-grant" end)
+      stub_queued_pull_request(123)
+
+      for saves? <- [true, false] do
+        set_policy(profile, %{cache_writer_all_branches: saves?})
+        pod = Ecto.UUID.generate()
+        running_job(job, pod, "merge_group", @queue_ref)
+        assert {:ok, "signed-grant"} = CacheVolumes.cache_grant(%{"pod_name" => pod, "node_name" => "node"})
+      end
+    end
   end
 
   # A job of its own, running on a pod of its own, whose run GitHub reports the way
@@ -3204,7 +3249,10 @@ defmodule Tuist.Runners.CacheVolumesTest do
   # Pull request 7, alone in the queue: the entry before it is already on main.
   defp stub_queued_pull_request(head_repository_id) do
     stub(GitHubClient, :get_pull_request, fn %{repository_full_handle: "org/repo", pr_number: 7} ->
-      {:ok, %{"head" => %{"repo" => %{"id" => head_repository_id}}}}
+      case head_repository_id do
+        :unavailable -> {:error, :server_error}
+        id -> {:ok, %{"head" => %{"repo" => %{"id" => id}}}}
+      end
     end)
 
     stub(GitHubClient, :compare_commits, fn %{base: @base_sha, head: "main"} -> {:ok, %{"status" => "ahead"}} end)

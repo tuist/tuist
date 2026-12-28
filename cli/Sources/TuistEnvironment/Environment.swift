@@ -9,6 +9,9 @@ import Path
     import Musl
 #elseif canImport(Darwin)
     import Darwin
+#elseif os(Windows)
+    import ucrt
+    import WinSDK
 #endif
 
 /// Protocol that defines the interface of a local environment controller.
@@ -231,9 +234,30 @@ public struct Environment: Environmenting {
         arguments: [String] = ProcessInfo.processInfo.arguments
     ) {
         self.processId = processId
-        self.variables = variables
+        #if os(Windows)
+            self.variables = Dictionary(
+                variables.map { ($0.key.uppercased(), $0.value) },
+                uniquingKeysWith: { _, value in value }
+            )
+        #else
+            self.variables = variables
+        #endif
         self.arguments = arguments
     }
+
+    #if os(Windows)
+        /// Protect the directory and its children from permissions inherited from a shared parent.
+        public static func restrictAccess(to path: String) throws {
+            var descriptor: PSECURITY_DESCRIPTOR?
+            guard "D:P(A;OICI;FA;;;OW)".withCString(encodedAs: UTF16.self, {
+                ConvertStringSecurityDescriptorToSecurityDescriptorW($0, 1, &descriptor, nil)
+            }) else { throw CocoaError(.fileWriteNoPermission) }
+            defer { LocalFree(descriptor) }
+            guard path.withCString(encodedAs: UTF16.self, {
+                SetFileSecurityW($0, DWORD(DACL_SECURITY_INFORMATION) | PROTECTED_DACL_SECURITY_INFORMATION, descriptor)
+            }) else { throw CocoaError(.fileWriteNoPermission) }
+        }
+    #endif
 
     public var homeDirectory: AbsolutePath {
         // swiftlint:disable force_try
@@ -263,9 +287,16 @@ public struct Environment: Environmenting {
         } else if ciColorForce {
             return true
         } else {
-            let isPiped = isatty(fileno(stdout)) == 0
-            return !isPiped
+            return Self.hasOutputTerminal
         }
+    }
+
+    public static var hasOutputTerminal: Bool {
+        #if os(Windows)
+            _isatty(_fileno(stdout)) != 0
+        #else
+            isatty(fileno(stdout)) != 0
+        #endif
     }
 
     /// Returns true if the environment represents a GitHub Actions environment
@@ -279,16 +310,19 @@ public struct Environment: Environmenting {
 
     /// Returns true if the standard output is interactive.
     public var isStandardOutputInteractive: Bool {
-        let termType = variables["TERM"]
-        if let t = termType, t.lowercased() != "dumb", isatty(fileno(stdout)) != 0 {
-            return true
-        }
-        return false
+        #if !os(Windows)
+            guard variables["TERM"] != nil else { return false }
+        #endif
+        return variables["TERM"]?.lowercased() != "dumb" && Self.hasOutputTerminal
     }
 
     /// Returns true if standard input is connected to an interactive terminal.
     public var isStandardInputInteractive: Bool {
-        isatty(fileno(stdin)) != 0
+        #if os(Windows)
+            _isatty(_fileno(stdin)) != 0
+        #else
+            isatty(fileno(stdin)) != 0
+        #endif
     }
 
     public var isVerbose: Bool {
@@ -455,6 +489,12 @@ public struct Environment: Environmenting {
                 return try? AbsolutePath(validating: resolvedPath)
             }
             return nil
+        #elseif os(Windows)
+            var buffer = [WCHAR](repeating: 0, count: 32768)
+            let capacity = DWORD(buffer.count)
+            let length = GetModuleFileNameW(nil, &buffer, capacity)
+            guard length > 0, length < capacity else { return nil }
+            return try? AbsolutePath(validating: String(decoding: buffer.prefix(Int(length)), as: UTF16.self))
         #else
             return nil
         #endif
@@ -578,7 +618,11 @@ public struct Environment: Environmenting {
         }
     #else
         public func architecture() async throws -> MacArchitecture {
-            .arm64
+            #if arch(x86_64)
+                .x8664
+            #else
+                .arm64
+            #endif
         }
 
         public func derivedDataDirectory() async throws -> AbsolutePath {

@@ -192,11 +192,12 @@ type Manager struct {
 	// Ready and booting warm VMs by Pod UID, and whether one is booting.
 	warm        map[types.UID]*warmVM
 	warmBooting bool
-	// reserving marks creates waiting in Capacity.Reserve, which runs
-	// outside the gate; reserveMu keeps those waits one at a time, as the
-	// gate did, so two creates never count each other's hold in Fits.
-	reserving map[string]bool
-	reserveMu sync.Mutex
+	// reserving holds the creates waiting in Capacity.Reserve, which runs
+	// outside the gate, so Reconcile leaves them alone and Delete can cancel
+	// them. reserveSlot keeps those waits one at a time, as the gate did, so
+	// two creates never count each other's hold in Fits.
+	reserving   map[string]*reservation
+	reserveSlot chan struct{}
 	// The warm shapes reports last read per template, answered while the
 	// gate is held (warmShapes).
 	warmShapesMu   sync.Mutex
@@ -359,19 +360,50 @@ func atomicFile(path string, data []byte) error {
 	return dir.Sync()
 }
 
+// A create waiting in Capacity.Reserve. Delete sets deleted and cancels
+// the wait, and done closes once the create holds the gate again.
+type reservation struct {
+	cancel  context.CancelFunc
+	deleted bool
+	done    chan struct{}
+}
+
+// errDeletedWhileReserving fails a create whose sandbox was deleted while it
+// waited for capacity. It is not ErrCapacity: the server must not place the
+// deleted sandbox on another host.
+var errDeletedWhileReserving = errors.New("sandbox was deleted while its create waited for capacity")
+
 // reserve runs Capacity.Reserve with the gate released, which the caller
 // holds and holds again on return.
 func (m *Manager) reserve(ctx context.Context, r *Record) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	if m.reserving == nil {
-		m.reserving = map[string]bool{}
+		m.reserving = map[string]*reservation{}
 	}
-	m.reserving[r.SandboxID] = true
+	if m.reserveSlot == nil {
+		m.reserveSlot = make(chan struct{}, 1)
+	}
+	p := &reservation{cancel: cancel, done: make(chan struct{})}
+	m.reserving[r.SandboxID] = p
 	m.Gate.Unlock()
-	m.reserveMu.Lock()
-	err := m.Capacity.Reserve(ctx, r)
-	m.reserveMu.Unlock()
+	var err error
+	// A delete also cancels a create still queued behind another's wait.
+	select {
+	case m.reserveSlot <- struct{}{}:
+		err = m.Capacity.Reserve(ctx, r)
+		<-m.reserveSlot
+	case <-ctx.Done():
+		err = ctx.Err()
+	}
 	m.Gate.Lock()
 	delete(m.reserving, r.SandboxID)
+	close(p.done)
+	// Checked under the gate, so a delete that arrived after Reserve
+	// succeeded still stops the boot; the caller releases what it holds.
+	if p.deleted {
+		return errDeletedWhileReserving
+	}
 	return err
 }
 
@@ -549,7 +581,8 @@ func (m *Manager) Create(ctx context.Context, a protocol.CreateArgs) error {
 	// 2026-12-11 a cold create on ber1 b11 held it 45 s after a warm claim
 	// there had finished, and the claim's residency hold, and so its
 	// create_sandbox, waited the full 45 s. The record is published and
-	// marked reserving, so Reconcile and Delete leave it alone meanwhile.
+	// marked reserving, so Reconcile leaves it alone meanwhile and Delete
+	// cancels it.
 	if err := m.reserve(ctx, r); err != nil {
 		// No runtime side effect has happened yet. A failed reservation can be
 		// released without touching a VM, so queued CI is never blocked by it.
@@ -862,12 +895,21 @@ func (m *Manager) Delete(ctx context.Context, id string) error {
 	if !validID(id) {
 		return errors.New("invalid sandbox id")
 	}
+	// A create still waiting for capacity has started no VM. Cancel the wait
+	// and let the create release its reservation and forget the sandbox,
+	// then delete whatever it left. API clients delete a sandbox while its
+	// create is still in flight, and refusing failed those deletes
+	// (production, 2026-12-24 and 12-25).
+	for p := m.reserving[id]; p != nil; p = m.reserving[id] {
+		p.deleted = true
+		p.cancel()
+		m.Gate.Unlock()
+		<-p.done
+		m.Gate.Lock()
+	}
 	r := m.records[id]
 	if r == nil {
 		return nil
-	}
-	if m.reserving[id] {
-		return errors.New("sandbox create is waiting for capacity; delete it again once it ends")
 	}
 	m.interruptArchive(id)
 	if err := m.begin(r, "delete"); err != nil {
@@ -1061,7 +1103,7 @@ func (m *Manager) Reconcile(ctx context.Context) error {
 			continue
 		}
 		// Its create is still running, waiting for capacity outside the gate.
-		if m.reserving[r.SandboxID] {
+		if m.reserving[r.SandboxID] != nil {
 			continue
 		}
 		// A create or claim still journaled here failed, and the server saw it

@@ -1,8 +1,11 @@
 import Foundation
 
 #if canImport(FoundationNetworking)
-    import Crypto
     import FoundationNetworking
+#endif
+
+#if os(Linux)
+    import Crypto
     import NIOCore
     import NIOPosix
     import NIOSSL
@@ -11,7 +14,7 @@ import Foundation
     import TuistHTTP
 #endif
 
-/// One WebSocket of a port forward, carrying binary messages. On macOS it is a `URLSessionWebSocketTask`. On Linux,
+/// One WebSocket of a port forward, carrying binary messages. macOS and Windows use `URLSessionWebSocketTask`. On Linux,
 /// FoundationNetworking's WebSocket spins a core per open socket on libcurl's write readiness and fails sends once
 /// libcurl buffers 64 KiB, which held a reverse forward to about 1 MB/s (2026-12-03), so it is a SwiftNIO client that
 /// honors the CLI's environment proxy (CONNECT, with `NO_PROXY`) and CA certificate as `URLSession.tuistShared` does.
@@ -25,7 +28,7 @@ final class SandboxWebSocket: @unchecked Sendable {
 
     struct Closed: Error {}
 
-    #if canImport(FoundationNetworking)
+    #if os(Linux)
         private let channel: Channel
         private let messages: AsyncThrowingStream<Data, Error>
         private var iterator: AsyncThrowingStream<Data, Error>.AsyncIterator
@@ -116,7 +119,7 @@ final class SandboxWebSocket: @unchecked Sendable {
     #endif
 }
 
-#if canImport(FoundationNetworking)
+#if os(Linux)
     enum SandboxWebSocketError: Error {
         case invalidURL
         case proxyRefused

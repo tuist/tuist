@@ -70,6 +70,25 @@ restore() {
   s3 --output archive.tar.gz "$BACKUP_ENDPOINT/$BACKUP_BUCKET/$1"
   tar -C in -xzf archive.tar.gz
 
+  # The keys come from the archive and become command arguments and paths. Check
+  # all of them first, so a damaged or altered archive restores nothing. Enroute
+  # would take a key such as --help as an option, exit 0 and create nothing.
+  while IFS="$(printf '\t')" read -r key branch _; do
+    case "$key" in
+      '' | [!A-Za-z0-9]* | *[!A-Za-z0-9_-]*)
+        echo "nothing restored: repos.tsv has an invalid repository key" >&2
+        return 1
+        ;;
+    esac
+    case "$branch" in
+      refs/heads/?*) ;;
+      *)
+        echo "nothing restored: repos.tsv has an invalid default branch for $key" >&2
+        return 1
+        ;;
+    esac
+  done <in/repos.tsv
+
   failed=0
   while IFS="$(printf '\t')" read -r key branch _; do
     "$enroute" repo create "$key" --api "$api" --default-branch "$branch" >/dev/null

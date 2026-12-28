@@ -26,7 +26,7 @@ tuist organization create {account-handle}
 
 組織のIDプロバイダーで認証するだけでは、メンバーシップは付与されません。組織の<.localized_link href="/guides/integrations/authentication/sso#choose-an-enrollment-policy">シングルサインオン登録ポリシー</.localized_link>によって、信頼されたドメインのユーザーに招待が必要か、自動的に参加できるかが決定されます。
 
-管理者は、ダッシュボードまたは<.localized_link href="/cli/organization/invite">`tuist organization invite`</.localized_link>からメンバーを招待できます。招待されたユーザーが受け入れた際に、`user`以外の役割を付与するには、`--role admin`または`--role viewer`を渡します。
+管理者は、ダッシュボードまたは<.localized_link href="/cli/organization/invite">`tuist organization invite`</.localized_link>からメンバーを招待できます。招待の受け入れ時に`user`以外のロールを付与するには、`--role admin`または`--role viewer`を指定します。招待は、送信者がそのロールで招待を送信できる権限を持っている間のみ有効です。送信者のロールが変更された場合、別の管理者が...から再送信できます **メンバー**. メンバーを削除すると、そのメンバーが送信した招待も削除されます。
 
 ### 役割 {#roles}
 

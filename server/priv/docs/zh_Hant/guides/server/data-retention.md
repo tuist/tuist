@@ -80,6 +80,7 @@ Bazel 索引的剖析檔步驟包含各動作的遠端佇列、輸入擷取、�
 | 外部 MCP 工具清單與呼叫 (僅用量測量) | 個別測量保留 30 天，每日匯總保留 12 個月 |
 | 沙箱指令記錄（指令、工作目錄、狀態與結束代碼） | 指令完成後 7 天 |
 | 記錄何人變更了<.localized_link href="/guides/features/sandboxes#egress">沙盒的允許清單或政策</.localized_link>，並包含變更前後的規則 | 365 天 |
+| tuist.dev 上的免費 Amp Orb 額度（雜湊創作者 ID 與帳戶參照） | 直到 UTC 月份結束後的首次每日清理。刪除帳戶會立即清除其參照。 |
 | 雲端模擬器截圖與螢幕錄製 | 建立後 30 天，以及模擬器刪除後 |
 | 沙箱的磁碟、記憶體與封存，包含其指令的標準輸入、標準輸出與標準錯誤 | 直到沙箱被刪除。Tuist 會刪除暫停或發生錯誤達 14 天的沙箱，但 Amp orbs 和持久沙箱例外，它們會保留直到被刪除；若持久沙箱設定了保留期限，則保留至其休眠達到該天數為止。請參閱<.localized_link href="/guides/features/sandboxes#security-retention">沙箱資料保留</.localized_link>。 |
 

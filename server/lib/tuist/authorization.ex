@@ -128,6 +128,26 @@ defmodule Tuist.Authorization do
       ])
     end
 
+    action :cache_clean do
+      desc("Allows members of an account who can write to the account cache to clean it.")
+      allow([:authenticated_as_user, :cache_write_policy_permits_subject, permits: "account:cache:write"])
+
+      desc(
+        "Allows an account token that names the account:cache:write scope to clean the account cache. The ci scope and tokens issued by an exchange don't qualify."
+      )
+
+      allow([:authenticated_as_account, :cache_write_policy_permits_subject, scopes_granted: "account:cache:write"])
+
+      desc("Until 4 January 2027, allows any account token that can write to the account cache to clean it.")
+
+      allow([
+        :ci_may_still_clean,
+        :authenticated_as_account,
+        :cache_write_policy_permits_subject,
+        scopes_permit: "account:cache:write"
+      ])
+    end
+
     action :cache_read do
       desc("Allows members of an account to read the account cache.")
       allow([:authenticated_as_user, permits: "account:cache:read"])
@@ -367,6 +387,30 @@ defmodule Tuist.Authorization do
     end
   end
 
+  # A remote build runs a working tree's uncommitted changes, so its preview
+  # stays with those who can read the project's previews by membership, even
+  # when the project is public. `Tuist.AppBuilds.authorize_preview_read/3`
+  # picks this or `preview`.
+  object :remote_build_preview do
+    action :read do
+      desc("Allows members of a project to read its remote builds' previews.")
+      allow([:authenticated_as_user, permits: "project:previews:read"])
+
+      desc("Allows the authenticated project to read its own remote builds' previews.")
+      allow([:authenticated_as_project, :projects_match])
+
+      desc("Allows users with ops access to read any remote build's preview.")
+      allow([:authenticated_as_user, :ops_access])
+
+      desc(
+        "Allows an account token with project:previews:read or project:previews:write scope to read remote builds' previews."
+      )
+
+      allow([:authenticated_as_account, scopes_permit: "project:previews:read"])
+      allow([:authenticated_as_account, scopes_permit: {"project:previews:write", "project:previews:read"}])
+    end
+  end
+
   # Who can subscribe to a notification event for a project (`Tuist.Notifications`).
   # Each event type names its action here. Checked when a rule is saved and again
   # for each recipient when the event fires, so leaving an organization stops its
@@ -412,15 +456,30 @@ defmodule Tuist.Authorization do
       allow([:authenticated_as_account, scopes_permit: {"project:cache:write", "project:cache:read"}])
     end
 
-    action :cache_update do
-      desc("Allows members of a project's account to update the project cache.")
+    # Cleaning deletes what every other build relies on, so it takes more than
+    # the write access CI has: any workflow run gets a `ci` token, including one
+    # for a pull request.
+    action :cache_clean do
+      desc("Allows members of a project's account who can write to the project cache to clean it.")
       allow([:authenticated_as_user, :cache_write_policy_permits_subject, permits: "project:cache:write"])
 
-      desc("Allows the authenticated project to update project cache if it matches the project.")
+      desc("Allows the authenticated project to clean its own cache.")
       allow([:authenticated_as_project, :projects_match])
 
-      desc("Allows an account token with project:cache:write scope to update project cache.")
-      allow([:authenticated_as_account, :cache_write_policy_permits_subject, scopes_permit: "project:cache:write"])
+      desc(
+        "Allows an account token that names the project:cache:write scope to clean the project cache. The ci scope and tokens issued by an exchange don't qualify."
+      )
+
+      allow([:authenticated_as_account, :cache_write_policy_permits_subject, scopes_granted: "project:cache:write"])
+
+      desc("Until 4 January 2027, allows any account token that can write to the project cache to clean it.")
+
+      allow([
+        :ci_may_still_clean,
+        :authenticated_as_account,
+        :cache_write_policy_permits_subject,
+        scopes_permit: "project:cache:write"
+      ])
     end
 
     action :create do
@@ -623,6 +682,24 @@ defmodule Tuist.Authorization do
 
       allow([:authenticated_as_account, scopes_permit: {"account:runners:write", "account:remote_builds:write"}])
       allow([:authenticated_as_account, scopes_permit: "account:remote_builds:write"])
+    end
+
+    # Whether the remote builds a subject starts receive the account's build
+    # secrets. Whoever starts a build writes the scripts that read them, and
+    # they belong to every project of the account, so a token limited to some
+    # projects never gets them.
+    action :remote_build_secrets do
+      desc("Allows remote builds started by members who manage an account's runners to receive its build secrets.")
+      allow([:authenticated_as_user, permits: "account:runners:write"])
+
+      desc("Allows remote builds started by users with ops write access to receive any account's build secrets.")
+      allow([:authenticated_as_user, :ops_write_access])
+
+      desc(
+        "Allows remote builds started with an account token with account:runners:write scope and access to all of the account's projects to receive its build secrets."
+      )
+
+      allow([:authenticated_as_account, :covers_all_projects, scopes_permit: "account:runners:write"])
     end
 
     action :update do

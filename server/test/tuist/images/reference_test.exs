@@ -84,11 +84,11 @@ defmodule Tuist.Images.ReferenceTest do
       |> Tuist.Repo.update!()
 
     # The tag still serves the same digest: nothing to update.
-    assert {:error, changeset} = Images.update_source(account, image.id, %{source: ""})
+    assert {:error, changeset} = Images.update_source(account, image.id, %{source: ""}, account)
     assert errors_on(changeset)[:source] == ["is already this image's source"]
 
     # It moved: the update builds the new digest and keeps the tag.
-    assert {:ok, _image} = Images.update_source(account, image.id, %{})
+    assert {:ok, _image} = Images.update_source(account, image.id, %{}, account)
     pending = Images.pending_update(image)
     assert pending.source == "docker.io/library/ubuntu@" <> @newer_digest
     assert pending.source_ref == "docker.io/library/ubuntu:24.04"

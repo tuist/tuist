@@ -449,7 +449,10 @@ defmodule Tuist.Runners.RemoteBuildsTest do
       """
 
       {:ok, job, :created} =
-        RemoteBuilds.create(project, attrs(%{source_id: source.source_id, source_bundle: true, config: config}))
+        RemoteBuilds.create(
+          project,
+          attrs(%{source_id: source.source_id, source_bundle: true, config: config, receives_secrets: true})
+        )
 
       assert Repo.get_by!(WorkflowJob, workflow_job_id: job.workflow_job_id).requested_dispatch_label ==
                Profile.prefix() <> "b-new"

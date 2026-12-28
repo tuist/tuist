@@ -236,6 +236,18 @@ defmodule Tuist.Sandboxes.CommandsTest do
       assert Repo.all(SandboxCommand) == []
       assert [] = all_enqueued(worker: CommandWatchWorker)
     end
+
+    test "answers the node's error when the sandbox is deleted, with its commands, while the command starts" do
+      sandbox = sandbox_fixture(state: :running, node_name: "node-a")
+
+      expect(Nodes, :call, fn "node-a", "exec", _args, _opts ->
+        sandbox |> Repo.reload!() |> Repo.delete!()
+        {:error, "sandbox not found"}
+      end)
+
+      assert {:error, "sandbox not found"} = Commands.start(sandbox, %{command: "true"})
+      assert Repo.all(SandboxCommand) == []
+    end
   end
 
   describe "read/3" do
@@ -442,6 +454,38 @@ defmodule Tuist.Sandboxes.CommandsTest do
       # Whatever else a command writes there is not a snapshot.
       File.write!(Path.join(dir, "struo-progress.jsonl"), "not json\n")
       assert {:ok, %{progress: nil}} = Commands.read(sandbox, command.id)
+    end
+
+    @tag :tmp_dir
+    test "a command reads its secrets once, and no process around it holds them", %{tmp_dir: home} do
+      sandbox = sandbox_fixture(state: :running, node_name: "node-a")
+
+      # Runs the real start script.
+      stub(Nodes, :call, fn "node-a", "exec", %{cmd: ["/bin/bash", "-c", script], env: env}, _opts ->
+        {_output, code} = System.cmd("/bin/bash", ["-c", script], env: Map.put(env, "HOME", home), stderr_to_stdout: true)
+        {:ok, %{"exit_code" => code}}
+      end)
+
+      # `ps` shows the environment of the shell that wraps the command.
+      command = """
+      cat <&3 > "$HOME/first"; cat <&3 > "$HOME/second"
+      { env; ps eww -p $PPID; } > "$HOME/around"; touch "$HOME/done"
+      """
+
+      assert {:ok, _command} =
+               Commands.start(sandbox, %{
+                 command: command,
+                 cwd: home,
+                 env: %{"PLAIN" => "visible-value"},
+                 secrets: %{"TOKEN" => "basic c2VjcmV0=="}
+               })
+
+      assert Enum.any?(1..100, fn _attempt -> File.exists?(Path.join(home, "done")) or Process.sleep(50) != :ok end)
+      assert File.read!(Path.join(home, "first")) == "TOKEN=basic c2VjcmV0==\n"
+      assert File.read!(Path.join(home, "second")) == ""
+      around = File.read!(Path.join(home, "around"))
+      assert length(String.split(around, "PLAIN=visible-value")) == 3
+      refute around =~ "c2VjcmV0"
     end
 
     @tag :tmp_dir

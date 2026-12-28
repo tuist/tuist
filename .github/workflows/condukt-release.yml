@@ -42,6 +42,7 @@ jobs:
         if: inputs.egress_version == ''
         with:
           install_args: "--locked git-cliff jq"
+          cache: "false"
       - id: plan
         if: inputs.egress_version == ''
         run: mise run --skip-tools release:check condukt

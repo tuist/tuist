@@ -23,10 +23,14 @@ archives=(
   artifacts/build/tuist.zip
   artifacts/linux-x86_64/tuist-linux-x86_64.tar.gz
   artifacts/linux-aarch64/tuist-linux-aarch64.tar.gz
+  artifacts/windows/tuist-windows-x86_64.zip
 )
 cd "$fixture"
 "$packslip" keygen --out release.key
-jq -er '.jobs["sign-cli"].steps[] | select(.name == "Describe CLI release platforms") | .run' workflow.json | bash -euo pipefail
+describe() {
+  jq -er '.jobs["sign-cli"].steps[] | select(.name == "Describe CLI release platforms") | .run' workflow.json | WINDOWS_ARCHIVE=$1 bash -euo pipefail
+}
+describe tuist-windows-x86_64.zip
 
 elf() {
   # Minimal ELF64 headers, optionally with PT_INTERP; fixtures are never run.
@@ -57,10 +61,12 @@ EOF
 }
 
 make_archives() {
-  mkdir -p artifacts/build artifacts/linux-x86_64 artifacts/linux-aarch64 staging
+  mkdir -p artifacts/build artifacts/linux-x86_64 artifacts/linux-aarch64 artifacts/windows staging
   printf '#!/bin/sh\nexit 0\n' > staging/tuist
   chmod +x staging/tuist
   (cd staging && zip -q "$fixture/${archives[0]}" tuist)
+  cp staging/tuist staging/tuist.exe
+  (cd staging && zip -q "$fixture/${archives[3]}" tuist.exe)
   elf 3e00 "${1:-}" > staging/tuist
   tar -czf "${archives[1]}" -C staging tuist
   elf b700 "${2:-}" > staging/tuist
@@ -81,7 +87,8 @@ create() {
     args+=("--$input" "$value")
     if [[ "$input" == tag ]]; then tag=$value; fi
   done
-  mapfile -t files < <(jq -r '.artifacts | split("\n")[] | select(length > 0)' <<< "$inputs")
+  mapfile -t files < <(jq -r '.artifacts | split("\n")[] | select(length > 0) |
+    if startswith("${{") then capture("(?<path>artifacts/windows/[^ ]+\\.zip)").path else . end' <<< "$inputs")
   args+=(--source-repo https://github.com/tuist/tuist
     --url-base "https://github.com/tuist/tuist/releases/download/$tag"
     --key release.key --no-log --out packslip "${files[@]}")
@@ -101,12 +108,13 @@ verify() {
     $p.source == {repo: "https://github.com/tuist/tuist", tag: $version, commit: $commit} and
     ($p.artifacts | map({name, os, arch, libc, format}) | sort_by(.name)) == ([
       {name: "tuist.zip", os: "darwin", arch: null, libc: null, format: "zip"},
+      {name: "tuist-windows-x86_64.zip", os: "windows", arch: "x86_64", libc: null, format: "zip"},
       {name: "tuist-linux-x86_64.tar.gz", os: "linux", arch: "x86_64", libc: $x86_libc, format: "tar.gz"},
       {name: "tuist-linux-aarch64.tar.gz", os: "linux", arch: "aarch64", libc: $arm_libc, format: "tar.gz"}
     ] | sort_by(.name)) and
-    all($p.artifacts[]; .bin == ["tuist"] and
+    all($p.artifacts[]; .bin == (if .os == "windows" then ["tuist.exe"] else ["tuist"] end) and
       .url == "https://github.com/tuist/tuist/releases/download/\($version)/\(.name)") and
-    (.subject | length) == 3
+    (.subject | length) == 4
   ' statement.json > /dev/null || {
     echo "FAIL: incorrect release metadata for $version" >&2
     cat statement.json >&2
@@ -148,6 +156,19 @@ for file in "${archives[@]}"; do
   echo "ok: missing $file prevents signing a partial release"
 done
 
+(
+  cd artifacts/windows
+  jq -er '.jobs["publish-cli"].steps[] | select(.name == "Append Windows checksums") | .run' ../../workflow.json | bash -euo pipefail
+  sha256sum -c SHASUMS256.txt
+  sha512sum -c SHASUMS512.txt
+)
+
+describe ''
+inputs=$(jq '.artifacts |= (split("\n") | map(select(startswith("${{") | not)) | join("\n"))' <<< "$inputs")
+create 4.192.1
+jq -e '(.subject | length) == 3 and all(.predicate.artifacts[]; .os != "windows")' statement.json > /dev/null
+echo 'ok: release lines predating Windows support still sign all three original archives'
+
 jq -e '
   .jobs["sign-cli"] as $sign | .jobs["publish-cli"] as $publish |
   $sign.permissions == {contents: "read", "id-token": "write"} and
@@ -156,8 +177,10 @@ jq -e '
   $sign.env.MISE_GITHUB_TOKEN == "${{ github.token }}" and
   all($sign.steps[]; (.uses // "" | contains("checkout@") | not)) and
   any($sign.steps[]; .id == "packslip" and (.with.upload | tostring) == "false") and
+  ($sign.needs | index("release-cli-windows")) != null and
   ($publish.needs | index("sign-cli")) != null and ($publish | has("if") | not) and
   any($publish.steps[]; (.uses // "" | startswith("softprops/action-gh-release@")) and
+    (.with.files | contains("build/tuist-windows-x86_64.zip")) and
     (.with.files | split("\n") | index("build/packslip.sigstore.json")) != null)
 ' workflow.json > /dev/null
 echo 'ok: signing is read-only, receives no release token, and gates publication'

@@ -20,6 +20,7 @@ defmodule Tuist.Sandboxes.Workers.RetentionWorker do
   use Oban.Worker, queue: :default, max_attempts: 1
 
   alias Tuist.Sandboxes
+  alias Tuist.Sandboxes.AmpFreeAllowances
 
   require Logger
 
@@ -34,6 +35,7 @@ defmodule Tuist.Sandboxes.Workers.RetentionWorker do
   @impl Oban.Worker
   def perform(_job) do
     now = DateTime.utc_now()
+    AmpFreeAllowances.prune()
 
     Enum.each(
       Sandboxes.list_sandboxes_idle_before(DateTime.add(now, -@retention_days, :day)) ++

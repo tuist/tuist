@@ -233,22 +233,41 @@ defmodule Tuist.Runners.CacheVolumes do
   Linux runner Pod actually executes. GitHub hands a JIT runner any queued job
   its labels match, not the one dispatch claimed it for, so the grant follows
   the session's executed binding: a job of the repository itself gets one, a
-  fork's pull request gets `{:error, :untrusted}`.
+  fork's pull request, or a merge queue that may hold one, gets
+  `{:error, :untrusted}`.
   """
   def cache_grant(%{"pod_name" => pod, "node_name" => node}) do
     with {:ok, %WorkflowJob{provider: "github"} = job, :linux} <- executing_job(pod, node),
-         {:ok, %{same_repository: true}} <- Identity.resolve(job),
+         :ok <- grant_trust(job),
          grant when is_binary(grant) <-
            CacheGrant.mint(job.account_id, site: Sites.shard_storage_site(node), platform: :linux) do
       {:ok, grant}
     else
-      {:error, :pending} -> {:error, :pending}
-      {:ok, %{}} -> {:error, :untrusted}
+      {:error, reason} when reason in [:pending, :untrusted] -> {:error, reason}
       _ -> {:error, :unavailable}
     end
   end
 
   def cache_grant(_), do: {:error, :unavailable}
+
+  defp grant_trust(job) do
+    with {:ok, %{same_repository: true}} <- Identity.resolve(job),
+         :ok <- Identity.verify_merge_queue(job) do
+      :ok
+    else
+      {:error, :unavailable} ->
+        CacheGrant.log_refusal(job, :run_unavailable)
+        {:error, :unavailable}
+
+      {:error, reason} ->
+        CacheGrant.log_refusal(job, reason)
+        {:error, :untrusted}
+
+      {:ok, %{}} ->
+        CacheGrant.log_refusal(job, :not_same_repository)
+        {:error, :untrusted}
+    end
+  end
 
   @doc """
   Allocates, for one worker start of a sandbox session (a Claude Code session),

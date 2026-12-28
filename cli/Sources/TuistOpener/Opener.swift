@@ -3,6 +3,9 @@ import Foundation
 import Mockable
 import Path
 import TuistLogging
+#if os(Windows)
+    import WinSDK
+#endif
 
 enum OpeningError: FatalError, Equatable {
     case notFound(AbsolutePath)
@@ -59,7 +62,22 @@ public struct Opener: Opening {
     }
 
     public func open(target: String, wait: Bool) throws {
-        #if os(macOS) || os(Linux)
+        #if os(Windows)
+            try target.withCString(encodedAs: UTF16.self) { file in
+                var info = SHELLEXECUTEINFOW()
+                info.cbSize = DWORD(MemoryLayout.size(ofValue: info))
+                info.fMask = ULONG(SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI)
+                info.lpFile = file
+                info.nShow = Int32(SW_SHOWNORMAL)
+                guard ShellExecuteExW(&info) else {
+                    throw NSError(domain: "Win32", code: Int(GetLastError()))
+                }
+                if let process = info.hProcess {
+                    defer { CloseHandle(process) }
+                    if wait { WaitForSingleObject(process, INFINITE) }
+                }
+            }
+        #elseif os(macOS) || os(Linux)
             let process = Process()
             #if os(macOS)
                 process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
@@ -84,7 +102,7 @@ public struct Opener: Opening {
     }
 
     public func open(path: AbsolutePath, application: AbsolutePath, wait: Bool) throws {
-        #if os(macOS) || os(Linux)
+        #if os(macOS) || os(Linux) || os(Windows)
             let process = Process()
             #if os(macOS)
                 process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
@@ -93,8 +111,7 @@ public struct Opener: Opening {
                     arguments.insert("-W", at: 0)
                 }
                 process.arguments = arguments
-            #elseif os(Linux)
-                // On Linux, run the application directly with the file as argument
+            #else
                 process.executableURL = URL(fileURLWithPath: application.pathString)
                 process.arguments = [path.pathString]
             #endif

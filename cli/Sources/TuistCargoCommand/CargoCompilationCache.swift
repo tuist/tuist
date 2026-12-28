@@ -482,10 +482,15 @@ struct CargoCompilationCache { // swiftlint:disable:this type_body_length
                 try restored.write(to: temporary)
             } else {
                 // Cargo compares outputs with their dependencies. A copy preserves the blob's older retention time.
-                guard utimes(temporary.path, nil) == 0 else { return false }
+                guard CargoBlobStore.touch(temporary.path) else { return false }
             }
-            if file
-                .isExecutable { try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: temporary.path) }
+            #if !os(Windows)
+                if file
+                    .isExecutable
+                {
+                    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: temporary.path)
+                }
+            #endif
         }
         try Task.checkCancellation()
         guard try invocation.fingerprint() == invocation.key else { return false }

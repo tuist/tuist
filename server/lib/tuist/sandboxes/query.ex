@@ -1122,6 +1122,9 @@ defmodule Tuist.Sandboxes.Query do
        "The account already has a sandbox named `#{name}`: #{id}. Use it, or delete it to reuse the name."}
 
   defp describe(:not_found), do: {:not_found, "not_found", "Sandbox not found."}
+
+  # A create whose sandbox was deleted before it booted.
+  defp describe(:deleted), do: {:not_found, "not_found", "The sandbox was deleted while it was being created."}
   defp describe(:snapshot_not_found), do: {:not_found, "not_found", "Snapshot not found."}
   defp describe(:egress_policy_not_found), do: {:not_found, "not_found", "Egress policy not found."}
 

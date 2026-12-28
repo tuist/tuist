@@ -85,7 +85,9 @@ defmodule TuistWeb.BrowserTelemetryTest do
     for {version, os, width, height} <- [
           {"145.0.0.0", "Mac OS 10.15.7", "1366", "1366"},
           {"159.0.0.0", "Linux unknown", "1919", "992"},
-          {"148.0.0.0", "Windows 10", "1800", "1125"}
+          {"148.0.0.0", "Windows 10", "1800", "1125"},
+          {"111.0.0.0", "Windows 10", "1280", "720"},
+          {"138.0.0.0", "Linux unknown", "1280", "720"}
         ] do
       browser = %{
         "userAgent" => "Mozilla/5.0 Chrome/#{version}",

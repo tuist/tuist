@@ -67,6 +67,7 @@ defmodule TuistWeb.API.InvitationsController do
       ) do
     subject = Authentication.authenticated_subject(conn)
     role = Map.get(body, :role, "user")
+    inviter = inviter_from_subject(subject)
 
     organization = Accounts.get_organization_by_handle(organization_name)
 
@@ -84,16 +85,22 @@ defmodule TuistWeb.API.InvitationsController do
         |> put_status(:not_found)
         |> json(%{message: "Organization #{organization_name} was not found."})
 
-      Authorization.authorize(:invitation_create, subject, organization.account) != :ok or
-          (role == "admin" and Authorization.authorize(:admin_role_assign, subject, organization.account) != :ok) ->
+      not may_invite?(subject, role, organization.account) ->
         conn
         |> put_status(:forbidden)
         |> json(%{message: "The authenticated subject is not authorized to perform this action"})
 
-      is_nil(inviter_from_subject(subject)) ->
+      is_nil(inviter) ->
         conn
         |> put_status(:forbidden)
         |> json(%{message: "The authenticated subject is not authorized to perform this action"})
+
+      # An account token outlives its creator's role, but the invitation it
+      # sends in their name couldn't be accepted.
+      not may_invite?(inviter, role, organization.account) ->
+        conn
+        |> put_status(:forbidden)
+        |> json(%{message: "The creator of the token is no longer allowed to invite someone with this role."})
 
       !is_nil(
         Accounts.get_invitation_by_invitee_email_and_organization(
@@ -116,7 +123,6 @@ defmodule TuistWeb.API.InvitationsController do
         |> json(%{message: "The invitee email address is not a valid email address."})
 
       true ->
-        inviter = inviter_from_subject(subject)
         inviter_account = Accounts.get_account_from_user(inviter)
 
         result =
@@ -233,6 +239,11 @@ defmodule TuistWeb.API.InvitationsController do
         |> put_status(:no_content)
         |> json(%{})
     end
+  end
+
+  defp may_invite?(subject, role, account) do
+    Authorization.authorize(:invitation_create, subject, account) == :ok and
+      (role != "admin" or Authorization.authorize(:admin_role_assign, subject, account) == :ok)
   end
 
   defp inviter_from_subject(%User{} = user), do: user

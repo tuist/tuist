@@ -86,7 +86,9 @@ KURA_CONTROL_PLANE_CLIENT_SECRET="$(openssl rand -base64 32)"
 
 `KURA_TENANT_ID` 是永久的儲存體和對等身分，最初衍生自帳號的原始 handle。對於從未重新命名的帳號，它與目前的 handle 相符。 **帳號重新命名後保留其原始值**, 包括將取代節點或另一個節點新增至相同網格時。例如，將 `original` 至 `renamed` 會保留 `KURA_TENANT_ID=original` 在每個節點上。變更它會選擇不同的物件金鑰命名空間；重新命名帳號不會遷移已儲存的構件或對等身分。
 
-將 `<permanent-kura-tenant>` 在以下範例中替換為此值。重複使用現有正確設定之節點的租戶，或 `tenant_id` 註冊時傳回的。自行託管 Tuist 伺服器的營運人員可以檢查帳號的 `kura_tenant_id` 資料庫欄位。請勿從重新命名後帳號的 URL 推斷該值。
+啟用授權的節點也必須獲知新名稱，否則它會拒絕這兩個名稱的請求。在重新命名帳戶前，請先閱讀<.localized_link href="/guides/features/cache/self-hosting#authorize-requests">授權請求</.localized_link>。
+
+將以下範例中的 `<permanent-kura-tenant>` 替換為永久租戶，而非新名稱。請複用現有正確設定之節點的租戶，或註冊時返回的 `tenant_id`。自架 Tuist 伺服器的管理員可以檢查帳戶的 `kura_tenant_id` 資料庫欄位。請勿從重新命名後帳戶的 URL 推斷此值。
 
 使用有效的部署層級控制平面憑證時，註冊和對等探索會傳回 **409 Conflict** ，並帶有 `error: "tenant_mismatch"` 和 `expected_tenant_id` 如果節點提供與其永久租戶不同的目前或保留識別碼。它們不會註冊該節點，也不會靜默替換為不同的儲存身分。無效的憑證和未知的租戶仍會傳回 **401 Unauthorized** ，且不會揭露租戶。如果節點已經使用不同的租戶寫入資料，請在變更前檢閱其設定和儲存歷史記錄；錯誤回應不會執行儲存遷移。
 
@@ -337,7 +339,7 @@ volumes:
 
 ## 快取請求驗證 {#cache-auth}
 
-預設情況下，節點會將其 HTTP 快取 API 提供給網路上任何可連線的對象。若要求呼叫者提供有效的 Tuist 權杖，確保只有經過驗證的組織成員才能讀寫，請將節點指向您的 Tuist 伺服器。上述獨立設定即採用此方式。
+預設情況下，節點會將其 HTTP 快取 API 開放給網路中任何能存取它的對象。若要要求呼叫者提供有效的 Tuist 權杖，確保只有經過驗證的組織成員才能進行讀寫，請將節點指向你的 Tuist 伺服器。上述的獨立部署方式即採用此設定。若未設定以下任何一個變數，節點會拒絕執行 `tuist clean --remote`，因為它無法識別請求者身分，且後續版本將無法啟動。如果你的網路已經控制了誰能存取該節點，且你希望保持開放，請設定 `KURA_AUTH_ENABLED=false` 並保持 `KURA_AUTH_TUIST_URL` 未設定。這樣任何能存取該節點的人都可以清理快取。
 
 | 變數 | 值 |
 |---|---|

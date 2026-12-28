@@ -26,7 +26,7 @@ tuist organization create {account-handle}
 
 透過組織嘅身份驗證提供者進行認證並唔會自動賦予成員資格。組織嘅 <.localized_link href="/guides/integrations/authentication/sso#choose-an-enrollment-policy">單一登入註冊政策</.localized_link> 會決定來自其信任網域嘅用戶是否需要邀請，定係可以自動加入。
 
-管理員可以從儀表板邀請成員，或者使用 <.localized_link href="/cli/organization/invite">`tuist organization invite`</.localized_link>。傳遞 `--role admin` 或 `--role viewer` 可以在受邀者接受時賦予佢哋 `user` 以外嘅角色。
+管理員可以從儀表板或透過 <.localized_link href="/cli/organization/invite">`tuist organization invite`</.localized_link> 邀請成員。傳入 `--role admin` 或 `--role viewer`，可讓受邀者接受邀請時獲派 `user` 以外的角色。邀請只在發送者仍有權限邀請該角色時有效。若其角色變更，另一位管理員可以從 **成員**. 移除成員會刪除其發出的邀請。
 
 ### 角色 {#roles}
 

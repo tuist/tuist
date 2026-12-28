@@ -34,6 +34,9 @@ defmodule Tuist.Sandboxes.SimulatorWarmFloor do
   def for_platform(platform) when platform in [:android, :ios] do
     # A row is written once its create ends, so a cold one arrived
     # `duration_ms` before it.
+    #
+    # ClickHouse 25.7, the oldest supported release, binds no query parameters
+    # inside a window frame, so the frame's window is written into the query.
     query = """
     WITH creates AS (
       SELECT account_id, toUnixTimestamp(subtractMilliseconds(inserted_at, duration_ms)) AS ts
@@ -48,7 +51,7 @@ defmodule Tuist.Sandboxes.SimulatorWarmFloor do
     bursts AS (
       SELECT
         ts,
-        count() OVER (ORDER BY ts RANGE BETWEEN {burst_window_seconds:UInt32} PRECEDING AND CURRENT ROW) AS burst
+        count() OVER (ORDER BY ts RANGE BETWEEN #{Map.fetch!(@burst_window_seconds, platform)} PRECEDING AND CURRENT ROW) AS burst
       FROM creates
       WHERE account_id IN (
         SELECT account_id
@@ -67,7 +70,6 @@ defmodule Tuist.Sandboxes.SimulatorWarmFloor do
       history_days: @history_days,
       account_active_days: @account_active_days,
       active_within_hours: @active_within_hours,
-      burst_window_seconds: Map.fetch!(@burst_window_seconds, platform),
       burst_quantile: @burst_quantile
     }
 

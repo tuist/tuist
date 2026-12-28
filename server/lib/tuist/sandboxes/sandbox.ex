@@ -90,6 +90,7 @@ defmodule Tuist.Sandboxes.Sandbox do
     # Linux Orb's checkout tracks.
     field :repository, :string
     field :amp_creator_user_id, :string
+    field :amp_creator_verified_at, :utc_datetime
     field :amp_creator_username, :string
     field :amp_creator_name, :string
     field :amp_creator_email, :string

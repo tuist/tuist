@@ -33,7 +33,12 @@ defmodule TuistWeb.SignupProtectionTest do
     event = [:tuist, :authentication, :signup_domain_rejected]
     ref = TelemetryCapture.attach_event_handlers([event])
 
-    for {host, reason} <- [{"agentmail.to", :programmatic}, {"mailinator.com", :disposable}] do
+    for {host, reason} <- [
+          {"agentmail.to", :programmatic},
+          {"mailcat.ai", :programmatic},
+          {"sub.Mailcat.ai", :programmatic},
+          {"mailinator.com", :disposable}
+        ] do
       params = %{"user" => %{"email" => "person@#{host}"}}
 
       assert {:error, :unsupported_email} =

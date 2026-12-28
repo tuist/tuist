@@ -17,6 +17,8 @@ import TuistSupport
     import Glibc
 #elseif canImport(Musl)
     import Musl
+#elseif os(Windows)
+    import WinSDK
 #endif
 
 #if os(macOS)
@@ -590,14 +592,28 @@ struct RunCommandService {
                 try await fileSystem.move(from: unpacked, to: staging)
                 _ = try await executableEntryPoint(in: staging)
                 // Only a same-filesystem rename may publish a complete distribution.
-                if rename(staging.pathString, directory.pathString) != 0 {
-                    let code = errno
-                    guard code == EEXIST || code == ENOTEMPTY else {
-                        throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+                #if os(Windows)
+                    let moved = staging.pathString.withCString(encodedAs: UTF16.self) { source in
+                        directory.pathString.withCString(encodedAs: UTF16.self) { MoveFileW(source, $0) }
                     }
-                    _ = try await executableEntryPoint(in: directory)
-                    try await fileSystem.remove(staging)
-                }
+                    if !moved {
+                        let code = GetLastError()
+                        guard code == ERROR_ALREADY_EXISTS || code == ERROR_FILE_EXISTS else {
+                            throw NSError(domain: "Win32", code: Int(code))
+                        }
+                        _ = try await executableEntryPoint(in: directory)
+                        try await fileSystem.remove(staging)
+                    }
+                #else
+                    if rename(staging.pathString, directory.pathString) != 0 {
+                        let code = errno
+                        guard code == EEXIST || code == ENOTEMPTY else {
+                            throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+                        }
+                        _ = try await executableEntryPoint(in: directory)
+                        try await fileSystem.remove(staging)
+                    }
+                #endif
                 try? await unarchiver.delete()
                 try await fileSystem.remove(archivePath)
             } catch {
@@ -614,18 +630,27 @@ struct RunCommandService {
     }
 
     private static func execute(_ executable: AbsolutePath, arguments: [String]) throws {
-        var argv = ([executable.pathString] + arguments).map { strdup($0) } + [nil]
-        defer { argv.forEach { free($0) } }
-        // Swift concurrency workers can block signals; the preview must receive them normally.
-        var mask = sigset_t()
-        var previousMask = sigset_t()
-        sigemptyset(&mask)
-        let error = pthread_sigmask(SIG_SETMASK, &mask, &previousMask)
-        guard error == 0 else { throw POSIXError(POSIXErrorCode(rawValue: error) ?? .EIO) }
-        defer { pthread_sigmask(SIG_SETMASK, &previousMask, nil) }
-        // Replace the wrapper, preserving the terminal, process identity, environment and exit status.
-        execv(executable.pathString, &argv)
-        throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        #if os(Windows)
+            let process = Process()
+            process.executableURL = executable.url
+            process.arguments = arguments
+            try process.run()
+            process.waitUntilExit()
+            exit(process.terminationStatus)
+        #else
+            var argv = ([executable.pathString] + arguments).map { strdup($0) } + [nil]
+            defer { argv.forEach { free($0) } }
+            // Swift concurrency workers can block signals; the preview must receive them normally.
+            var mask = sigset_t()
+            var previousMask = sigset_t()
+            sigemptyset(&mask)
+            let error = pthread_sigmask(SIG_SETMASK, &mask, &previousMask)
+            guard error == 0 else { throw POSIXError(POSIXErrorCode(rawValue: error) ?? .EIO) }
+            defer { pthread_sigmask(SIG_SETMASK, &previousMask, nil) }
+            // Replace the wrapper, preserving the terminal, process identity, environment and exit status.
+            execv(executable.pathString, &argv)
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        #endif
     }
 
     // MARK: - Android

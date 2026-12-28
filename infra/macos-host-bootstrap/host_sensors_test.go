@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -13,7 +14,7 @@ import (
 // because it is the reader: a missing directory is a scrape error even on a
 // host that runs no sensors job.
 func TestRenderNodeExporterScript_ReadsTheHostSensorsTextfile(t *testing.T) {
-	out := renderNodeExporterScript()
+	out := renderNodeExporterScript(Config{})
 	created := false
 	for _, line := range strings.Split(out, "\n") {
 		if strings.HasPrefix(line, "sudo mkdir -p ") && strings.Contains(line, " "+hostSensorsDir) {
@@ -30,6 +31,22 @@ func TestRenderNodeExporterScript_ReadsTheHostSensorsTextfile(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Fatalf("node_exporter script missing %q\n%s", want, out)
 		}
+	}
+}
+
+func TestRenderNodeExporterScript_SignsTheBinaryBeforeStartingIt(t *testing.T) {
+	out := renderNodeExporterScript(Config{RepairMetricsJobs: true})
+	last := -1
+	for _, step := range []string{
+		"sudo tee /usr/local/bin/node_exporter ",
+		"sudo codesign --force --sign - /usr/local/bin/node_exporter\n",
+		"sudo launchctl bootstrap system ",
+	} {
+		at := strings.Index(out, step)
+		if at <= last {
+			t.Fatalf("node_exporter script must run %q after the previous step\n%s", step, out)
+		}
+		last = at
 	}
 }
 
@@ -127,5 +144,64 @@ func TestHostConfigHash_ChangesWithHostSensors(t *testing.T) {
 	rebuilt.HostSensorsBinary = []byte("sensors-v2")
 	if HostConfigHash(with) == HostConfigHash(rebuilt) {
 		t.Fatal("HostConfigHash must change when the sensors binary is re-baked")
+	}
+}
+
+// An unchanged job is only restarted, which never clears a launch constraint
+// launchd recorded for the old binary, so a refused job is registered again.
+func TestHostSensorsInstall_RegistersARefusedJobAgain(t *testing.T) {
+	const (
+		restart  = "launchctl kickstart"
+		remove   = "launchctl bootout"
+		register = "launchctl bootstrap"
+	)
+	for name, tc := range map[string]struct {
+		printed  string
+		repair   bool
+		failures string
+		want     []string
+	}{
+		"refused":                   {"last exit code = 78: EX_CONFIG", true, "0", []string{restart, remove, register}},
+		"refused at the next start": {"properties = needs LWCR update | has LWCR", true, "0", []string{restart, remove, register}},
+		"label still held":          {"last exit code = 78: EX_CONFIG", true, "2", []string{restart, remove, register, register, register}},
+		"never registers":           {"last exit code = 78: EX_CONFIG", true, "9", []string{restart, remove, register, register, register, register, register}},
+		"healthy":                   {"last exit code = 0", true, "0", []string{restart}},
+		"refused, not enabled":      {"last exit code = 78: EX_CONFIG", false, "0", []string{restart}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			bin := t.TempDir()
+			calls := filepath.Join(bin, "calls")
+			for tool, body := range map[string]string{
+				"sudo": `echo "$1 $2" >>"$CALLS"
+case "$1 $2" in
+"launchctl print") echo "	$PRINTED" ;;
+"launchctl bootstrap") [ "$(grep -c "launchctl bootstrap" "$CALLS")" -gt "$FAILURES" ] ;;
+esac`,
+				"cmp":   "exit 0",
+				"sleep": "exit 0",
+			} {
+				if err := os.WriteFile(filepath.Join(bin, tool), []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			cmd := exec.Command("bash", "-c", renderHostSensorsInstallScript(Config{RepairMetricsJobs: tc.repair}))
+			cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"), "CALLS="+calls, "PRINTED="+tc.printed, "FAILURES="+tc.failures)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("install: %v\n%s", err, out)
+			}
+			logged, err := os.ReadFile(calls)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, call := range strings.Split(strings.TrimSpace(string(logged)), "\n") {
+				if call == restart || call == remove || call == register {
+					got = append(got, call)
+				}
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Fatalf("launchctl calls = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }

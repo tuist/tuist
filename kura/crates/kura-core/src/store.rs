@@ -13,8 +13,8 @@ use std::{
 use arc_swap::{ArcSwap, ArcSwapOption};
 use bytes::Bytes;
 use rocksdb::{
-    BlockBasedOptions, Cache, ColumnFamily, ColumnFamilyDescriptor, DB, IteratorMode, Options,
-    ReadOptions, WriteBatch, WriteBufferManager, WriteOptions,
+    BlockBasedOptions, Cache, ColumnFamily, ColumnFamilyDescriptor, CompactOptions, DB,
+    IteratorMode, Options, ReadOptions, WriteBatch, WriteBufferManager, WriteOptions,
 };
 use serde::{Deserialize, Serialize};
 use sha2::Digest as _;
@@ -218,9 +218,21 @@ pub struct Store {
     /// after the clean-shutdown stamp.
     segment_reclamation_quiesced: AtomicBool,
     disk_pressure_reclamation: Mutex<PressureReclamation>,
-    /// Read-held by each reverse-reference backfill step and backfill index
-    /// build chunk while it writes; shutdown takes it for writing to wait for
-    /// the ones in flight.
+    /// Bytes RocksDB's table files may take on the data volume, or `None` when
+    /// the volume's size is unknown.
+    index_budget_bytes: Option<u64>,
+    /// Newest version the index budget has deleted. Replicated inline records
+    /// at or below it are not stored again.
+    index_floor_ms: AtomicU64,
+    /// While the index is due a trim, the version below which backfill waits
+    /// before adding inline records, else 0. See `refresh_index_admission`.
+    index_hold_ms: AtomicU64,
+    /// Set while the index is over budget and the volume has no room left for
+    /// a segment, so inline writes are refused.
+    index_writes_refused: AtomicBool,
+    /// Read-held by each reverse-reference backfill step, index budget page
+    /// and backfill index build chunk while it writes; shutdown takes it for
+    /// writing to wait for the ones in flight.
     background_batches: RwLock<()>,
     deferred_capacity_retirements: StdMutex<VecDeque<PressureRetirement>>,
     segment_pins: StdMutex<HashMap<String, Arc<SegmentPin>>>,
@@ -1628,10 +1640,23 @@ impl Store {
         );
 
         let sync_feed = load_sync_feed_state(&db, config.sync_feed_max_rows)?;
-        let segment_ring_limits = resolve_segment_ring_limits(
-            config.cas_capacity_bytes,
-            total_disk_bytes(&config.data_dir),
-        );
+        let disk_total_bytes = total_disk_bytes(&config.data_dir);
+        let segment_ring_limits =
+            resolve_segment_ring_limits(config.cas_capacity_bytes, disk_total_bytes);
+        let index_budget_bytes = disk_total_bytes
+            .map(|total| resolve_index_budget_bytes(total, segment_ring_limits.capacity_bytes()));
+        let index_floor_ms = db
+            .get_cf(
+                db.cf_handle(ROCKSDB_CF_KEY_VALUE)
+                    .ok_or_else(|| "missing key_value column family".to_string())?,
+                INDEX_FLOOR_KEY,
+            )
+            .map_err(|error| format!("failed to read index floor: {error}"))?
+            .and_then(|value| value.as_slice().try_into().ok().map(u64::from_be_bytes))
+            .unwrap_or(0);
+        io.metrics()
+            .update_index_budget_bytes(index_budget_bytes.unwrap_or(0));
+        io.metrics().update_index_floor_ms(index_floor_ms);
         tracing::info!(
             desired_old_segments = segment_ring_limits.desired_old_segments,
             desired_current_segments = segment_ring_limits.desired_current_segments,
@@ -1654,6 +1679,10 @@ impl Store {
             segment_reclamation_worker_running: AtomicBool::new(false),
             segment_reclamation_quiesced: AtomicBool::new(false),
             disk_pressure_reclamation: Mutex::new(PressureReclamation::default()),
+            index_budget_bytes,
+            index_floor_ms: AtomicU64::new(index_floor_ms),
+            index_hold_ms: AtomicU64::new(0),
+            index_writes_refused: AtomicBool::new(false),
             background_batches: RwLock::new(()),
             deferred_capacity_retirements: StdMutex::new(VecDeque::new()),
             segment_pins: StdMutex::new(HashMap::new()),
@@ -3777,6 +3806,7 @@ impl Store {
         spec: PersistArtifactSpec<'_>,
         bytes: &[u8],
     ) -> Result<PersistArtifactOutcome, String> {
+        self.check_index_headroom()?;
         // Read side of the namespace lock, held across this apply's tombstone
         // precheck and its commit. A delete taking the write side therefore
         // cannot commit its snapshot-scanned batch in between and leave this
@@ -3922,7 +3952,12 @@ impl Store {
                 });
             }
         }
-        if self.namespace_tombstone_blocks(spec.namespace_id, version_ms)? {
+        // The index budget's floor deletes by age as a tombstone does. Recipes
+        // are exempt because it never deletes them.
+        let trimmed = !spec.server_stamped
+            && self.below_index_floor(version_ms)
+            && !(spec.producer == ArtifactProducer::Reapi && is_recipe_key(spec.key));
+        if trimmed || self.namespace_tombstone_blocks(spec.namespace_id, version_ms)? {
             return Ok(InlineApplyPrecheck::Ignored {
                 outcome: PersistArtifactOutcome::IgnoredTombstone,
             });
@@ -5188,6 +5223,308 @@ impl Store {
         (!self.segment_reclamation_quiesced.load(Ordering::Acquire)).then_some(batch)
     }
 
+    /// Bytes of RocksDB's table files, including rows already deleted but not
+    /// yet compacted away.
+    fn index_file_bytes(&self) -> Result<u64, String> {
+        INDEX_COLUMN_FAMILIES.iter().try_fold(0_u64, |total, name| {
+            let bytes = self
+                .db
+                .property_int_value_cf(self.cf(name), "rocksdb.total-sst-files-size")
+                .map_err(|error| format!("failed to read index size: {error}"))?;
+            Ok(total.saturating_add(bytes.unwrap_or(0)))
+        })
+    }
+
+    /// Whether a replicated inline record is no newer than what the index
+    /// budget already deleted.
+    fn below_index_floor(&self, version_ms: u64) -> bool {
+        version_ms != 0 && version_ms <= self.index_floor_ms.load(Ordering::Acquire)
+    }
+
+    fn check_index_headroom(&self) -> Result<(), String> {
+        if !self.index_writes_refused.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        self.io
+            .metrics()
+            .record_capacity_shed(crate::metrics::shed_kind::DISK_FULL);
+        Err(format!(
+            "{DISK_FULL_MARKER}: the metadata index is over its budget and the volume is full"
+        ))
+    }
+
+    /// The oldest inline record's version, or 0 when the oldest rows of the
+    /// backfill index hold none.
+    fn oldest_inline_version_ms(&self) -> Result<u64, String> {
+        let page = self.backfill_index_page_ascending(
+            self.index_floor_ms.load(Ordering::Acquire),
+            None,
+            MAX_PEER_PAGE_ITEMS,
+            u64::MAX,
+            None,
+        )?;
+        Ok(page
+            .entries
+            .iter()
+            .find(|row| row.kind == BackfillRecordKind::InlineArtifact)
+            .map_or(0, |row| row.version_ms))
+    }
+
+    /// Paces a backfill that would add to an index due a trim. Only slows it:
+    /// skipping the record would lose it for good if compaction alone turns
+    /// out to make the room.
+    async fn wait_for_index_room(&self, version_ms: u64) {
+        let deadline = tokio::time::Instant::now() + INDEX_BACKFILL_WAIT;
+        while (self.index_writes_refused.load(Ordering::Acquire)
+            || version_ms < self.index_hold_ms.load(Ordering::Acquire))
+            && !self.below_index_floor(version_ms)
+            && tokio::time::Instant::now() < deadline
+        {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+    }
+
+    /// Decides whether backfill waits and inline writes are refused. Returns
+    /// whether the index is due a trim. Cheap enough to call every second.
+    pub fn refresh_index_admission(&self) -> Result<bool, String> {
+        let Some(budget) = self.index_budget_bytes else {
+            return Ok(false);
+        };
+        let index_bytes = self.index_file_bytes()?;
+        let over = index_bytes > index_trim_threshold(budget);
+        if !over {
+            self.index_hold_ms.store(0, Ordering::Release);
+        } else if self.index_hold_ms.load(Ordering::Acquire) == 0 {
+            // Older than everything held is not enough: a node refills from
+            // several peers at different depths, and the one behind adds
+            // records between the oldest held and now as fast as the trim
+            // deletes.
+            let history = now_ms().saturating_sub(INDEX_HOLD_HISTORY.as_millis() as u64);
+            self.index_hold_ms.store(
+                self.oldest_inline_version_ms()?.max(history),
+                Ordering::Release,
+            );
+        }
+        let refused = over
+            && self
+                .available_segment_disk_bytes()
+                .is_some_and(|available| available < segment_rotation_required_bytes(1));
+        if self.index_writes_refused.swap(refused, Ordering::AcqRel) != refused {
+            tracing::warn!(
+                refused,
+                index_bytes,
+                budget,
+                "index write admission changed"
+            );
+        }
+        Ok(over)
+    }
+
+    /// Keeps RocksDB within its share of the volume by deleting the oldest
+    /// inline records. Segment eviction bounds only the rows that belong to
+    /// segments, so without this the inline records grow until they fill the
+    /// disk.
+    ///
+    /// Deleting a row frees nothing until compaction drops it, so a round
+    /// compacts after it deletes. It also compacts first when earlier
+    /// deletions are still outstanding (a round cut short by a restart, or
+    /// segment evictions): measured with them included, the index would look
+    /// fuller than it is and lose more records than it has to.
+    ///
+    /// Blocking, for minutes on a large index. Returns the records deleted.
+    pub fn enforce_index_budget(&self) -> Result<u64, String> {
+        let Some(budget) = self.index_budget_bytes else {
+            return Ok(0);
+        };
+        let threshold = index_trim_threshold(budget);
+        let mut index_bytes = self.index_file_bytes()?;
+        // The trim walks the backfill index, which has to list every record.
+        if index_bytes <= threshold || !self.backfill_index_built() {
+            return Ok(0);
+        }
+        if self.index_has_outstanding_deletions()? {
+            self.compact_index()?;
+            index_bytes = self.index_file_bytes()?;
+            if index_bytes <= threshold {
+                return Ok(0);
+            }
+        }
+        let deleted = self.trim_oldest_inline_records(budget / 100 * INDEX_TRIM_TARGET_PERCENT)?;
+        if deleted > 0 {
+            self.compact_index()?;
+            tracing::info!(
+                deleted,
+                budget,
+                index_bytes_before = index_bytes,
+                index_bytes_after = self.index_file_bytes()?,
+                floor_ms = self.index_floor_ms.load(Ordering::Acquire),
+                "trimmed the metadata index to its budget"
+            );
+        }
+        Ok(deleted)
+    }
+
+    /// Deletes inline records oldest first until compacting them away would
+    /// leave the index at about `target` bytes, counting what is written while
+    /// it runs. Chunk recipes stay: they leave with their chunks.
+    fn trim_oldest_inline_records(&self, target: u64) -> Result<u64, String> {
+        let mut after: Option<Vec<u8>> = None;
+        let mut freed = 0_u64;
+        let mut deleted = 0_u64;
+        while self.index_file_bytes()? > target.saturating_add(freed) {
+            // Everything older was deleted by an earlier round.
+            let page = self.backfill_index_page_ascending(
+                self.index_floor_ms.load(Ordering::Acquire),
+                after.as_deref(),
+                INDEX_TRIM_PAGE_ROWS,
+                u64::MAX,
+                None,
+            )?;
+            let Some(next) = page.next_after else {
+                break;
+            };
+            after = Some(next);
+            let rows: Vec<_> = page
+                .entries
+                .into_iter()
+                .filter(|row| row.kind == BackfillRecordKind::InlineArtifact)
+                .collect();
+            if rows.is_empty() {
+                continue;
+            }
+            // Read from disk before taking the write locks, not under them.
+            for row in &rows {
+                self.manifest_from_db(&row.record_id)?;
+                self.inline_bytes(&row.record_id)?;
+            }
+            let Some(admitted) = self.begin_background_batch() else {
+                break;
+            };
+            let batch_started = std::time::Instant::now();
+            let mut stripes: Vec<_> = rows
+                .iter()
+                .map(|row| self.artifact_write_lock_index(&row.record_id))
+                .collect();
+            stripes.sort_unstable();
+            stripes.dedup();
+            // Ascending, like the backfill group commit.
+            let guards: Vec<_> = stripes
+                .into_iter()
+                .map(|stripe| self.artifact_write_locks[stripe].blocking_lock())
+                .collect();
+            let mut batch = WriteBatch::default();
+            let mut manifests = Vec::with_capacity(rows.len());
+            let mut floor = self.index_floor_ms.load(Ordering::Acquire);
+            for row in &rows {
+                floor = floor.max(row.version_ms.min(now_ms()));
+                match self.manifest_from_db(&row.record_id)? {
+                    Some(manifest)
+                        if manifest_version_ms(&manifest) == row.version_ms
+                            && backfill_record_kind(&manifest) == row.kind =>
+                    {
+                        freed = freed.saturating_add(manifest.size);
+                        manifests.push(manifest);
+                    }
+                    // Superseded or already gone: only the row is left.
+                    _ => batch.delete_cf(
+                        self.cf(ROCKSDB_CF_KEY_VALUE),
+                        backfill_index_key(row.version_ms, row.kind, &row.record_id),
+                    ),
+                }
+            }
+            self.stage_artifact_metadata_deletes(&mut batch, &manifests)?;
+            // The keys being deleted stand in for the size of their rows.
+            freed = freed.saturating_add(batch.size_in_bytes() as u64);
+            // In the same batch, so a restart cannot forget the floor and
+            // let a refill bring back what this deletes.
+            batch.put_cf(
+                self.cf(ROCKSDB_CF_KEY_VALUE),
+                INDEX_FLOOR_KEY,
+                floor.to_be_bytes(),
+            );
+            self.write_batch_with_durability(
+                batch,
+                "index budget deletes",
+                ApplyDurability::DeferredBatch,
+            )?;
+            // Still under the locks, so a replicated copy waiting for one
+            // sees the floor that deleted its record.
+            self.index_floor_ms.store(floor, Ordering::Release);
+            self.note_artifact_metadata_deleted(&manifests);
+            drop(guards);
+            drop(admitted);
+            deleted += manifests.len() as u64;
+            self.io
+                .metrics()
+                .record_index_trimmed_records(manifests.len() as u64);
+            self.io.metrics().update_index_floor_ms(floor);
+            self.refresh_index_admission()?;
+            // Leaves writers the locks for as long as the batch wanted them.
+            std::thread::sleep(batch_started.elapsed());
+        }
+        Ok(deleted)
+    }
+
+    fn index_has_outstanding_deletions(&self) -> Result<bool, String> {
+        let files = self
+            .db
+            .live_files()
+            .map_err(|error| format!("failed to list index files: {error}"))?;
+        let (entries, deletions) = files.iter().fold((0_u64, 0_u64), |(entries, dels), file| {
+            (entries + file.num_entries, dels + file.num_deletions)
+        });
+        Ok(deletions > entries / 100)
+    }
+
+    /// Compacts the index so deleted rows give their space back. Runs in
+    /// slices of a few files, so it needs little spare disk, lets automatic
+    /// compactions run alongside, and stops soon after shutdown asks it to.
+    fn compact_index(&self) -> Result<(), String> {
+        let mut options = CompactOptions::default();
+        options.set_exclusive_manual_compaction(false);
+        for name in INDEX_COLUMN_FAMILIES {
+            self.db
+                .flush_cf(self.cf(name))
+                .map_err(|error| format!("failed to flush {name}: {error}"))?;
+            let files: Vec<_> = self
+                .db
+                .live_files()
+                .map_err(|error| format!("failed to list index files: {error}"))?
+                .into_iter()
+                .filter(|file| file.column_family_name == name)
+                .collect();
+            let bottom = files.iter().map(|file| file.level).max();
+            let mut starts: Vec<_> = files
+                .into_iter()
+                .filter(|file| Some(file.level) == bottom)
+                .filter_map(|file| file.start_key)
+                .collect();
+            starts.sort_unstable();
+            let mut bounds: Vec<Option<Vec<u8>>> = vec![None];
+            bounds.extend(
+                starts
+                    .into_iter()
+                    .step_by(INDEX_COMPACTION_SLICE_FILES)
+                    .skip(1)
+                    .map(Some),
+            );
+            bounds.push(None);
+            for slice in bounds.windows(2) {
+                if self.segment_reclamation_quiesced.load(Ordering::Acquire) {
+                    return Ok(());
+                }
+                self.db.compact_range_cf_opt(
+                    self.cf(name),
+                    slice[0].as_deref(),
+                    slice[1].as_deref(),
+                    &options,
+                );
+                self.refresh_index_admission()?;
+            }
+        }
+        Ok(())
+    }
+
     /// A supervised, request-independent worker owns pressure cleanup. The
     /// pending retirement lives in Store so errors or task cancellation resume
     /// that same file before considering another live segment. Startup's orphan
@@ -5282,10 +5619,12 @@ impl Store {
                 recovery.no_progress_at = None;
                 return Ok(true);
             }
-            if recovery
-                .no_progress_at
-                .is_some_and(|previous| available <= previous)
-            {
+            // No net gain means either that readers still hold the unlinked
+            // file or that other writes took what it freed. Growing metadata
+            // looks like the second, so a further drop earns another segment.
+            if recovery.no_progress_at.is_some_and(|previous| {
+                available <= previous && previous - available < DISK_PRESSURE_RETRY_DROP_BYTES
+            }) {
                 return Ok(false);
             }
             recovery.no_progress_at = None;
@@ -7489,6 +7828,8 @@ impl Store {
         origin_region: Option<&str>,
         content_sha256: Option<&str>,
     ) -> Result<BackfillStageOutcome, String> {
+        self.wait_for_index_room(version_ms).await;
+        self.check_index_headroom()?;
         let spec = PersistArtifactSpec {
             producer,
             namespace_id,
@@ -9107,7 +9448,17 @@ impl Store {
             return Ok(());
         }
         let mut batch = WriteBatch::default();
-        let mut ids = Vec::with_capacity(manifests.len());
+        self.stage_artifact_metadata_deletes(&mut batch, manifests)?;
+        self.write_batch_sync(batch, "artifact metadata deletes")?;
+        self.note_artifact_metadata_deleted(manifests);
+        Ok(())
+    }
+
+    fn stage_artifact_metadata_deletes(
+        &self,
+        batch: &mut WriteBatch,
+        manifests: &[ArtifactManifest],
+    ) -> Result<(), String> {
         for manifest in manifests {
             batch.delete_cf(
                 self.cf(ROCKSDB_CF_MANIFESTS),
@@ -9146,7 +9497,7 @@ impl Store {
                 // outlive it. Read before the KEY_VALUE delete above commits.
                 if let Some(action_result_bytes) = self.inline_bytes(&manifest.artifact_id)? {
                     self.stage_action_cache_blob_refs_delete(
-                        &mut batch,
+                        batch,
                         &manifest.namespace_id,
                         &manifest.artifact_id,
                         &action_result_bytes,
@@ -9158,7 +9509,7 @@ impl Store {
                 && let Some(recipe_bytes) = self.inline_bytes(&manifest.artifact_id)?
             {
                 self.stage_chunk_recipe_refs_delete(
-                    &mut batch,
+                    batch,
                     &manifest.namespace_id,
                     &manifest.artifact_id,
                     &manifest.key,
@@ -9171,10 +9522,16 @@ impl Store {
                     segment_artifact_index_key(segment_id, &manifest.artifact_id).as_bytes(),
                 );
             }
-            self.stage_backfill_index_delete(&mut batch, manifest);
-            ids.push(manifest.artifact_id.clone());
+            self.stage_backfill_index_delete(batch, manifest);
         }
-        self.write_batch_sync(batch, "artifact metadata deletes")?;
+        Ok(())
+    }
+
+    fn note_artifact_metadata_deleted(&self, manifests: &[ArtifactManifest]) {
+        let ids: Vec<_> = manifests
+            .iter()
+            .map(|manifest| manifest.artifact_id.clone())
+            .collect();
         self.remove_manifest_cache_keys(&ids);
         self.record_action_cache_removals(
             manifests
@@ -9185,7 +9542,6 @@ impl Store {
                         .map(|removal| (manifest.namespace_id.clone(), removal))
                 }),
         );
-        Ok(())
     }
 
     /// Walks the manifest keyspace and deletes action-cache records, plus
@@ -10242,6 +10598,10 @@ impl Store {
             return Ok(self
                 .namespace_tombstone_version(record_id)?
                 .is_some_and(|local_version_ms| local_version_ms >= version_ms));
+        }
+        // Trimmed for the index budget: fetching it would only discard it.
+        if kind == BackfillRecordKind::InlineArtifact && self.below_index_floor(version_ms) {
+            return Ok(true);
         }
         let Some(manifest) = self.manifest(record_id)? else {
             return Ok(false);
@@ -12912,10 +13272,61 @@ fn segment_rotation_required_bytes(incoming_size: u64) -> u64 {
         .saturating_mul(SEGMENT_FREE_SPACE_MARGIN)
 }
 
+/// How far free space must fall after an eviction without a net gain before
+/// another segment is evicted. A quarter segment frees space faster than the
+/// writes consuming it, and bounds what is evicted while unlinked files stay
+/// open: at most one segment per step down to a full volume.
+const DISK_PRESSURE_RETRY_DROP_BYTES: u64 = MAX_SEGMENT_BYTES / 4;
+
 /// Free bytes reclamation restores: what a rotation requires plus two segments,
 /// so pressure is relieved before a rotation is refused.
 fn segment_headroom_target_bytes(incoming_size: u64) -> u64 {
     segment_rotation_required_bytes(incoming_size).saturating_add(2 * MAX_SEGMENT_BYTES)
+}
+
+const INDEX_FLOOR_KEY: &str = "index_budget/floor";
+
+/// The column families `enforce_index_budget` counts and compacts. The others
+/// hold bounded queues and state.
+const INDEX_COLUMN_FAMILIES: [&str; 5] = [
+    ROCKSDB_CF_MANIFESTS,
+    ROCKSDB_CF_KEY_VALUE,
+    ROCKSDB_CF_NAMESPACE_ARTIFACTS,
+    ROCKSDB_CF_SEGMENT_ARTIFACTS,
+    ROCKSDB_CF_ACTION_CACHE_INDEX,
+];
+
+/// The least of the volume the index may take, for volumes too small to hold
+/// the ring, the eviction headroom and an index side by side. Segment eviction
+/// makes the room there.
+const INDEX_BUDGET_MIN_DISK_PERCENT: u64 = 10;
+/// Trimming starts a little below the budget, because the index keeps growing
+/// while a round deletes and compacts.
+const INDEX_TRIM_THRESHOLD_PERCENT: u64 = 95;
+/// Where a round stops. A compaction rewrites much of the index, so each round
+/// has to free enough to make the next one rare.
+const INDEX_TRIM_TARGET_PERCENT: u64 = 90;
+/// Records deleted per batch, and so per hold of their write locks.
+const INDEX_TRIM_PAGE_ROWS: usize = 64;
+const INDEX_COMPACTION_SLICE_FILES: usize = 8;
+/// Per record. A refused one then fails its pass, which lists the peer again
+/// from the start.
+const INDEX_BACKFILL_WAIT: Duration = Duration::from_secs(30);
+/// Records older than this wait for a trim to finish. Newer ones do not, so a
+/// round does not delay what other regions are writing.
+const INDEX_HOLD_HISTORY: Duration = Duration::from_secs(60 * 60);
+
+/// What the volume has left for RocksDB once the segment ring is full and
+/// eviction has its headroom.
+fn resolve_index_budget_bytes(disk_total_bytes: u64, ring_capacity_bytes: u64) -> u64 {
+    disk_total_bytes
+        .saturating_sub(ring_capacity_bytes)
+        .saturating_sub(segment_headroom_target_bytes(1))
+        .max(disk_total_bytes / 100 * INDEX_BUDGET_MIN_DISK_PERCENT)
+}
+
+fn index_trim_threshold(budget: u64) -> u64 {
+    budget / 100 * INDEX_TRIM_THRESHOLD_PERCENT
 }
 
 /// Components `Store::data_dir_usage_bytes` reports, in order.
@@ -26295,6 +26706,249 @@ mod tests {
         }
     }
 
+    async fn apply_old_record(store: &Store, key: &str, version_ms: u64) -> ArtifactApplyOutcome {
+        let bytes: Vec<u8> = (0..4096).map(|_| rand::random()).collect();
+        store
+            .apply_replicated_inline_artifact_from_bytes(
+                ArtifactProducer::Xcode,
+                "budget",
+                key,
+                "application/octet-stream",
+                &bytes,
+                version_ms,
+                None,
+                None,
+            )
+            .await
+            .unwrap()
+    }
+
+    async fn index_budget_round(store: &Arc<Store>) -> u64 {
+        let store = store.clone();
+        tokio::task::spawn_blocking(move || store.enforce_index_budget())
+            .await
+            .unwrap()
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn index_budget_deletes_the_oldest_inline_records_and_keeps_refills_from_restoring_them()
+    {
+        const RECORDS: u64 = 3000;
+        let (_temp, config, mut store) = temp_store();
+        store.index_budget_bytes = Some(8 * 1024 * 1024);
+        let store = Arc::new(store);
+        store.run_backfill_index_build().unwrap();
+        let has = |store: &Store, key: &str| {
+            let id = artifact_storage_id(ArtifactProducer::Xcode, "test-tenant", "budget", key);
+            store.manifest(&id).unwrap().is_some() && store.inline_bytes(&id).unwrap().is_some()
+        };
+
+        // Older than every inline record, but neither is the budget's to delete.
+        let segment = store
+            .apply_replicated_artifact_from_bytes(
+                ArtifactProducer::Xcode,
+                "budget",
+                "file",
+                "application/octet-stream",
+                b"file",
+                1,
+            )
+            .await
+            .unwrap();
+        assert_eq!(segment, ArtifactApplyOutcome::Applied);
+        let chunk = reapi_digest(0xa1, 5);
+        persist_reapi_blob(&store, "acme", &chunk, b"hello").await;
+        let blob = reapi_digest(0xcc, 5);
+        let recipe_name = recipe_key(&format!("{}/{}", blob.hash, blob.size_bytes));
+        let recipe = ChunkedBlobRecipe::new(
+            &blob,
+            vec![chunk],
+            reapi::chunking_function::Value::Unknown as i32,
+        )
+        .unwrap()
+        .encode();
+        store
+            .apply_replicated_inline_artifact_from_bytes(
+                ArtifactProducer::Reapi,
+                "acme",
+                &recipe_name,
+                "application/x-protobuf",
+                &recipe,
+                2,
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+        for index in 0..RECORDS {
+            apply_old_record(&store, &format!("key-{index}"), 1000 + index).await;
+        }
+        // Written again since, with its old index row left behind.
+        apply_old_record(&store, "key-0", 1_000_000).await;
+        store
+            .insert_backfill_index_row_for_testing(
+                1000,
+                BackfillRecordKind::InlineArtifact,
+                &artifact_storage_id(ArtifactProducer::Xcode, "test-tenant", "budget", "key-0"),
+                Some(4096),
+            )
+            .unwrap();
+        for name in INDEX_COLUMN_FAMILIES {
+            store.db.flush_cf(store.cf(name)).unwrap();
+        }
+        assert!(store.refresh_index_admission().unwrap());
+
+        let deleted = index_budget_round(&store).await;
+        assert!(!store.refresh_index_admission().unwrap(), "still over");
+        assert_eq!(index_budget_round(&store).await, 0);
+        // About 12 MiB down to 7.2 MiB: neither a token trim nor a wipe.
+        assert!((900..1500).contains(&deleted), "deleted {deleted}");
+        assert!(has(&store, "key-0"), "the rewritten record must stay");
+        for index in 1..RECORDS {
+            assert_eq!(
+                has(&store, &format!("key-{index}")),
+                index > deleted,
+                "key-{index} of {deleted} deleted"
+            );
+        }
+        assert!(
+            store
+                .artifact_exists(ArtifactProducer::Xcode, "budget", "file")
+                .await
+                .unwrap()
+        );
+        assert!(
+            store
+                .artifact_exists(ArtifactProducer::Reapi, "acme", &recipe_name)
+                .await
+                .unwrap()
+        );
+
+        drop(store);
+        let reopened = reopen_store(&config);
+        let id = artifact_storage_id(ArtifactProducer::Xcode, "test-tenant", "budget", "key-9");
+        let covered = |kind, version_ms| {
+            reopened
+                .backfill_locally_covered(kind, &id, version_ms)
+                .unwrap()
+        };
+        assert!(covered(BackfillRecordKind::InlineArtifact, 1009));
+        assert!(!covered(BackfillRecordKind::SegmentArtifact, 1009));
+        assert!(!covered(BackfillRecordKind::InlineArtifact, 2_000_000));
+        apply_old_record(&reopened, "key-9", 1009).await;
+        assert!(!has(&reopened, "key-9"), "a refill restored a trimmed key");
+        apply_old_record(&reopened, "key-9", 2_000_000).await;
+        assert!(has(&reopened, "key-9"));
+    }
+
+    #[tokio::test]
+    async fn inline_writes_are_refused_only_while_the_index_is_over_budget_on_a_full_volume() {
+        let (_temp, _config, mut store) = temp_store();
+        let free = Arc::new(AtomicU64::new(0));
+        let observed = free.clone();
+        store.disk_available_override = Some(Arc::new(move || observed.load(Ordering::Acquire)));
+        store.index_budget_bytes = Some(1 << 30);
+        apply_old_record(&store, "first", 1000).await;
+        store.db.flush_cf(store.cf(ROCKSDB_CF_KEY_VALUE)).unwrap();
+        let write = || {
+            store.persist_inline_artifact_from_bytes(
+                ArtifactProducer::Xcode,
+                "budget",
+                "client",
+                "application/json",
+                b"{}",
+            )
+        };
+
+        store.refresh_index_admission().unwrap();
+        write().await.expect("the index is within its budget");
+        store.index_budget_bytes = Some(100);
+        let write = || {
+            store.persist_inline_artifact_from_bytes(
+                ArtifactProducer::Xcode,
+                "budget",
+                "client",
+                "application/json",
+                b"{}",
+            )
+        };
+        store.refresh_index_admission().unwrap();
+        assert!(write().await.unwrap_err().contains(DISK_FULL_MARKER));
+        free.store(
+            MAX_SEGMENT_BYTES * SEGMENT_FREE_SPACE_MARGIN,
+            Ordering::Release,
+        );
+        store.refresh_index_admission().unwrap();
+        write().await.expect("the volume has room again");
+    }
+
+    #[tokio::test]
+    async fn backfill_waits_to_add_history_to_an_over_budget_index() {
+        let (_temp, _config, mut store) = temp_store();
+        store.run_backfill_index_build().unwrap();
+        apply_old_record(&store, "held", 5000).await;
+        store.db.flush_cf(store.cf(ROCKSDB_CF_KEY_VALUE)).unwrap();
+        store.index_budget_bytes = Some(100);
+        assert!(store.refresh_index_admission().unwrap());
+        let stage = |key: &'static str, version_ms| {
+            let store = &store;
+            async move {
+                let mut batch = BackfillApplyBatch::default();
+                store
+                    .stage_backfill_inline_apply(
+                        &mut batch,
+                        ArtifactProducer::Xcode,
+                        "budget",
+                        key,
+                        "application/octet-stream",
+                        b"body",
+                        version_ms,
+                        None,
+                        None,
+                        None,
+                    )
+                    .await
+                    .unwrap()
+            }
+        };
+
+        let fresh = tokio::time::timeout(Duration::from_secs(5), stage("fresh", now_ms())).await;
+        assert_eq!(fresh.unwrap(), BackfillStageOutcome::Staged);
+        let mut older = std::pin::pin!(stage("older", 4999));
+        // Newer than the oldest held: another peer's pass got further back.
+        let mut behind = std::pin::pin!(stage("behind", 5001));
+        assert!(
+            tokio::time::timeout(Duration::from_secs(1), async {
+                tokio::select! { _ = &mut older => {}, _ = &mut behind => {} }
+            })
+            .await
+            .is_err(),
+            "history must wait for the trim"
+        );
+        store.index_floor_ms.store(5000, Ordering::Release);
+        let older = tokio::time::timeout(Duration::from_secs(5), older).await;
+        assert_eq!(older.unwrap(), BackfillStageOutcome::Converged);
+        // As `refresh_index_admission` does once the index is back under.
+        store.index_hold_ms.store(0, Ordering::Release);
+        let behind = tokio::time::timeout(Duration::from_secs(5), behind).await;
+        assert_eq!(behind.unwrap(), BackfillStageOutcome::Staged);
+    }
+
+    #[test]
+    fn index_budget_is_what_the_ring_leaves_and_never_vanishes_on_small_volumes() {
+        const GIB: u64 = 1 << 30;
+        assert_eq!(
+            resolve_index_budget_bytes(500 * GIB, 400 * GIB),
+            98 * GIB,
+            "the volume less the ring and two GiB of eviction headroom"
+        );
+        assert_eq!(
+            resolve_index_budget_bytes(8 * GIB, 6 * GIB),
+            8 * GIB / 100 * 10
+        );
+    }
+
     #[tokio::test]
     async fn disk_pressure_stops_after_no_progress_until_available_space_increases() {
         let (_temp, _config, mut store) = temp_store_with(|config| {
@@ -26311,6 +26965,38 @@ mod tests {
         free.store(MAX_SEGMENT_BYTES, Ordering::Release);
         assert!(!store.reclaim_segment_headroom(1).await.unwrap());
         assert_eq!(store.segment_state_snapshot().generations.len(), 6);
+        assert_eq!(
+            read_manifest_bytes(&store, manifests.last().unwrap()).await,
+            b"payload"
+        );
+    }
+
+    #[tokio::test]
+    async fn disk_pressure_keeps_evicting_while_other_writes_consume_the_freed_space() {
+        let (_temp, _config, mut store) = temp_store_with(|config| {
+            config.cas_capacity_bytes = Some(12 * MAX_SEGMENT_BYTES);
+        });
+        let manifests = seed_pressure_segments(&store, 8).await;
+        let free = Arc::new(AtomicU64::new(3 * MAX_SEGMENT_BYTES));
+        let observed = free.clone();
+        store.disk_available_override = Some(Arc::new(move || observed.load(Ordering::Acquire)));
+        let segments = |store: &Store| store.segment_state_snapshot().generations.len();
+
+        // Metadata growth takes what the eviction frees: no net gain.
+        assert!(!store.reclaim_segment_headroom(1).await.unwrap());
+        assert_eq!(segments(&store), 7);
+        // A small further drop must not cost a segment per pass.
+        free.fetch_sub(1024 * 1024, Ordering::AcqRel);
+        for _ in 0..10 {
+            assert!(!store.reclaim_segment_headroom(1).await.unwrap());
+        }
+        assert_eq!(segments(&store), 7);
+        // Sustained growth must be answered before the volume is full.
+        free.fetch_sub(MAX_SEGMENT_BYTES / 2, Ordering::AcqRel);
+        for _ in 0..10 {
+            assert!(!store.reclaim_segment_headroom(1).await.unwrap());
+        }
+        assert_eq!(segments(&store), 6);
         assert_eq!(
             read_manifest_bytes(&store, manifests.last().unwrap()).await,
             b"payload"

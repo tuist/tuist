@@ -31,11 +31,13 @@ service:
     hostname: symptoms-production
 
 postgresql:
-  # Production writes about 1.8 GB a day, about 62 GB at the 35-day
-  # retention (see values.yaml). 20Gi filled on 2026-12-04 and stopped the
-  # primary ("no free disk space for WALs"). CNPG grows volumes in place but
-  # never shrinks them.
-  storageSize: 100Gi
+  # 20Gi filled on 2026-12-04 and 100Gi on 2026-12-28, each time stopping
+  # the primary ("no free disk space for WALs"). The second fill came from
+  # quiet entities that stayed expected forever and wrote about 3.7 GB a
+  # day, fixed in the pipeline; their rows age out with the 35-day
+  # retention, so usage should level off near the ~105 GB reached. CNPG grows
+  # volumes in place but never shrinks them.
+  storageSize: 150Gi
   backup:
     destinationPath: s3://tuist-prod-pg-backups/symptoms
 

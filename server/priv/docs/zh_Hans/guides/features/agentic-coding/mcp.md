@@ -422,8 +422,8 @@ tuist auth login --url https://tuist.dev
 | `list_runner_job_steps` | 检查单个作业的步骤名称、耗时和结果。 | `account_handle`, `workflow_job_id` |
 | `list_runner_job_metrics` | 检查单个作业的 CPU、内存、磁盘、网络和内存溢出事件。 | `account_handle`, `workflow_job_id` |
 | `list_runner_job_logs` | 列出持续集成运行器作业捕获的最多 500 行日志。 | `account_handle`, `workflow_job_id` |
-| `start_remote_build` | 在账户的 runner 上构建或测试已推送到其关联 GitHub 仓库的某个提交的项目，例如 `tuist xcodebuild --remote` (`action` 为 `build` 或 `test`，以及 `scheme`）和 `tuist gradle --remote` (`action` 为 `gradle`，以及 `arguments`）所执行的操作，并返回任务。构建的应用会成为私有 Preview；Gradle 构建会将其 APK 与最新的 Tuist 版本共享。需要账户管理员权限或 `account:remote_builds:write` 作用域。 | `account_handle`, `project_handle`, `action`, `commit_sha` |
-| `run_runner_job_command` | 在已认领或正在运行的运行器作业的虚拟机中，以作业用户身份通过作业的交互式 Shell 运行 bash 命令，并返回其退出状态和最多 64 KiB 的输出。超时时间为 `timeout_seconds` （默认 30，最多 120）。当有人在作业上打开终端时会被拒绝；关闭终端后，会先等待最多 60 秒让其重新连接。需要具有交互式运行器访问权限的已登录账户成员；每次调用都会被记录。 | `account_handle`, `workflow_job_id`, `command` |
+| `start_remote_build` | 在账户的 runner 上构建或测试已推送到其关联 GitHub 仓库的某个提交的项目，例如 `tuist xcodebuild --remote` (`action` 为 `build` 或 `test`，以及 `scheme`）和 `tuist gradle --remote` (`action` `gradle`（使用 `arguments`）执行的操作，并返回任务。构建完成的应用会成为私有 Preview；Gradle 构建会将其 APK 共享至最新的 Tuist 版本。此操作需要账户管理员权限或 `account:remote_builds:write` 作用域；仅当调用者为管理员或拥有所有项目访问权限的 `account:runners:write` 令牌时，构建才会接收账户的构建密钥。 | `account_handle`, `project_handle`, `action`, `commit_sha` |
+| `run_runner_job_command` | 在已认领或正在运行的 Runner 任务的虚拟机中，以该任务的用户身份，通过其交互式 shell 执行 bash 命令，并返回退出状态及最多 64 KiB 的输出。超过 `timeout_seconds` 后超时（默认 30 秒，最多 120 秒）。若有人在该任务上打开了终端，则拒绝执行；终端关闭后，会先等待最多 60 秒供其重新连接。接收账户密钥的远程构建将被拒绝。调用者必须是已登录且拥有交互式 Runner 访问权限的账户成员；所有调用均会被记录。 | `account_handle`, `workflow_job_id`, `command` |
 | `list_runner_workflows` | 列出账户的持续集成工作流汇总。 | `account_handle` |
 | `list_runner_profiles` | 列出账户的持续集成运行器配置，包含每个配置的 `runs-on` 标签。 | `account_handle` |
 | `get_runner_catalog` | 列出运行器配置可使用的机器规格和 Xcode 版本。 | `account_handle` |

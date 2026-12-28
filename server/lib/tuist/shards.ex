@@ -36,6 +36,10 @@ defmodule Tuist.Shards do
   @max_suite_parallelism_factor 256.0
   @concurrency_shard_runs 50
   @parallelism_module_runs 20
+  # A module run whose suites' summed durations reach no more than this multiple of its wall clock ran
+  # them one after another.
+  @serial_concurrency_max 1.5
+  @mode_module_runs 5
   @nested_jvm_class_regex ~r/^(?<class>[\p{L}_][\p{L}\p{N}_.]*)\$[\p{L}\p{N}_$]+$/u
   # The created plan, or `{:error, :selection_unavailable}` when its impact run
   # can't be read yet (`plan_inputs/3`), which the client should retry.
@@ -48,13 +52,13 @@ defmodule Tuist.Shards do
 
   defp create_shard_plan(project, params, inputs, opts) do
     reference = Map.fetch!(params, :reference)
-    {granularity, units, concurrency, timing_data, test_impact_run_id} = inputs
+    {granularity, units, concurrency, timing_data, test_impact_run_id, parallelism} = inputs
 
     units_with_durations =
       units
       |> assign_durations(timing_data, granularity)
       |> fold_nested_classes(granularity)
-      |> scale_by_module_parallelism(project, granularity)
+      |> scale_by_module_parallelism(project, granularity, parallelism)
 
     units_with_modes = with_execution_modes(units_with_durations, params, concurrency)
 
@@ -176,7 +180,12 @@ defmodule Tuist.Shards do
 
         %{durations: durations} ->
           units = durations |> Map.keys() |> Enum.sort() |> reject_skipped_suites(project, params)
-          {"suite", units, nil, durations, run_id}
+          # The selection prices tests by their averages over every run, which carry no execution
+          # mode, so only the concurrency they are divided by follows the mode the plan's runs take.
+          modules = units |> Enum.map(&suite_module/1) |> Enum.uniq()
+          history = fetch_module_parallelism(project, modules, plan_branches(project, params))
+          factors = for {module, %{factor: factor}} when is_number(factor) <- history, into: %{}, do: {module, factor}
+          {"suite", units, nil, durations, run_id, factors}
       end
     else
       {:error, :unavailable} -> {:error, :selection_unavailable}
@@ -187,11 +196,24 @@ defmodule Tuist.Shards do
 
   defp default_plan_inputs(project, params) do
     granularity = Map.get(params, :granularity, "module")
-    branches = if granularity == "suite", do: suite_inventory_branches(project, params), else: []
-    units = resolve_units(project, params, granularity, branches)
-    concurrency = module_concurrency(project, params, granularity, units)
-    timing_data = fetch_timing_data(project, granularity, units, timing_estimate(concurrency), branches)
-    {granularity, units, concurrency, timing_data, nil}
+
+    case granularity do
+      "suite" ->
+        plan_branches = plan_branches(project, params)
+        branches = suite_inventory_branches(project, plan_branches)
+        units = resolve_units(project, params, granularity, branches)
+        history = fetch_module_parallelism(project, units |> Enum.map(&suite_module/1) |> Enum.uniq(), plan_branches)
+        modes = for {module, %{mode: mode}} when is_binary(mode) <- history, into: %{}, do: {module, mode}
+        timing_data = fetch_timing_data(project, granularity, units, :p90, branches, modes)
+        factors = for {module, %{factor: factor}} when is_number(factor) <- history, into: %{}, do: {module, factor}
+        {granularity, units, nil, timing_data, nil, factors}
+
+      _ ->
+        units = resolve_units(project, params, granularity, [])
+        concurrency = module_concurrency(project, params, granularity, units)
+        timing_data = fetch_timing_data(project, granularity, units, timing_estimate(concurrency), [], %{})
+        {granularity, units, concurrency, timing_data, nil, nil}
+    end
   end
 
   # Shards report right after they run, which can be seconds after the plan was created.
@@ -875,12 +897,15 @@ defmodule Tuist.Shards do
     {branch_units ++ any_branch_units, Enum.reject(without_branch_history, &MapSet.member?(resolved_by_fallback, &1))}
   end
 
-  defp suite_inventory_branches(project, params) do
-    [
-      Map.get(params, :git_branch),
-      build_run_git_branch(project, Map.get(params, :build_run_id)),
-      project.default_branch
-    ]
+  # The branches the plan's tests are built from: the one the client names, then the build's.
+  defp plan_branches(project, params) do
+    [Map.get(params, :git_branch), build_run_git_branch(project, Map.get(params, :build_run_id))]
+    |> Enum.reject(&blank?/1)
+    |> Enum.uniq()
+  end
+
+  defp suite_inventory_branches(project, plan_branches) do
+    (plan_branches ++ [project.default_branch])
     |> Enum.reject(&blank?/1)
     |> Enum.uniq()
   end
@@ -1059,9 +1084,9 @@ defmodule Tuist.Shards do
     from(t in Test, where: t.project_id == ^project_id and t.submission_auth == "network_trusted", select: t.id)
   end
 
-  defp fetch_timing_data(_project, _granularity, [], _estimate, _branches), do: %{}
+  defp fetch_timing_data(_project, _granularity, [], _estimate, _branches, _modes), do: %{}
 
-  defp fetch_timing_data(project, "module", modules, estimate, _branches) do
+  defp fetch_timing_data(project, "module", modules, estimate, _branches, _modes) do
     cutoff = DateTime.add(DateTime.utc_now(), -@timing_lookback_days, :day)
 
     from(mr in TestModuleRun,
@@ -1083,7 +1108,10 @@ defmodule Tuist.Shards do
   # branch keeps running the suite as it was. Pooled, their runs outnumber the branch's, so the P90
   # stays at the old duration until those runs age out of the lookback window, and the plan keeps
   # giving the suite a shard of its own after it has stopped taking that long.
-  defp fetch_timing_data(project, "suite", units, :p90, branches) do
+  #
+  # Modules whose plan knows the mode they run in (`fetch_module_parallelism/3`) are priced only from
+  # their runs in that mode; the rest, and any suite with no run in that mode, as described above.
+  defp fetch_timing_data(project, "suite", units, :p90, branches, modes) when modes == %{} do
     cutoff = DateTime.add(DateTime.utc_now(), -@timing_lookback_days, :day)
     modules = units |> Enum.map(&suite_module/1) |> Enum.uniq()
 
@@ -1124,6 +1152,117 @@ defmodule Tuist.Shards do
       durations = Map.new(durations)
       {name, round_timing_duration(Enum.find_value(branches ++ [""], &Map.get(durations, &1)))}
     end)
+  end
+
+  # A serial run reports each suite's own duration; a parallel one reports durations stretched by
+  # the suites around it, often by an order of magnitude. Pooled, a module that runs serially on one
+  # branch and in parallel on others gets a P90 from its parallel runs and a concurrency from
+  # whichever mode its latest runs happen to be in, and the two don't describe the same runs. So
+  # each module's suites are priced from its runs in the mode the plan's runs take, classified as in
+  # `fetch_module_parallelism/3`. The quantiles read physical rows, as the pooled query does.
+  defp fetch_timing_data(project, "suite", units, :p90, branches, modes) do
+    cutoff = DateTime.add(DateTime.utc_now(), -@timing_lookback_days, :day)
+    modules = units |> Enum.map(&suite_module/1) |> Enum.uniq()
+    {target_modules, target_modes} = modes |> Enum.sort() |> Enum.unzip()
+
+    query = """
+    WITH module_runs AS (
+      SELECT id, name, argMax(duration, inserted_at) AS module_duration,
+        argMax(execution_mode, inserted_at) AS recorded_mode
+      FROM test_module_runs
+      WHERE project_id = {project_id:Int64}
+        AND is_ci = true
+        AND ran_at >= {cutoff:DateTime64(6)}
+        AND name IN {modules:Array(String)}
+        AND test_run_id NOT IN (#{network_test_run_ids_sql()})
+      GROUP BY id, name
+    ),
+    run_modes AS (
+      SELECT m.id AS module_run_id, m.name AS module_name,
+        #{run_mode_sql("m.recorded_mode", "t.suites", "t.suites_duration", "m.module_duration")} AS run_mode,
+        transform(m.name, {target_modules:Array(String)}, {target_modes:Array(String)}, '') AS target_mode
+      FROM module_runs AS m
+      LEFT JOIN (#{suite_totals_sql()}) AS t ON t.test_module_run_id = m.id
+    )
+    SELECT
+      concat(rm.module_name, '/', sr.name) AS unit,
+      if(has({branches:Array(String)}, sr.git_branch), sr.git_branch, '') AS branch,
+      quantile({timing_quantile:Float64})(sr.duration) AS duration,
+      countIf(rm.run_mode != '' AND rm.run_mode = rm.target_mode) AS matched_runs,
+      quantileIf({timing_quantile:Float64})(sr.duration, rm.run_mode != '' AND rm.run_mode = rm.target_mode) AS matched_duration
+    FROM test_suite_runs AS sr
+    INNER JOIN run_modes AS rm ON sr.test_module_run_id = rm.module_run_id
+    WHERE sr.project_id = {project_id:Int64}
+      AND sr.is_ci = true
+      AND sr.ran_at >= {cutoff:DateTime64(6)}
+      AND concat(rm.module_name, '/', sr.name) IN {units:Array(String)}
+    GROUP BY unit, branch
+    """
+
+    params = %{
+      project_id: project.id,
+      timing_quantile: @timing_quantile,
+      cutoff: cutoff,
+      modules: modules,
+      units: units,
+      branches: branches,
+      target_modules: target_modules,
+      target_modes: target_modes,
+      serial_concurrency_max: @serial_concurrency_max
+    }
+
+    {:ok, %{rows: rows}} = ClickHouseRepo.query(query, params)
+    order = branches ++ [""]
+
+    rows
+    |> Enum.group_by(fn [unit | _] -> unit end, fn [_unit, branch, duration, matched_runs, matched] ->
+      {branch, {duration, matched_runs, matched}}
+    end)
+    |> Map.new(fn {unit, by_branch} ->
+      by_branch = Map.new(by_branch)
+
+      matched =
+        Enum.find_value(order, fn branch ->
+          case Map.get(by_branch, branch) do
+            {_duration, runs, matched} when runs > 0 -> matched
+            _ -> nil
+          end
+        end)
+
+      pooled = Enum.find_value(order, fn branch -> with {duration, _, _} <- Map.get(by_branch, branch), do: duration end)
+      {unit, round_timing_duration(matched || pooled)}
+    end)
+  end
+
+  # How a module run executed its suites: as the client recorded it, else as its suites' summed
+  # durations over the module's wall clock measure it. Serial runs measure about 1 (0.4 to 0.8 when
+  # the wall clock carries setup); parallel ones measure the number of suites they overlapped, from
+  # 2 into the hundreds for Swift Testing. A run with one suite measures nothing.
+  defp run_mode_sql(recorded, suites, suites_duration, module_duration) do
+    """
+    multiIf(#{recorded} IN ('parallel', 'serial'), #{recorded},
+      #{suites} > 1 AND #{module_duration} > 0,
+      if(#{suites_duration} / #{module_duration} <= {serial_concurrency_max:Float64}, 'serial', 'parallel'),
+      '')
+    """
+  end
+
+  # Each module run's suite count and summed suite durations, for `run_mode_sql/4`, over the
+  # `module_runs` CTE of the query it goes in. A duplicate suite row would double a serial run's total,
+  # so the sum is scaled by the share of distinct ids among the run's rows: a duplicate repeats its
+  # row's duration, so this is the sum over one row per id, without the per-id grouping that holds
+  # every suite row of the lookback window in memory at once. `uniq` counts exactly up to 65,536 ids,
+  # far more suites than a module run has.
+  defp suite_totals_sql do
+    """
+    SELECT test_module_run_id, sum(duration) * uniq(id) / count() AS suites_duration, uniq(id) AS suites
+    FROM test_suite_runs
+    WHERE project_id = {project_id:Int64}
+      AND is_ci = true
+      AND ran_at >= {cutoff:DateTime64(6)}
+      AND test_module_run_id IN (SELECT id FROM module_runs)
+    GROUP BY test_module_run_id
+    """
   end
 
   defp select_timing(query, :p90),
@@ -1184,15 +1323,16 @@ defmodule Tuist.Shards do
   # project, in 28 of 73 modules), so such a floor priced highly concurrent modules several times
   # above what their shard spends on them. A module's wall clock tracks its summed suite durations
   # divided by its concurrency, for the whole inventory and for part of it alike.
-  defp scale_by_module_parallelism(units_with_durations, _project, "module"), do: units_with_durations
+  defp scale_by_module_parallelism(units_with_durations, _project, "module", _factors), do: units_with_durations
 
-  defp scale_by_module_parallelism(units_with_durations, project, "suite") do
-    units_by_module = Enum.group_by(units_with_durations, fn {name, _duration} -> suite_module(name) end)
-
+  defp scale_by_module_parallelism(units_with_durations, project, "suite", factors) do
     factors =
-      units_by_module
-      |> Map.keys()
-      |> then(&fetch_module_parallelism(project, &1))
+      factors ||
+        units_with_durations
+        |> Enum.map(fn {name, _duration} -> suite_module(name) end)
+        |> Enum.uniq()
+        |> then(&fetch_module_parallelism(project, &1, []))
+        |> Map.new(fn {module, %{factor: factor}} -> {module, factor} end)
 
     Enum.map(units_with_durations, fn {name, duration} ->
       case Map.get(factors, suite_module(name)) do
@@ -1217,9 +1357,13 @@ defmodule Tuist.Shards do
   # counting physical rows would inflate a module's suite total, and a duplicate on the module side
   # multiplies through the join into every one of its suites. Both sides are folded back to one row
   # per id before the join, so neither aggregate can see a duplicate.
-  defp fetch_module_parallelism(_project, []), do: %{}
+  #
+  # Returns each module's `factor` and the `mode` its plan's runs take, nil when it can't be told.
+  # Without the plan's branches nothing says which mode its runs take, so every module is measured
+  # as above, whatever mode its runs were in.
+  defp fetch_module_parallelism(_project, [], _plan_branches), do: %{}
 
-  defp fetch_module_parallelism(project, modules) do
+  defp fetch_module_parallelism(project, modules, []) do
     query = """
     WITH module_runs AS (
       SELECT name, id, argMax(duration, inserted_at) AS module_duration, max(ran_at) AS last_ran_at
@@ -1264,10 +1408,96 @@ defmodule Tuist.Shards do
 
     {:ok, %{rows: rows}} = ClickHouseRepo.query(query, params)
 
-    Map.new(rows, fn [name, factor] ->
-      {name, factor |> max(@min_parallelism_factor) |> min(@max_suite_parallelism_factor)}
+    Map.new(rows, fn [name, factor] -> {name, %{mode: nil, factor: clamp_suite_parallelism(factor)}} end)
+  end
+
+  # A module that runs serially on one branch and in parallel on another, as when a branch records
+  # per-test coverage evidence one suite at a time, has latest runs in either mode depending on which
+  # branch ran last, and its median flips between them within a few runs, from tens to below 1, which
+  # can price small modules far above their duration and keep a large module whole on one shard.
+  # Each run is classified by the mode the client recorded, else by its measured concurrency
+  # (`run_mode_sql/4`). The mode the plan's runs take is the majority of the latest classified runs on
+  # the plan's own branches, else, for a branch other than the default with no classified run yet, on
+  # the other branches but the default. The concurrency is then the median of the module's latest
+  # runs in that mode, and, when the mode is unknown or none of its runs measured anything, of its
+  # latest runs whatever the mode, as above.
+  defp fetch_module_parallelism(project, modules, plan_branches) do
+    query = """
+    WITH module_runs AS (
+      SELECT name, id, argMax(duration, inserted_at) AS module_duration, max(ran_at) AS last_ran_at,
+        argMax(execution_mode, inserted_at) AS recorded_mode, argMax(git_branch, inserted_at) AS run_branch
+      FROM test_module_runs
+      WHERE project_id = {project_id:Int64}
+        AND is_ci = true
+        AND ran_at >= {cutoff:DateTime64(6)}
+        AND name IN {modules:Array(String)}
+        AND test_run_id NOT IN (#{network_test_run_ids_sql()})
+      GROUP BY name, id
+    ),
+    suite_totals AS (#{suite_totals_sql()}),
+    classified AS (
+      SELECT m.name AS module_name, m.last_ran_at AS run_ran_at,
+        s.suites > 1 AND m.module_duration > 0 AS measured,
+        s.suites_duration / m.module_duration AS concurrency,
+        #{run_mode_sql("m.recorded_mode", "s.suites", "s.suites_duration", "m.module_duration")} AS run_mode,
+        if(run_mode = '', 0,
+          multiIf(indexOf({branches:Array(String)}, m.run_branch) > 0, indexOf({branches:Array(String)}, m.run_branch),
+            {other_branches:Bool} AND m.run_branch != {default_branch:String}, length({branches:Array(String)}) + 1,
+            0)) AS priority
+      FROM module_runs AS m
+      LEFT JOIN suite_totals AS s ON s.test_module_run_id = m.id
+    ),
+    ranked AS (
+      SELECT module_name, measured, concurrency, run_mode, priority,
+        row_number() OVER (PARTITION BY module_name, measured ORDER BY run_ran_at DESC) AS measured_rank,
+        row_number() OVER (PARTITION BY module_name, measured, run_mode ORDER BY run_ran_at DESC) AS mode_rank,
+        row_number() OVER (PARTITION BY module_name, priority ORDER BY run_ran_at DESC) AS priority_rank,
+        minIf(priority, priority > 0) OVER (PARTITION BY module_name) AS best_priority
+      FROM classified
+    )
+    SELECT module_name,
+      if(countIf(measured AND measured_rank <= {runs:UInt32}) > 0,
+        toFloat64(medianIf(concurrency, measured AND measured_rank <= {runs:UInt32})), NULL) AS factor,
+      if(countIf(measured AND run_mode = 'serial' AND mode_rank <= {runs:UInt32}) > 0,
+        toFloat64(medianIf(concurrency, measured AND run_mode = 'serial' AND mode_rank <= {runs:UInt32})), NULL) AS serial_factor,
+      if(countIf(measured AND run_mode = 'parallel' AND mode_rank <= {runs:UInt32}) > 0,
+        toFloat64(medianIf(concurrency, measured AND run_mode = 'parallel' AND mode_rank <= {runs:UInt32})), NULL) AS parallel_factor,
+      countIf(priority > 0 AND priority = best_priority AND priority_rank <= {mode_runs:UInt32} AND run_mode = 'serial') AS serial_votes,
+      countIf(priority > 0 AND priority = best_priority AND priority_rank <= {mode_runs:UInt32} AND run_mode = 'parallel') AS parallel_votes
+    FROM ranked
+    GROUP BY module_name
+    """
+
+    default_branch = project.default_branch || ""
+
+    params = %{
+      project_id: project.id,
+      cutoff: DateTime.add(DateTime.utc_now(), -@timing_lookback_days, :day),
+      modules: modules,
+      runs: @parallelism_module_runs,
+      mode_runs: @mode_module_runs,
+      branches: plan_branches,
+      other_branches: default_branch not in plan_branches,
+      default_branch: default_branch,
+      serial_concurrency_max: @serial_concurrency_max
+    }
+
+    {:ok, %{rows: rows}} = ClickHouseRepo.query(query, params)
+
+    Map.new(rows, fn [name, factor, serial_factor, parallel_factor, serial_votes, parallel_votes] ->
+      {mode, matched} =
+        cond do
+          serial_votes > parallel_votes -> {"serial", serial_factor}
+          parallel_votes > serial_votes -> {"parallel", parallel_factor}
+          true -> {nil, nil}
+        end
+
+      factor = matched || factor
+      {name, %{mode: mode, factor: factor && clamp_suite_parallelism(factor)}}
     end)
   end
+
+  defp clamp_suite_parallelism(factor), do: factor |> max(@min_parallelism_factor) |> min(@max_suite_parallelism_factor)
 
   # `scale_by_module_parallelism/3` handles a runner that executes a module's suites concurrently while
   # modules run one after another. ExUnit sits a level above: it runs `async: true` modules alongside

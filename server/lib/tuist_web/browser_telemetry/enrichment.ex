@@ -75,6 +75,12 @@ defmodule TuistWeb.BrowserTelemetry.Enrichment do
       {"148.0.0.0", platform, "1800", "1125"} when platform in ["Windows 10", "Mac OS 10.15.7", "Linux unknown"] ->
         "suspected"
 
+      {"111.0.0.0", "Windows 10", "1280", "720"} ->
+        "suspected"
+
+      {"138.0.0.0", "Linux unknown", "1280", "720"} ->
+        "suspected"
+
       _ ->
         "unknown"
     end

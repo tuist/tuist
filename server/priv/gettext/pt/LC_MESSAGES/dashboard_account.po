@@ -382,7 +382,7 @@ msgstr "Olá %{name}, você pode redefinir sua senha clicando no botão abaixo:"
 msgid "If you didn't make this request, feel free to ignore this email."
 msgstr "Se você não fez esta solicitação, sinta-se à vontade para ignorar este e-mail."
 
-#: lib/tuist_web/live/accept_invitation_live.ex:228
+#: lib/tuist_web/live/accept_invitation_live.ex:246
 #, elixir-autogen, elixir-format
 msgid "Invitation not found"
 msgstr "Convite não encontrado"
@@ -1062,7 +1062,7 @@ msgstr "OAuth2"
 msgid "This invitation is addressed to %{email}. Log out and sign in with that account to accept it."
 msgstr "Este convite é endereçado a %{email}. Encerre a sessão e inicie sessão com essa conta para o aceitar."
 
-#: lib/tuist_web/live/accept_invitation_live.ex:237
+#: lib/tuist_web/live/accept_invitation_live.ex:255
 #, elixir-autogen, elixir-format
 msgid "We could not find the invitation you are trying to accept. Please ask the inviter to send a new invitation."
 msgstr "Não foi possível encontrar o convite que está tentando aceitar. Peça ao remetente para enviar um novo convite."
@@ -1102,7 +1102,7 @@ msgstr "Copiar token"
 msgid "Created"
 msgstr "Criado"
 
-#: lib/tuist_web/live/accept_invitation_live.ex:256
+#: lib/tuist_web/live/accept_invitation_live.ex:275
 #, elixir-autogen, elixir-format
 msgid "Dashboard"
 msgstr "Painel"
@@ -4350,3 +4350,13 @@ msgstr "Os membros fazem login com contas do Google deste domínio. Novos usuár
 #, elixir-autogen, elixir-format
 msgid "Only an admin can change another admin's role or remove them."
 msgstr "Somente um administrador pode alterar a função de outro administrador ou removê-lo."
+
+#: lib/tuist_web/live/accept_invitation_live.ex:228
+#, elixir-autogen, elixir-format
+msgid "Invitation no longer valid"
+msgstr "Convite não é mais válido"
+
+#: lib/tuist_web/live/accept_invitation_live.ex:237
+#, elixir-autogen, elixir-format
+msgid "The person who invited you can no longer invite people with this role. Please ask an admin of the organization to resend the invitation."
+msgstr "A pessoa que o convidou já não pode convidar pessoas com essa função. Por favor, peça a um administrador da organização para reenviar o convite."

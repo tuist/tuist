@@ -283,7 +283,7 @@ tuist account tokens create account-handle \
 | `project:admin:read` | プロジェクトとその設定を読み取る |
 | `project:admin:write` | プロジェクトの作成、更新、削除。プロジェクトの作成には、すべてのプロジェクトへのアクセス権を持つトークンが必要です。 |
 | `project:cache:read` | キャッシュされたバイナリのダウンロード |
-| `project:cache:write` | キャッシュされたバイナリのアップロード |
+| `project:cache:write` | キャッシュ済みバイナリのアップロードとリモートキャッシュのクリーンアップ |
 | `project:bundles:read` | バンドルの表示 |
 | `project:bundles:write` | バンドルのアップロード |
 | `project:tests:read` | テスト結果の読み取り |
@@ -296,6 +296,8 @@ tuist account tokens create account-handle \
 ### スコープグループ {#scope-groups}
 
 スコープグループは、複数の関連するスコープを単一の識別子で付与する便利な方法です。スコープグループを使用すると、含まれるすべての個別のスコープが自動的に展開されて適用されます。
+
+`ci` グループと CI OIDC 認証ではリモートキャッシュの読み書きができます。2027年1月4日以降はクリーンアップができなくなるため、CI パイプラインから `tuist clean --remote` を削除してください。`tuist cache` は不足分のみをアップロードします。意図的にクリーンアップを行う場合は、プロジェクトトークン、または `project:cache:write` スコープを付与して作成したアカウントトークンを使用してください。
 
 | スコープグループ | 含まれるスコープ |
 | --- | --- |

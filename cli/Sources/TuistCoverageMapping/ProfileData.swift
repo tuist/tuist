@@ -4,7 +4,9 @@
     import Crypto
 #endif
 import Foundation
-#if !canImport(Darwin)
+#if os(Windows)
+    import CWindowsZlib
+#elseif !canImport(Darwin)
     import ZIPFoundation
 #endif
 
@@ -148,6 +150,27 @@ public enum ProfileData {
         guard data.count > 2 else { return nil }
         #if canImport(Darwin)
             return try? (data.dropFirst(2) as NSData).decompressed(using: .zlib) as Data
+        #elseif os(Windows)
+            guard let size = uInt(exactly: data.count) else { return nil }
+            var stream = z_stream()
+            guard inflateInit_(&stream, ZLIB_VERSION, Int32(MemoryLayout<z_stream>.size)) == Z_OK else { return nil }
+            defer { inflateEnd(&stream) }
+            return data.withUnsafeBytes { input in
+                stream.next_in = UnsafeMutablePointer(mutating: input.bindMemory(to: Bytef.self).baseAddress)
+                stream.avail_in = size
+                var result = Data()
+                var buffer = [UInt8](repeating: 0, count: 64 * 1024)
+                while true {
+                    let status = buffer.withUnsafeMutableBufferPointer { output in
+                        stream.next_out = output.baseAddress
+                        stream.avail_out = uInt(output.count)
+                        return CWindowsZlib.inflate(&stream, Z_NO_FLUSH)
+                    }
+                    result.append(contentsOf: buffer.prefix(buffer.count - Int(stream.avail_out)))
+                    if status == Z_STREAM_END { return result }
+                    guard status == Z_OK else { return nil }
+                }
+            }
         #else
             let deflated = Data(data.dropFirst(2))
             var inflated = Data()

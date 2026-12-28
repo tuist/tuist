@@ -1,6 +1,7 @@
 defmodule Tuist.RunnersTest do
   use TuistTestSupport.Cases.DataCase, async: true
 
+  import ExUnit.CaptureLog
   import Mimic
   import TuistTestSupport.Fixtures.AccountsFixtures
 
@@ -1023,6 +1024,69 @@ defmodule Tuist.RunnersTest do
         assert {:ok, %{cache_signing_grant: grant}} = Runners.dispatch_for_sa("tuist-runners", "pod-1")
         assert grant == if(unquote(trusted?), do: "signed-grant")
         if unquote(asks_github?), do: assert_received(:asked_github), else: refute_received(:asked_github)
+      end
+    end
+
+    # GitHub names the repository as a merge group's head even when the group
+    # builds a fork's pull request; only the queued pull requests tell.
+    for {name, stored?, head_repository, grant} <- [
+          {"gives the repository's own merge queue the grant", true, 123, "signed-grant"},
+          {"withholds the grant from a merge queue that holds a fork's pull request", true, 456, nil},
+          {"withholds the grant from a fork's queued pull request when only GitHub's API has the run", false, 456, nil},
+          {"withholds the grant from a merge queue it can't read", true, :unavailable, nil}
+        ] do
+      test name do
+        account = account_fixture()
+        parent = String.duplicate("b", 40)
+        queue_ref = "gh-readonly-queue/main/pr-7-#{parent}"
+
+        candidate =
+          account
+          |> candidate_with_label("tuist-default")
+          |> Map.merge(%{
+            provider: "github",
+            repository: "acme/app",
+            workflow_run_id: 7_001,
+            run_attempt: 2,
+            head_branch: queue_ref
+          })
+
+        stub_dispatch_path(account, candidate, self())
+        repository = %{"id" => 123, "full_name" => "acme/app", "default_branch" => "main"}
+
+        run = %{
+          "id" => 7_001,
+          "run_attempt" => 2,
+          "event" => "merge_group",
+          "head_branch" => queue_ref,
+          "head_repository" => %{"id" => 123, "full_name" => "acme/app"},
+          "repository" => repository
+        }
+
+        if unquote(stored?) do
+          Repo.insert!(%WorkflowRun{account_id: account.id, workflow_run_id: 7_001, run_attempt: 2, run: run})
+        end
+
+        stub(GitHubClient, :get_workflow_run, fn %{run_id: 7_001} -> {:ok, run} end)
+        stub(GitHubClient, :get_repository, fn _, "acme/app" -> {:ok, repository} end)
+        stub(GitHubClient, :compare_commits, fn %{base: ^parent, head: "main"} -> {:ok, %{"status" => "ahead"}} end)
+
+        stub(GitHubClient, :get_pull_request, fn %{pr_number: 7} ->
+          case unquote(head_repository) do
+            :unavailable -> {:error, :server_error}
+            id -> {:ok, %{"head" => %{"repo" => %{"id" => id}}}}
+          end
+        end)
+
+        stub(CacheGrant, :mint, fn _account_id, _opts -> "signed-grant" end)
+
+        log =
+          capture_log(fn ->
+            assert {:ok, %{cache_signing_grant: grant}} = Runners.dispatch_for_sa("tuist-runners", "pod-1")
+            assert grant == unquote(grant)
+          end)
+
+        assert log =~ "refused for run 7001 of acme/app: merge_queue_" == (unquote(grant) == nil)
       end
     end
 

@@ -1129,6 +1129,19 @@ defmodule Tuist.ShardsTest do
                "AppTests/Suite3" => 5_000,
                "AppTests/Suite4" => 5_000
              }
+
+      # A plan that names its branch classifies the run by the same totals, so a doubled total would
+      # also measure it at 4.
+      branch_result =
+        Shards.create_shard_plan(project, %{
+          reference: "deduplicated-branch",
+          git_branch: project.default_branch,
+          test_suites: ["AppTests/Suite1", "AppTests/Suite2", "AppTests/Suite3", "AppTests/Suite4"],
+          granularity: "suite",
+          shard_total: 1
+        })
+
+      assert Map.values(planned_suite_durations(branch_result.plan)) == List.duplicate(5_000, 4)
     end
 
     test "ignores concurrency measured from a module run with a single suite" do
@@ -1162,6 +1175,61 @@ defmodule Tuist.ShardsTest do
 
       [assignment] = result.shard_assignments
       assert assignment["estimated_duration_ms"] == 40_000
+    end
+
+    test "prices a module that runs serially on one branch and in parallel on another from runs in the plan's mode" do
+      project = ProjectsFixtures.project_fixture()
+      now = NaiveDateTime.utc_now()
+
+      module_run = fn branch, module_duration, suite_duration, ran_at ->
+        RunsFixtures.test_fixture(
+          project_id: project.id,
+          is_ci: true,
+          git_branch: branch,
+          ran_at: ran_at,
+          test_modules: [
+            %{
+              name: "AppTests",
+              status: "success",
+              duration: module_duration,
+              test_cases: [],
+              test_suites:
+                Enum.map(1..4, fn index ->
+                  %{name: "Suite#{index}", status: "success", duration: suite_duration}
+                end)
+            }
+          ]
+        )
+      end
+
+      # The default branch ran the suites in parallel (each reporting 40s in a 10s module) until it
+      # switched to running them one after another (5s each, 20s module). A feature branch still runs
+      # them in parallel. No run records its mode, so it is told by measured concurrency.
+      for day <- 1..10, do: module_run.(project.default_branch, 10_000, 40_000, NaiveDateTime.add(now, -day - 5, :day))
+      for day <- 1..3, do: module_run.("feature", 10_000, 40_000, NaiveDateTime.add(now, -day - 1, :day))
+      for hour <- 1..11, do: module_run.(project.default_branch, 20_000, 5_000, NaiveDateTime.add(now, -hour, :hour))
+
+      RunsFixtures.optimize_test_runs()
+
+      plan = fn reference, branch ->
+        Shards.create_shard_plan(project, %{
+          reference: reference,
+          git_branch: branch,
+          test_suites: Enum.map(1..4, fn index -> "AppTests/Suite#{index}" end),
+          granularity: "suite",
+          shard_total: 1
+        })
+      end
+
+      # The default branch's serial runs price each suite at its own 5s. Pooled, its P90 came from the
+      # older parallel runs' stretched 40s while the concurrency came from the latest, serial runs.
+      assert Map.values(planned_suite_durations(plan.("serial-branch", project.default_branch).plan)) ==
+               List.duplicate(5_000, 4)
+
+      # The feature branch's parallel runs overlap 16 suites' worth of time, so its 40s suites cost
+      # 2.5s each. Measured over the latest runs of any branch, the concurrency was the serial 1.
+      assert Map.values(planned_suite_durations(plan.("parallel-branch", "feature").plan)) ==
+               List.duplicate(2_500, 4)
     end
 
     test "clamps concurrency so an inconsistently recorded module wall clock cannot zero it out" do

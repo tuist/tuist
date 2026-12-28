@@ -202,6 +202,7 @@ where
         metrics,
         runtime,
         auth,
+        open_on_purpose: false,
         analytics,
         bazel_test_artifacts,
         usage,

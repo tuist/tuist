@@ -132,6 +132,8 @@ defmodule Tuist.Runners.MacosSandboxWarmPools do
   # repository and template, since a create only boots a snapshot of the
   # template it asks for; every other Mac by its image's bundle.
   defp compute do
+    # ClickHouse 25.7, the oldest supported release, binds no query parameters
+    # inside a window frame, so the frame's window is written into the query.
     query = """
     WITH boots AS (
       SELECT
@@ -161,7 +163,7 @@ defmodule Tuist.Runners.MacosSandboxWarmPools do
         count() OVER (
           PARTITION BY account, repository, bundle, vcpus, memory_mb
           ORDER BY toUnixTimestamp(inserted_at)
-          RANGE BETWEEN {burst_window_seconds:UInt32} PRECEDING AND CURRENT ROW
+          RANGE BETWEEN #{@burst_window_seconds} PRECEDING AND CURRENT ROW
         ) AS burst
       FROM boots
     )
@@ -183,7 +185,6 @@ defmodule Tuist.Runners.MacosSandboxWarmPools do
     params = %{
       default_bundle: default_bundle(),
       history_days: @history_days,
-      burst_window_seconds: @burst_window_seconds,
       burst_quantile: @burst_quantile,
       active_within_hours: @active_within_hours
     }

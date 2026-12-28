@@ -109,8 +109,8 @@ defmodule Tuist.OIDC do
   defp devin_claims(token) do
     with {:ok, claims} <- verify(token, @devin_jwks_uri),
          :ok <- audience_includes(claims, @audience),
-         %{"org_id" => "org-" <> _ = org_id, "devin_id" => "devin-" <> _ = devin_id} <- claims do
-      {:ok, %{devin_org_id: org_id, devin_session_id: devin_id}}
+         %{"org_id" => "org-" <> _ = org_id, "devin_id" => "devin-" <> _ = devin_id, "exp" => exp} <- claims do
+      {:ok, %{devin_org_id: org_id, devin_session_id: devin_id, expires_at: exp}}
     else
       %{} -> {:error, :invalid_token}
       error -> error

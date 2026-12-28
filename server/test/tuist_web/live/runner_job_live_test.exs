@@ -1851,7 +1851,12 @@ defmodule TuistWeb.RunnerJobLiveTest do
     # without authorizing, so the socket's cached answer must not be what
     # decides this.
     {:ok, organization} = Accounts.get_organization_by_id(account.organization_id)
-    {:ok, _} = Accounts.update_user_role_in_organization(user, organization, :viewer, enforce_last_admin: false)
+
+    {:ok, _} =
+      Accounts.update_user_role_in_organization(user, organization, :viewer,
+        enforce_last_admin: false,
+        may_change_admins: true
+      )
 
     render_hook(lv, "request_shell_session", %{})
 

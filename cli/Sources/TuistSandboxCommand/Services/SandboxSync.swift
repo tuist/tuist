@@ -306,9 +306,13 @@ struct SandboxSync {
             names = ["deleted", "added"]
         } else {
             try write(entries.map(\.path), to: "paths")
-            try await commandRunner.run(arguments: ["gzip", "-n", bundle.appendingPathComponent("paths").path])
-                .awaitCompletion()
-            names = ["paths.gz"]
+            #if os(Windows)
+                names = ["paths"]
+            #else
+                try await commandRunner.run(arguments: ["gzip", "-n", bundle.appendingPathComponent("paths").path])
+                    .awaitCompletion()
+                names = ["paths.gz"]
+            #endif
         }
         if let files {
             try await compress(
@@ -349,8 +353,13 @@ struct SandboxSync {
     /// What each entry adds to a tar: its size on disk, or nothing when it is gone, plus a header.
     static func sizes(of entries: [Entry], in repository: AbsolutePath) -> [(path: String, bytes: Int)] {
         entries.map { entry in
-            var info = stat()
-            let bytes = lstat(repository.pathString + "/" + entry.path, &info) == 0 ? Int(info.st_size) : 0
+            #if os(Windows)
+                let file = URL(fileURLWithPath: repository.pathString).appendingPathComponent(entry.path)
+                let bytes = (try? size(of: file)) ?? 0
+            #else
+                var info = stat()
+                let bytes = lstat(repository.pathString + "/" + entry.path, &info) == 0 ? Int(info.st_size) : 0
+            #endif
             return (entry.path, bytes + 512)
         }
     }
@@ -478,7 +487,7 @@ extension SandboxSync {
       }
     '
     if [ "$kind" = full ]; then
-      gunzip "$work/paths.gz"
+      if [ -e "$work/paths.gz" ]; then gunzip "$work/paths.gz"; fi
       perl -e "$apply" full "$state/paths" "$work/paths"
     else
       perl -e "$apply" delta "$state/paths" "$work/deleted" "$work/added" > "$work/paths"

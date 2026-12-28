@@ -7,6 +7,8 @@
     import Glibc
 #elseif canImport(Musl)
     import Musl
+#elseif os(Windows)
+    import ucrt
 #endif
 import Foundation
 import Path
@@ -109,13 +111,13 @@ struct CargoCoverage {
         )
         guard let host = fields["host"] else { return (nil, environment) }
         let bin = URL(fileURLWithPath: sysroot).appendingPathComponent("lib/rustlib/\(host)/bin")
-        let profdata = bin.appendingPathComponent("llvm-profdata").path
-        let cov = bin.appendingPathComponent("llvm-cov").path
+        let profdata = bin.appendingPathComponent("llvm-profdata" + CargoProcess.suffix).path
+        let cov = bin.appendingPathComponent("llvm-cov" + CargoProcess.suffix).path
         func present() -> Bool {
             FileManager.default.isExecutableFile(atPath: profdata) && FileManager.default.isExecutableFile(atPath: cov)
         }
         // A rustup toolchain gets the component it lacks, as `cargo llvm-cov` offers to.
-        if !present(), sysroot.contains("/toolchains/") {
+        if !present(), CargoProcess.path(sysroot).contains("/toolchains/") {
             _ = try? await process.capture(
                 "rustup", arguments: ["component", "add", "llvm-tools"], environment: environment, directory: directory
             )
@@ -227,15 +229,10 @@ struct CargoCoverage {
         _ arguments: [String], environment inherited: [String: String] = ProcessInfo.processInfo.environment
     ) -> Never {
         var environment = inherited
-        if let directory = inherited[directoryVariable], !directory.isEmpty {
-            var template = Array("\(directory)/processes/XXXXXXXX".utf8CString)
-            let descriptor = mkstemp(&template)
-            if descriptor >= 0 {
-                let record = String(cString: template)
-                let data = Data(arguments.map { $0 + "\u{0}" }.joined().utf8)
-                FileHandle(fileDescriptor: descriptor, closeOnDealloc: true).write(data)
-                environment["LLVM_PROFILE_FILE"] = "\(record)-%p-%m.profraw"
-            }
+        if let directory = inherited[directoryVariable], !directory.isEmpty,
+           let record = CargoTestScheduler.record(arguments, directory: directory)
+        {
+            environment["LLVM_PROFILE_FILE"] = "\(record)-%p-%m.profraw"
         }
         let next = (inherited[nextRunnerVariable] ?? "").split(whereSeparator: \.isWhitespace).map(String.init)
         guard !(next + arguments).isEmpty else {
@@ -250,16 +247,20 @@ struct CargoCoverage {
     /// the same recorder as a script, which `/bin/sh` runs without the variables it drops.
     static func installRunner(in directory: URL) throws -> URL {
         let runner = directory.appendingPathComponent(runnerName)
-        if CargoProcess.startsLinks { return try CargoProcess.installLink(at: runner) }
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let staging = directory.appendingPathComponent(".\(runnerName)-\(UUID().uuidString)")
-        try runnerScript.write(to: staging, atomically: false, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: staging.path)
-        guard rename(staging.path, runner.path) == 0 else {
-            try? FileManager.default.removeItem(at: staging)
-            throw CocoaError(.fileWriteUnknown)
-        }
-        return runner
+        #if os(Windows)
+            return try CargoWindows.runner(CargoProcess.installLink(at: runner))
+        #else
+            if CargoProcess.startsLinks { return try CargoProcess.installLink(at: runner) }
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let staging = directory.appendingPathComponent(".\(runnerName)-\(UUID().uuidString)")
+            try runnerScript.write(to: staging, atomically: false, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: staging.path)
+            guard CargoBlobStore.replace(staging.path, runner.path) else {
+                try? FileManager.default.removeItem(at: staging)
+                throw CocoaError(.fileWriteUnknown)
+            }
+            return runner
+        #endif
     }
 
     private static let runnerScript = """
@@ -585,7 +586,7 @@ extension CargoCoverage {
         for binary in binaries {
             var directory = URL(fileURLWithPath: binary).deletingLastPathComponent()
             for _ in 0 ..< 5 {
-                let here = names.map { directory.appendingPathComponent($0).path }.filter(isExecutableFile)
+                let here = names.map { directory.appendingPathComponent($0 + CargoProcess.suffix).path }.filter(isExecutableFile)
                 if !here.isEmpty {
                     found.formUnion(here)
                     break
@@ -845,14 +846,15 @@ extension CargoCoverage {
         }
 
         static func canonical(_ path: String) -> String {
-            URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath().path
+            CargoProcess.path(URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath().path)
         }
 
         /// The file's path relative to the repository, and its absolute path, or nil outside it.
         func repositoryPath(_ source: String) -> (path: String, absolute: String)? {
+            let source = CargoProcess.path(source)
             let remapped = remaps.first { source.hasPrefix($0.from + "/") }
                 .map { $0.to + source.dropFirst($0.from.count) } ?? source
-            let candidates = remapped.hasPrefix("/") ? [remapped]
+            let candidates = (remapped as NSString).isAbsolutePath ? [remapped]
                 : [workspaceRoot + "/" + source, workingDirectory + "/" + source]
             for candidate in candidates {
                 var isDirectory: ObjCBool = false
@@ -1103,10 +1105,15 @@ extension CargoCoverage {
         // Cargo 1.99 and later hold `.cargo-build-lock` while they build; earlier versions `.cargo-lock`.
         let held = [".cargo-build-lock", ".cargo-lock"].map { profile.appendingPathComponent($0).path }
             .first { fileManager.fileExists(atPath: $0) } ?? profile.appendingPathComponent(".cargo-lock").path
-        let lock = open(held, O_CREAT | O_RDWR | O_CLOEXEC, 0o644)
-        guard lock >= 0 else { return 1 }
-        defer { close(lock) }
-        guard flock(lock, wait ? LOCK_EX : LOCK_EX | LOCK_NB) == 0 else { return 1 }
+        #if os(Windows)
+            guard let lock = CargoWindows.Lock(held), lock.acquire(wait: wait) else { return 1 }
+            defer { lock.unlock() }
+        #else
+            let lock = open(held, O_CREAT | O_RDWR | O_CLOEXEC, 0o644)
+            guard lock >= 0 else { return 1 }
+            defer { close(lock) }
+            guard flock(lock, wait ? LOCK_EX : LOCK_EX | LOCK_NB) == 0 else { return 1 }
+        #endif
         let fingerprints = Dictionary(
             ((try? fileManager.contentsOfDirectory(atPath: profile.appendingPathComponent(".fingerprint").path)) ?? [])
                 .map { (String($0.split(separator: "-").last ?? ""), ".fingerprint/\($0)") },
@@ -1126,10 +1133,10 @@ extension CargoCoverage {
                 let (outputs, sources) = depInfo(text)
                 if instrumented {
                     let extensions = outputs.map { URL(fileURLWithPath: $0).pathExtension }
-                    guard extensions.contains(where: { ["rlib", ""].contains($0) }),
+                    guard extensions.contains(where: { ["rlib", "", String(CargoProcess.suffix.dropFirst())].contains($0) }),
                           !extensions.contains(where: { ["dylib", "so", "dll", "a", "lib"].contains($0) }),
                           let source = sources.first,
-                          !source.hasPrefix("/") || isRepository(source, root: root, cargoHome: cargoHome)
+                          !(source as NSString).isAbsolutePath || isRepository(source, root: root, cargoHome: cargoHome)
                     else { continue }
                 }
                 if markers.contains(marker) { remaining -= 1 }
@@ -1152,9 +1159,9 @@ extension CargoCoverage {
                 }
                 guard let paths, move(paths, from: profile, to: away.appendingPathComponent(unit), record: true) else {
                     for output in outputs where !output.hasSuffix(".d") {
-                        unlink(output)
+                        CargoBlobStore.removeFile(output)
                     }
-                    unlink(directory.appendingPathComponent(marker).path)
+                    CargoBlobStore.removeFile(directory.appendingPathComponent(marker).path)
                     continue
                 }
             }
@@ -1191,13 +1198,16 @@ extension CargoCoverage {
         for path in present {
             let target = destination.appendingPathComponent(path)
             try? fileManager.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
-            guard rename(source.appendingPathComponent(path).path, target.path) == 0 else { return false }
+            guard CargoBlobStore.replace(source.appendingPathComponent(path).path, target.path) else { return false }
         }
         return true
     }
 
     /// The outputs a rustc dep-info file names (`<output>: <sources>`) and the sources of the first one.
     static func depInfo(_ text: String) -> (outputs: [String], sources: [String]) {
+        #if os(Windows)
+            let text = CargoWindows.depInfo(text)
+        #endif
         func paths(_ text: Substring) -> [String] {
             var result: [String] = []
             var current = ""
@@ -1238,7 +1248,7 @@ extension CargoCoverage {
 
     /// Symlinks resolved, and macOS's `/private` links spelled the same way whether or not the path exists.
     private static func canonical(_ path: String) -> String {
-        CargoRelocation.canonical(URL(fileURLWithPath: path).resolvingSymlinksInPath().path)
+        CargoProcess.path(CargoRelocation.canonical(URL(fileURLWithPath: path).resolvingSymlinksInPath().path))
     }
 
     private static func cargoHome(_ environment: [String: String]) -> String {

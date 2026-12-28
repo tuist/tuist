@@ -157,7 +157,7 @@ enum ManifestLoader {
             workingDirectory: packageDir,
             // Evaluating a manifest needs no credentials, and a dependency's manifest must not read them.
             // An unset manifest environment means the process's, which the child inherits.
-            customEnvironment: (Environment.manifestValues ?? ProcessInfo.processInfo.environment)
+            customEnvironment: Environment.normalized(Environment.manifestValues ?? ProcessInfo.processInfo.environment)
                 .filter { !NativeRegistryAuthentication.credentialVariables.contains($0.key) }
         )
         if let inputs,
@@ -322,7 +322,7 @@ enum ManifestFileSystemDependencyGraph {
         parentPackageDir: URL,
         dependency: ManifestFileSystemDependency
     ) -> URL {
-        if dependency.path.hasPrefix("/") {
+        if dependency.path.isAbsoluteFilePath {
             return URL(fileURLWithPath: dependency.path).syntacticallyStandardizedFileURL
         }
         return parentPackageDir

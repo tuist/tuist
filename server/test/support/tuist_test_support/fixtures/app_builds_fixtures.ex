@@ -4,6 +4,8 @@ defmodule TuistTestSupport.Fixtures.AppBuildsFixtures do
   alias Tuist.AppBuilds.AppBuild
   alias Tuist.AppBuilds.Preview
   alias Tuist.Repo
+  alias Tuist.Runners.APIJobs.Job
+  alias Tuist.Runners.RemoteBuilds.RemoteBuild
   alias TuistTestSupport.Fixtures.ProjectsFixtures
 
   def preview_fixture(opts \\ []) do
@@ -31,6 +33,44 @@ defmodule TuistTestSupport.Fixtures.AppBuildsFixtures do
       inserted_at: Keyword.get(opts, :inserted_at)
     })
     |> Repo.insert!()
+  end
+
+  @doc """
+  A preview as a remote build (`tuist xcodebuild --remote`) uploads it: private,
+  without git metadata, and recorded on the build. `:preview` records an
+  existing preview instead, as a build of unchanged source does.
+  """
+  def remote_build_preview_fixture(opts) do
+    preview =
+      Keyword.get_lazy(opts, :preview, fn ->
+        [visibility: :private, git_branch: nil, git_commit_sha: nil, git_ref: nil]
+        |> Keyword.merge(opts)
+        |> preview_fixture()
+      end)
+
+    project = Keyword.fetch!(opts, :project)
+
+    job =
+      Repo.insert!(%Job{
+        account_id: project.account_id,
+        name: "build App",
+        repository: "acme/app",
+        repository_url: "https://github.com/acme/app.git",
+        commit_sha: String.duplicate("a", 40),
+        payload: "{}"
+      })
+
+    Repo.insert!(%RemoteBuild{
+      workflow_job_id: job.workflow_job_id,
+      account_id: project.account_id,
+      project_id: project.id,
+      action: "build",
+      scheme: "App",
+      preview_id: preview.id,
+      inserted_at: if(opts[:preview], do: DateTime.utc_now(:second), else: preview.inserted_at)
+    })
+
+    preview
   end
 
   def app_build_fixture(opts \\ []) do

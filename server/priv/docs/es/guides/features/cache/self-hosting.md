@@ -27,20 +27,68 @@ export TUIST_CACHE_ENDPOINT=https://cache.example.com
 
 Esta anulación tiene prioridad en ambos tipos de servidor y es opcional para los servidores de Tuist autoalojados. Para el demonio de caché de Xcode, vuelve a ejecutar `tuist setup cache` después de configurarlo para que el LaunchAgent reciba el entorno actualizado.
 
-Un servidor de Tuist autoalojado toma los endpoints de la configuración estática. En el servidor alojado por Tuist, los nodos se autentican con una credencial y se registran a sí mismos. Despliega primero un nodo con una de las dos secciones siguientes y luego consulta [Conectar nodos a Tuist](#connect-nodes-to-tuist).
+Un servidor de Tuist autoalojado obtiene los endpoints de la configuración estática. En el servidor alojado por Tuist, los nodos se autentican con una credencial y se registran automáticamente. Decide cómo el nodo [autoriza las solicitudes](#authorize-requests), despliégalo con una de las dos secciones siguientes y luego consulta [Conectar nodos a Tuist](#connect-nodes-to-tuist).
+
+## Autorizar solicitudes {#authorize-requests}
+
+`KURA_AUTH_TUIST_URL` indica a un nodo contra qué servidor de Tuist debe comprobar los tokens. Los ejemplos de despliegue siguientes lo configuran, por lo que las solicitudes de caché en el puerto público necesitan un token válido de Tuist para tu cuenta.
+
+> [!WARNING]
+> **Un nodo sin `KURA_AUTH_TUIST_URL` está abierto.** Cualquiera que pueda acceder a su puerto puede leer los artefactos de tus compilaciones y sobrescribirlos, lo que les permite introducir su propio código en las compilaciones de tus desarrolladores y de tu CI. En un servidor autoalojado, el <.localized_link href="/guides/server/self-host/server#network-trusted-access">acceso de confianza de red</.localized_link> también permite que cualquier persona en la red lea y sobrescriba la caché sin iniciar sesión, pero el nodo sigue rechazando tokens no válidos y solicitudes para otras cuentas. Utiliza cualquiera de las dos opciones solo en una red de confianza.
+
+Necesitas tres valores:
+
+- **La URL del servidor de Tuist:** `https://tuist.dev`, o la URL de tu servidor autoalojado.
+- **Un ID de cliente y un secreto**, que el nodo utiliza para comprobar los tokens con ese servidor. En el servidor alojado por Tuist, [genera una credencial de nodo](#generate-a-node-credential). En un servidor autoalojado, <.localized_link href="/guides/cache/self-host#control-plane-client">crea tú mismo el par</.localized_link> y configúralo también en el servidor.
+- **El [identificador permanente de tenant](#match-the-tenant-identifier).** El nodo rechaza las solicitudes de cualquier otra cuenta, por lo que el valor predeterminado, `default`, no funciona con la autorización activada.
+
+> [!WARNING]
+> **Cambiar el nombre de una cuenta puede bloquear el acceso de todos a un nodo con autorización.** Hasta que el nodo aprenda el nuevo nombre, rechazará las solicitudes tanto con el nombre antiguo como con el nuevo. Mantén `KURA_TENANT_ID` en su valor original. Un nodo que [inscribiste](#enroll-the-node-on-boot) aprende el nuevo nombre por sí mismo, pero la inscripción requiere una credencial generada en el panel y una región de caché gestionada por Tuist. Si no cuentas con eso, lo cual incluye a la mayoría de los servidores autoalojados, contáctanos en [contact@tuist.dev](mailto:contact@tuist.dev) antes de cambiar el nombre de la cuenta, o antes de activar la autorización para una cuenta a la que ya se le cambió el nombre.
+
+> [!IMPORTANT]
+> `KURA_AUTH_TUIST_URL` protege solo el puerto público. El puerto de pares, 7443 en estos ejemplos, nunca comprueba tokens, y cualquiera que pueda acceder a él puede leer, escribir y eliminar la caché. Permite que solo tus otros nodos accedan a él, o [asegúralo con mTLS](#build-a-cache-mesh).
+
+Para activar la autorización en un nodo que ya se ejecuta con el tenant `default`, también tienes que cambiar su tenant. Los artefactos se almacenan por tenant, por lo que el nodo ya no utiliza los que tiene. En una malla, cambia cada nodo: los nodos copian artefactos entre sí, por lo que los artefactos que alguien escriba en un nodo abierto pueden llegar a los demás.
+
+Si personas en las que no confías podían acceder a la caché mientras estaba abierta, detén todos los nodos, vacía todos sus volúmenes de datos y solo entonces vuelve a iniciarlos. Un nodo que vacías mientras otro sigue en ejecución copia los artefactos antiguos de nuevo. Si inscribiste los nodos, los nodos gestionados por Tuist también pueden contener esos artefactos, así que contáctanos en [contact@tuist.dev](mailto:contact@tuist.dev) primero.
+
+Si tu red ya controla quién puede acceder al nodo, o estás ejecutando una prueba local, puedes mantener el nodo abierto: establece `KURA_AUTH_ENABLED=false` y deja `KURA_AUTH_TUIST_URL` sin configurar. Cualquiera que pueda acceder al nodo podrá entonces leer, sobrescribir y limpiar la caché.
+
+Con el chart de Helm, deja `auth.enabled` en su valor predeterminado y establece la variable en tu archivo de valores. `auth.enabled: false` por sí solo no lo establece:
+
+```yaml
+extraEnv:
+  - name: KURA_AUTH_ENABLED
+    value: "false"
+```
+
+> [!IMPORTANT]
+> **Establece una de las dos variables en cada nodo.** Un nodo sin ninguna de las dos aún sirve la caché, pero registra una advertencia en cada inicio y rechaza `tuist clean --remote`, porque no puede saber quién lo solicita. Una versión posterior no se iniciará sin una de ellas.
 
 ## Desplegar en Kubernetes {#deploy-on-kubernetes}
 
 Kura se distribuye como un Helm chart a través de GitHub Container Registry. Despliega Kura como un `StatefulSet` con volúmenes persistentes, un servicio headless para el descubrimiento de pares y un servicio normal para el tráfico HTTP y gRPC.
 
+Almacena la credencial del nodo en un Secret y luego instala el chart con la autorización activada:
+
 ```bash
+kubectl create namespace kura
+kubectl --namespace kura create secret generic kura-credentials \
+  --from-literal=KURA_CONTROL_PLANE_CLIENT_ID=<client ID> \
+  --from-literal=KURA_CONTROL_PLANE_CLIENT_SECRET=<client secret>
+
 helm upgrade --install kura oci://ghcr.io/tuist/charts/kura \
   --namespace kura \
-  --create-namespace \
   --version <version> \
   --set image.tag=<tag> \
-  --set config.region=local
+  --set config.region=local \
+  --set config.tenantId=<permanent-kura-tenant> \
+  --set auth.enabled=true \
+  --set auth.tuistUrl=https://tuist.dev \
+  --set 'extraEnvFrom[0].secretRef.name=kura-credentials'
 ```
+
+Establece `auth.enabled` y `auth.tuistUrl` juntos. Solo con la URL, el chart deja la autorización desactivada. Solo con `auth.enabled`, el nodo no se inicia.
 
 Para un servidor de Tuist autoalojado en el mismo clúster, configura su endpoint de caché principal:
 
@@ -67,12 +115,17 @@ docker run -d --name kura \
   -v /var/lib/kura:/var/cache/kura \
   -e KURA_PORT=4000 \
   -e KURA_INTERNAL_PORT=7443 \
-  -e KURA_TENANT_ID=default \
+  -e KURA_TENANT_ID=<permanent-kura-tenant> \
   -e KURA_REGION=local \
   -e KURA_TMP_DIR=/var/cache/kura/tmp \
   -e KURA_DATA_DIR=/var/cache/kura \
   -e KURA_NODE_URL=http://kura-1.internal:7443 \
   -e KURA_PEERS=http://kura-1.internal:7443,http://kura-2.internal:7443 \
+  -e KURA_OTEL_SERVICE_NAME=kura-1 \
+  -e KURA_OTEL_DEPLOYMENT_ENVIRONMENT=production \
+  -e KURA_AUTH_TUIST_URL=https://tuist.dev \
+  -e KURA_CONTROL_PLANE_CLIENT_ID=<client ID> \
+  -e KURA_CONTROL_PLANE_CLIENT_SECRET=<client secret> \
   ghcr.io/tuist/kura:<tag>
 ```
 
@@ -205,13 +258,18 @@ El registro es la forma recomendada de iniciar un nodo. Establece `KURA_ENROLL_O
 
 ```bash
 KURA_ENROLL_ON_BOOT=true
+KURA_AUTH_TUIST_URL=https://tuist.dev
 KURA_CONTROL_PLANE_URL=https://tuist.dev
 KURA_CONTROL_PLANE_CLIENT_ID=<client ID>
 KURA_CONTROL_PLANE_CLIENT_SECRET=<client secret>
 KURA_NODE_URL=https://kura-1.internal:7443
 ```
 
-El nodo genera su par de claves localmente, por lo que la clave privada nunca sale de él, y recibe un certificado de par firmado, la CA de la cuenta, su identificador de inquilino y la lista de pares. Eso es todo lo que de otro modo configurarías a mano: un nodo registrado no necesita `KURA_TENANT_ID`, no `KURA_PEERS`, ni configuración TLS de pares.
+Añade estos a los demás ajustes obligatorios del nodo: sus puertos, región, directorios de datos y temporales, y las variables `KURA_OTEL_*`. Deja `KURA_PEERS` sin configurar, porque las URL de pares `http://` impiden que un nodo inscrito se inicie. Deja también `KURA_TENANT_ID` sin configurar, o establécelo en el tenant permanente: la inscripción no reemplaza un valor que hayas establecido.
+
+Para inscribir un nodo, ejecútalo como un contenedor. El chart de Helm no tiene ajustes para la inscripción, y sus URL de pares `http://` predeterminadas impiden que un nodo inscrito se inicie.
+
+El nodo genera su par de claves localmente, por lo que la clave privada nunca sale de él, y recibe un certificado de par firmado, la CA de la cuenta, su identificador de tenant y la lista de pares. Eso es todo lo que de otro modo configurarías a mano: un nodo inscrito no necesita `KURA_TENANT_ID`, ni `KURA_PEERS`, ni configuración TLS de pares. Sí necesita `KURA_AUTH_TUIST_URL`: la inscripción no activa [autorización](#authorize-requests).
 
 Deja `KURA_INTERNAL_TLS_*` sin establecer: el registro escribe el material del certificado en un `tls` directorio bajo `KURA_DATA_DIR`. Establece esas rutas tú mismo solo cuando proporciones los certificados en lugar de registrar, como se describe en [Construye una malla de caché](#build-a-cache-mesh).
 
@@ -234,14 +292,14 @@ De vuelta en **Caché** en el panel, el nodo aparece bajo **Nodos registrados** 
 
 ### Usa el identificador de inquilino permanente de la cuenta {#match-the-tenant-identifier}
 
-`KURA_TENANT_ID` es la identidad de caché permanente de la cuenta. Para una cuenta que nunca ha sido renombrada, es igual al handle de la cuenta. Después de un cambio de nombre, mantén el valor original en cada nodo, incluidos los nodos de reemplazo: cambiarlo selecciona un espacio de nombres de almacenamiento diferente y renombrar la cuenta no migra los artefactos almacenados. Reutiliza el inquilino de un nodo existente o el `tenant_id` devuelto por el registro en lugar de inferirlo de la URL actual de la cuenta.
+`KURA_TENANT_ID` es la identidad permanente de la caché de la cuenta. Para una cuenta que nunca ha cambiado de nombre, equivale al identificador de la cuenta en minúsculas. Tras un cambio de nombre, mantén el valor original en cada nodo, incluidos los nodos de reemplazo: cambiarlo selecciona un espacio de nombres de almacenamiento diferente y renombrar la cuenta no migra los artefactos almacenados. Reutiliza el tenant de un nodo que ya autorice peticiones, o el `tenant_id` devuelto por el registro, en lugar de inferirlo de la URL actual de la cuenta. En un servidor autoalojado, también puedes leer el campo `kura_tenant_id` de la base de datos de la cuenta. No copies `default` de un nodo abierto.
 
 El plano de control compara el inquilino del latido con la cuenta resuelta a partir de la credencial y rechaza una discrepancia con `409 tenant_mismatch`, por lo que un nodo con el valor incorrecto se autentica correctamente y aun así nunca se registra.
 
 > [!IMPORTANT]
-> Tanto el Helm chart como el ejemplo de contenedor anterior en esta guía lo establecen por defecto en `default`. Reemplázalo con el identificador de inquilino de la cuenta antes de registrar el nodo. Registrar el nodo evita la pregunta por completo, porque el plano de control proporciona el valor.
+> El chart de Helm lo establece por defecto en `default`. Reemplázalo con el identificador de tenant de la cuenta antes de registrar el nodo. Un contenedor que se incorpore puede dejarlo sin definir, ya que el proceso de incorporación proporciona el valor.
 
-Un valor no establecido `KURA_TENANT_ID` no omite la comprobación. Desactiva el registro por completo: el nodo sigue sirviendo tráfico de caché, no aparece nada en el panel y no se reporta ningún error. Si un nodo está sano pero falta en **Nodos registrados**, comprueba esta variable primero.
+Un nodo que no se incorpora necesita `KURA_TENANT_ID` y no se iniciará sin él. Si la variable está definida pero vacía, el registro se desactiva: no aparece nada en el panel y no se reporta ningún error. Si un nodo está sano pero falta en **Nodos registrados**, comprueba esta variable primero.
 
 ### Elige una URL anunciada a la que tus clientes puedan acceder {#choose-an-advertised-url}
 
@@ -354,7 +412,7 @@ El Helm chart renderiza las configuraciones comunes de tiempo de ejecución desd
 | `KURA_SENTRY_DSN` | DSN de Sentry para reportes de pánico y errores. | No | Desactivado | `extraEnv` o `extraEnvFrom` |
 | `KURA_NODE_COUNTRY` | País ISO 3166-1 alfa-2 del centro de datos donde se ejecuta el nodo, marcado en las trazas exportadas como `geo.country.iso_code`. | No | Derivado de `KURA_REGION` cuando su prefijo es un código de país | `extraEnv` |
 | `KURA_NODE_SUBDIVISION` | Subdivisión ISO 3166-2 de ese centro de datos (p. ej., `US-CA`), marcado como `geo.region.iso_code`. | No | Sin configurar | `extraEnv` |
-| `KURA_AUTH_ENABLED` | Requiere que los clientes presenten un token de Tuist válido. Configurar `KURA_AUTH_TUIST_URL` habilita la autorización por sí solo, y configurar esto en `false` no la desactiva; elimina la URL para ejecutar un nodo sin autorización. | No | Desactivado | `auth.enabled` |
+| `KURA_AUTH_ENABLED` | Requiere que los clientes presenten un token válido de Tuist. Establecer `KURA_AUTH_TUIST_URL` habilita la autorización por sí solo, y establecer esto en `false` no la desactiva: elimina la URL para ejecutar un nodo sin autorización. Con la URL sin definir, `false` mantiene el nodo abierto a propósito, sin la advertencia de inicio, y permite que cualquiera que pueda acceder a él limpie la caché. | No | Desactivado | `auth.enabled`, o `extraEnv` para `false` |
 | `KURA_AUTH_TUIST_URL` | Servidor de Tuist contra el que el nodo se autoriza. Habilita la autorización por sí solo. | Requerido cuando la autorización está habilitada | Sin valor predeterminado | `auth.tuistUrl` |
 | `KURA_AUTH_TUIST_CONNECT_TIMEOUT_MS` | Tiempo de espera de conexión para las llamadas a ese servidor. | No | `500` | `extraEnv` |
 | `KURA_AUTH_TUIST_REQUEST_TIMEOUT_MS` | Tiempo de espera de solicitud para las llamadas a ese servidor. | No | `1500` | `extraEnv` |
@@ -364,10 +422,10 @@ El Helm chart renderiza las configuraciones comunes de tiempo de ejecución desd
 | `KURA_AUTH_JWT_ISSUER` | Emisor que deben incluir los tokens. | No | No marcado | `extraEnv` |
 | `KURA_AUTH_JWT_AUDIENCES` | Audiencias separadas por comas que deben incluir los tokens. | No | No marcado | `extraEnv` |
 | `KURA_AUTH_CACHE_MAX_ENTRIES` | Número máximo de entradas que se mantienen en cada una de las cachés de autenticación y autorización. | No | `100000` | `extraEnv` |
-| `KURA_ENROLL_ON_BOOT` | Registra el nodo en el plano de control en cada inicio, aprovisionando su certificado de par y proporcionando `KURA_TENANT_ID` y `KURA_PEERS`. | No | Desactivado | `extraEnv` |
+| `KURA_ENROLL_ON_BOOT` | Registra el nodo en el plano de control en cada inicio, aprovisionando su certificado de par y proporcionando `KURA_TENANT_ID` y `KURA_PEERS`. | No | Desactivado | No compatible con el chart |
 | `KURA_CONTROL_PLANE_URL` | Servidor de Tuist contra el que se registra el nodo. | Obligatorio al inscribirse | Sin valor predeterminado | `extraEnv` |
-| `KURA_CONTROL_PLANE_CLIENT_ID` | ID de cliente de la credencial del nodo generada en el panel. | Obligatorio al inscribirse o registrarse | Sin valor predeterminado | `extraEnv` |
-| `KURA_CONTROL_PLANE_CLIENT_SECRET` | Secreto de cliente emparejado con `KURA_CONTROL_PLANE_CLIENT_ID`. | Obligatorio al inscribirse o registrarse | Sin valor predeterminado | `extraEnv` |
+| `KURA_CONTROL_PLANE_CLIENT_ID` | ID de cliente de la credencial del nodo generada en el panel. | Requerido al autorizar, incorporar o registrar | Sin valor predeterminado | `extraEnv` o `extraEnvFrom` |
+| `KURA_CONTROL_PLANE_CLIENT_SECRET` | Secreto de cliente emparejado con `KURA_CONTROL_PLANE_CLIENT_ID`. | Requerido al autorizar, incorporar o registrar | Sin valor predeterminado | `extraEnv` o `extraEnvFrom` |
 | `KURA_REGISTRATION_URL` | URL absoluta a la que el nodo envía los pulsos de registro, anunciando su endpoint visible para el cliente. | Obligatorio al registrarse | Sin valor predeterminado | `extraEnv` |
 | `KURA_ADVERTISED_HTTP_URL` | URL de caché visible para el cliente que el plano de control entrega a los clientes. Debe ser accesible para todos los clientes de la cuenta. | Obligatorio al registrarse | Sin valor predeterminado | `extraEnv` |
 | `KURA_REGISTRATION_INTERVAL_MS` | Cadencia de los pulsos de registro. El periodo de concesión abarca varios pulsos perdidos, por lo que un único pulso perdido no da de baja el endpoint. | No | `60000` | `extraEnv` |

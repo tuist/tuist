@@ -22,7 +22,7 @@ Caching and remote execution are separate capabilities. A cache stores results o
 | [EngFlow](https://www.engflow.com/product/remoteExecution) | Bazel remote execution and caching, plus a Gradle cache plugin ([Gradle cache plugin](https://docs.engflow.com/remote-caching/engflow-gradle-cache-plugin.html)) | Managed or self-hosted |
 | [Namespace](https://namespace.so/docs/solutions/github-actions/caching) | Cache volumes attached to its runners, plus standalone Bazel remote caching and execution usable from other CI ([Bazel](https://namespace.so/docs/bazel)) | Managed |
 | [NativeLink](https://github.com/TraceMachina/nativelink) | Build cache and remote execution for REAPI clients such as Bazel, Buck2, Goma, and Siso, and CMake through `recc` | Self-hosted (FSL-1.1-Apache-2.0) |
-| [Tuist](/marketing-markdown/cache) | Xcode compilation cache for existing projects, module cache for generated projects, Gradle build cache, Bazel remote cache with Build Event Service, Mix compiled dependencies, and Cargo compilation caching on the same machine | Managed, with self-hosted cache nodes |
+| [Tuist](/marketing-markdown/cache) | Xcode compilation cache for existing projects, module cache for generated projects, Gradle build cache, Bazel remote cache with Build Event Service and Linux remote execution, Mix compiled dependencies, and Cargo compilation caching on the same machine | Managed, with self-hosted cache nodes |
 
 ## Where Tuist fits
 
@@ -54,7 +54,7 @@ No. Gradle has its own HTTP build cache protocol, Xcode 26 added compilation cac
 
 ### Is remote caching the same as remote execution?
 
-No. Remote caching reuses results that some machine already produced. Remote execution sends work that still needs to run to other machines. Tuist provides remote caching across its supported build systems; remote execution through the Struo integration requires an enabled account.
+No. Remote caching reuses results that some machine already produced. Remote execution sends work that still needs to run to other machines. Tuist provides remote caching across its supported build systems. Every account can also turn on [remote execution for Bazel](/en/docs-markdown/guides/features/cache/bazel-cache#remote-execution), which runs actions on Linux x86_64 executors; remote execution through the Struo integration is invite-only.
 
 ## Sources and review
 

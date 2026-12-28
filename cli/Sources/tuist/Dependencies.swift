@@ -10,6 +10,10 @@ import TuistNooraExtension
 import TuistServer
 import TuistSupport
 
+#if os(Windows)
+    import ucrt
+#endif
+
 #if os(macOS)
     import TuistExtension
     import TuistKit
@@ -46,12 +50,20 @@ private func initEnv() throws {
         throw DependenciesError.exclusiveOptionError("quiet", "json")
     }
 
+    func enable(_ key: String) {
+        #if os(Windows)
+            _putenv_s(key, "true")
+        #else
+            setenv(key, "true", 1)
+        #endif
+    }
+
     if arguments.contains("--verbose") {
-        setenv("TUIST_CONFIG_VERBOSE", "true", 1)
+        enable("TUIST_CONFIG_VERBOSE")
     }
 
     if arguments.contains("--quiet") {
-        setenv(Constants.EnvironmentVariables.quiet, "true", 1)
+        enable(Constants.EnvironmentVariables.quiet)
     }
 }
 
@@ -66,21 +78,25 @@ struct IgnoreOutputPipeline: StandardPipelining {
     func write(content _: String) {}
 }
 
-func initNoora(jsonThroughNoora: Bool = false) -> Noora {
-    if MachineReadableOutput.isEnabled(arguments: Environment.current.arguments)
-        || MachineReadableOutput.isQuiet(arguments: Environment.current.arguments)
-    {
-        Noora(
-            standardPipelines: jsonThroughNoora ? StandardPipelines() : StandardPipelines(
-                output: IgnoreOutputPipeline()
-            ),
-            logger: Logger.current
-        )
-    } else {
-        Noora(
-            logger: Logger.current
-        )
+#if os(Windows)
+    /// Noora's StandardErrorPipeline only writes on Linux and macOS.
+    private struct WindowsErrorPipeline: StandardPipelining {
+        func write(content: String) {
+            try? FileHandle.standardError.write(contentsOf: Data(content.utf8))
+        }
     }
+#endif
+
+func initNoora(jsonThroughNoora: Bool = false) -> Noora {
+    let suppressOutput = MachineReadableOutput.isEnabled(arguments: Environment.current.arguments)
+        || MachineReadableOutput.isQuiet(arguments: Environment.current.arguments)
+    let output: any StandardPipelining = suppressOutput && !jsonThroughNoora ? IgnoreOutputPipeline() : StandardOutputPipeline()
+    #if os(Windows)
+        let error = WindowsErrorPipeline()
+    #else
+        let error = StandardErrorPipeline()
+    #endif
+    return Noora(standardPipelines: StandardPipelines(output: output, error: error), logger: Logger.current)
 }
 
 #if os(macOS)
@@ -169,7 +185,6 @@ func initNoora(jsonThroughNoora: Bool = false) -> Noora {
         }
     }
 #else
-    /// Linux-specific initialization - simpler setup without macOS-specific features
     private func withDependencies(_ action: (SessionPaths) async throws -> Void) async throws {
         let stateDirectory = Environment.current.stateDirectory
         let sessionId = UUID().uuidString
@@ -182,7 +197,11 @@ func initNoora(jsonThroughNoora: Bool = false) -> Noora {
             try fileManager.createDirectory(atPath: sessionDirectory.pathString, withIntermediateDirectories: true)
         }
         // Logs can hold secrets, so other users of the machine can't read them. Some file systems have no permissions.
-        try? fileManager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: sessionDirectory.pathString)
+        #if os(Windows)
+            try Environment.restrictAccess(to: sessionDirectory.pathString)
+        #else
+            try? fileManager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: sessionDirectory.pathString)
+        #endif
         fileManager.createFile(atPath: logFilePath.pathString, contents: nil)
 
         let sessionPaths = SessionPaths(

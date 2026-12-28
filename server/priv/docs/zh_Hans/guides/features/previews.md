@@ -70,7 +70,7 @@ Tuist Previews 让团队成员无需在本地重新构建即可试用移动应�
 
 ## 可见性 {#visibility}
 
-预览使用项目的默认可见性。私有预览需要身份验证和项目访问权限。仅当构建产物可以与任何人共享时，才在项目设置中将预览设为公开。公开可见性不会绕过平台签名或设备安装要求。
+Previews 使用项目的默认可见性。私有 Previews 需要身份验证和项目访问权限。由<.localized_link href="/guides/features/remote-builds">远程构建</.localized_link>生成的 Previews 始终为私有，即使在公开项目中也是如此。仅当构建产物可与任何人共享时，才在项目设置中将 Previews 设为公开。公开可见性不会绕过平台签名或设备安装要求。
 
 ## 轨道 {#tracks}
 

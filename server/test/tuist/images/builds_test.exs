@@ -336,7 +336,7 @@ defmodule Tuist.Images.BuildsTest do
         )
 
         Repo.update_all(from(b in Build, where: b.image_id == ^image.id), set: [state: "failed"])
-        {:ok, _} = Images.update_source(account, image.id, %{dockerfile: @dockerfile <> "RUN echo #{n}\n"})
+        {:ok, _} = Images.update_source(account, image.id, %{dockerfile: @dockerfile <> "RUN echo #{n}\n"}, account)
         :ok
       end
 
@@ -384,7 +384,7 @@ defmodule Tuist.Images.BuildsTest do
         )
         |> Repo.update!()
 
-      assert {:ok, _} = Images.update_source(account, image.id, %{})
+      assert {:ok, _} = Images.update_source(account, image.id, %{}, account)
       assert %{dockerfile: @dockerfile, source: nil, state: "queued"} = Images.pending_update(image)
     end
 
@@ -395,7 +395,7 @@ defmodule Tuist.Images.BuildsTest do
       edited = @dockerfile <> "RUN apt-get install -y curl\n"
 
       assert {:ok, %{state: "queued", dockerfile: ^edited}} =
-               Images.update_source(account, image.id, %{dockerfile: edited})
+               Images.update_source(account, image.id, %{dockerfile: edited}, account)
 
       assert Images.pending_update(Repo.get!(Image, image.id)) == nil
 
@@ -406,7 +406,7 @@ defmodule Tuist.Images.BuildsTest do
       fixed = @dockerfile <> "RUN apt-get install -y wget\n"
 
       assert {:ok, %{state: "queued", dockerfile: ^fixed, build_error: nil, build_message: nil}} =
-               Images.update_source(account, image.id, %{dockerfile: fixed})
+               Images.update_source(account, image.id, %{dockerfile: fixed}, account)
 
       assert [_] = Enum.filter(Images.list(account), &(&1.name == "tools"))
     end
@@ -563,8 +563,9 @@ defmodule Tuist.Images.BuildsTest do
     assert environment.template == old_template
 
     new_source = "ghcr.io/acme/ci@sha256:#{String.duplicate("e", 64)}"
-    assert {:error, %Ecto.Changeset{}} = Images.update_source(account, image.id, %{source: @source})
-    assert {:ok, _} = Images.update_source(account, image.id, %{source: new_source})
+    user = AccountsFixtures.user_fixture()
+    assert {:error, %Ecto.Changeset{}} = Images.update_source(account, image.id, %{source: @source}, user)
+    assert {:ok, _} = Images.update_source(account, image.id, %{source: new_source}, user)
 
     # The image keeps running its source while the update builds, and the
     # candidate is invisible to the account's lookups.

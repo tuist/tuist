@@ -152,6 +152,12 @@ defmodule Tuist.Sandboxes.Commands do
                   timeout_ms=${TUIST_TIMEOUT_MS-}
                   timeout_note=${TUIST_TIMEOUT_NOTE-}
                   unset TUIST_COMMAND TUIST_STDIN TUIST_CWD TUIST_TIMEOUT_MS TUIST_TIMEOUT_NOTE
+                  # Everything started below inherits the pipe, empty once the
+                  # command has read it, and never the variable.
+                  if [ -n "${TUIST_COMMAND_SECRETS+x}" ]; then
+                    exec 3< <(printf '%s' "$TUIST_COMMAND_SECRETS")
+                    unset TUIST_COMMAND_SECRETS
+                  fi
                   # Both clients append progress here (`read/3` returns the last line).
                   : "${STRUO_PROGRESS:=$d/struo-progress.jsonl}"
                   : "${ONCE_PROGRESS:=$d/struo-progress.jsonl}"
@@ -326,7 +332,11 @@ defmodule Tuist.Sandboxes.Commands do
   and `:started_by` (the API caller: in a
   member sandbox the command then also gets the Tuist environment and a
   credential no broader than the caller's cache access, see
-  `Tuist.Sandboxes.CommandCredentials`; `:env` overrides it).
+  `Tuist.Sandboxes.CommandCredentials`; `:env` overrides it) and `:secrets`
+  (variables only one step of the command needs, each value a single line:
+  the command reads them once from file descriptor 3, as `NAME=value` lines.
+  Unlike `:env`, which every process around the command keeps in its
+  `/proc/<pid>/environ` until it ends, they are gone once read).
 
   While CI holds the sandbox's host, admission refuses the resume of a
   paused sandbox; a running one needs no grant. The start then tries again every second for up to
@@ -338,6 +348,8 @@ defmodule Tuist.Sandboxes.Commands do
     with :ok <- background_allowed(sandbox, params),
          {:ok, script} <- script(params),
          {:ok, env} <- validate_env(Map.get(params, :env) || %{}),
+         {:ok, secrets} <- validate_env(Map.get(params, :secrets) || %{}),
+         env = Map.merge(env, secrets_env(params, secrets)),
          {:ok, id} <- command_id(Map.get(params, :id)) do
       started = System.monotonic_time(:millisecond)
       Process.put(@steps, [])
@@ -564,7 +576,9 @@ defmodule Tuist.Sandboxes.Commands do
         {:ok, step(:record, fn -> with_read(held, command, read) end)}
 
       {:error, reason} ->
-        Repo.delete!(command)
+        # A delete of the sandbox that made the start fail may have removed
+        # the command with it (StaleEntryError, production, 2026-12-24).
+        Repo.delete!(command, allow_stale: true)
         # A start that failed does not begin a session, but it leaves one
         # that was already leased alone.
         release_if_idle(sandbox, lease: sandbox.residency_work_id == @residency)
@@ -719,6 +733,11 @@ defmodule Tuist.Sandboxes.Commands do
   end
 
   defp validate_env(_env), do: {:error, :invalid_command}
+
+  defp secrets_env(%{secrets: _secrets}, secrets),
+    do: %{"TUIST_COMMAND_SECRETS" => Enum.map_join(secrets, fn {name, value} -> "#{name}=#{value}\n" end)}
+
+  defp secrets_env(_params, _secrets), do: %{}
 
   @doc """
   The sandbox's commands, newest first.

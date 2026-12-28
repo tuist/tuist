@@ -271,20 +271,39 @@ defmodule TuistWeb.API.OIDCController do
   # sessions in the Devin organization reaches it, and Devin runs its
   # session machines itself. A session Tuist doesn't run can still match the
   # account's own Devin trust policies.
+  #
+  # The grant names its integration, so disconnecting Devin revokes it
+  # (`Tuist.Guardian`), and every attempt is logged with the session and
+  # organization the token was signed for: the token itself says nothing
+  # about which session used it.
   defp authorized_account(%{devin_org_id: org_id, devin_session_id: devin_id}, token, account_handle) do
+    log = "Devin OIDC exchange: org_id=#{org_id} devin_id=#{devin_id}"
+
     case DevinIntegrations.session_account(org_id, devin_id) do
-      {:ok, account, _integration} ->
-        {:ok, account, %{"all_projects" => true, "scopes" => ["ci"]}}
+      {:ok, account, integration} ->
+        Logger.info("#{log} integration_id=#{integration.id} account_id=#{account.id} outcome=granted")
+
+        {:ok, account,
+         %{
+           "all_projects" => true,
+           "scopes" => ["ci"],
+           "devin_integration_id" => integration.id,
+           "devin_org_id" => org_id
+         }}
 
       {:error, :devin_session_not_served} = error when is_binary(account_handle) ->
         with {:ok, identity} <- OIDC.devin_policy_claims(token, account_handle),
-             {:ok, _account, _grant} = authorized <- authorized_account(identity) do
+             {:ok, account, _grant} = authorized <- authorized_account(identity) do
+          Logger.info("#{log} account_id=#{account.id} outcome=granted_by_trust_policy")
           authorized
         else
-          _ -> error
+          _ ->
+            Logger.info("#{log} account_handle=#{inspect(account_handle)} outcome=denied")
+            error
         end
 
       error ->
+        Logger.info("#{log} outcome=denied")
         error
     end
   end
