@@ -198,22 +198,22 @@ msgstr ""
 msgid "CI Run"
 msgstr ""
 
-#: lib/tuist_web/helpers/failure_message.ex:46
+#: lib/tuist_web/helpers/failure_message.ex:44
 #, elixir-autogen, elixir-format
 msgid "Caught error"
 msgstr ""
 
-#: lib/tuist_web/helpers/failure_message.ex:71
+#: lib/tuist_web/helpers/failure_message.ex:69
 #, elixir-autogen, elixir-format
 msgid "Caught error at %{location}"
 msgstr ""
 
-#: lib/tuist_web/helpers/failure_message.ex:74
+#: lib/tuist_web/helpers/failure_message.ex:72
 #, elixir-autogen, elixir-format
 msgid "Caught error at %{location}: %{message}"
 msgstr ""
 
-#: lib/tuist_web/helpers/failure_message.ex:49
+#: lib/tuist_web/helpers/failure_message.ex:47
 #, elixir-autogen, elixir-format
 msgid "Caught error: %{message}"
 msgstr ""
@@ -332,22 +332,22 @@ msgstr ""
 msgid "Exception"
 msgstr ""
 
-#: lib/tuist_web/helpers/failure_message.ex:41
+#: lib/tuist_web/helpers/failure_message.ex:39
 #, elixir-autogen, elixir-format
 msgid "Expectation failed"
 msgstr ""
 
-#: lib/tuist_web/helpers/failure_message.ex:61
+#: lib/tuist_web/helpers/failure_message.ex:59
 #, elixir-autogen, elixir-format
 msgid "Expectation failed at %{location}"
 msgstr ""
 
-#: lib/tuist_web/helpers/failure_message.ex:64
+#: lib/tuist_web/helpers/failure_message.ex:62
 #, elixir-autogen, elixir-format
 msgid "Expectation failed at %{location}: %{message}"
 msgstr ""
 
-#: lib/tuist_web/helpers/failure_message.ex:44
+#: lib/tuist_web/helpers/failure_message.ex:42
 #, elixir-autogen, elixir-format
 msgid "Expectation failed: %{message}"
 msgstr ""
@@ -569,22 +569,22 @@ msgstr ""
 msgid "Image"
 msgstr ""
 
-#: lib/tuist_web/helpers/failure_message.ex:51
+#: lib/tuist_web/helpers/failure_message.ex:49
 #, elixir-autogen, elixir-format
 msgid "Issue recorded"
 msgstr ""
 
-#: lib/tuist_web/helpers/failure_message.ex:81
+#: lib/tuist_web/helpers/failure_message.ex:79
 #, elixir-autogen, elixir-format
 msgid "Issue recorded at %{location}"
 msgstr ""
 
-#: lib/tuist_web/helpers/failure_message.ex:84
+#: lib/tuist_web/helpers/failure_message.ex:82
 #, elixir-autogen, elixir-format
 msgid "Issue recorded at %{location}: %{message}"
 msgstr ""
 
-#: lib/tuist_web/helpers/failure_message.ex:54
+#: lib/tuist_web/helpers/failure_message.ex:52
 #, elixir-autogen, elixir-format
 msgid "Issue recorded: %{message}"
 msgstr ""
@@ -1477,7 +1477,7 @@ msgstr ""
 msgid "Unknown"
 msgstr ""
 
-#: lib/tuist_web/helpers/failure_message.ex:56
+#: lib/tuist_web/helpers/failure_message.ex:54
 #, elixir-autogen, elixir-format
 msgid "Unknown error"
 msgstr ""

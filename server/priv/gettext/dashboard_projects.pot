@@ -66,8 +66,8 @@ msgstr ""
 #: lib/tuist_web/live/once_overview_live.ex:326
 #: lib/tuist_web/live/once_overview_live.ex:662
 #: lib/tuist_web/live/project_automations_live.ex:1559
-#: lib/tuist_web/live/project_notifications_live.ex:703
-#: lib/tuist_web/live/project_notifications_live.ex:706
+#: lib/tuist_web/live/project_notifications_live.ex:704
+#: lib/tuist_web/live/project_notifications_live.ex:707
 #: lib/tuist_web/live/remote_execution_live.ex:721
 #: lib/tuist_web/live/remote_execution_live.ex:725
 #: lib/tuist_web/live/xcode_overview_live.ex:286
@@ -150,8 +150,8 @@ msgid "Bundle install size"
 msgstr ""
 
 #: lib/tuist_web/live/project_automations_live.ex:1549
-#: lib/tuist_web/live/project_bundle_settings_live.ex:27
-#: lib/tuist_web/live/project_bundle_settings_live.ex:30
+#: lib/tuist_web/live/project_bundle_settings_live.ex:29
+#: lib/tuist_web/live/project_bundle_settings_live.ex:32
 #: lib/tuist_web/live/project_bundle_settings_live.html.heex:25
 #: lib/tuist_web/live/project_bundle_settings_live.html.heex:44
 #: lib/tuist_web/live/project_coverage_settings_live.html.heex:25
@@ -173,7 +173,7 @@ msgstr ""
 #: lib/tuist_web/live/once_overview_live.ex:332
 #: lib/tuist_web/live/once_overview_live.ex:660
 #: lib/tuist_web/live/project_automations_live.ex:1557
-#: lib/tuist_web/live/project_notifications_live.ex:705
+#: lib/tuist_web/live/project_notifications_live.ex:706
 #: lib/tuist_web/live/remote_execution_live.ex:719
 #: lib/tuist_web/live/remote_execution_live.ex:726
 #: lib/tuist_web/live/xcode_overview_live.ex:288
@@ -315,8 +315,8 @@ msgid "General access"
 msgstr ""
 
 #: lib/tuist_web/live/project_automations_live.ex:1628
-#: lib/tuist_web/live/project_bundle_settings_live.ex:453
-#: lib/tuist_web/live/project_notifications_live.ex:730
+#: lib/tuist_web/live/project_bundle_settings_live.ex:455
+#: lib/tuist_web/live/project_notifications_live.ex:731
 #: lib/tuist_web/live/xcode_overview_live.html.heex:705
 #, elixir-autogen, elixir-format
 msgid "Install size"
@@ -359,7 +359,7 @@ msgstr ""
 #: lib/tuist_web/live/once_overview_live.ex:661
 #: lib/tuist_web/live/once_runs_live.ex:918
 #: lib/tuist_web/live/project_automations_live.ex:1558
-#: lib/tuist_web/live/project_notifications_live.ex:704
+#: lib/tuist_web/live/project_notifications_live.ex:705
 #: lib/tuist_web/live/remote_execution_live.ex:720
 #: lib/tuist_web/live/remote_execution_live.ex:727
 #: lib/tuist_web/live/xcode_overview_live.ex:287
@@ -575,11 +575,11 @@ msgstr ""
 
 #: lib/tuist_web/live/project_automation_live.ex:27
 #: lib/tuist_web/live/project_automations_live.ex:42
-#: lib/tuist_web/live/project_bundle_settings_live.ex:19
+#: lib/tuist_web/live/project_bundle_settings_live.ex:21
 #: lib/tuist_web/live/project_coverage_settings_live.ex:30
 #: lib/tuist_web/live/project_integrations_live.ex:13
-#: lib/tuist_web/live/project_notifications_live.ex:31
-#: lib/tuist_web/live/project_notifications_live.ex:132
+#: lib/tuist_web/live/project_notifications_live.ex:33
+#: lib/tuist_web/live/project_notifications_live.ex:134
 #: lib/tuist_web/live/project_settings_live.ex:21
 #: lib/tuist_web/live/project_settings_live.ex:92
 #: lib/tuist_web/live/project_test_selection_settings_live.ex:26
@@ -687,7 +687,7 @@ msgid "Channel"
 msgstr ""
 
 #: lib/tuist_web/live/project_automations_live.ex:1743
-#: lib/tuist_web/live/project_notifications_live.ex:548
+#: lib/tuist_web/live/project_notifications_live.ex:550
 #: lib/tuist_web/live/project_notifications_live.html.heex:266
 #: lib/tuist_web/live/project_notifications_live.html.heex:279
 #: lib/tuist_web/live/project_settings_live.ex:324
@@ -727,12 +727,12 @@ msgstr ""
 msgid "Time"
 msgstr ""
 
-#: lib/tuist_web/live/project_notifications_live.ex:529
+#: lib/tuist_web/live/project_notifications_live.ex:531
 #, elixir-autogen, elixir-format
 msgid "All days"
 msgstr ""
 
-#: lib/tuist_web/live/project_notifications_live.ex:527
+#: lib/tuist_web/live/project_notifications_live.ex:529
 #, elixir-autogen, elixir-format
 msgid "Select days"
 msgstr ""
@@ -740,14 +740,14 @@ msgstr ""
 #: lib/tuist_web/live/bazel_invocations_live.ex:827
 #: lib/tuist_web/live/once_runs_live.ex:1202
 #: lib/tuist_web/live/project_automations_live.ex:1630
-#: lib/tuist_web/live/project_notifications_live.ex:587
+#: lib/tuist_web/live/project_notifications_live.ex:589
 #: lib/tuist_web/live/remote_execution_live.ex:902
 #, elixir-autogen, elixir-format
 msgid "Average"
 msgstr ""
 
 #: lib/tuist_web/live/project_automations_live.ex:1622
-#: lib/tuist_web/live/project_notifications_live.ex:579
+#: lib/tuist_web/live/project_notifications_live.ex:581
 #, elixir-autogen, elixir-format
 msgid "Build duration"
 msgstr ""
@@ -755,7 +755,7 @@ msgstr ""
 #: lib/tuist_web/live/bazel_invocations_live.ex:607
 #: lib/tuist_web/live/bazel_overview_live.ex:160
 #: lib/tuist_web/live/project_automations_live.ex:1623
-#: lib/tuist_web/live/project_notifications_live.ex:581
+#: lib/tuist_web/live/project_notifications_live.ex:583
 #, elixir-autogen, elixir-format
 msgid "Cache hit rate"
 msgstr ""
@@ -782,7 +782,7 @@ msgid "Metric"
 msgstr ""
 
 #: lib/tuist_web/live/project_automations_live.ex:1617
-#: lib/tuist_web/live/project_notifications_live.ex:580
+#: lib/tuist_web/live/project_notifications_live.ex:582
 #, elixir-autogen, elixir-format
 msgid "Test duration"
 msgstr ""
@@ -821,8 +821,8 @@ msgstr ""
 #: lib/tuist_web/live/project_bundle_settings_live.html.heex:19
 #: lib/tuist_web/live/project_coverage_settings_live.html.heex:19
 #: lib/tuist_web/live/project_integrations_live.html.heex:17
-#: lib/tuist_web/live/project_notifications_live.ex:37
-#: lib/tuist_web/live/project_notifications_live.ex:40
+#: lib/tuist_web/live/project_notifications_live.ex:39
+#: lib/tuist_web/live/project_notifications_live.ex:42
 #: lib/tuist_web/live/project_notifications_live.html.heex:19
 #: lib/tuist_web/live/project_notifications_live.html.heex:44
 #: lib/tuist_web/live/project_settings_live.html.heex:19
@@ -873,33 +873,33 @@ msgstr ""
 msgid "Slack channel"
 msgstr ""
 
-#: lib/tuist_web/live/project_notifications_live.ex:727
+#: lib/tuist_web/live/project_notifications_live.ex:728
 #, elixir-autogen, elixir-format
 msgid "average"
 msgstr ""
 
-#: lib/tuist_web/live/project_notifications_live.ex:712
+#: lib/tuist_web/live/project_notifications_live.ex:713
 #, elixir-autogen, elixir-format
 msgid "build time"
 msgstr ""
 
-#: lib/tuist_web/live/project_notifications_live.ex:720
-#: lib/tuist_web/live/project_notifications_live.ex:722
+#: lib/tuist_web/live/project_notifications_live.ex:721
+#: lib/tuist_web/live/project_notifications_live.ex:723
 #, elixir-autogen, elixir-format
 msgid "builds"
 msgstr ""
 
-#: lib/tuist_web/live/project_notifications_live.ex:718
+#: lib/tuist_web/live/project_notifications_live.ex:719
 #, elixir-autogen, elixir-format
 msgid "cache hit rate"
 msgstr ""
 
-#: lib/tuist_web/live/project_notifications_live.ex:715
+#: lib/tuist_web/live/project_notifications_live.ex:716
 #, elixir-autogen, elixir-format
 msgid "test time"
 msgstr ""
 
-#: lib/tuist_web/live/project_notifications_live.ex:721
+#: lib/tuist_web/live/project_notifications_live.ex:722
 #, elixir-autogen, elixir-format
 msgid "tests"
 msgstr ""
@@ -960,7 +960,7 @@ msgstr ""
 msgid "Select build system"
 msgstr ""
 
-#: lib/tuist_web/live/project_notifications_live.ex:609
+#: lib/tuist_web/live/project_notifications_live.ex:601
 #, elixir-autogen, elixir-format
 msgid "Alert when the <strong>%{size_label}</strong> of the latest bundle on branch <strong>%{git_branch}</strong> has increased by <strong>%{deviation}%</strong> compared to the previous bundle."
 msgstr ""
@@ -974,14 +974,14 @@ msgid "Branch"
 msgstr ""
 
 #: lib/tuist_web/live/project_automations_live.ex:1624
-#: lib/tuist_web/live/project_notifications_live.ex:582
+#: lib/tuist_web/live/project_notifications_live.ex:584
 #, elixir-autogen, elixir-format
 msgid "Bundle size"
 msgstr ""
 
 #: lib/tuist_web/live/project_automations_live.ex:1629
-#: lib/tuist_web/live/project_bundle_settings_live.ex:454
-#: lib/tuist_web/live/project_notifications_live.ex:731
+#: lib/tuist_web/live/project_bundle_settings_live.ex:456
+#: lib/tuist_web/live/project_notifications_live.ex:732
 #, elixir-autogen, elixir-format
 msgid "Download size"
 msgstr ""
@@ -991,27 +991,27 @@ msgstr ""
 msgid "Size metric"
 msgstr ""
 
-#: lib/tuist_web/live/project_notifications_live.ex:575
+#: lib/tuist_web/live/project_notifications_live.ex:577
 #, elixir-autogen, elixir-format
 msgid "e.g. main"
 msgstr ""
 
-#: lib/tuist_web/live/project_notifications_live.ex:690
+#: lib/tuist_web/live/project_notifications_live.ex:691
 #, elixir-autogen, elixir-format
 msgid "%{scheme} %{unit}"
 msgstr ""
 
-#: lib/tuist_web/live/project_notifications_live.ex:642
+#: lib/tuist_web/live/project_notifications_live.ex:637
 #, elixir-autogen, elixir-format
 msgid "Alert when the <strong>%{metric_category}</strong> of the last <strong>%{rolling_window_size} %{current_unit}</strong> has decreased by <strong>%{deviation}%</strong> compared to the previous <strong>%{rolling_window_size} %{unit}</strong>."
 msgstr ""
 
-#: lib/tuist_web/live/project_notifications_live.ex:665
+#: lib/tuist_web/live/project_notifications_live.ex:666
 #, elixir-autogen, elixir-format
 msgid "Alert when the <strong>%{metric_category}</strong> of the last <strong>%{rolling_window_size} %{current_unit}</strong> has increased by <strong>%{deviation}%</strong> compared to the previous <strong>%{rolling_window_size} %{unit}</strong>."
 msgstr ""
 
-#: lib/tuist_web/live/project_notifications_live.ex:617
+#: lib/tuist_web/live/project_notifications_live.ex:612
 #, elixir-autogen, elixir-format
 msgid "Alert when the <strong>%{size_label}</strong> of the latest <strong>%{bundle_name}</strong> bundle on branch <strong>%{git_branch}</strong> has increased by <strong>%{deviation}%</strong> compared to the previous bundle."
 msgstr ""
@@ -1030,12 +1030,12 @@ msgstr ""
 msgid "e.g. MyApp (optional)"
 msgstr ""
 
-#: lib/tuist_web/live/project_notifications_live.ex:693
+#: lib/tuist_web/live/project_notifications_live.ex:694
 #, elixir-autogen, elixir-format
 msgid "%{environment} %{unit}"
 msgstr ""
 
-#: lib/tuist_web/live/project_notifications_live.ex:683
+#: lib/tuist_web/live/project_notifications_live.ex:684
 #, elixir-autogen, elixir-format
 msgid "%{scheme} %{environment} %{unit}"
 msgstr ""
@@ -1048,7 +1048,7 @@ msgstr ""
 msgid "Environment"
 msgstr ""
 
-#: lib/tuist_web/live/project_notifications_live.ex:708
+#: lib/tuist_web/live/project_notifications_live.ex:709
 #, elixir-autogen, elixir-format
 msgid "local"
 msgstr ""
@@ -1094,7 +1094,7 @@ msgstr ""
 msgid "Create size threshold"
 msgstr ""
 
-#: lib/tuist_web/live/project_bundle_settings_live.ex:471
+#: lib/tuist_web/live/project_bundle_settings_live.ex:473
 #, elixir-autogen, elixir-format
 msgid "Deviation %"
 msgstr ""
@@ -1585,7 +1585,7 @@ msgstr ""
 msgid "Test reliability"
 msgstr ""
 
-#: lib/tuist_web/live/project_notifications_live.ex:570
+#: lib/tuist_web/live/project_notifications_live.ex:572
 #, elixir-autogen, elixir-format
 msgid "Branch is required."
 msgstr ""
@@ -1787,12 +1787,12 @@ msgstr ""
 msgid "Only apply to tests in these states"
 msgstr ""
 
-#: lib/tuist_web/live/project_notifications_live.ex:652
+#: lib/tuist_web/live/project_notifications_live.ex:650
 #, elixir-autogen, elixir-format
 msgid "Alert when the <strong>%{metric_category}</strong> of the last <strong>%{rolling_window_size} %{current_unit}</strong> on branch <strong>%{git_branch}</strong> has decreased by <strong>%{deviation}%</strong> compared to the previous <strong>%{rolling_window_size} %{unit}</strong>."
 msgstr ""
 
-#: lib/tuist_web/live/project_notifications_live.ex:577
+#: lib/tuist_web/live/project_notifications_live.ex:579
 #, elixir-autogen, elixir-format
 msgid "e.g. main (optional)"
 msgstr ""
@@ -1817,13 +1817,13 @@ msgstr ""
 msgid "Add approver"
 msgstr ""
 
-#: lib/tuist_web/live/project_bundle_settings_live.ex:340
+#: lib/tuist_web/live/project_bundle_settings_live.ex:342
 #: lib/tuist_web/live/project_coverage_settings_live.ex:414
 #, elixir-autogen, elixir-format
 msgid "Anyone"
 msgstr ""
 
-#: lib/tuist_web/live/project_bundle_settings_live.ex:344
+#: lib/tuist_web/live/project_bundle_settings_live.ex:346
 #: lib/tuist_web/live/project_coverage_settings_live.ex:418
 #, elixir-autogen, elixir-format
 msgid "Anyone with write access to the repository."
@@ -1846,12 +1846,12 @@ msgstr ""
 msgid "Choose who can accept a bundle size increase that exceeded a threshold."
 msgstr ""
 
-#: lib/tuist_web/live/project_bundle_settings_live.ex:310
+#: lib/tuist_web/live/project_bundle_settings_live.ex:312
 #, elixir-autogen, elixir-format
 msgid "Connect the Tuist GitHub App to this project first, so the username can be checked against GitHub."
 msgstr ""
 
-#: lib/tuist_web/live/project_bundle_settings_live.ex:330
+#: lib/tuist_web/live/project_bundle_settings_live.ex:332
 #, elixir-autogen, elixir-format
 msgid "Enter a valid GitHub username that isn't already on the list."
 msgstr ""
@@ -1864,7 +1864,7 @@ msgstr ""
 msgid "GitHub username"
 msgstr ""
 
-#: lib/tuist_web/live/project_bundle_settings_live.ex:317
+#: lib/tuist_web/live/project_bundle_settings_live.ex:319
 #, elixir-autogen, elixir-format
 msgid "No GitHub user with that username."
 msgstr ""
@@ -1880,20 +1880,20 @@ msgstr ""
 msgid "Nobody can accept a size increase until a GitHub username is added"
 msgstr ""
 
-#: lib/tuist_web/live/project_bundle_settings_live.ex:348
+#: lib/tuist_web/live/project_bundle_settings_live.ex:350
 #: lib/tuist_web/live/project_coverage_settings_live.ex:421
 #, elixir-autogen, elixir-format
 msgid "Only the GitHub usernames you add below."
 msgstr ""
 
-#: lib/tuist_web/live/project_bundle_settings_live.ex:341
+#: lib/tuist_web/live/project_bundle_settings_live.ex:343
 #: lib/tuist_web/live/project_coverage_settings_live.ex:415
 #, elixir-autogen, elixir-format
 msgid "Selected GitHub users"
 msgstr ""
 
-#: lib/tuist_web/live/project_bundle_settings_live.ex:332
-#: lib/tuist_web/live/project_bundle_settings_live.ex:337
+#: lib/tuist_web/live/project_bundle_settings_live.ex:334
+#: lib/tuist_web/live/project_bundle_settings_live.ex:339
 #, elixir-autogen, elixir-format
 msgid "The approver could not be added."
 msgstr ""
@@ -1909,12 +1909,12 @@ msgstr ""
 msgid "Who can accept"
 msgstr ""
 
-#: lib/tuist_web/live/project_bundle_settings_live.ex:325
+#: lib/tuist_web/live/project_bundle_settings_live.ex:327
 #, elixir-autogen, elixir-format
 msgid "Couldn't reach GitHub to check that username. Try again in a moment."
 msgstr ""
 
-#: lib/tuist_web/live/project_bundle_settings_live.ex:321
+#: lib/tuist_web/live/project_bundle_settings_live.ex:323
 #, elixir-autogen, elixir-format
 msgid "That is not a valid GitHub username."
 msgstr ""
@@ -3225,35 +3225,35 @@ msgstr ""
 msgid "Project dashboard"
 msgstr ""
 
-#: lib/tuist_web/live/project_bundle_settings_live.ex:31
+#: lib/tuist_web/live/project_bundle_settings_live.ex:33
 #: lib/tuist_web/live/project_coverage_settings_live.ex:42
-#: lib/tuist_web/live/project_notifications_live.ex:41
+#: lib/tuist_web/live/project_notifications_live.ex:43
 #: lib/tuist_web/live/project_test_selection_settings_live.ex:35
 #, elixir-autogen, elixir-format
 msgid "Project settings"
 msgstr ""
 
-#: lib/tuist_web/live/project_bundle_settings_live.ex:469
+#: lib/tuist_web/live/project_bundle_settings_live.ex:471
 #, elixir-autogen, elixir-format
 msgid "Absolute size (MB)"
 msgstr ""
 
-#: lib/tuist_web/live/project_bundle_settings_live.ex:520
+#: lib/tuist_web/live/project_bundle_settings_live.ex:519
 #, elixir-autogen, elixir-format
 msgid "Block PRs when the <strong>%{size_label}</strong> increases by more than <strong>%{deviation}</strong> compared to the latest bundle on <strong>%{baseline_branch}</strong>."
 msgstr ""
 
-#: lib/tuist_web/live/project_bundle_settings_live.ex:527
+#: lib/tuist_web/live/project_bundle_settings_live.ex:526
 #, elixir-autogen, elixir-format
 msgid "Block PRs when the <strong>%{size_label}</strong> of <strong>%{bundle_name}</strong> increases by more than <strong>%{deviation}</strong> compared to the latest bundle on <strong>%{baseline_branch}</strong>."
 msgstr ""
 
-#: lib/tuist_web/live/project_bundle_settings_live.ex:456
+#: lib/tuist_web/live/project_bundle_settings_live.ex:458
 #, elixir-autogen, elixir-format
 msgid "Enter a valid size threshold."
 msgstr ""
 
-#: lib/tuist_web/live/project_bundle_settings_live.ex:468
+#: lib/tuist_web/live/project_bundle_settings_live.ex:470
 #, elixir-autogen, elixir-format
 msgid "Percentage (%)"
 msgstr ""
@@ -3264,12 +3264,12 @@ msgstr ""
 msgid "Threshold type"
 msgstr ""
 
-#: lib/tuist_web/live/project_bundle_settings_live.ex:474
+#: lib/tuist_web/live/project_bundle_settings_live.ex:476
 #, elixir-autogen, elixir-format
 msgid "1 MB = 1,000,000 bytes"
 msgstr ""
 
-#: lib/tuist_web/live/project_bundle_settings_live.ex:472
+#: lib/tuist_web/live/project_bundle_settings_live.ex:474
 #, elixir-autogen, elixir-format
 msgid "Deviation (MB)"
 msgstr ""
@@ -3379,8 +3379,8 @@ msgstr ""
 msgid "Build times and test results for %{project}, tracked with Tuist's build and test insights."
 msgstr ""
 
-#: lib/tuist_web/live/project_bundle_settings_live.ex:417
-#: lib/tuist_web/live/project_bundle_settings_live.ex:434
+#: lib/tuist_web/live/project_bundle_settings_live.ex:419
+#: lib/tuist_web/live/project_bundle_settings_live.ex:436
 #: lib/tuist_web/live/project_notifications_live.html.heex:76
 #: lib/tuist_web/live/project_notifications_live.html.heex:121
 #: lib/tuist_web/live/project_notifications_live.html.heex:139
@@ -3426,7 +3426,7 @@ msgstr ""
 msgid "Included in reports"
 msgstr ""
 
-#: lib/tuist_web/live/project_notifications_live.ex:540
+#: lib/tuist_web/live/project_notifications_live.ex:542
 #, elixir-autogen, elixir-format
 msgid "Not scheduled"
 msgstr ""
@@ -3436,13 +3436,13 @@ msgstr ""
 msgid "Only bundles with the selected tag are included in the report's bundle size section. Select All bundles to include every bundle."
 msgstr ""
 
-#: lib/tuist_web/live/project_bundle_settings_live.ex:428
+#: lib/tuist_web/live/project_bundle_settings_live.ex:430
 #: lib/tuist_web/live/project_notifications_live.html.heex:133
 #, elixir-autogen, elixir-format
 msgid "Search tags"
 msgstr ""
 
-#: lib/tuist_web/live/project_bundle_settings_live.ex:427
+#: lib/tuist_web/live/project_bundle_settings_live.ex:429
 #: lib/tuist_web/live/project_notifications_live.html.heex:132
 #, elixir-autogen, elixir-format
 msgid "Search tags..."
@@ -3453,12 +3453,12 @@ msgstr ""
 msgid "Selective test effectiveness is the share of the tests in scope that test selection skipped, across the period's test runs."
 msgstr ""
 
-#: lib/tuist_web/live/project_bundle_settings_live.ex:541
+#: lib/tuist_web/live/project_bundle_settings_live.ex:540
 #, elixir-autogen, elixir-format
 msgid "Block PRs when the <strong>%{size_label}</strong> of <strong>%{bundle_name}</strong> bundles tagged <strong>%{tag}</strong> increases by more than <strong>%{deviation}</strong> compared to the latest bundle tagged <strong>%{tag}</strong> on <strong>%{baseline_branch}</strong>."
 msgstr ""
 
-#: lib/tuist_web/live/project_bundle_settings_live.ex:534
+#: lib/tuist_web/live/project_bundle_settings_live.ex:533
 #, elixir-autogen, elixir-format
 msgid "Block PRs when the <strong>%{size_label}</strong> of bundles tagged <strong>%{tag}</strong> increases by more than <strong>%{deviation}</strong> compared to the latest bundle tagged <strong>%{tag}</strong> on <strong>%{baseline_branch}</strong>."
 msgstr ""
@@ -3470,7 +3470,7 @@ msgstr ""
 msgid "Tag"
 msgstr ""
 
-#: lib/tuist_web/live/project_bundle_settings_live.ex:459
+#: lib/tuist_web/live/project_bundle_settings_live.ex:461
 #, elixir-autogen, elixir-format
 msgid "The size threshold could not be saved. Check the name, baseline branch, and tag."
 msgstr ""

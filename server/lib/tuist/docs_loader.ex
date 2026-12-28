@@ -560,13 +560,17 @@ defmodule Tuist.Docs.Loader do
     before <> replacement <> after_part
   end
 
+  # Compiled pages run on the server, and translated pages reach main without
+  # review. Pages may read an assign and use the documented components, but
+  # never run EEx or call other modules, which `<Module.function />` does.
   defp escape_heex_expressions(html) do
-    parts = Regex.split(~r/(<%.*?%>|\{@\w+\})/s, html, include_captures: true)
+    html = String.replace(html, "<%", "&lt;%")
+    html = Regex.replace(~r{<(/?)(?!Noora\.Alert\.alert\b)(?=[A-Z][\w.]*\.)}, html, "&lt;\\1")
 
-    Enum.map_join(parts, fn part ->
-      if String.starts_with?(part, "<%") or String.starts_with?(part, "{@"),
-        do: part,
-        else: String.replace(part, "{", "&#123;")
+    ~r/\{@\w+\}/
+    |> Regex.split(html, include_captures: true)
+    |> Enum.map_join(fn part ->
+      if String.starts_with?(part, "{@"), do: part, else: String.replace(part, "{", "&#123;")
     end)
   end
 

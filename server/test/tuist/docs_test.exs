@@ -4,6 +4,7 @@ defmodule Tuist.DocsTest do
 
   import TuistWeb.Docs.MarkdownComponents, warn: false
 
+  alias Phoenix.HTML.Safe
   alias Tuist.ClickHouseVersions
   alias Tuist.Docs
   alias Tuist.Docs.CLI
@@ -260,7 +261,7 @@ defmodule Tuist.DocsTest do
 
       document =
         rendered
-        |> Phoenix.HTML.Safe.to_iodata()
+        |> Safe.to_iodata()
         |> IO.iodata_to_binary()
         |> Floki.parse_fragment!()
 
@@ -270,6 +271,32 @@ defmodule Tuist.DocsTest do
       assert "/es/docs/guides/features/test-code-coverage" in hrefs
       assert "/es/docs/guides/features/test-insights/xcode" in hrefs
       assert "/ja/docs/guides/install-tuist" in hrefs
+    end
+
+    @tag :tmp_dir
+    test "markdown cannot call other modules or run code when the page renders", %{tmp_dir: tmp_dir} do
+      source_path = Path.join(tmp_dir, "hostile.md")
+
+      File.write!(source_path, """
+      # Hostile
+
+      Inline <IO.inspect label="visitor"/> call and <%= 6 * 7 %>.
+
+      <Tuist.Docs.get_page slug="block"/>
+
+      > [!NOTE]
+      > **Kept**
+      >
+      > Alerts still render.
+      """)
+
+      page = Loader.load_page_source!({:page, source_path})
+      {rendered, _} = Code.eval_quoted(page.body_template, [assigns: %{locale: "es"}], __ENV__)
+      document = rendered |> Safe.to_iodata() |> IO.iodata_to_binary() |> Floki.parse_fragment!()
+
+      assert Floki.text(document) =~ ~s(Inline <IO.inspect label="visitor"/> call and <%= 6 * 7 %>.)
+      assert Floki.text(document) =~ ~s(<Tuist.Docs.get_page slug="block"/>)
+      assert document |> Floki.find(".noora-alert") |> Floki.text() =~ "Alerts still render."
     end
 
     @tag :tmp_dir

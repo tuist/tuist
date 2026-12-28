@@ -53,12 +53,13 @@
           ~s(<a href="#{~p"/en/docs/guides/features/sandboxes"}" data-part="link">#{dgettext("marketing", "agent sandboxes") |> html_escape() |> safe_to_string()}</a>) %>
         <article data-part="body">
           <p>
-            {raw(
-              dgettext(
+            {translated_html(
+              &dgettext(
                 "marketing",
                 "We're obsessed with helping developers build better software, faster. That obsession comes from doing the work at scale ourselves. Our team spent years shipping the tools behind mobile at %{shopify}, and Tuist is what we learned along the way.",
-                shopify: shopify_link
-              )
+                &1
+              ),
+              shopify: raw(shopify_link)
             )}
           </p>
           <p>
@@ -74,13 +75,14 @@
             )}
           </p>
           <p>
-            {raw(
-              dgettext(
+            {translated_html(
+              &dgettext(
                 "marketing",
                 "Run jobs from your existing CI provider on managed %{runners}, or give coding agents their own Linux or macOS environments with %{sandboxes}.",
-                runners: runners_link,
-                sandboxes: sandboxes_link
-              )
+                &1
+              ),
+              runners: raw(runners_link),
+              sandboxes: raw(sandboxes_link)
             )}
           </p>
           <.link_button

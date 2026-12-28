@@ -10,6 +10,7 @@ defmodule TuistWeb.BuildRunLive do
   import TuistWeb.Components.EmptyTabStateBackground
   import TuistWeb.Components.ErrorCardSection
   import TuistWeb.Components.MachineMetricsCharts
+  import TuistWeb.Helpers.TranslatedHTML
   import TuistWeb.PercentileDropdownWidget
   import TuistWeb.Runs.CIContextCard
   import TuistWeb.Runs.CIProviderIcon
@@ -980,13 +981,11 @@ defmodule TuistWeb.BuildRunLive do
       href =
         "https://github.com/#{run.project.vcs_connection.repository_full_handle}/blob/#{run.git_commit_sha}/#{location}"
 
-      # The message, path, and commit SHA come from the client, so escape them
-      # before building the link.
-      raw(
-        dgettext("dashboard_builds", "%{message} in %{link}",
-          message: escape(issue.message),
-          link: ~s(<a href="#{escape(href)}" target="_blank">#{escape(location)}</a>)
-        )
+      # The path comes from the client, so escape it before building the link.
+      # translated_html/2 escapes the message.
+      translated_html(&dgettext("dashboard_builds", "%{message} in %{link}", &1),
+        message: issue.message,
+        link: raw(~s(<a href="#{escape(href)}" target="_blank">#{escape(location)}</a>))
       )
     else
       issue.message
