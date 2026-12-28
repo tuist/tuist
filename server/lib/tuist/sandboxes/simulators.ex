@@ -209,6 +209,7 @@ defmodule Tuist.Sandboxes.Simulators do
   def runtime_choices, do: ["iOS 27.3", "iOS 27.2", "iOS 27.0"]
   def default_device(platform), do: Map.fetch!(@default_device, platform)
   def idle_seconds, do: @idle_seconds
+  def view_ports, do: @view_ports
 
   @doc """
   Creates a simulator of `device_type` on one of the account's hosts of its

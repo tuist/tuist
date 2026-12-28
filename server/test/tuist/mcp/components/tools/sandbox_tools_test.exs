@@ -36,8 +36,10 @@ defmodule Tuist.MCP.Components.Tools.SandboxToolsTest do
   alias Tuist.MCP.Components.Tools.ListSandboxes
   alias Tuist.MCP.Components.Tools.ListSandboxPorts
   alias Tuist.MCP.Components.Tools.ListSandboxSnapshots
+  alias Tuist.MCP.Components.Tools.ListSimulatorCrashes
   alias Tuist.MCP.Components.Tools.OpenSandboxURL
   alias Tuist.MCP.Components.Tools.OpenSandboxView
+  alias Tuist.MCP.Components.Tools.OpenSimulatorView
   alias Tuist.MCP.Components.Tools.ReadSandboxCommand
   alias Tuist.MCP.Components.Tools.RunSandboxCommand
   alias Tuist.MCP.Components.Tools.SandboxTools
@@ -1120,6 +1122,50 @@ defmodule Tuist.MCP.Components.Tools.SandboxToolsTest do
     # Administrators keep working.
     assert %{"structuredContent" => %{"access_token" => token}} = OpenSandboxView.call(mcp_conn.(admin), args)
     assert {:ok, _} = Ports.validate_access(view_port.id, token)
+  end
+
+  test "a simulator's live view is logged like its other tools, on its Mac" do
+    stub(Tuist.Environment, :tuist_hosted?, fn -> true end)
+    stub(Tuist.Environment, :sandbox_ports_domain, fn -> "ports.example.net" end)
+    account = AccountsFixtures.organization_fixture(preload: [:account]).account
+    host = sandbox_fixture(account: account, platform: :darwin, template: "macos", simulator_host: true)
+
+    simulator =
+      Repo.insert!(%Simulator{
+        account_id: account.id,
+        sandbox_id: host.id,
+        platform: :ios,
+        device_type: "iPhone 18 Pro",
+        device_id: "563C8786-FC3A-4E75-85F0-523B7874D00E",
+        state: :ready,
+        last_active_at: DateTime.utc_now(:second)
+      })
+
+    # An account token that uses sandboxes and holds no cache access.
+    token_conn = %Plug.Conn{
+      assigns: %{
+        current_subject: %AuthenticatedAccount{account: account, scopes: ["account:sandboxes:write"], all_projects: true}
+      }
+    }
+
+    args = %{"account_handle" => account.name, "simulator_id" => simulator.id}
+    test_pid = self()
+
+    # The view already serves, so opening it only checks the daemon.
+    stub(Sandboxes, :exec, fn _sandbox, _cmd, _opts ->
+      send(test_pid, :guest_reached)
+      {:ok, %{exit_code: 0, stdout: "running\n", stderr: ""}}
+    end)
+
+    Logger.put_module_level(Sandboxes, :info)
+
+    # Every member reaches a simulator's Mac, but each reach is logged, the view included.
+    for {tool, kind} <- [{ListSimulatorCrashes, "mcp simulator_crashes"}, {OpenSimulatorView, "mcp open_simulator_view"}] do
+      {result, log} = with_log([level: :info], fn -> tool.call(token_conn, args) end)
+      refute result["isError"]
+      assert_received :guest_reached
+      assert log =~ "sandboxes: #{kind} in #{host.id} of account #{account.id} by "
+    end
   end
 
   test "with creator-only access, the command and device tools reach inside only the creator's sandbox" do

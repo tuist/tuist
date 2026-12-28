@@ -310,10 +310,11 @@ defmodule Tuist.MCP.Components.Tools.SandboxTools do
     end
   end
 
-  # A simulator's tools run scripts on its Mac, judged like that Mac's own device actions.
-  # Their schemas have no `sandbox_id`, so the clause above only matches once it is the simulator's Mac.
+  # A simulator's tools run scripts on its Mac, and its view streams and drives it, judged like that
+  # Mac's own device actions. Their schemas have no `sandbox_id`, so the clause above only matches once
+  # it is the simulator's Mac.
   defp guest_access(action, conn, account, %{"simulator_id" => id} = args)
-       when action == :install_simulator_app or is_map_key(@simulator_tools, action) do
+       when action in [:install_simulator_app, :open_simulator_view] or is_map_key(@simulator_tools, action) do
     # A paused simulator has no Mac to judge until it is restored.
     with {:ok, simulator} <- Simulators.get(account, id),
          {:ok, simulator} <- Simulators.wake(simulator) do

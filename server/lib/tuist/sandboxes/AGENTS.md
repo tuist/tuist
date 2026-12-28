@@ -2206,7 +2206,10 @@ socket, the poller and the caller share a replica:
   about 4 GiB, and the emulator refuses to start with under 12 GiB free). Three to a 16 GiB host needed
   4 guaranteed vCPUs on one node, which peak hours refused for minutes. Its
   host never holds the account's iOS simulators, and an install from a
-  Preview takes its APK build.
+  Preview takes its APK build. The `android` template boots the KVM guest
+  kernel, so its guest has `/dev/kvm` on the shared runner hosts:
+  `create_sandbox/3` boots it only for simulator hosts and refuses a plain
+  create naming it (`:template_reserved`, `invalid_parameters`).
   What the app did comes back through simulator-only actions (`logs`,
   `crashes`, `crash`, `record_start`, `record_stop`): logs are always one
   app's process (the whole device logs about 70 MB/s), crash reports are the
@@ -2266,8 +2269,10 @@ socket, the poller and the caller share a replica:
   (`infra/simstream`, at `/opt/simstream/simstream` on the Mac) as a sandbox
   command on a Mac port only that simulator uses (`view_port`, 3300–3399,
   taken under the account's create lock), exposed through the sandbox-ports
-  gateway for members. simstream checks its own per-simulator token, derived
-  from the simulator's ID, besides the gateway's access token, and exits 5
+  gateway for members; the gateway admits no anonymous request to a view
+  port, even one made public before simulator hosts refused exposures.
+  simstream checks its own per-simulator token, derived from the simulator's
+  ID and never rotated, besides the gateway's access token, and exits 5
   minutes after its last viewer. The gateway's checks of an open view count
   as activity (`touch_view/1`), and deleting the simulator unexposes the port.
   A Mac without simstream, or an Android host without emuview, answers
