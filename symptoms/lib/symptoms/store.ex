@@ -35,6 +35,7 @@ defmodule Symptoms.Store do
   alias Symptoms.Store.Label
   alias Symptoms.Store.Reanchor
   alias Symptoms.Store.SourceEntity
+  alias Symptoms.Store.SourceStatus
   alias Symptoms.Store.StreamWindow
   alias Symptoms.Store.Symptom
   alias Symptoms.Store.VersionCount
@@ -392,6 +393,60 @@ defmodule Symptoms.Store do
     ids = entities |> Enum.map(&entity_id/1) |> Enum.reject(&is_nil/1)
     Repo.update_all(from(e in Entity, where: e.id in ^ids and is_nil(e.retired_at)), set: [retired_at: at])
     :ok
+  end
+
+  @doc """
+  Deletes the entities nothing has observed for `quiet_days` (default 35,
+  the stream retention), with everything that cascades from them, and returns
+  how many. An entity is kept while any of its sources saw it within that
+  time, while anything resolved it within that time (`last_seen_at`: edges,
+  version counts, deploys), while a source that reported it is failing, has
+  no status or has not collected in the last day (a broken source stays able
+  to report its entities unknown), while it is marked unknown, and while a
+  symptom on it is open or merged. The delete re-checks the entity row
+  itself (`last_seen_at`, `unknown`), which every writer of entity references
+  bumps through `resolve_entities/2`, so an entity resolved after it was
+  selected stays; a writer that adds a reference without resolving the entity
+  could lose it to the cascade. Each batch is audited.
+  """
+  @spec delete_stale_entities(DateTime.t(), pos_integer()) :: non_neg_integer()
+  def delete_stale_entities(now, quiet_days \\ 35) do
+    stale = stale_entities(DateTime.shift(now, day: -quiet_days), DateTime.shift(now, day: -1))
+
+    from(e in stale, select: e.id)
+    |> Repo.all()
+    |> Enum.chunk_every(500)
+    |> Enum.reduce(0, fn chunk, total ->
+      {deleted, _} = Repo.delete_all(from(e in stale, where: e.id in ^chunk))
+      if deleted > 0, do: audit("entities_deleted", now, data: %{count: deleted})
+      total + deleted
+    end)
+  end
+
+  defp stale_entities(cutoff, healthy_since) do
+    blocking = blocking_sources(cutoff, healthy_since)
+    open = from(y in Symptom, where: y.entity_id == parent_as(:entity).id and y.state in ["open", "merged"], select: 1)
+    reported = from(s in SourceEntity, where: s.entity_id == parent_as(:entity).id, select: 1)
+
+    from(e in Entity,
+      as: :entity,
+      where: not e.unknown and e.first_seen_at < ^cutoff and e.last_seen_at < ^cutoff,
+      where: exists(subquery(reported)) and not exists(subquery(blocking)) and not exists(subquery(open))
+    )
+  end
+
+  # A source row that keeps its entity: a sighting within the cutoff, or a
+  # source with no status, silent for a day or failing since its last success.
+  defp blocking_sources(cutoff, healthy_since) do
+    from(s in SourceEntity,
+      left_join: st in SourceStatus,
+      on: st.source == s.source,
+      where: s.entity_id == parent_as(:entity).id,
+      where:
+        s.last_seen_at >= ^cutoff or is_nil(st.last_success_at) or st.last_success_at < ^healthy_since or
+          (not is_nil(st.last_error_at) and st.last_error_at >= st.last_success_at),
+      select: 1
+    )
   end
 
   @doc "All edges as `{caller_id, callee_id}`."

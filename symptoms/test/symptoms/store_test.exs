@@ -6,6 +6,7 @@ defmodule Symptoms.StoreTest do
   alias Symptoms.Log
   alias Symptoms.Store
   alias Symptoms.Store.Label
+  alias Symptoms.Store.SourceStatus
   alias Symptoms.Store.Symptom
 
   # Monday 10:00 UTC.
@@ -257,5 +258,58 @@ defmodule Symptoms.StoreTest do
     # family history.
     assert Calibration.max_e(1599) == 20.0
     assert Calibration.max_e(1598) < 20.0
+  end
+
+  test "stale entities are deleted only when nothing observed them for 35 days and nothing else keeps them" do
+    entity = fn key -> %{service: "tuist-server", kind: "k8s_event", key: key} end
+    old = DateTime.shift(@at, day: -40)
+    touch = fn source, key, at -> Store.touch_source_entities(source, [entity.(key)], at) end
+
+    mark = fn key, fields ->
+      Repo.update_all(from(e in Store.Entity, where: e.id == ^Store.entity_id(entity.(key))), set: fields)
+    end
+
+    # Healthy sources: "k8s" collected a minute ago; its last error was before
+    # that success, so it no longer counts as failing.
+    for key <- ~w(Stale Stale2 Recent Resolved Broken Silent NoStatus Unknown Open Merged), do: touch.("k8s", key, old)
+    # A sighting 34 days ago, inside the 35 days.
+    touch.("k8s", "Recent", DateTime.shift(@at, day: -34))
+    # Resolved recently by something other than a source sighting (edges, version counts).
+    Store.resolve_entities([entity.("Resolved")], DateTime.shift(@at, day: -2))
+    # Each also reported by a source that is failing, silent or has no status.
+    touch.("pulse", "Broken", old)
+    touch.("idle", "Silent", old)
+    touch.("new", "NoStatus", old)
+    # Never reported by any source.
+    Store.resolve_entities([entity.("Unreported")], old)
+    mark.("Unknown", unknown: true, unknown_since: old)
+
+    for {key, state} <- [{"Open", "open"}, {"Merged", "merged"}] do
+      symptom = symptom(state, "board")
+      Repo.update_all(from(s in Symptom, where: s.id == ^symptom.id), set: [entity_id: Store.entity_id(entity.(key))])
+    end
+
+    status = fn source, success, error ->
+      Repo.insert!(%SourceStatus{
+        source: source,
+        last_success_at: success,
+        last_error: error && "unknown",
+        last_error_at: error,
+        updated_at: @at
+      })
+    end
+
+    status.("k8s", DateTime.shift(@at, minute: -1), DateTime.shift(@at, hour: -3))
+    status.("pulse", DateTime.shift(@at, hour: -2), DateTime.shift(@at, minute: -1))
+    status.("idle", DateTime.shift(@at, hour: -25), nil)
+
+    assert Store.delete_stale_entities(@at) == 2
+    assert Store.entity_id(entity.("Stale")) == nil
+    assert Store.entity_id(entity.("Stale2")) == nil
+
+    for key <- ~w(Recent Resolved Broken Silent NoStatus Unreported Unknown Open Merged),
+        do: assert(Store.entity_id(entity.(key)), key)
+
+    assert [%{data: %{"count" => 2}}] = Repo.all(from(a in Store.AuditEvent, where: a.kind == "entities_deleted"))
   end
 end

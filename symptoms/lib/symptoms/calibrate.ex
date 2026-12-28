@@ -33,7 +33,8 @@ defmodule Symptoms.Calibrate do
     labelled root scores pages at least as many `bad` symptoms and no more
     `fine` ones.
   - `retention` (daily): stream windows, root scores and version counts
-    after 35 days, revisions after 30 days.
+    after 35 days, revisions after 30 days, and entities no healthy source
+    has observed for 35 days (`Symptoms.Store.delete_stale_entities/2`).
 
   Every result is audited.
   """
@@ -428,6 +429,7 @@ defmodule Symptoms.Calibrate do
     Repo.delete_all(from(r in RootScore, where: r.window_start < ^keep35))
     Repo.delete_all(from(v in VersionCount, where: v.window_start < ^keep35))
     Repo.delete_all(from(r in Revision, where: r.inserted_at < ^keep30))
+    Store.delete_stale_entities(now)
     :ok
   end
 end
