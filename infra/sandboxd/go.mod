@@ -3,7 +3,7 @@ module github.com/tuist/tuist/infra/sandboxd
 go 1.26.12
 
 require (
-	github.com/bazelbuild/remote-apis v0.0.0-20261020142950-c2c07e3d718d
+	github.com/bazelbuild/remote-apis v0.0.0-20261215222534-034bc9824afe
 	github.com/coder/websocket v1.8.13
 	github.com/hanwen/go-fuse/v2 v2.12.1
 	github.com/klauspost/compress v1.20.2
