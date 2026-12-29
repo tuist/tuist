@@ -22,7 +22,7 @@ Most tools read Tuist data that the authenticated user can already see in the da
 - **Continuous-integration runners**: `create_runner_profile`, `update_runner_profile` (narrowing which jobs save cache volumes discards pending saves), `delete_runner_profile`, `register_account_image`, `build_account_image`, `update_account_image`, `delete_account_image`, `delete_runner_volume` (deletes the volume's saved contents), and `run_runner_job_command` (runs a command in a claimed or running job's VM, except in remote builds that receive the account's secrets).
 - **Vaults and secrets**: `create_vault`, `delete_vault`, `disconnect_vault`, `set_secret` (changes the value of an existing secret), and `delete_secret`.
 - **Sandboxes**: `update_sandbox_settings`, `create_sandbox`, `pause_sandbox`, `resume_sandbox`, `extend_sandbox`, `archive_sandbox`, `delete_sandbox` (deletes its disks), `update_sandbox_egress` (what a Linux sandbox can reach), `create_sandbox_egress_policy`, `update_sandbox_egress_policy` and `delete_sandbox_egress_policy`, and, on a sandbox's devices (today a macOS sandbox's iOS simulators), `create_sandbox_device`, `boot_sandbox_device`, `launch_sandbox_app`, `open_sandbox_url` and `delete_sandbox_device`; cloud simulators, which run on Macs Tuist shares between an account's simulators: `create_simulator`, `install_simulator_app`, `delete_simulator`, `start_simulator_recording`, `stop_simulator_recording`, `set_simulator_location`, `push_simulator_notification`, `update_simulator_settings`, `set_simulator_status_bar`, `set_simulator_clipboard` and `set_simulator_privacy`.
-- **Feedback**: `report_feedback` (sends a report about a tool or prompt to the Tuist team; only on tuist.dev).
+- **Feedback**: `report_feedback` (sends a bug report or feature request to the Tuist team on tuist.dev with your approval).
 - **Organization AI**: `save_organization_ai_model`, `remove_organization_ai_model`, `set_organization_ai_default_model`, `save_organization_ai_task_route`, `remove_organization_ai_task_route`, and `remove_organization_ai_provider` (deletes the provider's key and models, and unlinks a linked Claude organization at Anthropic).
 - **Agent integrations**: `connect_amp_workspace` (gives the workspace's orbs CI access to the account), `disconnect_amp_workspace`, `connect_claude_environment` (lets a Claude Managed Agents environment run sessions in Tuist sandboxes), `set_agent_environment_image` (changes the image a Linux environment's new sessions boot), and `connect_devin` (lets a Devin organization run sessions in Tuist sandboxes).
 
@@ -306,6 +306,8 @@ In browsers that support [WebMCP](https://webmachinelearning.github.io/webmcp), 
 - **Website and documentation pages** register the documentation and source tools (`search_tuist`, `search_tuist_code`, `list_tuist_files` and `read_tuist_file`). They don't need you to sign in.
 - **An account's dashboard pages**, when you're signed in, register Tuist's read-only tools for that account. Each page registers only the tools for what it shows, for the project's build system: a Gradle project's builds page gets the Gradle build tools, its test pages the test and coverage tools, the runners pages the runner tools, and the sandboxes pages the sandbox tools. Every page also gets the documentation tools, `list_projects` and `get_project`. The tools run as the signed-in user, so they only reach data you can read in the dashboard, and only the account you're looking at. When you move to another page or account, the tools are replaced with that page's.
 
+On tuist.dev, organization pages including billing and usage also offer `get_pricing` and `estimate_cost`. In the browser, you can only request a forecast for the organization you're viewing, and you need permission to read its billing information.
+
 Tools that create, change, or delete data are not available through WebMCP, because a browser agent receives the tools without you adding them and reads content that builds and tests produce. Connect an MCP client to the `/mcp` endpoint to use those tools.
 
 If the organization enforces single sign-on, sign in to the dashboard with its provider to use its tools.
@@ -354,13 +356,36 @@ This read-only tool searches Tuist's documentation, [application programming int
 |------|-------------|---------------------|
 | `search_tuist` | Search public Tuist documentation, the application programming interface reference, GitHub releases, community discussions, and GitHub issues. Optionally restrict to one `source` (`docs`, `api_reference`, `releases`, `forum`, `issues`). | `query` |
 
+#### Pricing and cost estimates
+
+On `https://tuist.dev/mcp`, the read-only `get_pricing` tool returns plans, rates in US cents, monthly allowances and the meter names that `estimate_cost` accepts. Omit `feature` for the full catalog or choose `cache`, `test_insights`, `runner_cache_volumes`, `runners`, `remote_execution`, `sandboxes` or `simulators`.
+
+To see an organization's current billing period, call `estimate_cost` with just `{"account_handle": "acme"}`. You need billing read access. The response includes the plan, period dates, estimated spend so far (`total_cents`) and forecast for the full period (`projected_cents`), with a breakdown by feature. Sandboxes include simulators and emulators. A `null` forecast means Tuist can't project the charge yet. Air has no metered charges or forecast. These estimates use published rates before prepaid credits, negotiated discounts and taxes, so they can differ from your invoice.
+
+For example, to estimate a month with 150 GB of cache downloads (40 GB from Tuist Runners) and six million passing tests outside Tuist Runners, call `estimate_cost` with:
+
+```json
+{
+  "usage": [
+    {"meter": "cache_egress_megabytes", "quantity": 150000, "runner_quantity": 40000},
+    {"meter": "passing_test_cases", "quantity": 6000000}
+  ]
+}
+```
+
+Send one total per meter. Cache traffic from Tuist Runners counts at half, so the example meters 130 GB. Use decimal MB for cache traffic and MB-months for runner cache volumes. For Linux sandboxes, include both metered vCPU-hours and GiB-hours of memory. Archive estimates assume constant storage throughout the month. Inactive meters show their standard rates but add no charge.
+
+The result gives the cost per meter, subtotals by feature and the monthly total in US cents. Include all compute in one call: Pro applies each platform's free baseline minutes to runners first, then remote execution, sandboxes and devices. Machine size affects how quickly you use those minutes. The estimate uses current standard Pro rates without account data, taxes, trials, credits or negotiated discounts. It does not predict whether Air will admit a workload or quote an Enterprise contract.
+
 #### Feedback
 
-Agents can tell the Tuist team when a Tuist tool or prompt did not work the way they expected, such as a confusing result, an error, missing data, or a missing capability. Agents are asked to suggest a report and send it only once you agree. Each report opens a conversation with Tuist support, who may reply to you by email. A report includes what the agent expected, what happened, an optional suggestion, your Tuist user ID, handle and email, and the organizations you belong to. Agents can also name the account and project the problem happened in, so the team knows which organization to follow up with; only accounts you belong to are accepted. Only agents signed in as a Tuist user can send reports, and each user can open up to 10 reports per hour. The tool is only available on the Tuist-hosted server at `https://tuist.dev/mcp`.
+Agents can report a `bug` or `feature_request` about any part of Tuist, including the CLI, dashboard, API and MCP. Existing MCP categories still work. The tool asks the agent to show you the report and wait for your approval before sending it. Each report opens a conversation with Tuist support, who may reply by email.
+
+Reports include your Tuist user ID, handle, email and organization memberships. The agent can name an affected account and project if you belong to the account. Leave out source code, secrets and personal data. Only agents signed in as a Tuist user on `https://tuist.dev/mcp` can send reports, up to 10 per user per hour.
 
 | Tool | Description | Required parameters |
 |------|-------------|---------------------|
-| `report_feedback` | Report a problem with a Tuist tool or prompt. Optionally name the `tool_name`, the `account_handle` and `project_handle` it happened in, and add a `suggestion`. | `category`, `expected`, `actual` |
+| `report_feedback` | Describe what you wanted to do (`intended_outcome`) and its impact (`why_it_matters`), each optional up to 450 characters. You can also supply `suggestion`, `tool_name`, `account_handle` and `project_handle`. | `category`, `expected`, `actual` |
 
 #### Source-backed answers
 

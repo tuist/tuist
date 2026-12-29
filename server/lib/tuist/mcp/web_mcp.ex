@@ -259,7 +259,7 @@ defmodule Tuist.MCP.WebMCP do
     ]
 
   defp page_tools("account-tokens", _build_system), do: [Tools.ListAccountTokens, Tools.GetAccountToken]
-  defp page_tools("organization", _build_system), do: [Tools.GetOrganization]
+  defp page_tools("organization", _build_system), do: [Tools.GetOrganization, Tools.GetPricing, Tools.EstimateCost]
   defp page_tools(_page, _build_system), do: []
 
   # Only the Xcode overview shows bundles.

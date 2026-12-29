@@ -66,6 +66,7 @@ defmodule Tuist.Sandboxes.Pricing do
   def cents_per_simulator_minute, do: @cents_per_simulator_minute
   def cents_per_gib_month, do: @cents_per_gib_month
   def free_storage_gib, do: @free_storage_gib
+  def hours_per_month, do: @hours_per_month
 
   @doc "Whether sandbox usage is billed now."
   def billing_started?, do: started?(Tuist.Environment.sandboxes_billing_starts_at())
@@ -345,7 +346,8 @@ defmodule Tuist.Sandboxes.Pricing do
        (Map.get(day, :simulator_ms, 0) + Map.get(day, :emulator_ms, 0)) * @cents_per_simulator_minute / 60_000) / 100
   end
 
-  defp units(days) do
+  @doc "Convert metered or hypothetical usage in milliseconds to runner units by platform."
+  def units(days) do
     totals = totals(days)
 
     Map.reject(%{macos: macos_units(totals), linux: linux_units(totals)}, fn {_platform, ms} -> ms == 0 end)

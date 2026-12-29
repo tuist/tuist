@@ -133,7 +133,7 @@ defmodule Tuist.MCP.ServerTest do
       assert "get_preview" in tool_names
       assert "get_latest_preview" in tool_names
       assert "get_organization_context" in tool_names
-      assert server.version == "1.161.1"
+      assert server.version == "1.162.0"
 
       assert server.instructions =~
                "This server uses OAuth 2.0 with dynamic client registration; the client completes the standard browser authorization flow."
@@ -156,12 +156,17 @@ defmodule Tuist.MCP.ServerTest do
       refute server.instructions =~ "Bazel"
     end
 
-    test "offers search_tuist only on the Tuist-hosted installation" do
+    test "offers search and pricing only on the Tuist-hosted installation" do
       stub(Environment, :tuist_hosted?, fn -> true end)
-      assert "search_tuist" in Map.keys(Server.server().tools)
+      hosted = Server.server().tools
 
       stub(Environment, :tuist_hosted?, fn -> false end)
-      refute "search_tuist" in Map.keys(Server.server().tools)
+      self_hosted = Server.server().tools
+
+      for name <- ~w(search_tuist get_pricing estimate_cost) do
+        assert Map.has_key?(hosted, name)
+        refute Map.has_key?(self_hosted, name)
+      end
     end
 
     test "offers report_feedback only on the hosted installation with an Atlas workload token" do

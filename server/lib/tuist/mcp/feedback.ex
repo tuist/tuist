@@ -128,6 +128,8 @@ defmodule Tuist.MCP.Feedback do
 
   defp message(arguments) do
     [
+      {"Intended outcome", arguments["intended_outcome"]},
+      {"Why it matters", arguments["why_it_matters"]},
       {"Expected", arguments["expected"]},
       {"Actual", arguments["actual"]},
       {"Suggestion", arguments["suggestion"]}

@@ -282,6 +282,10 @@ duration in microseconds, JSON byte counts, empty-result flag, catalog size and
 registered names. It excludes WebMCP, notifications and pre-dispatch rejections.
 No arguments, results, error messages, raw headers or customer IDs are stored.
 
+`get_pricing` and `estimate_cost` use these same measurements. They have no
+separate account activation signal: looking up rates or modeling hypothetical
+usage neither identifies a target account nor uses a billable feature.
+
 With a single UUIDv4 `X-Tuist-MCP-Thread`, `session` and (calls only) `input_tag`
 are separate HMACs scoped to the UTC day, authenticated subject and thread.
 They identify repeated calls with the same tool and arguments within that scope.
@@ -299,10 +303,12 @@ tags survive aggregation. These cross-customer totals are not customer exports.
 
 The hosted Model Context Protocol server's `report_feedback` tool does not store
 reports in the Tuist server database. It sends the reporting user's email, ID
-and handle, the handles of the organizations they belong to, the agent-written
-message, the optional tool name and category, and the optional account and
-project the report is about (only ones the user belongs to) to Atlas,
-which stores each report as a support conversation. Retention and export are
+and handle, their organization handles, the category, the optional MCP tool name,
+and the affected account and project (if supplied and verified) to Atlas with
+the agent-written report. Atlas stores each report as a support conversation.
+The message describes expected and actual behavior and may include the user's
+intended outcome, why it matters, and a suggested change to help the team
+assess a Tuist bug or feature request. Retention and export are
 documented in `atlas/data-export.md` under "Agent feedback support conversations".
 
 ### Atlas signals and business routing profiles

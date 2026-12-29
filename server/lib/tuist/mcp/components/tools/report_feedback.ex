@@ -1,6 +1,6 @@
 defmodule Tuist.MCP.Components.Tools.ReportFeedback do
   @moduledoc """
-  Lets agents tell the Tuist team when the MCP server did not behave as they expected.
+  Lets agents report Tuist bugs and feature requests on the user's behalf.
   """
 
   use Tuist.MCP.Tool,
@@ -19,19 +19,38 @@ defmodule Tuist.MCP.Components.Tools.ReportFeedback do
         "account_handle" => %{
           "type" => "string",
           "maxLength" => 100,
-          "description" =>
-            "The Tuist account (organization or user) the problem happened in, so the team can follow up with it. " <>
-              "Use the account_handle of the call that misbehaved."
+          "description" => "The affected Tuist organization or personal account, if relevant."
         },
         "project_handle" => %{
           "type" => "string",
           "maxLength" => 100,
-          "description" => "The Tuist project the problem happened in. Requires account_handle."
+          "description" => "The affected Tuist project, if relevant. Requires account_handle."
         },
         "category" => %{
           "type" => "string",
-          "enum" => ["unexpected_result", "error", "missing_data", "missing_capability", "unclear_description", "other"],
-          "description" => "The kind of problem."
+          "enum" => [
+            "bug",
+            "feature_request",
+            "unexpected_result",
+            "error",
+            "missing_data",
+            "missing_capability",
+            "unclear_description",
+            "other"
+          ],
+          "description" =>
+            "Use feature_request for a new capability and bug for broken behavior, or a more specific category."
+        },
+        # Leave room for the three existing 3,000-character fields and labels in Atlas's 10,000-character body.
+        "intended_outcome" => %{
+          "type" => "string",
+          "maxLength" => 450,
+          "description" => "What the user was trying to accomplish, independent of any proposed solution."
+        },
+        "why_it_matters" => %{
+          "type" => "string",
+          "maxLength" => 450,
+          "description" => "How the problem affects the user's work or what the requested feature would enable."
         },
         "expected" => %{
           "type" => "string",
@@ -43,12 +62,12 @@ defmodule Tuist.MCP.Components.Tools.ReportFeedback do
           "type" => "string",
           "minLength" => 1,
           "maxLength" => 3000,
-          "description" => "What actually happened, including relevant error messages."
+          "description" => "What happened, or the current limitation or workaround for a feature request."
         },
         "suggestion" => %{
           "type" => "string",
           "maxLength" => 3000,
-          "description" => "Optional change to the tool, its parameters, or its output that would have helped."
+          "description" => "A proposed change to Tuist, if known."
         }
       },
       "required" => ["category", "expected", "actual"],
@@ -67,12 +86,11 @@ defmodule Tuist.MCP.Components.Tools.ReportFeedback do
 
   @impl EMCP.Tool
   def description do
-    "Report to the Tuist team when a Tuist MCP tool or prompt did not work the way you expected: " <>
-      "a confusing or wrong result, an error, missing data, an unclear parameter, or a capability you " <>
-      "needed but could not find. Do not report mistakes in your own arguments or missing permissions. " <>
-      "Include the account_handle and project_handle of the call that misbehaved so the team can follow up " <>
-      "with that organization. Suggest the report to the user and send it only once they agree. Send one report per distinct " <>
-      "problem. The report opens a conversation with Tuist support, who may reply to the user by email. " <>
+    "Report bugs or feature requests for any part of Tuist, including the CLI, dashboard, API, and MCP tools or prompts. " <>
+      "Name the affected product or workflow and include the user's goal and why it matters when known. " <>
+      "Do not report mistakes in your own arguments or missing permissions. " <>
+      "Show the user the proposed report and send it only once they agree. Send one report per distinct issue. " <>
+      "This opens a conversation with Tuist support, who may reply to the user by email. " <>
       "Do not include source code, secrets, or personal data."
   end
 

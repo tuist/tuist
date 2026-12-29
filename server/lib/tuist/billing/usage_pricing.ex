@@ -306,7 +306,8 @@ defmodule Tuist.Billing.UsagePricing do
     end)
   end
 
-  defp metered(quantity, runner_quantity), do: quantity - runner_quantity + div(runner_quantity, 2)
+  @doc "Cache quantity after weighting the subset served to Tuist Runners."
+  def metered(quantity, runner_quantity), do: quantity - runner_quantity + div(runner_quantity, 2)
 
   defp egress_cost(bytes), do: Money.new(div(bytes * @cents_per_egress_gigabyte, @bytes_per_gigabyte), :USD)
 

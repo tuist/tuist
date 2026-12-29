@@ -7,9 +7,9 @@ defmodule Tuist.MCP.Server do
   alias Tuist.MCP.Components.Tools
   alias Tuist.MCP.Feedback
 
-  # Backed by the hosted Typesense search service, so only offered on the
-  # Tuist-hosted installation.
   @hosted_tools [
+    Tools.GetPricing,
+    Tools.EstimateCost,
     Tools.SearchTuist
   ]
 
@@ -299,7 +299,7 @@ defmodule Tuist.MCP.Server do
   def server do
     EMCP.Server.new(
       name: "tuist",
-      version: "1.161.1",
+      version: "1.162.0",
       title: "Tuist",
       description: "Tuist project setup, build, cache, and test insights.",
       instructions: instructions(),
