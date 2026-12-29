@@ -117,7 +117,7 @@ defmodule TuistWeb.WebhooksLive do
 
   def handle_event("rotate_endpoint_signing_secret", %{"id" => id}, %{assigns: %{selected_account: account}} = socket) do
     with {:ok, endpoint} <- Webhooks.get_account_endpoint(id, account.id),
-         {:ok, updated, plaintext} <- Webhooks.rotate_signing_secret(endpoint) do
+         {:ok, updated, plaintext} <- Webhooks.rotate_signing_secret(endpoint, socket.assigns.current_user) do
       socket =
         socket
         |> assign_endpoints()
@@ -132,7 +132,7 @@ defmodule TuistWeb.WebhooksLive do
 
   def handle_event("delete_endpoint", %{"id" => id}, %{assigns: %{selected_account: account}} = socket) do
     with {:ok, endpoint} <- Webhooks.get_account_endpoint(id, account.id),
-         {:ok, _} <- Webhooks.delete_endpoint(endpoint) do
+         {:ok, _} <- Webhooks.delete_endpoint(endpoint, socket.assigns.current_user) do
       {:noreply, assign_endpoints(socket)}
     else
       _ -> {:noreply, socket}

@@ -252,7 +252,13 @@ defmodule Tuist.Sandboxes.Ports do
     end
   end
 
-  defp admit(%ExposedPort{visibility: "public"}, nil), do: :ok
+  # A simulator's live view streams its screen and takes its input, guarded
+  # only by a stream token that never rotates, so only viewers the gateway
+  # rechecks reach it: never anonymously, even on a view port made public
+  # before simulator hosts refused exposures.
+  defp admit(%ExposedPort{visibility: "public"} = port, nil) do
+    if view_port?(port.sandbox, port.port), do: {:error, :unauthorized}, else: :ok
+  end
 
   defp admit(port, token) when is_binary(token) do
     with [holder, mac] <- String.split(token, ".", parts: 2),
@@ -268,6 +274,9 @@ defmodule Tuist.Sandboxes.Ports do
   end
 
   defp admit(_port, _token), do: {:error, :unauthorized}
+
+  defp view_port?(%{simulator_host: true}, port), do: port in Simulators.view_ports()
+  defp view_port?(_sandbox, _port), do: false
 
   # A token minted before tokens named their credential holds none, so its
   # holder is checked alone; the use log says `legacy` so the rollout can see

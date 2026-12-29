@@ -133,7 +133,7 @@ If the exchange fails, check that the issuer, audience, and every claim in the p
 
 ### AI agent platforms {#ai-agent-platforms}
 
-The **AI agent platform (Workload Authorization Grant)** template creates a different kind of policy. It trusts an agent platform, such as Claude Managed Agents, whose agents exchange Workload Authorization Grants for read-only access to the account through the MCP server, not for CI access. It takes only an issuer URL and optional claims: Tuist discovers the issuer's keys and requires grants addressed to this instance whose `aud_tenant` names the account. See [Agents on AI agent platforms](/en/docs/guides/features/agentic-coding/mcp#workload-authorization-grants).
+The **AI agent platform (Workload Authorization Grant)** template creates a different kind of policy. It trusts an agent platform, such as Claude Managed Agents, whose agents exchange Workload Authorization Grants for read-only access to the account through the MCP server, not for CI access. It takes an issuer URL and at least one claim the platform signs, such as `tenant`: Tuist discovers the issuer's keys and requires grants addressed to this instance whose `aud_tenant` names the account. See [Agents on AI agent platforms](/en/docs/guides/features/agentic-coding/mcp#workload-authorization-grants).
 
 ### Bitrise {#bitrise}
 

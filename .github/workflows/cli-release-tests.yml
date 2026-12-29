@@ -5,6 +5,8 @@ on:
     paths:
       - .github/workflows/cli-*.yml
       - .github/workflows/*-rc.yml
+      - .github/workflows/*-promote.yml
+      - .github/scripts/promotion-source-guard.sh
       - .github/scripts/cli-packslip.test.sh
       - .github/scripts/release-branch-source.test.sh
       - mise/tasks/*/release/channel-version.sh
@@ -13,6 +15,8 @@ on:
     paths:
       - .github/workflows/cli-*.yml
       - .github/workflows/*-rc.yml
+      - .github/workflows/*-promote.yml
+      - .github/scripts/promotion-source-guard.sh
       - .github/scripts/cli-packslip.test.sh
       - .github/scripts/release-branch-source.test.sh
       - mise/tasks/*/release/channel-version.sh
@@ -32,7 +36,7 @@ jobs:
         with:
           install_args: "--locked yq jq"
           cache: "false"
-      - name: Test which commit release candidates and backports build
+      - name: Test release candidate, backport and promotion sources
         run: bash .github/scripts/release-branch-source.test.sh
       - name: Read the production Packslip pin
         id: pin

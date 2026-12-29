@@ -1,8 +1,8 @@
 {
-  "hash": "b4b0cf9ee8b4d2b104335def5f4966612cc3a27c4959d4d911fbf3867e6ccb92",
+  "hash": "1e735bfbe09ef6a0a6dcb83b9aa4c6fd481cec0b5396d599af2e36b6dbc2ae2e",
   "source_path": "server/priv/docs/en/guides/server/authentication.md",
   "output_path": "server/priv/docs/ru/guides/server/authentication.md",
-  "output_hash": "1e2d439ceaace0e7ccd0bffff647b55d9b4b99a65b121ea587ce0246e0c83c7e",
+  "output_hash": "bdf161cf144fbcf0a34d82e62111422c1b4fa377670998c799ff72fde3da338c",
   "hash_tree": {
     "root": {
       "kind": "translation_input",
@@ -13,10 +13,10 @@
           "kind": "source",
           "label": "server/priv/docs/en/guides/server/authentication.md",
           "metadata": {
-            "content_hash": "0db19b58194cc489d90392e8812acdd95ca9dd44040c3d55c725c10ed2ccad71"
+            "content_hash": "32898557a332edd38a9a803f79b57e75ba37b30fcc67e55a1041b269f8fb387f"
           },
           "children": [],
-          "hash": "ad2bf6ccfa15d7796202b8c8f00278e33018890b088d6d14103218512144dffa"
+          "hash": "f46a940aaf352e52b928c5ba332d8f29df2b3770c3fc8fce714026396ea89c35"
         },
         {
           "kind": "translation_config",
@@ -48,7 +48,7 @@
           "hash": "97f88b862abb68b80666046b5735d40a0f10783fb3c506066189bd37361566aa"
         }
       ],
-      "hash": "b4b0cf9ee8b4d2b104335def5f4966612cc3a27c4959d4d911fbf3867e6ccb92"
+      "hash": "1e735bfbe09ef6a0a6dcb83b9aa4c6fd481cec0b5396d599af2e36b6dbc2ae2e"
     }
   },
   "baseline_schema_version": 1,
@@ -56,7 +56,7 @@
   "protection_state": "recorded",
   "provider": "openai-compatible",
   "server_context": null,
-  "source_commit_sha": "1d3a11fb2d4f651c44a44eae15837d5ef2f2b47a",
-  "translated_at": "2026-12-27T08:43:18Z",
+  "source_commit_sha": "874564c7ab333ee248c91ea00f20720a06165150",
+  "translated_at": "2026-12-28T20:05:19Z",
   "translation_session_id": null
 }

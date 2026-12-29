@@ -38,6 +38,59 @@ defmodule Tuist.Docs.HTML do
   </a><%= close_tag %>\
   """
 
+  # Only preserve the docs components' literal attributes and known assigns.
+  # The HTML sanitizer otherwise discards HEEx and the contents of templates.
+  @docs_tag ~r{
+    </?(?:\.(?:localized_link|home_cards?|release_status|shortcut_key)|Noora\.Alert\.alert|template)
+    (?:\s+(?:href|locale|title|details|link|supported_for|components|calendar_path|size|status|type|data-part)
+       =(?:"[^"<>]*"|\{@(?:locale|release_status)\}))*\s*/?>
+  }x
+  @marker ~r/<tuist-component id="(\d+)"><\/tuist-component>/
+
+  def sanitize_translation(html) do
+    {parts, tags} =
+      @docs_tag
+      |> Regex.split(html, include_captures: true)
+      |> Enum.map_reduce(%{}, fn part, tags ->
+        if Regex.match?(@docs_tag, part) do
+          id = Integer.to_string(map_size(tags))
+          {~s(<tuist-component id="#{id}"></tuist-component>), Map.put(tags, id, part)}
+        else
+          {part, tags}
+        end
+      end)
+
+    # Show rejected examples as text. The allowlist below enforces safety
+    # independently of whether this presentation rule matches.
+    html =
+      Regex.replace(
+        ~r{</?(?:script\b|[\w.]+\.|[\w-]+\b(?=[^>]*\son\w+\s*=))[^>]*>}i,
+        IO.iodata_to_binary(parts),
+        &Markdown.html_escape/1
+      )
+
+    sanitized =
+      MDEx.safe_html(html,
+        escape: [content: false, curly_braces_in_code: false],
+        sanitize: [
+          add_tags: ~w(tuist-component button svg path),
+          add_generic_attributes:
+            ~w(id class aria-hidden aria-label data-part data-index data-hidden data-selected data-size data-variant),
+          add_tag_attributes: %{
+            "svg" => ~w(width height viewbox fill stroke-linecap stroke-linejoin),
+            "path" => ~w(d fill)
+          },
+          add_tag_attribute_values: %{
+            "pre" => %{"phx-hook" => ["MermaidDiagram"], "phx-update" => ["ignore"]},
+            "div" => %{"phx-hook" => ["NooraTable"]}
+          },
+          link_rel: nil
+        ]
+      )
+
+    Regex.replace(@marker, sanitized, fn _, id -> Map.get(tags, id, "") end)
+  end
+
   def wrap_code_blocks(html) do
     Regex.replace(@code_block_regex, html, fn _, language, code ->
       language = if language == "", do: "", else: language

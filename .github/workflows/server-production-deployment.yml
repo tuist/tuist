@@ -51,8 +51,13 @@ on:
       - infra/k8s/clusters/**
       - infra/k8s/mgmt/**
       - .github/workflows/mgmt-cluster-apply.yml
-      # Documentation edits do not change a deployable server artifact.
+      # Alert-rule payloads, their tests and the runbooks beside the
+      # k8s-monitoring chart are outside it (its .helmignore), so they change
+      # no deployable artifact.
       - infra/helm/k8s-monitoring/**/*.md
+      - infra/helm/k8s-monitoring/*.json
+      - infra/helm/k8s-monitoring/*.sh
+      - infra/helm/k8s-monitoring/*.py
   # Dispatched by runner-image-release.yml once it tags a runner image, so
   # the fleet rolls onto it through the canary cascade.
   workflow_dispatch:
@@ -352,7 +357,7 @@ jobs:
           # A new stable-egress-controller release changes the image the
           # platform chart pins, and infra/mise.* the Helm the task runs.
           platform="$(chart_changed 'infra/helm/platform/|infra/helm/rack-cache-gateways/|infra/mise/tasks/k8s/install-platform\.sh$|infra/mise\.(toml|lock)$|infra/stable-egress-controller/' platform-install)"
-          observability="$(chart_changed 'infra/helm/k8s-monitoring/' observability-install)"
+          observability="$(chart_changed 'infra/helm/k8s-monitoring/(Chart\.|values[^/]*\.yaml$|templates/)' observability-install)"
           tailscale_operator="$(chart_changed 'infra/helm/tailscale-operator/' tailscale-operator-install)"
           charts_changed "$platform" "$observability" "$tailscale_operator"
           docker_cache=false
@@ -362,9 +367,10 @@ jobs:
           echo "docker-cache-changed=$docker_cache" >> "$GITHUB_OUTPUT"
           echo "Docker cache paths changed since $base: $docker_cache"
           echo "Cluster charts changed since $base: platform=$platform observability=$observability tailscale-operator=$tailscale_operator"
-          # Docs under k8s-monitoring are in paths-ignore and never deploy.
+          # Files beside the k8s-monitoring chart (its .helmignore) are in
+          # paths-ignore and never deploy.
           deployable_paths="$(printf '%s\n' "$changed" \
-            | grep -vE '^infra/helm/k8s-monitoring/.*\.md$' \
+            | grep -vE '^infra/helm/k8s-monitoring/(.*\.md|[^/]*\.(json|sh|py))$' \
             | grep -E '^(server/|codebase-search/|registry/|tuist_common/|noora/|condukt/|infra/marketing-cache/(worker|routes)\.mjs$|infra/flux/cloudflare-config/marketing-worker\.mjs$|infra/certificate-trust/(policy\.json|pem-store\.sh)$|infra/kura-controller/|infra/sandbox-ports/|infra/sandbox-ssh/|infra/sandbox-image/|infra/amp-orbs/|infra/claude-code-runners/|infra/sandboxd/|infra/runner-cache/(sparse/|go\.mod$)|\.github/scripts/sandbox-(image-version|image-exists|live-image-tag)\.sh$|\.github/scripts/sandboxd-image-version\.sh$|infra/helm/tuist/|infra/helm/(shard-storage|shard-storage-rustfs|cnpg-cluster|xcresult-processor|runner-nodes|rack-nodes)/|infra/helm/platform/|infra/helm/k8s-monitoring/|\.github/workflows/(server-deployment|server-production-deployment|server-production-stage|sandbox-image|sandboxd-image)\.yml)' \
             || true)"
           if [ -n "$deployable_paths" ]; then

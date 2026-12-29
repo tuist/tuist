@@ -58,7 +58,7 @@ defmodule TuistWeb.WebhookLive do
 
   @impl true
   def handle_event("rotate_endpoint_signing_secret", _params, socket) do
-    case Webhooks.rotate_signing_secret(socket.assigns.endpoint) do
+    case Webhooks.rotate_signing_secret(socket.assigns.endpoint, socket.assigns.current_user) do
       {:ok, updated, plaintext} ->
         {:noreply,
          socket
@@ -83,7 +83,7 @@ defmodule TuistWeb.WebhookLive do
   def handle_event("disclosure_modal_open_change", _params, socket), do: {:noreply, socket}
 
   def handle_event("delete_endpoint", _params, %{assigns: %{endpoint: endpoint, selected_account: account}} = socket) do
-    {:ok, _} = Webhooks.delete_endpoint(endpoint)
+    {:ok, _} = Webhooks.delete_endpoint(endpoint, socket.assigns.current_user)
     {:noreply, push_navigate(socket, to: ~p"/#{account.name}/webhooks")}
   end
 
@@ -145,7 +145,7 @@ defmodule TuistWeb.WebhookLive do
       "event_types" => assigns.edit_form_event_types
     }
 
-    case Webhooks.update_endpoint(assigns.endpoint, attrs) do
+    case Webhooks.update_endpoint(assigns.endpoint, attrs, assigns.current_user) do
       {:ok, endpoint} ->
         {:noreply,
          socket

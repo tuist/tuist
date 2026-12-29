@@ -20,13 +20,15 @@ chmod +x "$scratch/kubectl"
 
 jq -n --arg base "$base" '{data: {"bundle-26.stacked": $base, "bundle-27.stacked": $base,
   "retired.stacked": $base}}' > "$scratch/existing"
-bash "$script" tuist-runners "$(jq -cn --arg next "$next" '{"bundle-26.stacked": $next}')"
+GITHUB_SERVER_URL=https://github.com GITHUB_REPOSITORY=tuist/tuist GITHUB_RUN_ID=42 GITHUB_RUN_ATTEMPT=2 GITHUB_SHA=abc123 \
+  bash "$script" tuist-runners "$(jq -cn --arg next "$next" '{"bundle-26.stacked": $next}')"
 jq -e --arg next "$next" --arg base "$base" '
   .data == {"bundle-26.stacked": $next, "bundle-27.stacked": $base}
   and .metadata.name == "tuist-upcoming-runner-bases"
   and .metadata.namespace == "tuist-runners"
   and .metadata.labels["tuist.dev/upcoming-runner-bases"] == "true"
-  and .metadata.annotations == null' "$scratch/applied" >/dev/null
+  and .metadata.annotations == {"tuist.dev/announced-by-run": "https://github.com/tuist/tuist/actions/runs/42/attempts/2",
+    "tuist.dev/announced-from-commit": "abc123"}' "$scratch/applied" >/dev/null
 
 # Reject moving tags, other repositories, standalone profiles and inactive keys
 # before any write. A missing base keeps its previous entry, including on an

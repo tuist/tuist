@@ -133,17 +133,16 @@
           <.json_input
             id="oidc-trust-policy-wag-claims"
             label={dgettext("dashboard_account", "Claims")}
-            sublabel={dgettext("dashboard_account", "(Optional)")}
             name={@oidc_trust_policy_form[:claims].name}
             value={@claims_input}
             error={field_error(@oidc_trust_policy_form[:claims])}
             hint={
               dgettext(
                 "dashboard_account",
-                "Leave empty to trust every agent of this issuer, or narrow access with exact claims such as a workspace or agent ID."
+                "At least one exact claim the agent platform signs, such as your tenant ID, a workspace or an agent ID. aud_tenant, scope and nickname are set by the platform's customer and can't be used."
               )
             }
-            placeholder={~s({"workspace": "wrkspc_..."})}
+            placeholder={~s({"tenant": "iss_..."})}
           />
         </div>
         <.text_input
@@ -238,7 +237,10 @@
           <div data-field="claims">
             <dt>{dgettext("dashboard_account", "Claims")}</dt>
             <dd :if={policy.claims == %{}}>
-              {dgettext("dashboard_account", "Every agent of this issuer")}
+              {dgettext(
+                "dashboard_account",
+                "None. This policy admits no agent until it's replaced by one with a claim."
+              )}
             </dd>
             <dd :if={policy.claims != %{}}><pre>{format_claims(policy.claims)}</pre></dd>
           </div>

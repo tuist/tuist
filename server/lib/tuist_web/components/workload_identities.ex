@@ -58,7 +58,11 @@ defmodule TuistWeb.Components.WorkloadIdentities do
          {:ok, claims} <- decode_claims(claims_input, socket.assigns.oidc_template),
          {:ok, _policy} <-
            Accounts.issue_account_access(socket.assigns.current_user, fn ->
-             Accounts.create_oidc_trust_policy(account, attrs |> Map.put("claims", claims) |> put_grant_profile(socket))
+             Accounts.create_oidc_trust_policy(
+               account,
+               attrs |> Map.put("claims", claims) |> put_grant_profile(socket),
+               socket.assigns.current_user
+             )
            end) do
       {:noreply,
        socket
@@ -103,7 +107,7 @@ defmodule TuistWeb.Components.WorkloadIdentities do
     account = authorize_account_update!(socket)
 
     with {id, ""} <- Integer.parse(to_string(policy_id)),
-         {:ok, _policy} <- Accounts.delete_oidc_trust_policy(account, id) do
+         {:ok, _policy} <- Accounts.delete_oidc_trust_policy(account, id, socket.assigns.current_user) do
       {:noreply,
        socket
        |> assign(oidc_trust_policies: Accounts.list_oidc_trust_policies(account))
@@ -152,9 +156,17 @@ defmodule TuistWeb.Components.WorkloadIdentities do
     """
   end
 
-  # A Workload Authorization Grant policy may trust every agent of its issuer.
+  # A Workload Authorization Grant policy must pin a claim the platform signs:
+  # some platforms sign for every customer under one issuer.
   defp decode_claims(input, "wag") when is_binary(input) do
-    if String.trim(input) == "", do: {:ok, %{}}, else: decode_claims(input, "custom")
+    if String.trim(input) == "",
+      do:
+        {:error, :invalid_claims_json,
+         dgettext(
+           "dashboard_account",
+           "Add at least one claim the agent platform signs, such as tenant, workspace or agent_id."
+         )},
+      else: decode_claims(input, "custom")
   end
 
   defp decode_claims(input, _template) when is_binary(input) and byte_size(input) <= 8192 do

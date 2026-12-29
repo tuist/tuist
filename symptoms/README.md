@@ -488,9 +488,10 @@ is deferred: the chart supplies no webhook credentials and paging remains off.
 These stay outside the system until shadow precision covers them: server and
 cache ingress SLO fast-burn pages, oldest available job age on
 `process_xcresult`, registry and Kura region probes, and the evaluator's
-heartbeat and coverage alert in Grafana Cloud. The evaluator exports coverage
-(entities with evidence over entities expected, input freshness, disabled
-streams) to Grafana Cloud, outside the cluster it watches.
+heartbeat and coverage alerts that Grafana Cloud evaluates. The evaluator
+exports coverage (entities with evidence over entities expected, input
+freshness, disabled streams) to production's Pulse, which those rules read
+(`infra/helm/k8s-monitoring/alerts.md`, "Symptoms evaluator rules").
 
 `GET /metrics` exports, in Prometheus text, on its own listener
 (`SYMPTOMS_METRICS_PORT`), not the API port: the Service and its tailnet device

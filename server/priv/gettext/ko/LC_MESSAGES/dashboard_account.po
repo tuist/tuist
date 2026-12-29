@@ -797,7 +797,7 @@ msgstr "Slack 및 이메일을 통해"
 msgid "Via shared Slack channel"
 msgstr "공유 Slack 채널을 통해"
 
-#: lib/tuist_web/components/workload_identities.ex:307 lib/tuist_web/live/account_settings_live.ex:21 lib/tuist_web/live/account_settings_live.ex:73 lib/tuist_web/live/account_settings_live.ex:267 lib/tuist_web/live/account_token_live.ex:19 lib/tuist_web/live/account_tokens_live.ex:28 lib/tuist_web/live/authentication_settings_live.ex:112 lib/tuist_web/live/billing_live.ex:20 lib/tuist_web/live/cache_live.ex:19 lib/tuist_web/live/images_live.ex:408 lib/tuist_web/live/members_live.ex:20 lib/tuist_web/live/sandbox_settings_live.ex:61 lib/tuist_web/live/user_permissions_live.ex:38 lib/tuist_web/live/webhook_event_live.ex:22 lib/tuist_web/live/webhook_live.ex:26 lib/tuist_web/live/webhooks_live.ex:15
+#: lib/tuist_web/components/workload_identities.ex:319 lib/tuist_web/live/account_settings_live.ex:21 lib/tuist_web/live/account_settings_live.ex:73 lib/tuist_web/live/account_settings_live.ex:267 lib/tuist_web/live/account_token_live.ex:19 lib/tuist_web/live/account_tokens_live.ex:28 lib/tuist_web/live/authentication_settings_live.ex:112 lib/tuist_web/live/billing_live.ex:20 lib/tuist_web/live/cache_live.ex:19 lib/tuist_web/live/images_live.ex:408 lib/tuist_web/live/members_live.ex:20 lib/tuist_web/live/sandbox_settings_live.ex:61 lib/tuist_web/live/user_permissions_live.ex:38 lib/tuist_web/live/webhook_event_live.ex:22 lib/tuist_web/live/webhook_live.ex:26 lib/tuist_web/live/webhooks_live.ex:15
 #, elixir-autogen, elixir-format
 msgid "You are not authorized to perform this action."
 msgstr "이 작업을 수행할 권한이 없습니다."
@@ -2691,17 +2691,17 @@ msgstr "러너 읽기"
 msgid "Runners write"
 msgstr "러너 쓰기"
 
-#: lib/tuist_web/components/workload_identities.ex:144
+#: lib/tuist_web/components/workload_identities.ex:148
 #, elixir-autogen, elixir-format
 msgid "A JSON object with 1 to 10 claims. Values must be strings, integers, or booleans and match exactly."
 msgstr "1개에서 10개의 클레임이 포함된 JSON 객체입니다. 값은 문자열, 정수 또는 부울이어야 하며 정확히 일치해야 합니다."
 
-#: lib/tuist_web/components/workload_identities.html.heex:26 lib/tuist_web/components/workload_identities.html.heex:33 lib/tuist_web/components/workload_identities.html.heex:186
+#: lib/tuist_web/components/workload_identities.html.heex:26 lib/tuist_web/components/workload_identities.html.heex:33 lib/tuist_web/components/workload_identities.html.heex:185
 #, elixir-autogen, elixir-format
 msgid "Add trust policy"
 msgstr "신뢰 정책 추가"
 
-#: lib/tuist_web/components/workload_identities.html.heex:180
+#: lib/tuist_web/components/workload_identities.html.heex:179
 #, elixir-autogen, elixir-format
 msgid "Advanced configuration"
 msgstr "고급 구성"
@@ -2711,27 +2711,27 @@ msgstr "고급 구성"
 msgid "Application ID"
 msgstr "애플리케이션 ID"
 
-#: lib/tuist_web/components/workload_identities.html.heex:151 lib/tuist_web/components/workload_identities.html.heex:235
+#: lib/tuist_web/components/workload_identities.html.heex:150 lib/tuist_web/components/workload_identities.html.heex:234
 #, elixir-autogen, elixir-format
 msgid "Audience"
 msgstr "대상"
 
-#: lib/tuist_web/components/workload_identities.ex:139 lib/tuist_web/components/workload_identities.html.heex:135 lib/tuist_web/components/workload_identities.html.heex:239
+#: lib/tuist_web/components/workload_identities.ex:143 lib/tuist_web/components/workload_identities.html.heex:135 lib/tuist_web/components/workload_identities.html.heex:238
 #, elixir-autogen, elixir-format
 msgid "Claims"
 msgstr "클레임"
 
-#: lib/tuist_web/components/workload_identities.ex:166
+#: lib/tuist_web/components/workload_identities.ex:178
 #, elixir-autogen, elixir-format
 msgid "Claims must be a JSON object."
 msgstr "클레임은 JSON 객체여야 합니다."
 
-#: lib/tuist_web/components/workload_identities.ex:174
+#: lib/tuist_web/components/workload_identities.ex:186
 #, elixir-autogen, elixir-format
 msgid "Claims must be valid JSON of at most 8 KiB."
 msgstr "클레임은 최대 8 KiB 크기의 유효한 JSON이어야 합니다."
 
-#: lib/tuist_web/components/workload_identities.ex:169
+#: lib/tuist_web/components/workload_identities.ex:181
 #, elixir-autogen, elixir-format
 msgid "Claims must be valid JSON."
 msgstr "클레임은 유효한 JSON이어야 합니다."
@@ -2741,17 +2741,17 @@ msgstr "클레임은 유효한 JSON이어야 합니다."
 msgid "Custom provider"
 msgstr "커스텀 제공자"
 
-#: lib/tuist_web/components/workload_identities.ex:74
+#: lib/tuist_web/components/workload_identities.ex:78
 #, elixir-autogen, elixir-format
 msgid "Enter a valid Fly.io organization slug and numeric organization and application IDs."
 msgstr "유효한 Fly.io 조직 슬러그와 숫자 형식의 조직 및 애플리케이션 ID를 입력하세요."
 
-#: lib/tuist_web/components/workload_identities.ex:124 lib/tuist_web/components/workload_identities.html.heex:127 lib/tuist_web/components/workload_identities.html.heex:223
+#: lib/tuist_web/components/workload_identities.ex:128 lib/tuist_web/components/workload_identities.html.heex:127 lib/tuist_web/components/workload_identities.html.heex:222
 #, elixir-autogen, elixir-format
 msgid "Issuer URL"
 msgstr "발급자 URL"
 
-#: lib/tuist_web/components/workload_identities.ex:131 lib/tuist_web/components/workload_identities.html.heex:227
+#: lib/tuist_web/components/workload_identities.ex:135 lib/tuist_web/components/workload_identities.html.heex:226
 #, elixir-autogen, elixir-format
 msgid "JWKS URL"
 msgstr "JWKS URL"
@@ -2776,22 +2776,22 @@ msgstr "프로덕션 서비스"
 msgid "Template"
 msgstr "템플릿"
 
-#: lib/tuist_web/components/workload_identities.ex:98
+#: lib/tuist_web/components/workload_identities.ex:102
 #, elixir-autogen, elixir-format
 msgid "The trust policy could not be added."
 msgstr "신뢰 정책을 추가할 수 없습니다."
 
-#: lib/tuist_web/components/workload_identities.ex:68
+#: lib/tuist_web/components/workload_identities.ex:72
 #, elixir-autogen, elixir-format
 msgid "Trust policy added."
 msgstr "신뢰 정책이 추가되었습니다."
 
-#: lib/tuist_web/components/workload_identities.ex:113
+#: lib/tuist_web/components/workload_identities.ex:117
 #, elixir-autogen, elixir-format
 msgid "Trust policy not found."
 msgstr "신뢰 정책을 찾을 수 없습니다."
 
-#: lib/tuist_web/components/workload_identities.ex:110
+#: lib/tuist_web/components/workload_identities.ex:114
 #, elixir-autogen, elixir-format
 msgid "Trust policy removed."
 msgstr "신뢰 정책이 제거되었습니다."
@@ -2801,12 +2801,12 @@ msgstr "신뢰 정책이 제거되었습니다."
 msgid "Workload identities"
 msgstr "워크로드 ID"
 
-#: lib/tuist_web/components/workload_identities.html.heex:164
+#: lib/tuist_web/components/workload_identities.html.heex:163
 #, elixir-autogen, elixir-format
 msgid "Your manual changes override this template. Review the advanced configuration."
 msgstr "수동 변경 사항이 이 템플릿을 재정의합니다. 고급 구성을 검토하세요."
 
-#: lib/tuist_web/components/workload_identities.html.heex:254
+#: lib/tuist_web/components/workload_identities.html.heex:256
 #, elixir-autogen, elixir-format
 msgid "Access: all current and future projects in this account."
 msgstr "접근 권한: 이 계정의 현재 및 향후 모든 프로젝트."
@@ -2816,7 +2816,7 @@ msgstr "접근 권한: 이 계정의 현재 및 향후 모든 프로젝트."
 msgid "Allow trusted workloads to access all current and future projects in this account without long-lived tokens."
 msgstr "신뢰할 수 있는 워크로드가 장기 토큰 없이 이 계정의 현재 및 향후 모든 프로젝트에 접근하도록 허용합니다."
 
-#: lib/tuist_web/components/workload_identities.html.heex:216
+#: lib/tuist_web/components/workload_identities.html.heex:215
 #, elixir-autogen, elixir-format
 msgid "Remove %{name}"
 msgstr "%{name} 제거"
@@ -2826,7 +2826,7 @@ msgstr "%{name} 제거"
 msgid "Set up workload authentication"
 msgstr "워크로드 인증 설정"
 
-#: lib/tuist_web/components/workload_identities.html.heex:260
+#: lib/tuist_web/components/workload_identities.html.heex:262
 #, elixir-autogen, elixir-format
 msgid "Created %{time}"
 msgstr "%{time}에 생성됨"
@@ -3551,30 +3551,15 @@ msgstr "Tuist 계정에서 사용하는 저장소 접근 권한을 가진 GitHub
 msgid "AI agent platform (Workload Authorization Grant)"
 msgstr "AI 에이전트 플랫폼(Workload Authorization Grant)"
 
-#: lib/tuist_web/components/workload_identities.html.heex:248
+#: lib/tuist_web/components/workload_identities.html.heex:250
 #, elixir-autogen, elixir-format
 msgid "Access: read-only, through the MCP server, to all current and future projects in this account."
 msgstr "접근 권한: MCP 서버를 통해 이 계정의 모든 현재 및 향후 프로젝트에 읽기 전용 접근"
-
-#: lib/tuist_web/components/workload_identities.html.heex:241
-#, elixir-autogen, elixir-format
-msgid "Every agent of this issuer"
-msgstr "이 발급자의 모든 에이전트"
-
-#: lib/tuist_web/components/workload_identities.html.heex:141
-#, elixir-autogen, elixir-format
-msgid "Leave empty to trust every agent of this issuer, or narrow access with exact claims such as a workspace or agent ID."
-msgstr "비워 두면 이 발급자의 모든 에이전트를 신뢰하며, 워크스페이스나 에이전트 ID와 같은 정확한 클레임으로 접근을 제한할 수 있습니다."
 
 #: lib/tuist_web/components/workload_identities.html.heex:78
 #, elixir-autogen, elixir-format
 msgid "Agents from this platform get read-only access to this account's projects through the Tuist MCP server. On the platform's credential, set aud_tenant to %{handle}."
 msgstr "이 플랫폼의 에이전트는 Tuist MCP 서버를 통해 이 계정의 프로젝트에 읽기 전용으로 접근합니다. 플랫폼의 자격 증명에서 aud_tenant를 %{handle}로 설정하세요."
-
-#: lib/tuist_web/components/workload_identities.html.heex:136
-#, elixir-autogen, elixir-format
-msgid "(Optional)"
-msgstr "(선택 사항)"
 
 #: lib/tuist_web/controllers/bazel_chatgpt_controller.ex:52
 #, elixir-autogen, elixir-format
@@ -4353,3 +4338,18 @@ msgstr "초대가 더 이상 유효하지 않습니다"
 #, elixir-autogen, elixir-format
 msgid "The person who invited you can no longer invite people with this role. Please ask an admin of the organization to resend the invitation."
 msgstr "초대한 사용자가 더 이상 해당 역할로 초대할 수 없습니다. 조직 관리자에게 초대를 다시 보내달라고 요청해 주세요."
+
+#: lib/tuist_web/components/workload_identities.ex:165
+#, elixir-autogen, elixir-format
+msgid "Add at least one claim the agent platform signs, such as tenant, workspace or agent_id."
+msgstr "에이전트 플랫폼이 서명하는 클레임(예: tenant, workspace 또는 agent_id)을 하나 이상 추가하세요."
+
+#: lib/tuist_web/components/workload_identities.html.heex:140
+#, elixir-autogen, elixir-format
+msgid "At least one exact claim the agent platform signs, such as your tenant ID, a workspace or an agent ID. aud_tenant, scope and nickname are set by the platform's customer and can't be used."
+msgstr "에이전트 플랫폼이 서명하는 정확한 클레임(예: 테넌트 ID, 워크스페이스 또는 에이전트 ID)을 하나 이상 지정해야 합니다. aud_tenant, scope, nickname은 플랫폼 고객이 설정하므로 사용할 수 없습니다."
+
+#: lib/tuist_web/components/workload_identities.html.heex:240
+#, elixir-autogen, elixir-format
+msgid "None. This policy admits no agent until it's replaced by one with a claim."
+msgstr "없음. 이 정책은 클레임이 포함된 정책으로 교체될 때까지 어떠한 에이전트도 허용하지 않습니다."

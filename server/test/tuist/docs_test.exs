@@ -273,6 +273,25 @@ defmodule Tuist.DocsTest do
       assert "/ja/docs/guides/install-tuist" in hrefs
     end
 
+    test "translated docs keep raw HTML inert in both the template and fallback body" do
+      source_path = "test/fixtures/docs/es/markup.md"
+      page = Loader.build_page!(source_path, "test/fixtures/docs")
+      assert page.slug == "/es/markup"
+      {rendered, _} = Code.eval_quoted(page.body_template, [assigns: %{locale: "es"}], __ENV__)
+      rendered = IO.iodata_to_binary(Safe.to_iodata(rendered))
+
+      assert "/es/docs/guides/install-tuist" in Floki.attribute(Floki.parse_fragment!(rendered), "a", "href")
+
+      for html <- [page.body, rendered] do
+        document = Floki.parse_fragment!(html)
+        assert Floki.find(document, "script, img[onerror], iframe") == []
+        assert Floki.text(document) =~ "<script src="
+        assert Floki.text(document) =~ "<img src="
+        assert document |> Floki.find("strong") |> Floki.text() == "Guía"
+        assert document |> Floki.find("template[data-part=copy-source]") |> Floki.text() == "tuist version"
+      end
+    end
+
     @tag :tmp_dir
     test "markdown cannot call other modules or run code when the page renders", %{tmp_dir: tmp_dir} do
       source_path = Path.join(tmp_dir, "hostile.md")

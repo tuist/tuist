@@ -1,0 +1,83 @@
+[
+  {
+    "annotations": {
+      "description": "Scoped to the cache tier only: production nodes in a kura-* pool (the OVH and Vultr Kura fleets) and the rack storage nodes (rack-storage-*), selected by their node pool label rather than their names. Runner, macOS, egress and general hosts are excluded on purpose: high CPU on a runner box is the state we want. Reads Tuist Pulse Metrics, where node-exporter has reported since the November 17 move off Grafana Cloud. The 7-day max across the cache tier was 67% (28 Dec 2026), so crossing 85% for 5 minutes means a cache node is saturated, not merely busy. Check the sibling rules in this group before treating it as a host problem: sustained CPU alongside \"Kura - cache reads shed under capacity pressure\" is a capacity signal, where the lever is egress budget or placement rather than a restart.",
+      "runbook_url": "https://github.com/tuist/tuist/blob/main/infra/helm/k8s-monitoring/alerts.md#cache-cpu",
+      "summary": "Cache node {{ $labels.instance }} is above 85% CPU"
+    },
+    "condition": "C",
+    "data": [
+      {
+        "datasourceUid": "cg3i1jh2k1v5sb",
+        "model": {
+          "editorMode": "code",
+          "exemplar": false,
+          "expr": "100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{cluster=\"tuist-production\", job=\"integrations/node_exporter\", mode=\"idle\"}[5m])))\n* on (instance) group_left ()\nmax by (instance) (label_replace(kube_node_labels{cluster=\"tuist-production\", label_node_cluster_x_k8s_io_pool=~\"kura-.*|rack-storage-.*\"}, \"instance\", \"$1\", \"node\", \"(.*)\"))",
+          "instant": true,
+          "interval": "",
+          "intervalMs": 1000,
+          "legendFormat": "__auto",
+          "maxDataPoints": 43200,
+          "range": false,
+          "refId": "A"
+        },
+        "refId": "A",
+        "relativeTimeRange": {
+          "from": 600,
+          "to": 0
+        }
+      },
+      {
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [
+                  85
+                ],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": []
+              },
+              "reducer": {
+                "type": "last"
+              }
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "A",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "C",
+          "type": "threshold"
+        },
+        "refId": "C",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        }
+      }
+    ],
+    "execErrState": "KeepLast",
+    "folderUID": "df5dn1g4rckxsf",
+    "for": "5m",
+    "isPaused": false,
+    "keep_firing_for": "0s",
+    "labels": {},
+    "noDataState": "NoData",
+    "notification_settings": null,
+    "orgID": 1,
+    "record": null,
+    "ruleGroup": "Cache",
+    "title": "Cache CPU",
+    "uid": "afg7f8blhjmyob"
+  }
+]

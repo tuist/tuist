@@ -29,6 +29,8 @@ defmodule Tuist.Runners.RemoteBuilds.RemoteBuild do
     # Who queued it: the user, and the account token when one authenticated
     # the request. The token's ID outlives the token.
     field :created_by_token_id, Ecto.UUID
+    # Retain the connection's type and ID after the account disconnects it.
+    field :created_by_connection, :map
     # Whether whoever queued it may manage the account's build secrets, which
     # only then reach the job (`RemoteBuilds.put_acquisition/2`). A build runs
     # code its creator controls, so its secrets are theirs to read.
@@ -54,6 +56,7 @@ defmodule Tuist.Runners.RemoteBuilds.RemoteBuild do
       :source_bundle,
       :created_by_user_id,
       :created_by_token_id,
+      :created_by_connection,
       :receives_secrets
     ])
     |> validate_required([:workflow_job_id, :account_id, :project_id, :action, :scheme])

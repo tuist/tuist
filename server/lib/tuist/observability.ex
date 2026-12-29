@@ -19,7 +19,7 @@ defmodule Tuist.Observability do
 
   @key {__MODULE__, :context}
   @job_span_key {__MODULE__, :job_span}
-  @identity_keys ~w(auth_user_id auth_project_id auth_account_id auth_account_handle selected_account_id selected_account_handle selected_project_id selected_project_handle selected_account_customer_id)a
+  @identity_keys ~w(auth_user_id auth_project_id auth_account_id auth_account_handle auth_workload_issuer auth_workload_subject auth_oidc_trust_policy_id selected_account_id selected_account_handle selected_project_id selected_project_handle selected_account_customer_id)a
   @selection_keys ~w(selected_account_id selected_account_handle selected_project_id selected_project_handle selected_account_customer_id)a
   @log_keys @identity_keys -- [:selected_account_customer_id]
   @max_flags 32
@@ -251,8 +251,20 @@ defmodule Tuist.Observability do
   defp auth_identity(%Project{id: id, account: %Account{} = account}),
     do: %{auth_project_id: id, auth_account_id: account.id, auth_account_handle: account.name}
 
-  defp auth_identity(%AuthenticatedAccount{account: %Account{} = account}),
-    do: %{auth_account_id: account.id, auth_account_handle: account.name}
+  # A token exchanged from a Workload Authorization Grant also names its agent
+  # (issuer and subject together) and the trust policy that admitted it.
+  defp auth_identity(%AuthenticatedAccount{account: %Account{} = account} = subject) do
+    Map.reject(
+      %{
+        auth_account_id: account.id,
+        auth_account_handle: account.name,
+        auth_workload_issuer: subject.workload_issuer,
+        auth_workload_subject: subject.workload_subject,
+        auth_oidc_trust_policy_id: subject.oidc_trust_policy_id
+      },
+      fn {_key, value} -> is_nil(value) end
+    )
+  end
 
   defp auth_identity(_), do: %{}
 

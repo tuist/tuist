@@ -133,7 +133,7 @@ Si el intercambio falla, comprueba que el emisor, la audiencia y cada claim en l
 
 ### Plataformas de agentes de IA {#ai-agent-platforms}
 
-La **Plataforma de agentes de IA (Workload Authorization Grant)** plantilla crea un tipo de política diferente. Confía en una plataforma de agentes, como Claude Managed Agents, cuyos agentes intercambian Workload Authorization Grants por acceso de solo lectura a la cuenta a través del servidor MCP, no para acceso de CI. Solo requiere una URL de emisor y claims opcionales: Tuist descubre las claves del emisor y requiere grants dirigidos a esta instancia cuyo `aud_tenant` identifique la cuenta. Consulta [Agentes en plataformas de agentes de IA](/en/docs/guides/features/agentic-coding/mcp#workload-authorization-grants).
+La **Plataforma de agentes de IA (Workload Authorization Grant)** La plantilla crea un tipo de política diferente. Se basa en una plataforma de agentes, como Claude Managed Agents, cuyos agentes intercambian Workload Authorization Grants para obtener acceso de solo lectura a la cuenta a través del servidor MCP, no para acceso de CI. Requiere una URL de emisor y al menos un claim que la plataforma firma, como `tenant`: Tuist descubre las claves del emisor y exige que las concesiones dirigidas a esta instancia tengan un `aud_tenant` que identifique la cuenta. Ver [Agentes en plataformas de agentes de IA](/en/docs/guides/features/agentic-coding/mcp#workload-authorization-grants).
 
 ### Bitrise {#bitrise}
 

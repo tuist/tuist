@@ -17,6 +17,7 @@ defmodule Tuist.Accounts.OIDCTrustPolicy do
   alias Tuist.Environment
 
   @reserved_claims ~w(iss aud exp nbf iat jti)
+  @customer_set_wag_claims ~w(aud_tenant scope nickname)
 
   # Bitrise takes `repository_*` claims, `branch` and the like from settings any
   # Bitrise user can point anywhere. Only the slugs Bitrise assigns, alone or
@@ -52,15 +53,18 @@ defmodule Tuist.Accounts.OIDCTrustPolicy do
   end
 
   defp profile_requirements(changeset, :wag) do
-    # A grant names this instance as its audience, and a provider with its own
-    # issuer per customer needs no claim to tell its customers apart.
+    # A grant names this instance as its audience. Every policy pins at least
+    # one claim the platform signs, such as `tenant`: some platforms (Claude
+    # Tag, self-hosted Claude Managed Agents and camelRun) sign for all their
+    # customers under one issuer, and `aud_tenant` is chosen by the customer,
+    # so the issuer alone would trust every customer of the platform.
     changeset
     |> force_change(:audience, Environment.app_url(route_type: :app))
-    |> then(&if(get_field(&1, :claims) == nil, do: put_change(&1, :claims, %{}), else: &1))
-    |> validate_required([:name, :issuer])
+    |> validate_required([:name, :issuer, :claims])
     # Replay records store the issuer in a 255-character column.
     |> validate_length(:issuer, max: 255)
-    |> validate_change(:claims, &validate_claims(&1, &2, 0))
+    |> validate_change(:claims, &validate_claims(&1, &2, 1))
+    |> validate_change(:claims, &validate_platform_claims/2)
   end
 
   defp profile_requirements(changeset, _ci) do
@@ -136,6 +140,16 @@ defmodule Tuist.Accounts.OIDCTrustPolicy do
       do: [],
       else: [{field, "must contain #{minimum} to 10 exact string, 64-bit integer or boolean identity claims"}]
   end
+
+  # The platform's customer sets these on its own credential (WAG section 4),
+  # so pinning them tells no customer apart from another.
+  defp validate_platform_claims(field, claims) when is_map(claims) do
+    if Enum.any?(Map.keys(claims), &(&1 in @customer_set_wag_claims)),
+      do: [{field, "cannot pin aud_tenant, scope or nickname, which the agent platform's customer chooses"}],
+      else: []
+  end
+
+  defp validate_platform_claims(_field, _claims), do: []
 
   defp valid_claim?({key, value}) do
     is_binary(key) and byte_size(key) in 1..128 and key not in @reserved_claims and valid_claim_value?(value)

@@ -16,6 +16,7 @@ defmodule Tuist.Images do
 
   alias Ecto.Changeset
   alias Tuist.Accounts.Account
+  alias Tuist.Accounts.Audit
   alias Tuist.Images.Builds
   alias Tuist.Images.Image
   alias Tuist.Images.Reference
@@ -304,13 +305,18 @@ defmodule Tuist.Images do
       |> Changeset.change(state: "registered", build_error: nil, build_message: nil)
 
     with {:ok, edited} <- Repo.update(changeset),
-         {:ok, _built} = built <- Builds.request(account, image.id) do
+         {:ok, _built} = built <- Builds.request(account, image.id, subject) do
       log_update(account, image, edited, subject)
       built
     end
   end
 
   defp log_update(account, image, updated, subject) do
+    Audit.record!(account.id, "updated", "account_image", image.id, subject, %{
+      "before" => image_metadata(image),
+      "after" => image_metadata(updated)
+    })
+
     Logger.info(
       "images: update of image #{image.id} of account #{account.id} to " <>
         "#{updated.source || "its Dockerfile"} by #{Tuist.Sandboxes.guest_actor(subject, nil)}"
@@ -319,7 +325,7 @@ defmodule Tuist.Images do
 
   defp update_with_candidate(account, account_id, image, attrs, subject) do
     with {:ok, candidate} <- insert_candidate(image, account_id, attrs) do
-      case Builds.request(account, candidate.id) do
+      case Builds.request(account, candidate.id, subject) do
         {:ok, _candidate} ->
           log_update(account, image, candidate, subject)
           {:ok, image}
@@ -624,7 +630,7 @@ defmodule Tuist.Images do
     end
   end
 
-  def register(%Account{id: account_id}, attrs) do
+  def register(%Account{id: account_id}, attrs, actor \\ nil) do
     changeset = pinned_changeset(%Image{account_id: account_id}, attrs)
 
     if changeset.valid? do
@@ -649,7 +655,9 @@ defmodule Tuist.Images do
             Repo.rollback(Changeset.add_error(changeset, :name, "already refers to a different source"))
 
           nil ->
-            insert_under_limit(changeset, account_id)
+            image = insert_under_limit(changeset, account_id)
+            Audit.record!(account_id, "registered", "account_image", image.id, actor, image_metadata(image))
+            image
         end
       end)
     else
@@ -672,7 +680,7 @@ defmodule Tuist.Images do
   defp current_image(account_id, id),
     do: Repo.one(from i in Image, where: i.account_id == ^account_id and i.id == ^id and is_nil(i.replaces_id))
 
-  def delete(%Account{id: account_id}, id) do
+  def delete(%Account{id: account_id}, id, actor \\ nil) do
     case Ecto.UUID.cast(id) do
       {:ok, id} ->
         result =
@@ -684,9 +692,16 @@ defmodule Tuist.Images do
             # Deleting an image also deletes its pending update, so neither
             # may be building.
             cond do
-              is_nil(image) -> Repo.rollback(:not_found)
-              building?(image) or building?(pending_update(image)) -> Repo.rollback(:build_in_progress)
-              true -> delete_unused!(image)
+              is_nil(image) ->
+                Repo.rollback(:not_found)
+
+              building?(image) or building?(pending_update(image)) ->
+                Repo.rollback(:build_in_progress)
+
+              true ->
+                image = delete_unused!(image)
+                Audit.record!(account_id, "deleted", "account_image", image.id, actor, image_metadata(image))
+                image
             end
           end)
 
@@ -698,6 +713,16 @@ defmodule Tuist.Images do
       _ ->
         {:error, :not_found}
     end
+  end
+
+  @doc false
+  # The Dockerfile itself is the customer's; its digest identifies it.
+  def image_metadata(%Image{} = image) do
+    %{
+      "name" => image.name,
+      "source" => image.source,
+      "dockerfile_sha256" => image.dockerfile && Base.encode16(:crypto.hash(:sha256, image.dockerfile), case: :lower)
+    }
   end
 
   # A runner profile or agent environment that runs the image keeps it: its

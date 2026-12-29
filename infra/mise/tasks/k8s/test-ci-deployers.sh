@@ -250,6 +250,49 @@ check "runner announcer: cannot list ConfigMaps cluster-wide" no "$(can "$wf" li
 check "runner announcer: cannot read Secrets" no "$(can "$wf" get secrets -n tuist-runners)"
 check "runner announcer: cannot change RunnerPools" no "$(can "$wf" patch runnerpools.tuist.dev -n tuist-runners)"
 
+# --- Announcers write only their own announcement ----------------------------------
+# RBAC cannot limit `create` by name, so the announcers' create would otherwise
+# reach every ConfigMap: in the server's namespace the optional
+# `<release>-clickhouse-tls-revert` ConfigMap ClickHouse merges last into
+# config.d (TLS off, executable UDFs), and anywhere tart-kubelet or the staging
+# gate select by label (`tuist.dev/runner-golden-budgets`, the announcement
+# labels). An admission policy pins each identity to its name and label.
+cm() { # cm <file> <namespace> <name> <labels-json>
+  printf '{"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"%s","namespace":"%s","labels":%s},"data":{"k":"v"}}' \
+    "$3" "$2" "$4" >"$work/$1"
+}
+cm revert.json tuist-staging tuist-tuist-clickhouse-tls-revert '{}'
+cm budget-server.json tuist-staging x '{"tuist.dev/runner-golden-budgets":"true"}'
+cm budget-runners.json tuist-runners x '{"tuist.dev/runner-golden-budgets":"true"}'
+cm bases.json tuist-runners tuist-upcoming-runner-bases '{"tuist.dev/upcoming-runner-bases":"true"}'
+cm bases-budget.json tuist-runners tuist-upcoming-runner-bases '{"tuist.dev/upcoming-runner-bases":"true","tuist.dev/runner-golden-budgets":"true"}'
+cm bases-as-images.json tuist-runners tuist-upcoming-runner-bases '{"tuist.dev/upcoming-runner-images":"true"}'
+cm images.json tuist-runners tuist-upcoming-runner-images '{"tuist.dev/upcoming-runner-images":"true"}'
+cm images-budget.json tuist-runners tuist-upcoming-runner-images '{"tuist.dev/upcoming-runner-images":"true","tuist.dev/runner-golden-budgets":"true"}'
+cm other-runners.json tuist-runners tuist-runner-image-candidates '{"tuist.dev/runner-image-candidates":"true"}'
+for wf in runner-image-base-announce runner-image-release; do
+  check "$wf: cannot create the ClickHouse TLS revert ConfigMap" no "$(admits "$wf" "$work/revert.json")"
+  check "$wf: cannot create a golden budget in the server namespace" no "$(admits "$wf" "$work/budget-server.json")"
+  check "$wf: cannot create a golden budget in tuist-runners" no "$(admits "$wf" "$work/budget-runners.json")"
+  check "$wf: cannot create another ConfigMap in tuist-runners" no "$(admits "$wf" "$work/other-runners.json")"
+done
+check "base announcer: create its announcement" yes "$(admits runner-image-base-announce "$work/bases.json")"
+check "base announcer: cannot label its announcement a golden budget" no "$(admits runner-image-base-announce "$work/bases-budget.json")"
+check "base announcer: cannot label its announcement as runner images" no "$(admits runner-image-base-announce "$work/bases-as-images.json")"
+check "base announcer: cannot create the runner image announcement" no "$(admits runner-image-base-announce "$work/images.json")"
+check "runner image announcer: create its announcement" yes "$(admits runner-image-release "$work/images.json")"
+check "runner image announcer: cannot label its announcement a golden budget" no "$(admits runner-image-release "$work/images-budget.json")"
+check "runner image announcer: cannot create the base announcement" no "$(admits runner-image-release "$work/bases.json")"
+# Updates go through the same policy: patching its own ConfigMap must not add a label.
+kc admin create -f "$work/bases.json" >/dev/null
+relabels() { # relabels <identity> <label>: may it add the label to its existing announcement?
+  if kc "$1" -n tuist-runners patch configmap tuist-upcoming-runner-bases --type merge --dry-run=server \
+      -p "{\"metadata\":{\"labels\":{\"$2\":\"true\"}}}" >"$work/out" 2>&1; then echo yes; else echo no; fi
+}
+check "base announcer: patch its announcement's data" yes "$(if kc runner-image-base-announce -n tuist-runners patch configmap \
+  tuist-upcoming-runner-bases --type merge --dry-run=server -p '{"data":{"27.2.stacked":"x"}}' >"$work/out" 2>&1; then echo yes; else echo no; fi)"
+check "base announcer: cannot relabel its announcement a golden budget" no "$(relabels runner-image-base-announce tuist.dev/runner-golden-budgets)"
+
 # --- Bound roles are explicit ------------------------------------------------------
 # This API server runs no aggregation controller, so an aggregated role would
 # look empty here while granting `admin` on a real cluster. Fail on the shape.

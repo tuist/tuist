@@ -1,8 +1,9 @@
-"""Validate both snapshots before proposing a change to sign-up policy."""
+"""Validate both snapshots before automatically updating sign-up policy."""
 
 import json
 from pathlib import Path
 import re
+import subprocess
 import sys
 
 
@@ -13,7 +14,12 @@ def load(directory):
         raise ValueError("Truncated or duplicate disposable domain list")
     if not all(re.fullmatch(r"[a-z0-9.-]+\.[a-z0-9-]+", name) for name in domains):
         raise ValueError("Unexpected disposable domain format")
-    services = json.loads((directory / "mailservices.json").read_text())
+    # Validate the same bytes and host mapping that hosted nodes decode at boot.
+    # Python alone accepts values such as NaN that would prevent startup.
+    services = json.loads(subprocess.check_output([
+        "elixir", "-e", 'IO.binwrite(File.read!(hd(System.argv())) |> JSON.decode!() |> JSON.encode!())',
+        "--", str(directory / "mailservices.json"),
+    ]))
     if not isinstance(services, dict) or len(services) < 250:
         raise ValueError("Unexpected or truncated mail service data")
     for service in services.values():
@@ -22,7 +28,10 @@ def load(directory):
             raise ValueError("Invalid mail service hosts")
     if services["agentmail.to"]["hosts"] != ["agentmail.to"]:
         raise ValueError("Review changes to AgentMail hosts before updating")
-    protected = {"gmail.com", "outlook.com", "hotmail.com", "icloud.com", "yahoo.com", "proton.me", "tuist.dev"}
+    protected = {
+        "gmail.com", "outlook.com", "hotmail.com", "live.com", "icloud.com", "me.com", "yahoo.com",
+        "proton.me", "protonmail.com", "pm.me", "tutanota.com", "tuta.com", "fastmail.com", "tuist.dev",
+    }
     if protected.intersection(domains) or "mailinator.com" not in domains:
         raise ValueError("Unexpected classification of a known provider")
     return set(domains), services

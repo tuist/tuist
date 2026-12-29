@@ -94,7 +94,10 @@ configmaps_labeled() { # configmaps_labeled <label selector>
     kubectl --request-timeout=30s --namespace "$ns" get configmaps -l "$1" -o json || exit 1
   done | jq -cs '{items: map(.items[])}'
 }
-announcements="$(configmaps_labeled tuist.dev/upcoming-runner-images=true)"
+# Only the announcer's own ConfigMap counts; another carrying the label names
+# no image (tuist-ci-runner-announcements in infra/k8s/mgmt/ci-deployers.yaml).
+announcements="$(configmaps_labeled tuist.dev/upcoming-runner-images=true |
+  jq -c '.items |= map(select(.metadata.name == "tuist-upcoming-runner-images"))')"
 budgets="$(configmaps_labeled tuist.dev/runner-golden-budgets=true)"
 held="$(jq -c --argjson file "$held" '[.items[].metadata.annotations["tuist.dev/runner-image-held-lines"] // "{}"
   | try fromjson catch {}] | add // {} | $file + .' <<< "$announcements")"

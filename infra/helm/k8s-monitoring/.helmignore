@@ -7,3 +7,12 @@
 *.swp
 *.orig
 *.bak
+# Grafana alert-rule payloads, their tests and the runbooks live beside the
+# chart but are not part of it: they are provisioned through Grafana's API,
+# not Helm. Keeping them out of the package means no template can read them,
+# so the deploy workflows can skip them (mgmt-cluster-apply.yml and
+# server-production-deployment.yml list the same files).
+*.md
+*.json
+*.sh
+*.py

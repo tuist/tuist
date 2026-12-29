@@ -226,7 +226,7 @@ defmodule TuistWeb.API.WebhooksController do
     attrs = body_params |> RequestParams.normalize() |> Map.take(["name", "url", "event_types"])
 
     with {:ok, endpoint} <- Webhooks.get_account_endpoint(endpoint_id, account.id),
-         {:ok, updated} <- Webhooks.update_endpoint(endpoint, attrs) do
+         {:ok, updated} <- Webhooks.update_endpoint(endpoint, attrs, Authentication.authenticated_subject(conn)) do
       json(conn, serialize_endpoint(updated))
     else
       {:error, :not_found} -> not_found(conn, "Webhook endpoint not found.")
@@ -248,7 +248,7 @@ defmodule TuistWeb.API.WebhooksController do
 
   def delete(%{assigns: %{selected_account: account}, params: %{webhook_endpoint_id: endpoint_id}} = conn, _params) do
     with {:ok, endpoint} <- Webhooks.get_account_endpoint(endpoint_id, account.id),
-         {:ok, _} <- Webhooks.delete_endpoint(endpoint) do
+         {:ok, _} <- Webhooks.delete_endpoint(endpoint, Authentication.authenticated_subject(conn)) do
       send_resp(conn, :no_content, "")
     else
       {:error, :not_found} -> not_found(conn, "Webhook endpoint not found.")

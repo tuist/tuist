@@ -20,6 +20,11 @@ Runner macOS host-health rules are in `k8s-monitoring/runner-macos-host-alert-ru
 freshness and wired-memory expressions with promtool. Keep the four `macos_host_*` metric families
 in the Mac scrape allow-list. Rule JSON is a Grafana provisioning payload, not a
 Helm-installed resource; publishing it is a separate rollout step.
+`k8s-monitoring/.helmignore` keeps rule JSON, test scripts and Markdown out of
+the chart, and the deploy triggers (`server-production-deployment.yml`,
+`mgmt-cluster-apply.yml`) skip the same files, so editing an alert never
+deploys. Give a new non-chart file one of those extensions, or add its pattern
+to all three.
 
 ## Conventions
 

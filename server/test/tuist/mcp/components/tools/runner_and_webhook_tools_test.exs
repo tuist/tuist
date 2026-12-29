@@ -538,6 +538,29 @@ defmodule Tuist.MCP.Components.Tools.RunnerAndWebhookToolsTest do
       assert script =~ "tuist_version='4.220.1'\n"
     end
 
+    test "keeps the agent connection that queued each build", %{account: account, project: project} do
+      stub(CLI, :latest_release, fn -> "4.220.1" end)
+
+      for {type, id} <- [{:amp_workspace_connection, 41}, {:agent_environment, 72}] do
+        subject = %AuthenticatedAccount{
+          account: account,
+          scopes: ["mcp", "account:remote_builds:write"],
+          all_projects: true,
+          connection: {type, id}
+        }
+
+        conn = %Plug.Conn{assigns: %{current_subject: subject}}
+
+        assert %{"structuredContent" => %{"created" => true, "job" => job}} =
+                 StartRemoteBuild.call(conn, gradle_build_arguments(account, project))
+
+        build = Repo.get!(RemoteBuild, job["workflow_job_id"])
+        assert is_nil(build.created_by_user_id)
+        assert is_nil(build.created_by_token_id)
+        assert Map.get(build, :created_by_connection) == %{"type" => to_string(type), "id" => id}
+      end
+    end
+
     test "an account:remote_builds:write token may queue builds; members and mcp-only credentials may not",
          %{account: account, project: project, member: member} do
       stub(CLI, :latest_release, fn -> "4.220.1" end)

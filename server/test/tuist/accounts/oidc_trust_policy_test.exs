@@ -49,20 +49,32 @@ defmodule Tuist.Accounts.OIDCTrustPolicyTest do
     refute OIDCTrustPolicy.changeset(%{@attrs | audience: String.duplicate("a", 256)}).valid?
   end
 
-  test "workload authorization grant policies need no keys or claims and always name this instance" do
+  test "workload authorization grant policies need no keys, pin a platform-signed claim and always name this instance" do
     changeset =
       OIDCTrustPolicy.changeset(%{
         name: "Claude Managed Agents",
         issuer: "https://identity.anthropic.com/issuers/iss_abc",
         audience: "https://attacker.example",
-        grant_profile: "wag"
+        grant_profile: "wag",
+        claims: %{"tenant" => "iss_abc"}
       })
 
     assert changeset.valid?
     assert Ecto.Changeset.get_field(changeset, :audience) == Tuist.Environment.app_url(route_type: :app)
-    assert Ecto.Changeset.get_field(changeset, :claims) == %{}
 
     refute OIDCTrustPolicy.changeset(%{name: "Agents", grant_profile: "wag"}).valid?
+
+    # On a shared issuer, no claim (or only claims the platform's customer sets
+    # on its own credential) would trust every customer of the platform.
+    for claims <- [nil, %{}, %{"aud_tenant" => "acme"}, %{"scope" => "mcp"}, %{"nickname" => "x", "tenant" => "t"}] do
+      refute OIDCTrustPolicy.changeset(%{
+               name: "Agents",
+               issuer: "https://identity.anthropic.com/agents",
+               grant_profile: "wag",
+               claims: claims
+             }).valid?,
+             "#{inspect(claims)} must be refused"
+    end
 
     refute OIDCTrustPolicy.changeset(%{
              name: "Agents",
@@ -75,7 +87,8 @@ defmodule Tuist.Accounts.OIDCTrustPolicyTest do
     refute OIDCTrustPolicy.changeset(%{
              name: "Agents",
              issuer: "https://identity.anthropic.com/" <> String.duplicate("a", 230),
-             grant_profile: "wag"
+             grant_profile: "wag",
+             claims: %{"tenant" => "t"}
            }).valid?
 
     # CI policies still require an explicit key URL and at least one claim.

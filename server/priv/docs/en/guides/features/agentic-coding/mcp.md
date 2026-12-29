@@ -282,7 +282,7 @@ To allow a platform's agents into an account:
 
    The response's `auth.issuer` is your organization's issuer URL, such as `https://identity.anthropic.com/issuers/iss_...`. Every `wag` credential of the organization shares it.
 2. In Tuist, open the account's **Settings → Authentication → Workload identities**, select **Add trust policy**, and choose the **AI agent platform (Workload Authorization Grant)** template. You must be an account administrator. Paste the issuer URL exactly as the platform returned it; it isn't a key set or discovery document URL.
-3. Optionally, add claims that narrow which agents the policy admits, such as `{"workspace": "wrkspc_..."}` or `{"agent_id": "agent_..."}`. Without claims, every agent of the issuer is admitted.
+3. Add at least one claim the platform signs, which narrows the policy to your agents: for Claude Managed Agents, `{"tenant": "iss_..."}` with the ID at the end of your issuer URL, or a narrower `{"workspace": "wrkspc_..."}` or `{"agent_id": "agent_..."}`. Some platforms sign for every customer under one issuer, and each customer chooses its own `aud_tenant`, so a policy can't pin `aud_tenant`, `scope` or `nickname`, and a policy without claims admits no agent.
 
 Platform credentials can't be edited, so if you rename the Tuist account, replace the credential with one that names the new handle; until then, the platform's grants are refused.
 
@@ -290,7 +290,7 @@ Tuist reads the issuer's signing keys from its OpenID Connect discovery document
 
 The access token reads every project of the account through the Model Context Protocol endpoint and nothing else: it has the read scopes of the `mcp` group, none that change data, and it isn't accepted by the REST API. It expires after 10 minutes and has no refresh token; the platform signs a new grant instead. Removing the policy stops new exchanges.
 
-When an exchange fails, `error_description` says whether a Tuist account administrator or the agent platform has to act, and errors an administrator has to fix link to this section in `error_uri`. Claude Managed Agents reports a refused exchange as an `mcp_authentication_failed_error` session event and continues the turn without Tuist's tools.
+When an exchange fails, `error_description` says what to check and links to this section in `error_uri`. Until a grant's signature verifies, every failure, including an account without a policy for the issuer, gets the same answer, so unsigned requests can't find out which accounts trust which platforms. Account administrators can see refused and accepted exchanges, with the agent's issuer and subject, in Tuist's logs, and every policy change is recorded with who made it. Claude Managed Agents reports a refused exchange as an `mcp_authentication_failed_error` session event and continues the turn without Tuist's tools.
 
 ## Tool usage analytics
 

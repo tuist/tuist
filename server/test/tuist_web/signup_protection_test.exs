@@ -19,12 +19,24 @@ defmodule TuistWeb.SignupProtectionTest do
     assert_raise ArgumentError, fn -> SignupDomains.parse_domains!("mailinator.com\rlisted.example") end
   end
 
+  test "privacy relays and personal aliases survive upstream listings without exempting lookalikes" do
+    relays = ~w(privaterelay.appleid.com simplelogin.com slmail.me mozmail.com duck.com addy.io
+                user.anonaddy.com user.mozmail.com user.simplelogin.com)
+    blocked = ~w(mailinator.com notanonaddy.com mozmail.com.example)
+    snapshot = Enum.join(relays ++ blocked, "\n")
+    assert SignupDomains.parse_domains!(snapshot) == MapSet.new(blocked)
+  end
+
   test "disposable entries apply to exact hosts, including explicitly listed tenants" do
-    for host <- ~w(team.pp.ua company.za.com custom.ddns.net) do
-      assert :ok = SignupDomains.verify("person@#{host}")
+    policy = {SignupDomains.parse_domains!("mailinator.com\nlisted.shared.example\n"), MapSet.new(["agentmail.to"])}
+
+    for host <-
+          ~w(other.shared.example sub.mailinator.com notshitpost.email shitpost.email.example notagentmail.to agentmail.to.example.com) do
+      assert :ok = SignupDomains.verify("person@#{host}", policy)
     end
 
-    assert {:error, :unsupported_email} = SignupDomains.verify("person@dmaji.ddns.net")
+    assert {:error, :unsupported_email} = SignupDomains.verify("person@listed.shared.example", policy)
+    assert :ok = SignupDomains.verify("person@listed.shared.example", {MapSet.new(["mailinator.com"]), MapSet.new()})
   end
 
   test "counts local rejections without identifying the person or email domain" do
@@ -37,6 +49,7 @@ defmodule TuistWeb.SignupProtectionTest do
           {"agentmail.to", :programmatic},
           {"mailcat.ai", :programmatic},
           {"sub.Mailcat.ai", :programmatic},
+          {"ShitPost.EMAIL", :disposable},
           {"mailinator.com", :disposable}
         ] do
       params = %{"user" => %{"email" => "person@#{host}"}}
@@ -50,12 +63,12 @@ defmodule TuistWeb.SignupProtectionTest do
     end
   end
 
-  test "hosted users can still register with ordinary or similarly named domains and organization SSO" do
+  test "hosted users can still register with ordinary domains and organization SSO" do
     stub(Environment, :tuist_hosted?, fn -> true end)
     stub(Turnstile, :required?, fn -> false end)
     assigns = %{registration_session_token: nil}
 
-    for host <- ~w(outlook.com hotmail.com gmail.com tutanota.com notagentmail.to agentmail.to.example.com) do
+    for host <- ~w(outlook.com hotmail.com gmail.com tutanota.com) do
       params = %{"user" => %{"email" => "user@#{host}"}}
       assert {:ok, _} = SignupProtection.verify_signup(assigns, params, "email_signup")
     end

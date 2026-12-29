@@ -47,6 +47,23 @@ defmodule Tuist.OIDC.Workload do
   def authorization_grant_tenant(_token), do: nil
 
   @doc """
+  The grant's unverified `iss`, `sub`, `aud_tenant` and `jti`, truncated, for
+  logging a refused or accepted exchange. These are identifiers, not secrets;
+  the grant itself is never logged.
+  """
+  def authorization_grant_hints(token) when is_binary(token) and byte_size(token) <= 16_384 do
+    case peek(token) do
+      {:ok, _header, claims} -> Map.new(~w(iss sub aud_tenant jti), &{&1, log_hint(claims[&1])})
+      :error -> %{}
+    end
+  end
+
+  def authorization_grant_hints(_token), do: %{}
+
+  defp log_hint(value) when is_binary(value), do: value |> String.slice(0, 256) |> String.replace(~r/[^\x20-\x7e]/, "?")
+  defp log_hint(_value), do: nil
+
+  @doc """
   Verifies a Workload Authorization Grant addressed to `audience`, this
   instance's issuer, and returns the `wag` trust policy that admits its agent,
   with the policy's account, and the verified claims.
@@ -186,9 +203,15 @@ defmodule Tuist.OIDC.Workload do
   end
 
   # The signed `aud_tenant` must still name the policy's account; handles
-  # compare case-insensitively, as account lookups do.
-  defp authorization_grant_admits?(policy, %{"aud_tenant" => tenant} = claims) when is_binary(tenant) do
-    String.downcase(tenant) == String.downcase(policy.account.name) and OIDCTrustPolicy.claims_match?(policy, claims)
+  # compare case-insensitively, as account lookups do. `aud_tenant` is set by
+  # whoever owns the platform credential, so it never tells the platform's
+  # customers apart: a policy must also pin a claim the platform sets, such as
+  # `tenant`. A policy saved without one, before that was required, admits no
+  # grant, since on a shared issuer it would admit every customer's agents.
+  defp authorization_grant_admits?(%{claims: claims} = policy, %{"aud_tenant" => tenant} = grant)
+       when is_binary(tenant) and is_map(claims) and map_size(claims) > 0 and not is_map_key(claims, "aud_tenant") and
+              not is_map_key(claims, "scope") and not is_map_key(claims, "nickname") do
+    String.downcase(tenant) == String.downcase(policy.account.name) and OIDCTrustPolicy.claims_match?(policy, grant)
   end
 
   defp authorization_grant_admits?(_policy, _claims), do: false

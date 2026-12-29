@@ -65,10 +65,14 @@ defmodule Tuist.Guardian do
                all_projects: Map.get(claims, "all_projects", false),
                project_ids: extract_project_ids(claims),
                issued_by: user,
+               client_id: claims["client_id"],
                agent_registration_id: claims["agent_registration_id"],
                resource: claims["resource"],
                connection: connection(claims),
-               github_run: claims["github_run"]
+               github_run: claims["github_run"],
+               workload_issuer: claims["workload_issuer"],
+               workload_subject: claims["workload_subject"],
+               oidc_trust_policy_id: claims["oidc_trust_policy_id"]
              }}
         end
 

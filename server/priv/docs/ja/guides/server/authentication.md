@@ -133,7 +133,7 @@ Tuistは、専用かつサイズ制限のあるキャッシュに、プロバイ
 
 ### AIエージェントプラットフォーム {#ai-agent-platforms}
 
-その **AIエージェントプラットフォーム（Workload Authorization Grant）** テンプレートは異なる種類のポリシーを作成します。これは、Claude Managed Agentsなどのエージェントプラットフォームを信頼するポリシーです。エージェントはCIアクセスのためではなく、MCPサーバー経由でアカウントへの読み取り専用アクセスを行うためにWorkload Authorization Grantを交換します。設定はissuer URLとオプションのクレームのみです。Tuistはissuerのキーを検出し、このインスタンス宛てのgrantにおいて`aud_tenant`がアカウントを指定していることを要求します。詳細は [AIエージェントプラットフォーム上のエージェント](/en/docs/guides/features/agentic-coding/mcp#workload-authorization-grants).
+その **AIエージェントプラットフォーム（Workload Authorization Grant）** テンプレートは、別の種類のポリシーを作成します。このポリシーは、Claude Managed Agentsなどのエージェントプラットフォームを信頼します。このプラットフォームのエージェントは、CIアクセス用ではなく、MCPサーバーを介してアカウントへの読み取り専用アクセスと引き換えにWorkload Authorization Grantsを交換します。設定にはissuer URLと、プラットフォームが署名する`tenant`などの少なくとも1つのクレームを指定します。Tuistは発行者の鍵を検出し、このインスタンス宛てのグラントにおいて`aud_tenant`がアカウントを指定していることを要求します。詳細は [AIエージェントプラットフォーム上のエージェント](/en/docs/guides/features/agentic-coding/mcp#workload-authorization-grants).
 
 ### Bitrise {#bitrise}
 

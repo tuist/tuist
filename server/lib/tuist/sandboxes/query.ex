@@ -1364,6 +1364,11 @@ defmodule Tuist.Sandboxes.Query do
      "#{name} not enabled for this account yet. Retrying does not help; request access at contact@tuist.dev."}
   end
 
+  defp describe(:template_reserved),
+    do:
+      {:bad_request, "invalid_parameters",
+       "The android template runs only cloud Android emulators: create one with `create_simulator` and `platform: android`."}
+
   defp describe(:allowance_exhausted),
     do:
       {:forbidden, "allowance_exhausted",

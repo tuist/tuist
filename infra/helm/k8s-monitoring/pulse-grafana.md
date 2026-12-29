@@ -158,9 +158,12 @@ On November 17 the collectors stopped writing to Grafana Cloud, and every rule
 over the workload and management clusters moved to Pulse the same day. These
 still read Cloud:
 
-- Senders that write only to Grafana Cloud: the cache VMs (`Host NIC Carrier
-  Flap` `cfsogu69cr1fkc`, narrowed to `cluster=""`; Cache CPU; Cache Node Disk
-  Usage Watermark; cache-nginx 502) and Synthetic Monitoring.
+- Synthetic Monitoring, the only sender that still writes to Grafana Cloud's
+  Prometheus. The legacy `cache-*` VMs stopped reporting on December 2, which
+  left `Cache CPU` (`afg7f8blhjmyob`) in NoData until it moved to production
+  Pulse on December 28 (see `alerts.md`). The Cloud copies of `Host NIC
+  Carrier Flap`, `Cache Node Disk Usage Watermark` and `cache-nginx 502` are
+  gone. `Host NIC Carrier Flap` runs per environment on Pulse.
 - The Grafana Cloud usage rules (`Global Spend`, usage anomalies, cardinality
   explosion, duplicate timestamps), which now measure only those senders.
 

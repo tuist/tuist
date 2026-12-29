@@ -10,6 +10,7 @@ defmodule Tuist.Accounts.AuthenticatedAccount do
   - `token_id` - The ID of the token used for authentication
   - `created_by_account_id` - The ID of the account that created this token
   - `issued_by` - The user who authorized the token (set for OAuth tokens to enable cross-org access)
+  - `client_id` - The OAuth client identified by the signed token
   - `agent_registration_id` - The auth.md registration that issued the token
   - `resource` - The only resource URL the token is valid at, such as the MCP
     endpoint for a token exchanged from a Workload Authorization Grant
@@ -24,6 +25,10 @@ defmodule Tuist.Accounts.AuthenticatedAccount do
     signed it (`repository`, `repository_id`, `workflow_ref`, `ref`,
     `event_name` and `run_id`). It attributes what the token changes, and lets
     a default branch run quarantine test cases (`Checks.default_branch_run/2`).
+  - `workload_issuer`, `workload_subject`, `oidc_trust_policy_id` - For a token
+    exchanged from a Workload Authorization Grant, the agent (its platform's
+    issuer and subject together) and the trust policy that admitted it, so its
+    requests stay attributable to that agent
   """
   @enforce_keys [:account, :scopes]
   defstruct [
@@ -34,9 +39,29 @@ defmodule Tuist.Accounts.AuthenticatedAccount do
     :token_id,
     :created_by_account_id,
     :issued_by,
+    :client_id,
     :agent_registration_id,
     :resource,
     :connection,
-    :github_run
+    :github_run,
+    :workload_issuer,
+    :workload_subject,
+    :oidc_trust_policy_id
   ]
+
+  @doc "Identifiers safe to keep after the connection is revoked."
+  def connection_identity(%__MODULE__{connection: {type, id}})
+      when type in [
+             :amp_workspace_connection,
+             :agent_environment,
+             :oidc_trust_policy,
+             :agent_registration,
+             :devin_integration
+           ], do: %{"type" => Atom.to_string(type), "id" => id}
+
+  def connection_identity(%__MODULE__{connection: {:oauth_grant, client_id, grant_id}}),
+    do: %{"type" => "oauth_grant", "client_id" => client_id, "id" => grant_id}
+
+  def connection_identity(%__MODULE__{connection: :simulators_probe}), do: %{"type" => "simulators_probe"}
+  def connection_identity(_subject), do: nil
 end

@@ -604,7 +604,12 @@ defmodule Tuist.SandboxesTest do
       refuse = fn -> {:error, :fleet_full} end
       attrs = %{platform: :linux, template: "android", vcpus: 4, memory_mb: 8192, workspace_gb: 16}
 
-      assert {:error, :fleet_full} = Sandboxes.create_sandbox(account, attrs, before_insert: refuse)
+      # As `Simulators` creates an account's emulator host.
+      stub(Tuist.FeatureFlags, :cloud_simulators_enabled?, fn _account -> true end)
+
+      assert {:error, :fleet_full} =
+               Sandboxes.create_sandbox(account, attrs, before_insert: refuse, simulator_host: true)
+
       assert {:error, :fleet_full} = Sandboxes.create_unowned_sandbox(attrs, before_insert: refuse)
       refute Repo.exists?(from(s in Sandbox, where: s.account_id == ^account.id or is_nil(s.account_id)))
     end
@@ -663,6 +668,45 @@ defmodule Tuist.SandboxesTest do
       end)
 
       assert {:ok, %Sandbox{platform: :linux, state: :running}} = Sandboxes.create_sandbox(account, %{})
+    end
+
+    test "only an emulator host boots the android template, whose guest gets /dev/kvm" do
+      account = account_fixture()
+      account_id = account.id
+
+      test_pid = self()
+
+      stub(Capacity, :place, fn sandbox ->
+        send(test_pid, {:placed, sandbox.simulator_host})
+        {:ok, "node-a"}
+      end)
+
+      stub(Capacity, :holding_nodes, fn _template -> [] end)
+
+      # A plain create naming the template, as the API, CLI or `create_sandbox` would.
+      assert {:error, :template_reserved} = Sandboxes.create_sandbox(account, %{platform: :linux, template: "android"})
+
+      # The API, CLI and MCP `create_sandbox` path, for an account token that only uses sandboxes.
+      token = %Tuist.Accounts.AuthenticatedAccount{
+        account: account,
+        scopes: ["account:sandboxes:write"],
+        all_projects: true
+      }
+
+      assert {:error, reason} =
+               Query.run(:create, account, %{"platform" => "linux", "template" => "android"}, token)
+
+      assert %{code: "invalid_parameters"} = Query.error(reason)
+      refute_received {:placed, _}
+      assert Repo.all(from(s in Sandbox, where: s.account_id == ^account_id)) == []
+
+      stub(Nodes, :call, fn "node-a", "create", _args, _opts -> {:ok, %{"boot_ms" => 180}} end)
+      stub(Tuist.FeatureFlags, :cloud_simulators_enabled?, fn _account -> true end)
+
+      assert {:ok, %Sandbox{template: "android", simulator_host: true}} =
+               Sandboxes.create_sandbox(account, %{platform: :linux, template: "android"}, simulator_host: true)
+
+      assert_received {:placed, true}
     end
 
     test "opens a simulator's Mac under the cloud simulators flag instead of the sandbox platform flags" do
@@ -835,6 +879,20 @@ defmodule Tuist.SandboxesTest do
       end)
 
       assert {:ok, %Sandbox{state: :running, paused_at: nil, last_active_at: %DateTime{}}} = Sandboxes.resume(sandbox)
+    end
+
+    test "resume/1 refuses an android sandbox that is not an emulator host, paused or archived" do
+      node_visible()
+      reject(&Nodes.call/4)
+
+      # Rows from before `create_sandbox/3` refused the template.
+      paused = sandbox_fixture(state: :paused, node_name: "node-a", template: "android", simulator_host: false)
+      archived = sandbox_fixture(state: :archived, template: "android", simulator_host: false)
+
+      assert {:error, :template_reserved} = Sandboxes.resume(paused)
+      assert {:error, :template_reserved} = Sandboxes.ensure_running(archived)
+      assert %Sandbox{state: :paused} = Repo.reload!(paused)
+      assert %Sandbox{state: :archived} = Repo.reload!(archived)
     end
 
     test "resume/1 keeps the sandbox paused when its node is away" do

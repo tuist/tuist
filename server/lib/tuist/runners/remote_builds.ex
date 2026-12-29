@@ -229,7 +229,8 @@ defmodule Tuist.Runners.RemoteBuilds do
   the job checks out instead of cloning), `config` (the repository's
   `tuist.toml`, read from GitHub when absent), `preview` (false skips the
   Preview) and `idempotency_key`, and who queued
-  it: `created_by_user_id`, `created_by_token_id` and `receives_secrets`, true
+  it: `created_by_user_id`, `created_by_token_id`, `created_by_connection`
+  and `receives_secrets`, true
   when they may receive the account's build secrets (`runners`
   `:remote_build_secrets`).
 
@@ -274,6 +275,7 @@ defmodule Tuist.Runners.RemoteBuilds do
             source_bundle: request.source_bundle,
             created_by_user_id: attrs[:created_by_user_id],
             created_by_token_id: attrs[:created_by_token_id],
+            created_by_connection: attrs[:created_by_connection],
             receives_secrets: attrs[:receives_secrets] == true
           })
           |> Repo.insert!()

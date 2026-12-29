@@ -133,6 +133,15 @@ expect "$new" "$new_stacked" "the only hosts missing an image NotReady or cordon
 hosts "b06:True:false:"
 expect "$new" "$new_stacked" "no host holding the current images"
 
+# A ConfigMap that only carries the announcement label is not the release's:
+# its `skip` must not move pools onto images no host staged.
+announce skip "$announced_at"
+jq -c '.items[0].metadata.name = "rogue"' "$scratch/announcements.json" > "$scratch/rogue.json"
+mv "$scratch/rogue.json" "$scratch/announcements.json"
+hosts "b03:True:false:$repo@$old" "b05:True:false:$repo@$old_stacked"
+expect "$old" "$old_stacked" "a labelled ConfigMap with another name"
+announce wait "$announced_at"
+
 # A line's candidate pool runs the digest a phased rollout names, not the
 # line's: it neither holds the line nor gives the line its digest.
 candidate="sha256:$(printf 'e%.0s' {1..64})"

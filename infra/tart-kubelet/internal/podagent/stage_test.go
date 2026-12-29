@@ -10,8 +10,10 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
-
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	"github.com/tuist/tuist/infra/tart-kubelet/internal/hostdisk"
 	"github.com/tuist/tuist/infra/tart-kubelet/internal/tart"
@@ -475,5 +477,43 @@ func TestStageSizesBundlePullsToTheBundle(t *testing.T) {
 	}
 	if got := stageWith(30, "220"); len(got) != 2 {
 		t.Fatalf("at 30%% free staged %v, want the 220 GiB bundle too", got)
+	}
+}
+
+// Anyone able to create a ConfigMap in the runner namespace could otherwise
+// name images by carrying an announcement label; only the writers' own
+// ConfigMaps count.
+func TestImageAnnouncementsReadOnlyTheAnnouncersConfigMaps(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = corev1.AddToScheme(scheme)
+	cm := func(name, label, key, image string) *corev1.ConfigMap {
+		return &corev1.ConfigMap{
+			ObjectMeta: metav1.ObjectMeta{Namespace: "tuist-runners", Name: name, Labels: map[string]string{label: "true"}},
+			Data:       map[string]string{key: image},
+		}
+	}
+	// A rogue ConfigMap could also name an image through the held-lines annotation.
+	rogueHold := cm("zz-rogue", upcomingImagesLabel, "27.0.standalone", "ghcr.io/tuist/tuist-runner@sha256:rogue")
+	rogueHold.Annotations = map[string]string{heldLinesAnnotation: `{"26.6.standalone": {"image": "ghcr.io/tuist/tuist-runner@sha256:rogue"}}`}
+	k := fake.NewClientBuilder().WithScheme(scheme).WithObjects(
+		cm("tuist-upcoming-runner-images", upcomingImagesLabel, "26.6.standalone", "ghcr.io/tuist/tuist-runner@sha256:good"),
+		rogueHold,
+		cm("tuist-upcoming-runner-bases", upcomingBasesLabel, "27.0.stacked", "ghcr.io/tuist/tuist-runner@sha256:base"),
+		cm("aa-rogue", upcomingBasesLabel, "26.6.stacked", "ghcr.io/tuist/tuist-runner@sha256:rogue"),
+	).Build()
+
+	images, err := listUpcomingImages(context.Background(), k, "tuist-runners")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := (upcomingImages{"26.6.standalone": "ghcr.io/tuist/tuist-runner@sha256:good"}); !reflect.DeepEqual(images, want) {
+		t.Fatalf("images %v, want %v", images, want)
+	}
+	bases, err := listImageAnnouncements(context.Background(), k, "tuist-runners", upcomingBasesLabel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := (upcomingImages{"27.0.stacked": "ghcr.io/tuist/tuist-runner@sha256:base"}); !reflect.DeepEqual(bases, want) {
+		t.Fatalf("bases %v, want %v", bases, want)
 	}
 }

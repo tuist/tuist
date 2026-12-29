@@ -1954,6 +1954,29 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
     refute Map.has_key?(plain_view, :frame)
   end
 
+  test "a live view is never public: its URL admits only viewers the gateway rechecks" do
+    stub(Tuist.Environment, :tuist_hosted?, fn -> true end)
+    stub(Tuist.Environment, :sandbox_ports_domain, fn -> "ports.example.net" end)
+    user = AccountsFixtures.user_fixture(preload: [:account])
+    account = user.account
+    {:ok, simulator} = Simulators.create(account, "iPhone 18 Pro")
+    stub(Commands, :start, fn _sandbox, _params -> {:ok, %{id: Ecto.UUID.generate()}} end)
+    assert {:ok, view} = Query.run({:simulator, :view}, account, %{"simulator_id" => simulator.id}, user)
+    exposure_id = view.url |> URI.parse() |> Map.fetch!(:host) |> String.split(".") |> hd()
+
+    # A view port made public before simulator hosts refused exposures admits
+    # no one without a token, and no anonymous request keeps the simulator from
+    # being reaped.
+    Repo.update_all(from(p in Tuist.Sandboxes.ExposedPort, where: p.id == ^exposure_id), set: [visibility: "public"])
+    long_ago = DateTime.add(DateTime.utc_now(:second), -Simulators.idle_seconds() - 60, :second)
+    Repo.update_all(from(s in Simulator, where: s.id == ^simulator.id), set: [last_active_at: long_ago])
+    assert {:error, :unauthorized} = Ports.validate_access(exposure_id, nil)
+    assert Repo.get!(Simulator, simulator.id).last_active_at == long_ago
+
+    # The view's own token still admits its viewer.
+    assert {:ok, _} = Ports.validate_access(exposure_id, view.access_token)
+  end
+
   test "device actions on a simulator's session keep it; reaping pauses idle simulators and deletes stuck ones" do
     account = AccountsFixtures.account_fixture()
     {:ok, active} = Simulators.create(account, "iPhone 18 Pro")

@@ -318,6 +318,16 @@ config :logger, :console,
     :auth_project_id,
     :auth_account_id,
     :auth_account_handle,
+    # The agent and trust policy behind a Workload Authorization Grant token.
+    :auth_workload_issuer,
+    :auth_workload_subject,
+    :auth_oidc_trust_policy_id,
+    # Refused or accepted grant exchanges (unverified hints, never the grant).
+    :wag_outcome,
+    :wag_issuer,
+    :wag_subject,
+    :wag_tenant,
+    :wag_jti,
     # Source of the request. A failed authentication carries no account, so
     # this is the only thing it can be attributed to.
     :client_address,

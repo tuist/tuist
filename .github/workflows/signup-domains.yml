@@ -14,30 +14,73 @@ permissions:
   contents: read
 
 jobs:
-  refresh:
+  validate:
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+      - uses: ./.github/actions/mise
+        with:
+          install_args: --locked erlang elixir
+          cache: "false"
       - name: Validate checked-in data
         run: python3 .github/scripts/signup-domains.py server/priv/signup
-      - name: Prepare reviewed update
-        if: github.event_name != 'pull_request'
+      - name: Reject metadata the server cannot decode
+        run: |
+          cp server/priv/signup/domains.txt "$RUNNER_TEMP/"
+          python3 -c '
+          import json, sys
+          services = json.load(sys.stdin)
+          services["agentmail.to"]["score"] = float("nan")
+          json.dump(services, sys.stdout)
+          ' < server/priv/signup/mailservices.json > "$RUNNER_TEMP/mailservices.json"
+          if python3 .github/scripts/signup-domains.py "$RUNNER_TEMP" 2> "$RUNNER_TEMP/error"; then
+            echo "Accepted invalid mail service metadata" >&2
+            exit 1
+          fi
+          grep -q 'JSON.DecodeError' "$RUNNER_TEMP/error"
+
+  refresh:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    environment: github-automation
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/mise
+        with:
+          install_args: --locked erlang elixir
+          cache: "false"
+      - name: Validate and stage both snapshots
+        id: snapshots
         run: |
           set -euo pipefail
           curl -fsSL --retry 3 --max-filesize 4000000 https://raw.githubusercontent.com/disposable/disposable-email-domains/master/domains.txt -o "$RUNNER_TEMP/domains.txt"
           curl -fsSL --retry 3 --max-filesize 500000 https://raw.githubusercontent.com/disposable/static-disposable-lists/master/mailservices.json -o "$RUNNER_TEMP/mailservices.json"
           python3 .github/scripts/signup-domains.py "$RUNNER_TEMP"
           cp "$RUNNER_TEMP/domains.txt" "$RUNNER_TEMP/mailservices.json" server/priv/signup/
-          if ! git diff --quiet -- server/priv/signup; then
-            git diff -- server/priv/signup > signup-domains.patch
-            git diff --stat -- server/priv/signup >> "$GITHUB_STEP_SUMMARY"
+          git add -- server/priv/signup/domains.txt server/priv/signup/mailservices.json
+          if ! git diff --cached --quiet; then
+            git diff --cached --stat >> "$GITHUB_STEP_SUMMARY"
+            echo 'changed=true' >> "$GITHUB_OUTPUT"
           fi
-      - uses: actions/upload-artifact@v4
-        if: hashFiles('signup-domains.patch') != ''
+      # An App push triggers the usual server checks and deployment.
+      - uses: ./.github/actions/github-app-token
+        if: steps.snapshots.outputs.changed == 'true'
+        id: app-token
         with:
-          name: signup-domains
-          path: signup-domains.patch
-          retention-days: 7
+          private-key: ${{ secrets.TUIST_AUTOMATION_APP_PRIVATE_KEY }}
+          permission-contents: write
+      - name: Publish validated snapshots
+        if: steps.snapshots.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: |
+          set -euo pipefail
+          git -c user.name=github-actions -c user.email=github-actions@github.com commit -m 'chore(server): refresh signup domains'
+          git -c credential.helper='!gh auth git-credential' push origin HEAD:refs/heads/main

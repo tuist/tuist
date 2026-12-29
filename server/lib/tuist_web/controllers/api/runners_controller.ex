@@ -854,6 +854,7 @@ defmodule TuistWeb.API.RunnersController do
       Map.merge(attrs, %{
         # The release whose CLI shares a Gradle build's APK.
         cli_version: TuistWeb.Headers.get_cli_version_string(conn),
+        created_by_connection: AuthenticatedAccount.connection_identity(subject),
         created_by_user_id:
           case Authentication.attributed_user(conn) do
             %{id: id} -> id
