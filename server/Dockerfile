@@ -214,6 +214,9 @@ COPY server/lib lib
 # Erlang sources, such as the tuist_dist_epmd module rel/env.sh names with
 # -epmd_module once TLS distribution is on.
 COPY server/src src
+# TuistWeb.Marketing.MarketingIllustrations inlines these SVGs at
+# compile time; the rest of assets is copied after compiling.
+COPY server/assets/marketing/illustrations assets/marketing/illustrations
 
 RUN mix compile --warnings-as-errors
 
