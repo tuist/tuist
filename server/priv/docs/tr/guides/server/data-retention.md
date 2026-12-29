@@ -74,6 +74,7 @@ Bazel dizinlenmiş profil adımları, bir eylemle güvenle ilişkilendirilebildi
 | Uzak derleme için yüklenen kaynak (`tuist xcodebuild --remote`): commit ve commitlenmemiş değişiklikler | Derleme tamamlanana kadar, derleme kuyruğa alındıktan (veya hiçbir derleme tarafından kullanılmadığı durumlarda yükleme işleminden) sonra en fazla yaklaşık 26 saat saklanır. Proje veya hesap silindiğinde daha erken silinir |
 | Kasalar, sırları ve bağlı oldukları öğeler (`tuist secret`) | Silinene kadar. Hesapla birlikte silinir |
 | Kasalardaki değişikliklerin ve sırlarını alan işlerin günlüğü | Bir kasa veya sır silindiğinde saklanır. Hesapla birlikte silinir |
+| Hesabın kasaları, webhook'ları, güven politikaları, imajları ve Amp bağlantılarındaki değişikliklerin denetim günlüğü | Sabit bir silme takvimi yok. Değişen öğe veya hesabın kendisi silindiğinde saklanır. |
 | Kod kapsamı satır ayrıntısı (her test çalıştırmasının satır ve fonksiyon bazlı kapsamı, bir dosyanın kapsam sayfasında gösterilir) | 31 gün |
 | Her test çalıştırmasının toplam kod kapsamı | 365 gün |
 | Bir commit'in kod kapsamı (toplamları, hedefleri ve dosya bazlı değerleri) | 365 gün |

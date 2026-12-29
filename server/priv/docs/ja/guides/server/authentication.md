@@ -267,6 +267,7 @@ tuist account tokens create account-handle \
 
 | スコープ | 説明 |
 | --- | --- |
+| `account:audit_log:read` | アカウントの<.localized_link href="/guides/server/accounts-and-projects#audit-log">監査ログ</.localized_link>を確認してください。トークンにはすべてのプロジェクトへのアクセス権限が必要です。 |
 | `account:cache:read` | アカウントスコープのキャッシュされたバイナリをダウンロード |
 | `account:cache:write` | アカウントスコープのキャッシュされたバイナリをアップロード |
 | `account:members:read` | アカウントメンバーを読み取る |

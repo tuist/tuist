@@ -622,7 +622,7 @@ msgstr "Selecionar região"
 msgid "Self-host your instance of Tuist"
 msgstr "Hospede sua própria instância do Tuist"
 
-#: lib/tuist_web/live/account_settings_live.ex:47 lib/tuist_web/live/account_settings_live.html.heex:3 lib/tuist_web/live/account_tokens_live.html.heex:3 lib/tuist_web/live/audit_log_live.ex:147 lib/tuist_web/live/authentication_settings_live.html.heex:3 lib/tuist_web/live/integrations_live.html.heex:2 lib/tuist_web/live/organization_ai_settings_live.html.heex:2 lib/tuist_web/live/sandbox_settings_live.html.heex:3 lib/tuist_web/live/vaults_live.ex:95
+#: lib/tuist_web/live/account_settings_live.ex:47 lib/tuist_web/live/account_settings_live.html.heex:3 lib/tuist_web/live/account_tokens_live.html.heex:3 lib/tuist_web/live/audit_log_live.ex:139 lib/tuist_web/live/authentication_settings_live.html.heex:3 lib/tuist_web/live/integrations_live.html.heex:2 lib/tuist_web/live/organization_ai_settings_live.html.heex:2 lib/tuist_web/live/sandbox_settings_live.html.heex:3 lib/tuist_web/live/vaults_live.ex:95
 #, elixir-autogen, elixir-format
 msgid "Settings"
 msgstr "Configurações"
@@ -777,7 +777,7 @@ msgstr "Preço baseado no uso: pague apenas pelo que usar em cada funcionalidade
 msgid "Use all Tuist features as long as you stay open source."
 msgstr "Use todas as funcionalidades do Tuist enquanto seu projeto for de código aberto."
 
-#: lib/tuist_web/live/audit_log_live.ex:132 lib/tuist_web/live/authentication_settings_live.html.heex:1125 lib/tuist_web/live/members_live.ex:181 lib/tuist_web/live/members_live.ex:899
+#: lib/tuist_web/live/audit_log_live.ex:126 lib/tuist_web/live/authentication_settings_live.html.heex:1125 lib/tuist_web/live/members_live.ex:181 lib/tuist_web/live/members_live.ex:899
 #, elixir-autogen, elixir-format
 msgid "User"
 msgstr "Usuário"
@@ -1329,7 +1329,7 @@ msgstr "Editar endpoint"
 msgid "Endpoints"
 msgstr "Endpoints"
 
-#: lib/tuist_web/components/vault_components.ex:70 lib/tuist_web/components/vault_components.ex:112 lib/tuist_web/live/audit_log_live.ex:58 lib/tuist_web/live/audit_log_live.ex:182 lib/tuist_web/live/webhook_live.ex:278 lib/tuist_web/live/webhook_live.html.heex:267
+#: lib/tuist_web/components/vault_components.ex:70 lib/tuist_web/components/vault_components.ex:112 lib/tuist_web/live/audit_log_live.ex:58 lib/tuist_web/live/audit_log_live.ex:174 lib/tuist_web/live/webhook_live.ex:278 lib/tuist_web/live/webhook_live.html.heex:267
 #, elixir-autogen, elixir-format
 msgid "Event"
 msgstr "Evento"
@@ -1354,7 +1354,7 @@ msgstr "Eventos"
 msgid "Events to listen for"
 msgstr "Eventos para escutar"
 
-#: lib/tuist_web/components/vault_components.ex:94 lib/tuist_web/live/audit_log_live.ex:168 lib/tuist_web/live/images_live.html.heex:582 lib/tuist_web/live/images_live.html.heex:862 lib/tuist_web/live/webhook_live.html.heex:242
+#: lib/tuist_web/components/vault_components.ex:94 lib/tuist_web/live/audit_log_live.ex:160 lib/tuist_web/live/images_live.html.heex:582 lib/tuist_web/live/images_live.html.heex:862 lib/tuist_web/live/webhook_live.html.heex:242
 #, elixir-autogen, elixir-format
 msgid "Filter"
 msgstr "Filtro"
@@ -1864,22 +1864,22 @@ msgstr "Leitura de administrador"
 msgid "Admin write"
 msgstr "Escrita de administrador"
 
-#: lib/tuist_web/live/account_token_helpers.ex:137
+#: lib/tuist_web/live/account_token_helpers.ex:138
 #, elixir-autogen, elixir-format
 msgid "Builds read"
 msgstr "Leitura de builds"
 
-#: lib/tuist_web/live/account_token_helpers.ex:138
+#: lib/tuist_web/live/account_token_helpers.ex:139
 #, elixir-autogen, elixir-format
 msgid "Builds write"
 msgstr "Escrita de builds"
 
-#: lib/tuist_web/live/account_token_helpers.ex:139
+#: lib/tuist_web/live/account_token_helpers.ex:140
 #, elixir-autogen, elixir-format
 msgid "Bundles read"
 msgstr "Leitura de bundles"
 
-#: lib/tuist_web/live/account_token_helpers.ex:140
+#: lib/tuist_web/live/account_token_helpers.ex:141
 #, elixir-autogen, elixir-format
 msgid "Bundles write"
 msgstr "Escrita de bundles"
@@ -1889,12 +1889,12 @@ msgstr "Escrita de bundles"
 msgid "CI"
 msgstr "CI"
 
-#: lib/tuist_web/live/account_token_helpers.ex:141
+#: lib/tuist_web/live/account_token_helpers.ex:142
 #, elixir-autogen, elixir-format
 msgid "Cache read"
 msgstr "Leitura de cache"
 
-#: lib/tuist_web/live/account_token_helpers.ex:142
+#: lib/tuist_web/live/account_token_helpers.ex:143
 #, elixir-autogen, elixir-format
 msgid "Cache write"
 msgstr "Escrita de cache"
@@ -1904,32 +1904,32 @@ msgstr "Escrita de cache"
 msgid "Cache writes, previews, bundles, tests, builds, and runs for CI jobs."
 msgstr "Escritas de cache, previews, bundles, testes, builds e execuções para jobs de CI."
 
-#: lib/tuist_web/live/account_token_helpers.ex:238
+#: lib/tuist_web/live/account_token_helpers.ex:246
 #, elixir-autogen, elixir-format
 msgid "Create and manage previews."
 msgstr "Criar e gerenciar previews."
 
-#: lib/tuist_web/live/account_token_helpers.ex:270
+#: lib/tuist_web/live/account_token_helpers.ex:278
 #, elixir-autogen, elixir-format
 msgid "Create and manage runs."
 msgstr "Criar e gerenciar execuções."
 
-#: lib/tuist_web/live/account_token_helpers.ex:175
+#: lib/tuist_web/live/account_token_helpers.ex:183
 #, elixir-autogen, elixir-format
 msgid "Manage organization members and invitations."
 msgstr "Gerenciar membros e convites da organização."
 
-#: lib/tuist_web/live/account_token_helpers.ex:222
+#: lib/tuist_web/live/account_token_helpers.ex:230
 #, elixir-autogen, elixir-format
 msgid "Manage project administration data."
 msgstr "Gerenciar dados de administração do projeto."
 
-#: lib/tuist_web/live/account_token_helpers.ex:143
+#: lib/tuist_web/live/account_token_helpers.ex:144
 #, elixir-autogen, elixir-format
 msgid "Members read"
 msgstr "Leitura de membros"
 
-#: lib/tuist_web/live/account_token_helpers.ex:144
+#: lib/tuist_web/live/account_token_helpers.ex:145
 #, elixir-autogen, elixir-format
 msgid "Members write"
 msgstr "Escrita de membros"
@@ -1939,12 +1939,12 @@ msgstr "Escrita de membros"
 msgid "Presets"
 msgstr "Predefinições"
 
-#: lib/tuist_web/live/account_token_helpers.ex:146
+#: lib/tuist_web/live/account_token_helpers.ex:147
 #, elixir-autogen, elixir-format
 msgid "Previews read"
 msgstr "Leitura de previews"
 
-#: lib/tuist_web/live/account_token_helpers.ex:147
+#: lib/tuist_web/live/account_token_helpers.ex:148
 #, elixir-autogen, elixir-format
 msgid "Previews write"
 msgstr "Escrita de previews"
@@ -1954,112 +1954,112 @@ msgstr "Escrita de previews"
 msgid "Project"
 msgstr "Projeto"
 
-#: lib/tuist_web/live/account_token_helpers.ex:187
+#: lib/tuist_web/live/account_token_helpers.ex:195
 #, elixir-autogen, elixir-format
 msgid "Publish packages to the account registry."
 msgstr "Publique pacotes no registro da conta."
 
-#: lib/tuist_web/live/account_token_helpers.ex:163
+#: lib/tuist_web/live/account_token_helpers.ex:171
 #, elixir-autogen, elixir-format
 msgid "Read account-level cache entries."
 msgstr "Leia entradas de cache no nível da conta."
 
-#: lib/tuist_web/live/account_token_helpers.ex:167
+#: lib/tuist_web/live/account_token_helpers.ex:175
 #, elixir-autogen, elixir-format
 msgid "Read and write account-level cache entries."
 msgstr "Leia e escreva entradas de cache no nível da conta."
 
-#: lib/tuist_web/live/account_token_helpers.ex:230
+#: lib/tuist_web/live/account_token_helpers.ex:238
 #, elixir-autogen, elixir-format
 msgid "Read and write project cache entries."
 msgstr "Leia e escreva entradas de cache do projeto."
 
-#: lib/tuist_web/live/account_token_helpers.ex:258
+#: lib/tuist_web/live/account_token_helpers.ex:266
 #, elixir-autogen, elixir-format
 msgid "Read build analytics."
 msgstr "Leia análises de build."
 
-#: lib/tuist_web/live/account_token_helpers.ex:242
+#: lib/tuist_web/live/account_token_helpers.ex:250
 #, elixir-autogen, elixir-format
 msgid "Read bundle analytics."
 msgstr "Leia análises de bundle."
 
-#: lib/tuist_web/live/account_token_helpers.ex:171
+#: lib/tuist_web/live/account_token_helpers.ex:179
 #, elixir-autogen, elixir-format
 msgid "Read organization members and invitations."
 msgstr "Leia membros e convites da organização."
 
-#: lib/tuist_web/live/account_token_helpers.ex:183
+#: lib/tuist_web/live/account_token_helpers.ex:191
 #, elixir-autogen, elixir-format
 msgid "Read packages from the account registry."
 msgstr "Leia pacotes do registro da conta."
 
-#: lib/tuist_web/live/account_token_helpers.ex:234
+#: lib/tuist_web/live/account_token_helpers.ex:242
 #, elixir-autogen, elixir-format
 msgid "Read previews."
 msgstr "Leia previews."
 
-#: lib/tuist_web/live/account_token_helpers.ex:218
+#: lib/tuist_web/live/account_token_helpers.ex:226
 #, elixir-autogen, elixir-format
 msgid "Read project administration data."
 msgstr "Leia dados de administração do projeto."
 
-#: lib/tuist_web/live/account_token_helpers.ex:226
+#: lib/tuist_web/live/account_token_helpers.ex:234
 #, elixir-autogen, elixir-format
 msgid "Read project cache entries."
 msgstr "Ler entradas de cache do projeto."
 
-#: lib/tuist_web/live/account_token_helpers.ex:266
+#: lib/tuist_web/live/account_token_helpers.ex:274
 #, elixir-autogen, elixir-format
 msgid "Read runs."
 msgstr "Ler execuções."
 
-#: lib/tuist_web/live/account_token_helpers.ex:250
+#: lib/tuist_web/live/account_token_helpers.ex:258
 #, elixir-autogen, elixir-format
 msgid "Read test analytics."
 msgstr "Ler análises de testes."
 
-#: lib/tuist_web/live/account_token_helpers.ex:148
+#: lib/tuist_web/live/account_token_helpers.ex:149
 #, elixir-autogen, elixir-format
 msgid "Registry read"
 msgstr "Leitura do Registry"
 
-#: lib/tuist_web/live/account_token_helpers.ex:149
+#: lib/tuist_web/live/account_token_helpers.ex:150
 #, elixir-autogen, elixir-format
 msgid "Registry write"
 msgstr "Escrita no Registry"
 
-#: lib/tuist_web/live/account_token_helpers.ex:151
+#: lib/tuist_web/live/account_token_helpers.ex:152
 #, elixir-autogen, elixir-format
 msgid "Runs read"
 msgstr "Leitura de execuções"
 
-#: lib/tuist_web/live/account_token_helpers.ex:152
+#: lib/tuist_web/live/account_token_helpers.ex:153
 #, elixir-autogen, elixir-format
 msgid "Runs write"
 msgstr "Escrita em execuções"
 
-#: lib/tuist_web/live/account_token_helpers.ex:158
+#: lib/tuist_web/live/account_token_helpers.ex:159
 #, elixir-autogen, elixir-format
 msgid "Tests read"
 msgstr "Leitura de testes"
 
-#: lib/tuist_web/live/account_token_helpers.ex:159
+#: lib/tuist_web/live/account_token_helpers.ex:160
 #, elixir-autogen, elixir-format
 msgid "Tests write"
 msgstr "Escrita em testes"
 
-#: lib/tuist_web/live/account_token_helpers.ex:262
+#: lib/tuist_web/live/account_token_helpers.ex:270
 #, elixir-autogen, elixir-format
 msgid "Upload and manage build data."
 msgstr "Enviar e gerenciar dados de build."
 
-#: lib/tuist_web/live/account_token_helpers.ex:246
+#: lib/tuist_web/live/account_token_helpers.ex:254
 #, elixir-autogen, elixir-format
 msgid "Upload and manage bundle data."
 msgstr "Enviar e gerenciar dados de bundle."
 
-#: lib/tuist_web/live/account_token_helpers.ex:254
+#: lib/tuist_web/live/account_token_helpers.ex:262
 #, elixir-autogen, elixir-format
 msgid "Upload and manage test data."
 msgstr "Enviar e gerenciar dados de testes."
@@ -2074,7 +2074,7 @@ msgstr "Crie tokens com escopo para CI, automação e mais."
 msgid "Token"
 msgstr "Token"
 
-#: lib/tuist_web/live/account_token_live.html.heex:14 lib/tuist_web/live/audit_log_live.ex:140
+#: lib/tuist_web/live/account_token_live.html.heex:14 lib/tuist_web/live/audit_log_live.ex:128
 #, elixir-autogen, elixir-format
 msgid "Account token"
 msgstr "Token da conta"
@@ -2675,22 +2675,22 @@ msgstr "Não conseguimos coletar o pagamento da assinatura de %{account_name} e 
 msgid "Your account moved to the Air plan"
 msgstr "Sua conta foi movida para o plano Air"
 
-#: lib/tuist_web/live/account_token_helpers.ex:199
+#: lib/tuist_web/live/account_token_helpers.ex:207
 #, elixir-autogen, elixir-format
 msgid "Manage runner profiles and clear runner volumes."
 msgstr "Gerenciar perfis de runners e limpar volumes de runners."
 
-#: lib/tuist_web/live/account_token_helpers.ex:195
+#: lib/tuist_web/live/account_token_helpers.ex:203
 #, elixir-autogen, elixir-format
 msgid "Read runner jobs, workflows, profiles, and volumes."
 msgstr "Ler jobs, workflows, perfis e volumes de runners."
 
-#: lib/tuist_web/live/account_token_helpers.ex:153
+#: lib/tuist_web/live/account_token_helpers.ex:154
 #, elixir-autogen, elixir-format
 msgid "Runners read"
 msgstr "Leitura de runners"
 
-#: lib/tuist_web/live/account_token_helpers.ex:154
+#: lib/tuist_web/live/account_token_helpers.ex:155
 #, elixir-autogen, elixir-format
 msgid "Runners write"
 msgstr "Escrita de runners"
@@ -3035,7 +3035,7 @@ msgstr "Verifique os detalhes do provedor e insira uma chave de API válida. Alt
 msgid "Choose a provider"
 msgstr "Escolha um provedor"
 
-#: lib/tuist_web/live/account_token_helpers.ex:203
+#: lib/tuist_web/live/account_token_helpers.ex:211
 #, elixir-autogen, elixir-format
 msgid "Create sandboxes and run commands in them."
 msgstr "Crie sandboxes e execute comandos neles."
@@ -3120,7 +3120,7 @@ msgstr "Remover provedor"
 msgid "Requests already sent may finish."
 msgstr "As requisições já enviadas podem ser concluídas."
 
-#: lib/tuist_web/live/account_token_helpers.ex:155
+#: lib/tuist_web/live/account_token_helpers.ex:156
 #, elixir-autogen, elixir-format
 msgid "Sandboxes write"
 msgstr "Escrita em sandboxes"
@@ -3195,12 +3195,12 @@ msgstr "Rotacione as credenciais do Tuist de %{account_name}"
 msgid "We revoked the Tuist credentials of %{account_name}"
 msgstr "Revogamos as credenciais do Tuist de %{account_name}"
 
-#: lib/tuist_web/live/account_token_helpers.ex:145
+#: lib/tuist_web/live/account_token_helpers.ex:146
 #, elixir-autogen, elixir-format
 msgid "Pulse write"
 msgstr "Escrita no Pulse"
 
-#: lib/tuist_web/live/account_token_helpers.ex:179
+#: lib/tuist_web/live/account_token_helpers.ex:187
 #, elixir-autogen, elixir-format
 msgid "Send errors to the account's Pulse with a Sentry SDK."
 msgstr "Envie erros para o Pulse da conta com um SDK do Sentry."
@@ -3490,12 +3490,12 @@ msgstr "Sandboxes em execução por membro"
 msgid "Cap how many sandboxes each member can run at once. Paused sandboxes don't count."
 msgstr "Limite quantos sandboxes cada membro pode executar de uma vez. Sandboxes pausados não contam."
 
-#: lib/tuist_web/components/vault_components.ex:104 lib/tuist_web/live/audit_log_live.ex:178 lib/tuist_web/live/images_live.html.heex:605 lib/tuist_web/live/images_live.html.heex:885 lib/tuist_web/live/webhook_live.html.heex:252
+#: lib/tuist_web/components/vault_components.ex:104 lib/tuist_web/live/audit_log_live.ex:170 lib/tuist_web/live/images_live.html.heex:605 lib/tuist_web/live/images_live.html.heex:885 lib/tuist_web/live/webhook_live.html.heex:252
 #, elixir-autogen, elixir-format
 msgid "Clear filters"
 msgstr "Limpar filtros"
 
-#: lib/tuist_web/components/vault_components.ex:95 lib/tuist_web/live/audit_log_live.ex:169 lib/tuist_web/live/images_live.html.heex:583 lib/tuist_web/live/images_live.html.heex:863 lib/tuist_web/live/webhook_live.html.heex:243
+#: lib/tuist_web/components/vault_components.ex:95 lib/tuist_web/live/audit_log_live.ex:161 lib/tuist_web/live/images_live.html.heex:583 lib/tuist_web/live/images_live.html.heex:863 lib/tuist_web/live/webhook_live.html.heex:243
 #, elixir-autogen, elixir-format
 msgid "All filters in use"
 msgstr "Todos os filtros em uso"
@@ -3585,12 +3585,12 @@ msgstr "O %{provider} não aceitou essa chave de API. Verifique-a e tente novame
 msgid "Tuist couldn't reach %{provider} to check the key. Try again."
 msgstr "O Tuist não conseguiu contatar o %{provider} para verificar a chave. Tente novamente."
 
-#: lib/tuist_web/live/account_token_helpers.ex:150
+#: lib/tuist_web/live/account_token_helpers.ex:151
 #, elixir-autogen, elixir-format
 msgid "Remote builds write"
 msgstr "Escrita em builds remotos"
 
-#: lib/tuist_web/live/account_token_helpers.ex:191
+#: lib/tuist_web/live/account_token_helpers.ex:199
 #, elixir-autogen, elixir-format
 msgid "Start, follow, and cancel remote builds of the account's projects."
 msgstr "Iniciar, acompanhar e cancelar builds remotos dos projetos da conta."
@@ -4344,7 +4344,7 @@ msgstr "Adicionar segredo"
 msgid "All projects"
 msgstr "Todos os projetos"
 
-#: lib/tuist_web/components/vault_components.ex:133 lib/tuist_web/live/audit_log_live.ex:195
+#: lib/tuist_web/components/vault_components.ex:133 lib/tuist_web/live/audit_log_live.ex:187
 #, elixir-autogen, elixir-format
 msgid "By"
 msgstr "Por"
@@ -4384,7 +4384,7 @@ msgstr "Gerenciar segredos"
 msgid "New value"
 msgstr "Novo valor"
 
-#: lib/tuist_web/components/vault_components.ex:150 lib/tuist_web/live/audit_log_live.ex:210
+#: lib/tuist_web/components/vault_components.ex:150 lib/tuist_web/live/audit_log_live.ex:202
 #, elixir-autogen, elixir-format
 msgid "No activity yet"
 msgstr "Nenhuma atividade ainda"
@@ -4424,12 +4424,12 @@ msgstr "Builds remotos"
 msgid "Secrets"
 msgstr "Segredos"
 
-#: lib/tuist_web/live/account_token_helpers.ex:156
+#: lib/tuist_web/live/account_token_helpers.ex:157
 #, elixir-autogen, elixir-format
 msgid "Secrets read"
 msgstr "Leitura de segredos"
 
-#: lib/tuist_web/live/account_token_helpers.ex:157
+#: lib/tuist_web/live/account_token_helpers.ex:158
 #, elixir-autogen, elixir-format
 msgid "Secrets write"
 msgstr "Escrita de segredos"
@@ -4444,7 +4444,7 @@ msgstr "Selecione um projeto"
 msgid "The environment variable jobs see."
 msgstr "A variável de ambiente que os jobs veem."
 
-#: lib/tuist_web/components/vault_components.ex:141 lib/tuist_web/live/audit_log_live.ex:201
+#: lib/tuist_web/components/vault_components.ex:141 lib/tuist_web/live/audit_log_live.ex:193
 #, elixir-autogen, elixir-format
 msgid "Time"
 msgstr "Tempo"
@@ -4569,7 +4569,7 @@ msgstr "Suas compilações remotas recebem todos os segredos deste cofre, mas ap
 msgid "Letters, digits, hyphens and underscores."
 msgstr "Letras, dígitos, hifens e sublinhados."
 
-#: lib/tuist_web/live/account_token_helpers.ex:207
+#: lib/tuist_web/live/account_token_helpers.ex:215
 #, elixir-autogen, elixir-format
 msgid "List vaults, their secrets, what receives them and their activity, never the values."
 msgstr "Liste cofres, seus segredos, o que os recebe e sua atividade, nunca os valores."
@@ -4644,17 +4644,17 @@ msgstr "Cofre não encontrado."
 msgid "Vaults"
 msgstr "Cofres"
 
-#: lib/tuist_web/live/account_token_helpers.ex:211
+#: lib/tuist_web/live/account_token_helpers.ex:219
 #, elixir-autogen, elixir-format
 msgid "Create, disconnect and delete vaults, and change or delete their secrets. Only someone signed in can add a secret or connect a vault."
 msgstr "Crie, desconecte e exclua cofres, e altere ou exclua seus segredos. Somente alguém autenticado pode adicionar um segredo ou conectar um cofre."
 
-#: lib/tuist_web/components/vault_components.ex:160 lib/tuist_web/live/audit_log_live.ex:217
+#: lib/tuist_web/components/vault_components.ex:160 lib/tuist_web/live/audit_log_live.ex:209
 #, elixir-autogen, elixir-format
 msgid "No events found"
 msgstr "Nenhum evento encontrado"
 
-#: lib/tuist_web/components/vault_components.ex:161 lib/tuist_web/live/audit_log_live.ex:218
+#: lib/tuist_web/components/vault_components.ex:161 lib/tuist_web/live/audit_log_live.ex:210
 #, elixir-autogen, elixir-format
 msgid "Try changing or clearing your filters."
 msgstr "Tente alterar ou limpar seus filtros."
@@ -4689,7 +4689,7 @@ msgstr "Alguém tentou entrar na sua conta do Tuist com a sua senha e um código
 msgid "unknown"
 msgstr "desconhecido"
 
-#: lib/tuist_web/live/audit_log_live.ex:138 lib/tuist_web/live/audit_log_live.ex:139
+#: lib/tuist_web/live/audit_log_live.ex:130
 #, elixir-autogen, elixir-format
 msgid "Agent"
 msgstr "Agente"
@@ -4699,12 +4699,12 @@ msgstr "Agente"
 msgid "Amp workspace"
 msgstr "Workspace Amp"
 
-#: lib/tuist_web/live/audit_log_live.ex:18 lib/tuist_web/live/audit_log_live.ex:156
+#: lib/tuist_web/live/audit_log_live.ex:18 lib/tuist_web/live/audit_log_live.ex:148
 #, elixir-autogen, elixir-format
 msgid "Audit log"
 msgstr "Log de auditoria"
 
-#: lib/tuist_web/live/audit_log_live.ex:141
+#: lib/tuist_web/live/audit_log_live.ex:131
 #, elixir-autogen, elixir-format
 msgid "Automatic"
 msgstr "Automático"
@@ -4714,12 +4714,12 @@ msgstr "Automático"
 msgid "Build requested"
 msgstr "Build solicitada"
 
-#: lib/tuist_web/live/audit_log_live.ex:212
+#: lib/tuist_web/live/audit_log_live.ex:204
 #, elixir-autogen, elixir-format
 msgid "Changes to the account's settings show up here."
 msgstr "Alterações nas configurações da conta aparecem aqui."
 
-#: lib/tuist_web/live/audit_log_live.ex:136
+#: lib/tuist_web/live/audit_log_live.ex:129
 #, elixir-autogen, elixir-format
 msgid "Connected app"
 msgstr "Aplicativo conectado"
@@ -4729,32 +4729,32 @@ msgstr "Aplicativo conectado"
 msgid "Deleted"
 msgstr "Excluído"
 
-#: lib/tuist_web/live/audit_log_live.ex:124
+#: lib/tuist_web/live/audit_log_live.ex:120
 #, elixir-autogen, elixir-format
 msgid "Deleted project"
 msgstr "Projeto excluído"
 
-#: lib/tuist_web/live/audit_log_live.ex:121
+#: lib/tuist_web/live/audit_log_live.ex:119
 #, elixir-autogen, elixir-format
 msgid "Deleted user"
 msgstr "Usuário excluído"
 
-#: lib/tuist_web/live/audit_log_live.ex:133
+#: lib/tuist_web/live/audit_log_live.ex:127
 #, elixir-autogen, elixir-format
 msgid "Project token"
 msgstr "Token do projeto"
 
-#: lib/tuist_web/live/audit_log_live.ex:59 lib/tuist_web/live/audit_log_live.ex:189
+#: lib/tuist_web/live/audit_log_live.ex:59 lib/tuist_web/live/audit_log_live.ex:181
 #, elixir-autogen, elixir-format
 msgid "Resource"
 msgstr "Recurso"
 
-#: lib/tuist_web/live/audit_log_live.ex:110
+#: lib/tuist_web/live/audit_log_live.ex:107
 #, elixir-autogen, elixir-format
 msgid "Secret in %{vault}"
 msgstr "Segredo em %{vault}"
 
-#: lib/tuist_web/live/user_permissions_live.ex:231
+#: lib/tuist_web/live/account_token_helpers.ex:164 lib/tuist_web/live/user_permissions_live.ex:231
 #, elixir-autogen, elixir-format
 msgid "See who changed the account's vaults, webhooks, trust policies, images and connections."
 msgstr "Veja quem alterou os cofres, webhooks, políticas de confiança, imagens e conexões da conta."
@@ -4764,12 +4764,12 @@ msgstr "Veja quem alterou os cofres, webhooks, políticas de confiança, imagens
 msgid "Trust policy"
 msgstr "Política de confiança"
 
-#: lib/tuist_web/live/audit_log_live.ex:113
+#: lib/tuist_web/live/audit_log_live.ex:110
 #, elixir-autogen, elixir-format
 msgid "Vault, all projects"
 msgstr "Cofre, todos os projetos"
 
-#: lib/tuist_web/live/audit_log_live.ex:116
+#: lib/tuist_web/live/audit_log_live.ex:113
 #, elixir-autogen, elixir-format
 msgid "Vault, project %{project}"
 msgstr "Cofre, projeto %{project}"
@@ -4784,7 +4784,7 @@ msgstr "Ver log de auditoria"
 msgid "Webhook"
 msgstr "Webhook"
 
-#: lib/tuist_web/live/audit_log_live.ex:158
+#: lib/tuist_web/live/audit_log_live.ex:150
 #, elixir-autogen, elixir-format
 msgid "Who changed the account's vaults, webhooks, trust policies, images and Amp connections, newest first."
 msgstr "Quem alterou os cofres, webhooks, políticas de confiança, imagens e conexões do Amp da conta, mais recentes primeiro."
@@ -4793,3 +4793,8 @@ msgstr "Quem alterou os cofres, webhooks, políticas de confiança, imagens e co
 #, elixir-autogen, elixir-format
 msgid "Reset the User role to its default permissions? This applies to every member with the User role."
 msgstr "Redefinir a função de Usuário para suas permissões padrão? Isso se aplica a todos os membros com a função de Usuário."
+
+#: lib/tuist_web/live/account_token_helpers.ex:137
+#, elixir-autogen, elixir-format
+msgid "Audit log read"
+msgstr "Leitura do log de auditoria"

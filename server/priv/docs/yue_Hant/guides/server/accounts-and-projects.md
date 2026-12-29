@@ -40,6 +40,22 @@ tuist organization create {account-handle}
 
 邀請他人時選擇角色，之後可以從 **成員** 嘅儀表板中更改。以呢種方式設定嘅角色唔會被之後嘅登入覆蓋。
 
+### 審計日誌 {#audit-log}
+
+**設定 > 審計日誌** 列出邊個修改咗帳戶嘅 vaults、webhooks、workload trust policies、images 同 Amp workspace connections，由最新開始排列。你可以按事件或資源嚟篩選。Vault 同 secret 嘅改動永遠唔會包含 secret 嘅實際值。收到 secret 嘅 jobs 會記錄喺 vaults 自己嘅 <.localized_link href="/guides/features/remote-builds#secrets">activity log</.localized_link> 入面。.
+
+管理員可以查閱審計日誌。如果要俾其他使用者都可以查閱，請開啟 **檢視審計日誌** 喺 **成員 > 使用者權限**.
+
+你亦可以喺 terminal 查閱：
+
+```bash
+tuist account audit-log {account-handle}
+tuist account audit-log {account-handle} --resource-type vault_secret --action deleted
+tuist account audit-log {account-handle} --json
+```
+
+要喺 script 收集日誌，例如複製去你自己嘅 logging system，請使用具備 `account:audit_log:read` scope 並可存取所有 projects 嘅 <.localized_link href="/guides/server/authentication#account-tokens">account token</.localized_link> 嚟呼叫 `GET /api/accounts/{account_handle}/audit-log`。將 response 嘅 `next_cursor` 作為 `after` 參數傳入，即可讀取下一頁。
+
 ## 專案 {#projects}
 
 你嘅專案需要透過遠端專案同你嘅帳戶整合。繼續用 GitHub 嚟比較，就好似你有一個本機同遠端儲存庫，你可以將更改推送過去。你可以使用 <.localized_link href="/cli/project">`tuist project`</.localized_link> 嚟建立同管理專案。

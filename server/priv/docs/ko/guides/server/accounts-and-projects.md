@@ -40,6 +40,22 @@ tuist organization create {account-handle}
 
 초대 시 역할을 선택하고, 나중에 **멤버** 대시보드에서 변경할 수 있습니다. 이렇게 설정된 역할은 이후 로그인 시에도 덮어쓰이지 않습니다.
 
+### 감사 로그 {#audit-log}
+
+**설정 > 감사 로그** 계정 볼트, 웹훅, 워크로드 신뢰 정책, 이미지, Amp 워크스페이스 연결 변경 내역을 최신순으로 나열합니다. 이벤트 또는 리소스별로 필터링할 수 있습니다. 볼트 및 시크릿 변경 내역에는 시크릿 값이 절대 포함되지 않습니다. 시크릿을 전달받은 작업은 볼트 자체의 <.localized_link href="/guides/features/remote-builds#secrets">활동 로그</.localized_link>에서 확인할 수 있습니다..
+
+관리자는 감사 로그를 조회할 수 있습니다. 일반 사용자도 조회할 수 있게 하려면 **감사 로그 보기** 에서 **멤버 > 사용자 권한**.
+
+터미널에서도 조회할 수 있습니다.
+
+```bash
+tuist account audit-log {account-handle}
+tuist account audit-log {account-handle} --resource-type vault_secret --action deleted
+tuist account audit-log {account-handle} --json
+```
+
+스크립트에서 수집하여 자체 로깅 시스템으로 복사하려면 `account:audit_log:read` 스코프와 모든 프로젝트 접근 권한이 있는 <.localized_link href="/guides/server/authentication#account-tokens">계정 토큰</.localized_link>으로 `GET /api/accounts/{account_handle}/audit-log`를 호출합니다. 응답의 `next_cursor`를 `after` 매개변수로 전달하여 다음 페이지를 조회합니다.
+
 ## 프로젝트 {#projects}
 
 프로젝트는 원격 프로젝트를 통해 계정과 통합되어야 합니다. GitHub와 비교하자면, 변경 사항을 푸시할 로컬 및 원격 저장소를 갖는 것과 같습니다. <.localized_link href="/cli/project">`tuist project`</.localized_link>를 사용하여 프로젝트를 생성하고 관리할 수 있습니다.

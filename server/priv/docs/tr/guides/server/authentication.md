@@ -267,6 +267,7 @@ Komut aşağıdaki seçenekleri kabul eder:
 
 | Kapsam | Açıklama |
 | --- | --- |
+| `account:audit_log:read` | Hesabın <.localized_link href="/guides/server/accounts-and-projects#audit-log">denetim günlüğünü</.localized_link> okuyun. Token'ın tüm projelere erişmesi gerekir. |
 | `account:cache:read` | Hesap kapsamındaki önbelleğe alınmış ikili dosyaları indir |
 | `account:cache:write` | Hesap kapsamındaki önbelleğe alınmış ikili dosyaları yükle |
 | `account:members:read` | Hesap üyelerini oku |

@@ -267,6 +267,7 @@ El comando acepta las siguientes opciones:
 
 | Ámbito | Descripción |
 | --- | --- |
+| `account:audit_log:read` | Lee el <.localized_link href="/guides/server/accounts-and-projects#audit-log">registro de auditoría</.localized_link> de la cuenta. El token necesita acceso a todos los proyectos |
 | `account:cache:read` | Descargar binarios en caché con ámbito de cuenta |
 | `account:cache:write` | Subir binarios en caché con ámbito de cuenta |
 | `account:members:read` | Leer miembros de la cuenta |

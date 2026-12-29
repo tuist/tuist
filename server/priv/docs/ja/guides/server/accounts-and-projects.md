@@ -40,6 +40,22 @@ tuist organization create {account-handle}
 
 誰かを招待する際に役割を選択し、後から **メンバー** ダッシュボードで変更できます。このように設定された役割は、後続のサインインで上書きされることはありません。
 
+### 監査ログ {#audit-log}
+
+**設定 > 監査ログ** アカウントのVault、Webhook、ワークロード信頼ポリシー、イメージ、およびAmpワークスペース接続への変更内容を、新しい順に表示します。イベントまたはリソースでフィルタリングできます。Vaultおよびシークレットの変更には、シークレットの値は含まれません。シークレットを受け取ったジョブは、各Vaultの<.localized_link href="/guides/features/remote-builds#secrets">アクティビティログ</.localized_link>に記載されています。.
+
+管理者は監査ログを閲覧できます。ユーザーにも閲覧を許可するには、 **監査ログの閲覧** の **メンバー > ユーザー権限**.
+
+ターミナルからも確認できます。
+
+```bash
+tuist account audit-log {account-handle}
+tuist account audit-log {account-handle} --resource-type vault_secret --action deleted
+tuist account audit-log {account-handle} --json
+```
+
+スクリプトから収集する場合、たとえば独自のログシステムにコピーする場合には、`account:audit_log:read` スコープおよびすべてのプロジェクトへのアクセス権を持つ<.localized_link href="/guides/server/authentication#account-tokens">アカウントトークン</.localized_link>で `GET /api/accounts/{account_handle}/audit-log` を呼び出します。次のページを取得するには、レスポンスの `next_cursor` を `after` として渡します。
+
 ## プロジェクト {#projects}
 
 プロジェクトは、リモートプロジェクトを通じてアカウントと統合する必要があります。GitHubとの比較を続けると、変更をプッシュするローカルリポジトリとリモートリポジトリを持つようなものです。<.localized_link href="/cli/project">`tuist project`</.localized_link>を使用して、プロジェクトを作成および管理できます。

@@ -267,6 +267,7 @@ tuist account tokens create account-handle \
 
 | მოქმედების არეალი | აღწერა |
 | --- | --- |
+| `account:audit_log:read` | გაეცანით ანგარიშის <.localized_link href="/guides/server/accounts-and-projects#audit-log">აუდიტის ჟურნალს</.localized_link>. ტოკენს სჭირდება წვდომა ყველა პროექტზე |
 | `account:cache:read` | ანგარიშის მოქმედების არეალში ქეშირებული ბინარული ფაილების ჩამოტვირთვა |
 | `account:cache:write` | ანგარიშის მოქმედების არეალში ქეშირებული ბინარული ფაილების ატვირთვა |
 | `account:members:read` | ანგარიშის წევრების წაკითხვა |

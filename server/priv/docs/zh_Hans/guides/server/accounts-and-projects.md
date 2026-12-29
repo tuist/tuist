@@ -40,6 +40,22 @@ tuist organization create {account-handle}
 
 邀请他人时选择角色，之后可从 **成员** 页面在控制台中进行更改。以此方式设置的角色不会被后续的登录覆盖。
 
+### 审计日志 {#audit-log}
+
+**设置 > 审计日志** 记录谁更改了账户的保管库、Webhook、工作负载信任策略、镜像和 Amp 工作区连接，按时间倒序排列。可按事件或资源筛选。保管库和密钥的变更记录中绝不包含密钥的值。接收过密钥的作业记录在保管库自身的<.localized_link href="/guides/features/remote-builds#secrets">活动日志</.localized_link>中。.
+
+管理员可以查看审计日志。若要允许用户也查看，请开启 **查看审计日志** 在 **成员 > 用户权限**.
+
+你也可以从终端读取：
+
+```bash
+tuist account audit-log {account-handle}
+tuist account audit-log {account-handle} --resource-type vault_secret --action deleted
+tuist account audit-log {account-handle} --json
+```
+
+若要从脚本中收集，例如将其复制到你自己的日志系统中，请使用具有 `account:audit_log:read` 权限范围且可访问所有项目的<.localized_link href="/guides/server/authentication#account-tokens">账户令牌</.localized_link>调用 `GET /api/accounts/{account_handle}/audit-log`。将响应中的 `next_cursor` 作为 `after` 传递以读取下一页。
+
 ## 项目 {#projects}
 
 你的项目需要通过远程项目与账户集成。继续以 GitHub 为例，这就像拥有一个本地仓库和一个远程仓库，你可以将更改推送到远程仓库。你可以使用 <.localized_link href="/cli/project">`tuist project`</.localized_link> 来创建和管理项目。

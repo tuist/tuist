@@ -267,6 +267,7 @@ tuist account tokens create account-handle \
 
 | 作用域 | 描述 |
 | --- | --- |
+| `account:audit_log:read` | 查看账户的<.localized_link href="/guides/server/accounts-and-projects#audit-log">审计日志</.localized_link>。该令牌需要拥有所有项目的访问权限。 |
 | `account:cache:read` | 下载账户作用域的缓存二进制文件 |
 | `account:cache:write` | 上传账户作用域的缓存二进制文件 |
 | `account:members:read` | 读取账户成员 |

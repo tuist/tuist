@@ -40,6 +40,22 @@ Cada miembro de la organización tiene uno de estos tres roles:
 
 Elige un rol cuando invites a alguien, y cámbialo más tarde desde **Miembros** en el panel de control. Un rol establecido de esta forma nunca se sobrescribe por un inicio de sesión posterior.
 
+### Registro de auditoría {#audit-log}
+
+**Configuración > Registro de auditoría** muestra quién modificó las bóvedas, webhooks, políticas de confianza de cargas de trabajo, imágenes y conexiones de espacios de trabajo de Amp de la cuenta, del más reciente al más antiguo. Filtra por evento o por recurso. Los cambios en bóvedas y secretos nunca incluyen el valor de un secreto. Los trabajos que recibieron un secreto están en el <.localized_link href="/guides/features/remote-builds#secrets">registro de actividad</.localized_link> propio de las bóvedas.
+
+Los administradores pueden leer el registro de auditoría. Para permitir que los usuarios también lo lean, activa **Ver registro de auditoría** en **Miembros > Permisos de usuario**.
+
+También puedes leerlo desde la terminal:
+
+```bash
+tuist account audit-log {account-handle}
+tuist account audit-log {account-handle} --resource-type vault_secret --action deleted
+tuist account audit-log {account-handle} --json
+```
+
+Para recopilarlo desde un script, por ejemplo para copiarlo en tu propio sistema de registros, realiza una petición `GET /api/accounts/{account_handle}/audit-log` con un <.localized_link href="/guides/server/authentication#account-tokens">token de cuenta</.localized_link> que tenga el ámbito `account:audit_log:read` y acceso a todos los proyectos. Pasa el `next_cursor` de la respuesta como `after` para leer la página siguiente.
+
 ## Proyectos {#projects}
 
 Tus proyectos necesitan integrarse con tu cuenta a través de un proyecto remoto. Continuando con la comparación con GitHub, es como tener un repositorio local y uno remoto donde subes tus cambios. Puedes usar <.localized_link href="/cli/project">`tuist project`</.localized_link> para crear y gestionar proyectos.

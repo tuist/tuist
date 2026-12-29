@@ -1,8 +1,8 @@
 {
-  "hash": "66f35ccc7a81379f21e3dbe33da407669d3213279a9508395a58ec631f84a5c3",
+  "hash": "f5460141ca17c9661f647cefdb1559fa3f35fd073e1db295fe0be1ab91980a82",
   "source_path": "server/priv/docs/en/guides/server/data-retention.md",
   "output_path": "server/priv/docs/ja/guides/server/data-retention.md",
-  "output_hash": "34b9c4a4331ace24850219a7fed28c61953b750a904792aea4460e1716e3b367",
+  "output_hash": "c975b4ac876039b6591a06735c1bd38d8787836d8f98a73cfd8ce3af1639e8d0",
   "hash_tree": {
     "root": {
       "kind": "translation_input",
@@ -13,10 +13,10 @@
           "kind": "source",
           "label": "server/priv/docs/en/guides/server/data-retention.md",
           "metadata": {
-            "content_hash": "4da067d66ab2f7917264f649b8e14fb246f0582e1738ff17fd1faf8b667ffb87"
+            "content_hash": "cb2af951a5b4bb1700399820ffca3422c8aee74324197ea8b9016f1bba1e09b4"
           },
           "children": [],
-          "hash": "fcfe8f5c16e0804c71f62f84852f017d3dc7aa0eefbe489a993001c226878911"
+          "hash": "a186bebdc7d06b70388d8c51ae7f4288c59990bf78e6a2e8a5663c3ebb72aa01"
         },
         {
           "kind": "translation_config",
@@ -48,7 +48,7 @@
           "hash": "4699feaf550f4ef08f56b60a5faaf30a436750c01bda864338a8ee0a33c89565"
         }
       ],
-      "hash": "66f35ccc7a81379f21e3dbe33da407669d3213279a9508395a58ec631f84a5c3"
+      "hash": "f5460141ca17c9661f647cefdb1559fa3f35fd073e1db295fe0be1ab91980a82"
     }
   },
   "baseline_schema_version": 1,
@@ -56,7 +56,7 @@
   "protection_state": "recorded",
   "provider": "openai-compatible",
   "server_context": null,
-  "source_commit_sha": "3897272f77f570f47cbef75a3868e9baefb2832f",
-  "translated_at": "2026-12-29T10:47:54Z",
+  "source_commit_sha": "e110d182361e5fe75971a4e53e8533a5b5c239fb",
+  "translated_at": "2026-12-29T19:32:23Z",
   "translation_session_id": null
 }

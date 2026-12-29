@@ -40,6 +40,22 @@ Her kuruluş üyesi üç rolden birine sahiptir:
 
 Birini davet ederken bir rol seçin ve daha sonra **Üyeler** bölümünden değiştirin. Bu şekilde ayarlanan bir rol, sonraki oturum açmalarda asla değiştirilmez.
 
+### Denetim günlüğü {#audit-log}
+
+**Ayarlar > Denetim günlüğü** hesabın kasalarında, webhook'larında, iş yükü güven politikalarında, imajlarda ve Amp çalışma alanı bağlantılarında kimin değişiklik yaptığını en yeniden eskiye doğru listeler. Etkinliğe veya kaynağa göre filtreleyebilirsiniz. Kasa ve sır yapılan değişiklikler hiçbir zaman bir sırrın değerini içermez. Bir sırrı alan işler, kasanın kendi <.localized_link href="/guides/features/remote-builds#secrets">etkinlik günlüğünde</.localized_link> bulunur..
+
+Yöneticiler denetim günlüğünü okuyabilir. Kullanıcıların da okuyabilmesine izin vermek için **Denetim günlüğünü görüntüle** içindeki **Üyeler > Kullanıcı izinleri**.
+
+Ayrıca terminalden de okuyabilirsiniz:
+
+```bash
+tuist account audit-log {account-handle}
+tuist account audit-log {account-handle} --resource-type vault_secret --action deleted
+tuist account audit-log {account-handle} --json
+```
+
+Bir betikten toplamak için, örneğin kendi günlüğünüze kopyalamak üzere, tüm projelere erişimi olan ve `account:audit_log:read` kapsamına sahip bir <.localized_link href="/guides/server/authentication#account-tokens">hesap belirteciyle</.localized_link> `GET /api/accounts/{account_handle}/audit-log` çağrısı yapın. Bir sonraki sayfayı okumak için yanıtın `next_cursor` değerini `after` olarak iletin.
+
 ## Projeler {#projects}
 
 Projelerinizin bir uzak proje aracılığıyla hesabınızla bütünleştirilmesi gerekir. GitHub karşılaştırmasına devam edersek, bu durum değişikliklerinizi gönderdiğiniz yerel ve uzak bir depoya sahip olmak gibidir. Projeleri oluşturmak ve yönetmek için <.localized_link href="/cli/project">`tuist project`</.localized_link> komutunu kullanabilirsiniz.

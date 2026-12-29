@@ -267,6 +267,7 @@ tuist account tokens create account-handle \
 
 | 범위 | 설명 |
 | --- | --- |
+| `account:audit_log:read` | 계정의 <.localized_link href="/guides/server/accounts-and-projects#audit-log">감사 로그</.localized_link>를 확인하세요. 토큰에 모든 프로젝트 접근 권한이 필요합니다. |
 | `account:cache:read` | 계정 범위의 캐시된 바이너리 다운로드 |
 | `account:cache:write` | 계정 범위의 캐시된 바이너리 업로드 |
 | `account:members:read` | 계정 구성원 읽기 |

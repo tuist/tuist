@@ -40,6 +40,22 @@ tuist organization create {account-handle}
 
 邀請他人時選擇角色，之後可從 **成員** 頁面在儀表板中變更。以此方式設定的角色不會被後續的登入覆寫。
 
+### 稽核日誌 {#audit-log}
+
+**設定 > 稽核日誌** 列出誰變更了帳號的保險庫、Webhook、工作負載信任政策、映像檔和 Amp 工作區連線，由新到舊排列。可依事件或資源進行篩選。保險庫與機密的變更紀錄中，絕不會包含機密的實際值。接收過機密的工作則記錄於該保險庫專屬的<.localized_link href="/guides/features/remote-builds#secrets">活動日誌</.localized_link>中.
+
+管理員可讀取稽核日誌。若要讓一般使用者也能讀取，請開啟 **檢視稽核日誌** 於 **成員 > 使用者權限**.
+
+你也可以從終端機讀取：
+
+```bash
+tuist account audit-log {account-handle}
+tuist account audit-log {account-handle} --resource-type vault_secret --action deleted
+tuist account audit-log {account-handle} --json
+```
+
+若要從腳本收集資料，例如將其複製到你自己的日誌系統，請使用具備 `account:audit_log:read` 範圍及所有專案存取權限的<.localized_link href="/guides/server/authentication#account-tokens">帳號權杖</.localized_link>呼叫 `GET /api/accounts/{account_handle}/audit-log`。將回應中的 `next_cursor` 作為 `after` 參數傳入，即可讀取下一頁。
+
 ## 專案 {#projects}
 
 你的專案需要透過遠端專案與你的帳號整合。繼續與 GitHub 的比較，這就像擁有一個本地和一個遠端儲存庫，你可以將變更推送到遠端。你可以使用 <.localized_link href="/cli/project">`tuist project`</.localized_link> 來建立和管理專案。

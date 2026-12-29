@@ -267,6 +267,7 @@ tuist account tokens create account-handle \
 
 | 範圍 | 說明 |
 | --- | --- |
+| `account:audit_log:read` | 查閱帳戶嘅<.localized_link href="/guides/server/accounts-and-projects#audit-log">審計日誌</.localized_link>。Token 需要所有專案的存取權限。 |
 | `account:cache:read` | 下載帳戶範圍嘅快取二進位檔 |
 | `account:cache:write` | 上傳帳戶範圍嘅快取二進位檔 |
 | `account:members:read` | 讀取帳戶成員 |

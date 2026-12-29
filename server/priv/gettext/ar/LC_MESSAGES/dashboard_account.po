@@ -622,7 +622,7 @@ msgstr "اختيار المنطقة"
 msgid "Self-host your instance of Tuist"
 msgstr "استضافة نسخة Tuist الخاصة بك"
 
-#: lib/tuist_web/live/account_settings_live.ex:47 lib/tuist_web/live/account_settings_live.html.heex:3 lib/tuist_web/live/account_tokens_live.html.heex:3 lib/tuist_web/live/audit_log_live.ex:147 lib/tuist_web/live/authentication_settings_live.html.heex:3 lib/tuist_web/live/integrations_live.html.heex:2 lib/tuist_web/live/organization_ai_settings_live.html.heex:2 lib/tuist_web/live/sandbox_settings_live.html.heex:3 lib/tuist_web/live/vaults_live.ex:95
+#: lib/tuist_web/live/account_settings_live.ex:47 lib/tuist_web/live/account_settings_live.html.heex:3 lib/tuist_web/live/account_tokens_live.html.heex:3 lib/tuist_web/live/audit_log_live.ex:139 lib/tuist_web/live/authentication_settings_live.html.heex:3 lib/tuist_web/live/integrations_live.html.heex:2 lib/tuist_web/live/organization_ai_settings_live.html.heex:2 lib/tuist_web/live/sandbox_settings_live.html.heex:3 lib/tuist_web/live/vaults_live.ex:95
 #, elixir-autogen, elixir-format
 msgid "Settings"
 msgstr "الإعدادات"
@@ -777,7 +777,7 @@ msgstr "التسعير على أساس الاستخدام: ادفع فقط مق�
 msgid "Use all Tuist features as long as you stay open source."
 msgstr "استخدم جميع ميزات Tuist طالما أن مشروعك مفتوح المصدر."
 
-#: lib/tuist_web/live/audit_log_live.ex:132 lib/tuist_web/live/authentication_settings_live.html.heex:1125 lib/tuist_web/live/members_live.ex:181 lib/tuist_web/live/members_live.ex:899
+#: lib/tuist_web/live/audit_log_live.ex:126 lib/tuist_web/live/authentication_settings_live.html.heex:1125 lib/tuist_web/live/members_live.ex:181 lib/tuist_web/live/members_live.ex:899
 #, elixir-autogen, elixir-format
 msgid "User"
 msgstr "مستخدم"
@@ -1333,7 +1333,7 @@ msgstr "تعديل نقطة النهاية"
 msgid "Endpoints"
 msgstr "نقاط النهاية"
 
-#: lib/tuist_web/components/vault_components.ex:70 lib/tuist_web/components/vault_components.ex:112 lib/tuist_web/live/audit_log_live.ex:58 lib/tuist_web/live/audit_log_live.ex:182 lib/tuist_web/live/webhook_live.ex:278 lib/tuist_web/live/webhook_live.html.heex:267
+#: lib/tuist_web/components/vault_components.ex:70 lib/tuist_web/components/vault_components.ex:112 lib/tuist_web/live/audit_log_live.ex:58 lib/tuist_web/live/audit_log_live.ex:174 lib/tuist_web/live/webhook_live.ex:278 lib/tuist_web/live/webhook_live.html.heex:267
 #, elixir-autogen, elixir-format
 msgid "Event"
 msgstr "الحدث"
@@ -1358,7 +1358,7 @@ msgstr "الأحداث"
 msgid "Events to listen for"
 msgstr "الأحداث المراد الاستماع إليها"
 
-#: lib/tuist_web/components/vault_components.ex:94 lib/tuist_web/live/audit_log_live.ex:168 lib/tuist_web/live/images_live.html.heex:582 lib/tuist_web/live/images_live.html.heex:862 lib/tuist_web/live/webhook_live.html.heex:242
+#: lib/tuist_web/components/vault_components.ex:94 lib/tuist_web/live/audit_log_live.ex:160 lib/tuist_web/live/images_live.html.heex:582 lib/tuist_web/live/images_live.html.heex:862 lib/tuist_web/live/webhook_live.html.heex:242
 #, elixir-autogen, elixir-format
 msgid "Filter"
 msgstr "تصفية"
@@ -1868,22 +1868,22 @@ msgstr "قراءة المسؤول"
 msgid "Admin write"
 msgstr "كتابة المسؤول"
 
-#: lib/tuist_web/live/account_token_helpers.ex:137
+#: lib/tuist_web/live/account_token_helpers.ex:138
 #, elixir-autogen, elixir-format
 msgid "Builds read"
 msgstr "قراءة عمليات البناء"
 
-#: lib/tuist_web/live/account_token_helpers.ex:138
+#: lib/tuist_web/live/account_token_helpers.ex:139
 #, elixir-autogen, elixir-format
 msgid "Builds write"
 msgstr "كتابة عمليات البناء"
 
-#: lib/tuist_web/live/account_token_helpers.ex:139
+#: lib/tuist_web/live/account_token_helpers.ex:140
 #, elixir-autogen, elixir-format
 msgid "Bundles read"
 msgstr "قراءة الحزم"
 
-#: lib/tuist_web/live/account_token_helpers.ex:140
+#: lib/tuist_web/live/account_token_helpers.ex:141
 #, elixir-autogen, elixir-format
 msgid "Bundles write"
 msgstr "كتابة الحزم"
@@ -1893,12 +1893,12 @@ msgstr "كتابة الحزم"
 msgid "CI"
 msgstr "CI"
 
-#: lib/tuist_web/live/account_token_helpers.ex:141
+#: lib/tuist_web/live/account_token_helpers.ex:142
 #, elixir-autogen, elixir-format
 msgid "Cache read"
 msgstr "قراءة ذاكرة التخزين المؤقت"
 
-#: lib/tuist_web/live/account_token_helpers.ex:142
+#: lib/tuist_web/live/account_token_helpers.ex:143
 #, elixir-autogen, elixir-format
 msgid "Cache write"
 msgstr "كتابة ذاكرة التخزين المؤقت"
@@ -1908,32 +1908,32 @@ msgstr "كتابة ذاكرة التخزين المؤقت"
 msgid "Cache writes, previews, bundles, tests, builds, and runs for CI jobs."
 msgstr "عمليات كتابة ذاكرة التخزين المؤقت، والمعاينات، والحزم، والاختبارات، وعمليات البناء، والتشغيل لمهام CI."
 
-#: lib/tuist_web/live/account_token_helpers.ex:238
+#: lib/tuist_web/live/account_token_helpers.ex:246
 #, elixir-autogen, elixir-format
 msgid "Create and manage previews."
 msgstr "إنشاء المعاينات وإدارتها."
 
-#: lib/tuist_web/live/account_token_helpers.ex:270
+#: lib/tuist_web/live/account_token_helpers.ex:278
 #, elixir-autogen, elixir-format
 msgid "Create and manage runs."
 msgstr "إنشاء عمليات التشغيل وإدارتها."
 
-#: lib/tuist_web/live/account_token_helpers.ex:175
+#: lib/tuist_web/live/account_token_helpers.ex:183
 #, elixir-autogen, elixir-format
 msgid "Manage organization members and invitations."
 msgstr "إدارة أعضاء المؤسسة والدعوات."
 
-#: lib/tuist_web/live/account_token_helpers.ex:222
+#: lib/tuist_web/live/account_token_helpers.ex:230
 #, elixir-autogen, elixir-format
 msgid "Manage project administration data."
 msgstr "إدارة البيانات الإدارية للمشروع."
 
-#: lib/tuist_web/live/account_token_helpers.ex:143
+#: lib/tuist_web/live/account_token_helpers.ex:144
 #, elixir-autogen, elixir-format
 msgid "Members read"
 msgstr "قراءة الأعضاء"
 
-#: lib/tuist_web/live/account_token_helpers.ex:144
+#: lib/tuist_web/live/account_token_helpers.ex:145
 #, elixir-autogen, elixir-format
 msgid "Members write"
 msgstr "كتابة الأعضاء"
@@ -1943,12 +1943,12 @@ msgstr "كتابة الأعضاء"
 msgid "Presets"
 msgstr "الإعدادات المسبقة"
 
-#: lib/tuist_web/live/account_token_helpers.ex:146
+#: lib/tuist_web/live/account_token_helpers.ex:147
 #, elixir-autogen, elixir-format
 msgid "Previews read"
 msgstr "قراءة المعاينات"
 
-#: lib/tuist_web/live/account_token_helpers.ex:147
+#: lib/tuist_web/live/account_token_helpers.ex:148
 #, elixir-autogen, elixir-format
 msgid "Previews write"
 msgstr "كتابة المعاينات"
@@ -1958,112 +1958,112 @@ msgstr "كتابة المعاينات"
 msgid "Project"
 msgstr "المشروع"
 
-#: lib/tuist_web/live/account_token_helpers.ex:187
+#: lib/tuist_web/live/account_token_helpers.ex:195
 #, elixir-autogen, elixir-format
 msgid "Publish packages to the account registry."
 msgstr "نشر الحزم إلى سجل الحساب."
 
-#: lib/tuist_web/live/account_token_helpers.ex:163
+#: lib/tuist_web/live/account_token_helpers.ex:171
 #, elixir-autogen, elixir-format
 msgid "Read account-level cache entries."
 msgstr "قراءة إدخالات ذاكرة التخزين المؤقت على مستوى الحساب."
 
-#: lib/tuist_web/live/account_token_helpers.ex:167
+#: lib/tuist_web/live/account_token_helpers.ex:175
 #, elixir-autogen, elixir-format
 msgid "Read and write account-level cache entries."
 msgstr "قراءة وكتابة إدخالات ذاكرة التخزين المؤقت على مستوى الحساب."
 
-#: lib/tuist_web/live/account_token_helpers.ex:230
+#: lib/tuist_web/live/account_token_helpers.ex:238
 #, elixir-autogen, elixir-format
 msgid "Read and write project cache entries."
 msgstr "قراءة وكتابة إدخالات ذاكرة التخزين المؤقت للمشروع."
 
-#: lib/tuist_web/live/account_token_helpers.ex:258
+#: lib/tuist_web/live/account_token_helpers.ex:266
 #, elixir-autogen, elixir-format
 msgid "Read build analytics."
 msgstr "قراءة تحليلات البناء."
 
-#: lib/tuist_web/live/account_token_helpers.ex:242
+#: lib/tuist_web/live/account_token_helpers.ex:250
 #, elixir-autogen, elixir-format
 msgid "Read bundle analytics."
 msgstr "قراءة تحليلات الحزم."
 
-#: lib/tuist_web/live/account_token_helpers.ex:171
+#: lib/tuist_web/live/account_token_helpers.ex:179
 #, elixir-autogen, elixir-format
 msgid "Read organization members and invitations."
 msgstr "قراءة أعضاء المؤسسة والدعوات."
 
-#: lib/tuist_web/live/account_token_helpers.ex:183
+#: lib/tuist_web/live/account_token_helpers.ex:191
 #, elixir-autogen, elixir-format
 msgid "Read packages from the account registry."
 msgstr "قراءة الحزم من سجل الحساب."
 
-#: lib/tuist_web/live/account_token_helpers.ex:234
+#: lib/tuist_web/live/account_token_helpers.ex:242
 #, elixir-autogen, elixir-format
 msgid "Read previews."
 msgstr "قراءة المعاينات."
 
-#: lib/tuist_web/live/account_token_helpers.ex:218
+#: lib/tuist_web/live/account_token_helpers.ex:226
 #, elixir-autogen, elixir-format
 msgid "Read project administration data."
 msgstr "قراءة بيانات إدارة المشروع."
 
-#: lib/tuist_web/live/account_token_helpers.ex:226
+#: lib/tuist_web/live/account_token_helpers.ex:234
 #, elixir-autogen, elixir-format
 msgid "Read project cache entries."
 msgstr "قراءة إدخالات ذاكرة التخزين المؤقت للمشروع."
 
-#: lib/tuist_web/live/account_token_helpers.ex:266
+#: lib/tuist_web/live/account_token_helpers.ex:274
 #, elixir-autogen, elixir-format
 msgid "Read runs."
 msgstr "قراءة عمليات التشغيل."
 
-#: lib/tuist_web/live/account_token_helpers.ex:250
+#: lib/tuist_web/live/account_token_helpers.ex:258
 #, elixir-autogen, elixir-format
 msgid "Read test analytics."
 msgstr "قراءة تحليلات الاختبارات."
 
-#: lib/tuist_web/live/account_token_helpers.ex:148
+#: lib/tuist_web/live/account_token_helpers.ex:149
 #, elixir-autogen, elixir-format
 msgid "Registry read"
 msgstr "قراءة Registry"
 
-#: lib/tuist_web/live/account_token_helpers.ex:149
+#: lib/tuist_web/live/account_token_helpers.ex:150
 #, elixir-autogen, elixir-format
 msgid "Registry write"
 msgstr "كتابة Registry"
 
-#: lib/tuist_web/live/account_token_helpers.ex:151
+#: lib/tuist_web/live/account_token_helpers.ex:152
 #, elixir-autogen, elixir-format
 msgid "Runs read"
 msgstr "قراءة عمليات التشغيل"
 
-#: lib/tuist_web/live/account_token_helpers.ex:152
+#: lib/tuist_web/live/account_token_helpers.ex:153
 #, elixir-autogen, elixir-format
 msgid "Runs write"
 msgstr "كتابة عمليات التشغيل"
 
-#: lib/tuist_web/live/account_token_helpers.ex:158
+#: lib/tuist_web/live/account_token_helpers.ex:159
 #, elixir-autogen, elixir-format
 msgid "Tests read"
 msgstr "قراءة الاختبارات"
 
-#: lib/tuist_web/live/account_token_helpers.ex:159
+#: lib/tuist_web/live/account_token_helpers.ex:160
 #, elixir-autogen, elixir-format
 msgid "Tests write"
 msgstr "كتابة الاختبارات"
 
-#: lib/tuist_web/live/account_token_helpers.ex:262
+#: lib/tuist_web/live/account_token_helpers.ex:270
 #, elixir-autogen, elixir-format
 msgid "Upload and manage build data."
 msgstr "رفع وإدارة بيانات البناء."
 
-#: lib/tuist_web/live/account_token_helpers.ex:246
+#: lib/tuist_web/live/account_token_helpers.ex:254
 #, elixir-autogen, elixir-format
 msgid "Upload and manage bundle data."
 msgstr "رفع وإدارة بيانات الحزم."
 
-#: lib/tuist_web/live/account_token_helpers.ex:254
+#: lib/tuist_web/live/account_token_helpers.ex:262
 #, elixir-autogen, elixir-format
 msgid "Upload and manage test data."
 msgstr "رفع وإدارة بيانات الاختبارات."
@@ -2078,7 +2078,7 @@ msgstr "أنشئ رموزًا مميزة لـ CI والأتمتة وغيرها."
 msgid "Token"
 msgstr "الرمز"
 
-#: lib/tuist_web/live/account_token_live.html.heex:14 lib/tuist_web/live/audit_log_live.ex:140
+#: lib/tuist_web/live/account_token_live.html.heex:14 lib/tuist_web/live/audit_log_live.ex:128
 #, elixir-autogen, elixir-format
 msgid "Account token"
 msgstr "رمز الحساب"
@@ -2691,22 +2691,22 @@ msgstr "تعذّر تحصيل رسوم اشتراك %{account_name}، وانته
 msgid "Your account moved to the Air plan"
 msgstr "تم نقل حسابك إلى خطة Air"
 
-#: lib/tuist_web/live/account_token_helpers.ex:199
+#: lib/tuist_web/live/account_token_helpers.ex:207
 #, elixir-autogen, elixir-format
 msgid "Manage runner profiles and clear runner volumes."
 msgstr "إدارة ملفات تعريف مشغّلات CI ومسح وحدات تخزينها."
 
-#: lib/tuist_web/live/account_token_helpers.ex:195
+#: lib/tuist_web/live/account_token_helpers.ex:203
 #, elixir-autogen, elixir-format
 msgid "Read runner jobs, workflows, profiles, and volumes."
 msgstr "قراءة مهام مشغّلات CI، وسير العمل، وملفات التعريف، ووحدات التخزين."
 
-#: lib/tuist_web/live/account_token_helpers.ex:153
+#: lib/tuist_web/live/account_token_helpers.ex:154
 #, elixir-autogen, elixir-format
 msgid "Runners read"
 msgstr "قراءة المشغّلات"
 
-#: lib/tuist_web/live/account_token_helpers.ex:154
+#: lib/tuist_web/live/account_token_helpers.ex:155
 #, elixir-autogen, elixir-format
 msgid "Runners write"
 msgstr "كتابة المشغّلات"
@@ -3051,7 +3051,7 @@ msgstr "تحقّق من تفاصيل الموفّر وأدخل مفتاح API ص
 msgid "Choose a provider"
 msgstr "اختر موفّرًا"
 
-#: lib/tuist_web/live/account_token_helpers.ex:203
+#: lib/tuist_web/live/account_token_helpers.ex:211
 #, elixir-autogen, elixir-format
 msgid "Create sandboxes and run commands in them."
 msgstr "أنشئ بيئات عزل وشغّل الأوامر فيها."
@@ -3136,7 +3136,7 @@ msgstr "إزالة المزوّد"
 msgid "Requests already sent may finish."
 msgstr "قد تكتمل الطلبات المرسلة بالفعل."
 
-#: lib/tuist_web/live/account_token_helpers.ex:155
+#: lib/tuist_web/live/account_token_helpers.ex:156
 #, elixir-autogen, elixir-format
 msgid "Sandboxes write"
 msgstr "كتابة صناديق الاختبار"
@@ -3211,12 +3211,12 @@ msgstr "تدوير بيانات اعتماد Tuist الخاصة بـ %{account_n
 msgid "We revoked the Tuist credentials of %{account_name}"
 msgstr "لقد ألغينا بيانات اعتماد Tuist الخاصة بـ %{account_name}"
 
-#: lib/tuist_web/live/account_token_helpers.ex:145
+#: lib/tuist_web/live/account_token_helpers.ex:146
 #, elixir-autogen, elixir-format
 msgid "Pulse write"
 msgstr "كتابة Pulse"
 
-#: lib/tuist_web/live/account_token_helpers.ex:179
+#: lib/tuist_web/live/account_token_helpers.ex:187
 #, elixir-autogen, elixir-format
 msgid "Send errors to the account's Pulse with a Sentry SDK."
 msgstr "إرسال الأخطاء إلى Pulse الخاص بالحساب باستخدام Sentry SDK."
@@ -3506,12 +3506,12 @@ msgstr "بيئات العزل قيد التشغيل لكل عضو"
 msgid "Cap how many sandboxes each member can run at once. Paused sandboxes don't count."
 msgstr "حدّد الحد الأقصى لعدد بيئات العزل التي يمكن لكل عضو تشغيلها في وقت واحد. لا تُحتسب بيئات العزل المتوقفة مؤقتًا."
 
-#: lib/tuist_web/components/vault_components.ex:104 lib/tuist_web/live/audit_log_live.ex:178 lib/tuist_web/live/images_live.html.heex:605 lib/tuist_web/live/images_live.html.heex:885 lib/tuist_web/live/webhook_live.html.heex:252
+#: lib/tuist_web/components/vault_components.ex:104 lib/tuist_web/live/audit_log_live.ex:170 lib/tuist_web/live/images_live.html.heex:605 lib/tuist_web/live/images_live.html.heex:885 lib/tuist_web/live/webhook_live.html.heex:252
 #, elixir-autogen, elixir-format
 msgid "Clear filters"
 msgstr "مسح عوامل التصفية"
 
-#: lib/tuist_web/components/vault_components.ex:95 lib/tuist_web/live/audit_log_live.ex:169 lib/tuist_web/live/images_live.html.heex:583 lib/tuist_web/live/images_live.html.heex:863 lib/tuist_web/live/webhook_live.html.heex:243
+#: lib/tuist_web/components/vault_components.ex:95 lib/tuist_web/live/audit_log_live.ex:161 lib/tuist_web/live/images_live.html.heex:583 lib/tuist_web/live/images_live.html.heex:863 lib/tuist_web/live/webhook_live.html.heex:243
 #, elixir-autogen, elixir-format
 msgid "All filters in use"
 msgstr "جميع عوامل التصفية قيد الاستخدام"
@@ -3601,12 +3601,12 @@ msgstr "لم يقبل %{provider} مفتاح API هذا. تحقق منه وحا�
 msgid "Tuist couldn't reach %{provider} to check the key. Try again."
 msgstr "لم يتمكن Tuist من الوصول إلى %{provider} للتحقق من المفتاح. حاول مرة أخرى."
 
-#: lib/tuist_web/live/account_token_helpers.ex:150
+#: lib/tuist_web/live/account_token_helpers.ex:151
 #, elixir-autogen, elixir-format
 msgid "Remote builds write"
 msgstr "كتابة عمليات البناء عن بُعد"
 
-#: lib/tuist_web/live/account_token_helpers.ex:191
+#: lib/tuist_web/live/account_token_helpers.ex:199
 #, elixir-autogen, elixir-format
 msgid "Start, follow, and cancel remote builds of the account's projects."
 msgstr "بدء ومتابعة وإلغاء عمليات البناء عن بُعد لمشاريع الحساب."
@@ -4368,7 +4368,7 @@ msgstr "إضافة سر"
 msgid "All projects"
 msgstr "جميع المشاريع"
 
-#: lib/tuist_web/components/vault_components.ex:133 lib/tuist_web/live/audit_log_live.ex:195
+#: lib/tuist_web/components/vault_components.ex:133 lib/tuist_web/live/audit_log_live.ex:187
 #, elixir-autogen, elixir-format
 msgid "By"
 msgstr "بواسطة"
@@ -4408,7 +4408,7 @@ msgstr "إدارة الأسرار"
 msgid "New value"
 msgstr "قيمة جديدة"
 
-#: lib/tuist_web/components/vault_components.ex:150 lib/tuist_web/live/audit_log_live.ex:210
+#: lib/tuist_web/components/vault_components.ex:150 lib/tuist_web/live/audit_log_live.ex:202
 #, elixir-autogen, elixir-format
 msgid "No activity yet"
 msgstr "لا يوجد نشاط بعد"
@@ -4448,12 +4448,12 @@ msgstr "البناء عن بُعد"
 msgid "Secrets"
 msgstr "الأسرار"
 
-#: lib/tuist_web/live/account_token_helpers.ex:156
+#: lib/tuist_web/live/account_token_helpers.ex:157
 #, elixir-autogen, elixir-format
 msgid "Secrets read"
 msgstr "قراءة الأسرار"
 
-#: lib/tuist_web/live/account_token_helpers.ex:157
+#: lib/tuist_web/live/account_token_helpers.ex:158
 #, elixir-autogen, elixir-format
 msgid "Secrets write"
 msgstr "كتابة الأسرار"
@@ -4468,7 +4468,7 @@ msgstr "اختيار مشروع"
 msgid "The environment variable jobs see."
 msgstr "متغير البيئة الذي تراه المهام."
 
-#: lib/tuist_web/components/vault_components.ex:141 lib/tuist_web/live/audit_log_live.ex:201
+#: lib/tuist_web/components/vault_components.ex:141 lib/tuist_web/live/audit_log_live.ex:193
 #, elixir-autogen, elixir-format
 msgid "Time"
 msgstr "الوقت"
@@ -4593,7 +4593,7 @@ msgstr "تتلقى عمليات البناء عن بُعد الخاصة بها �
 msgid "Letters, digits, hyphens and underscores."
 msgstr "أحرف، أرقام، واصلات وشرطات سفلية."
 
-#: lib/tuist_web/live/account_token_helpers.ex:207
+#: lib/tuist_web/live/account_token_helpers.ex:215
 #, elixir-autogen, elixir-format
 msgid "List vaults, their secrets, what receives them and their activity, never the values."
 msgstr "عرض الخزائن وأسرارها، والجهات التي تتلقاها ونشاطها، دون عرض القيم أبدًا."
@@ -4668,17 +4668,17 @@ msgstr "لم يتم العثور على الخزنة."
 msgid "Vaults"
 msgstr "الخزائن"
 
-#: lib/tuist_web/live/account_token_helpers.ex:211
+#: lib/tuist_web/live/account_token_helpers.ex:219
 #, elixir-autogen, elixir-format
 msgid "Create, disconnect and delete vaults, and change or delete their secrets. Only someone signed in can add a secret or connect a vault."
 msgstr "إنشاء الخزائن وفصلها وحذفها، وتغيير أسرارها أو حذفها. يمكن فقط للمستخدم المسجل دخوله إضافة سر أو ربط خزنة."
 
-#: lib/tuist_web/components/vault_components.ex:160 lib/tuist_web/live/audit_log_live.ex:217
+#: lib/tuist_web/components/vault_components.ex:160 lib/tuist_web/live/audit_log_live.ex:209
 #, elixir-autogen, elixir-format
 msgid "No events found"
 msgstr "لم يتم العثور على أحداث"
 
-#: lib/tuist_web/components/vault_components.ex:161 lib/tuist_web/live/audit_log_live.ex:218
+#: lib/tuist_web/components/vault_components.ex:161 lib/tuist_web/live/audit_log_live.ex:210
 #, elixir-autogen, elixir-format
 msgid "Try changing or clearing your filters."
 msgstr "حاول تغيير أو مسح عوامل التصفية."
@@ -4713,7 +4713,7 @@ msgstr "حاول شخص ما تسجيل الدخول إلى حسابك في Tuis
 msgid "unknown"
 msgstr "غير معروف"
 
-#: lib/tuist_web/live/audit_log_live.ex:138 lib/tuist_web/live/audit_log_live.ex:139
+#: lib/tuist_web/live/audit_log_live.ex:130
 #, elixir-autogen, elixir-format
 msgid "Agent"
 msgstr "الوكيل"
@@ -4723,12 +4723,12 @@ msgstr "الوكيل"
 msgid "Amp workspace"
 msgstr "مساحة عمل Amp"
 
-#: lib/tuist_web/live/audit_log_live.ex:18 lib/tuist_web/live/audit_log_live.ex:156
+#: lib/tuist_web/live/audit_log_live.ex:18 lib/tuist_web/live/audit_log_live.ex:148
 #, elixir-autogen, elixir-format
 msgid "Audit log"
 msgstr "سجل التدقيق"
 
-#: lib/tuist_web/live/audit_log_live.ex:141
+#: lib/tuist_web/live/audit_log_live.ex:131
 #, elixir-autogen, elixir-format
 msgid "Automatic"
 msgstr "تلقائي"
@@ -4738,12 +4738,12 @@ msgstr "تلقائي"
 msgid "Build requested"
 msgstr "تم طلب البناء"
 
-#: lib/tuist_web/live/audit_log_live.ex:212
+#: lib/tuist_web/live/audit_log_live.ex:204
 #, elixir-autogen, elixir-format
 msgid "Changes to the account's settings show up here."
 msgstr "تظهر التغييرات على إعدادات الحساب هنا."
 
-#: lib/tuist_web/live/audit_log_live.ex:136
+#: lib/tuist_web/live/audit_log_live.ex:129
 #, elixir-autogen, elixir-format
 msgid "Connected app"
 msgstr "تطبيق متصل"
@@ -4753,32 +4753,32 @@ msgstr "تطبيق متصل"
 msgid "Deleted"
 msgstr "محذوف"
 
-#: lib/tuist_web/live/audit_log_live.ex:124
+#: lib/tuist_web/live/audit_log_live.ex:120
 #, elixir-autogen, elixir-format
 msgid "Deleted project"
 msgstr "مشروع محذوف"
 
-#: lib/tuist_web/live/audit_log_live.ex:121
+#: lib/tuist_web/live/audit_log_live.ex:119
 #, elixir-autogen, elixir-format
 msgid "Deleted user"
 msgstr "مستخدم محذوف"
 
-#: lib/tuist_web/live/audit_log_live.ex:133
+#: lib/tuist_web/live/audit_log_live.ex:127
 #, elixir-autogen, elixir-format
 msgid "Project token"
 msgstr "الرمز المميز للمشروع"
 
-#: lib/tuist_web/live/audit_log_live.ex:59 lib/tuist_web/live/audit_log_live.ex:189
+#: lib/tuist_web/live/audit_log_live.ex:59 lib/tuist_web/live/audit_log_live.ex:181
 #, elixir-autogen, elixir-format
 msgid "Resource"
 msgstr "المورد"
 
-#: lib/tuist_web/live/audit_log_live.ex:110
+#: lib/tuist_web/live/audit_log_live.ex:107
 #, elixir-autogen, elixir-format
 msgid "Secret in %{vault}"
 msgstr "السر في %{vault}"
 
-#: lib/tuist_web/live/user_permissions_live.ex:231
+#: lib/tuist_web/live/account_token_helpers.ex:164 lib/tuist_web/live/user_permissions_live.ex:231
 #, elixir-autogen, elixir-format
 msgid "See who changed the account's vaults, webhooks, trust policies, images and connections."
 msgstr "اطلع على من غيّر خزائن الحساب، وخطافات الويب، وسياسات الثقة، والصور، والاتصالات."
@@ -4788,12 +4788,12 @@ msgstr "اطلع على من غيّر خزائن الحساب، وخطافات �
 msgid "Trust policy"
 msgstr "سياسة الثقة"
 
-#: lib/tuist_web/live/audit_log_live.ex:113
+#: lib/tuist_web/live/audit_log_live.ex:110
 #, elixir-autogen, elixir-format
 msgid "Vault, all projects"
 msgstr "الخزنة، جميع المشاريع"
 
-#: lib/tuist_web/live/audit_log_live.ex:116
+#: lib/tuist_web/live/audit_log_live.ex:113
 #, elixir-autogen, elixir-format
 msgid "Vault, project %{project}"
 msgstr "الخزنة، المشروع %{project}"
@@ -4808,7 +4808,7 @@ msgstr "عرض سجل التدقيق"
 msgid "Webhook"
 msgstr "خطاف الويب"
 
-#: lib/tuist_web/live/audit_log_live.ex:158
+#: lib/tuist_web/live/audit_log_live.ex:150
 #, elixir-autogen, elixir-format
 msgid "Who changed the account's vaults, webhooks, trust policies, images and Amp connections, newest first."
 msgstr "من غيّر خزائن الحساب، وخطافات الويب، وسياسات الثقة، والصور، واتصالات Amp، الأحدث أولاً."
@@ -4817,3 +4817,8 @@ msgstr "من غيّر خزائن الحساب، وخطافات الويب، وس
 #, elixir-autogen, elixir-format
 msgid "Reset the User role to its default permissions? This applies to every member with the User role."
 msgstr "إعادة تعيين أذونات دور المستخدم إلى الإعدادات الافتراضية؟ ينطبق هذا على جميع الأعضاء الذين يشغلون دور المستخدم."
+
+#: lib/tuist_web/live/account_token_helpers.ex:137
+#, elixir-autogen, elixir-format
+msgid "Audit log read"
+msgstr "قراءة سجل التدقيق"
