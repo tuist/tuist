@@ -3361,17 +3361,59 @@ defmodule Tuist.Sandboxes.ArchivesTest do
       end
     end
 
+    defp rustfs_store do
+      @store
+      |> Map.delete("archive_capacity_urls")
+      |> Map.merge(%{
+        "access" => "public",
+        "endpoint" => "https://s3.tuist.dev",
+        "private_endpoint" => "http://rustfs-s3.rustfs-production.svc.cluster.local:9000",
+        "region" => "us-east-1",
+        "archive_capacity" => "rustfs"
+      })
+    end
+
+    test "RustFS starts below 20%, credits retiring copies and recovers at 25%", %{account: account} do
+      stub(Environment, :shard_storage_targets, fn -> %{"gra-v1" => rustfs_store()} end)
+      oldest = archived_orb(account, copy_metadata(account, "data") ++ [archived_at: hours_ago(9)])
+      next = archived_orb(account, copy_metadata(account, "data") ++ [amp_orb_id: "next", archived_at: hours_ago(7)])
+      newest = archived_orb(account, copy_metadata(account, "data") ++ [amp_orb_id: "newest"])
+      copy_storage(["data"])
+
+      report = fn free ->
+        disks = [
+          %{"availspace" => 2 * @gib, "totalspace" => 4 * @gib},
+          %{"availspace" => free, "totalspace" => 100 * @gib}
+        ]
+
+        stub(Req, :get, fn _, _ -> {:ok, %Req.Response{status: 200, body: %{"info" => %{"disks" => disks}}}} end)
+      end
+
+      report.(20 * @gib)
+      assert :ok = Archives.offload_oldest("gra-v1", 0)
+      assert Repo.reload!(oldest).archive_store == "gra-v1"
+
+      report.(20 * @gib - 1)
+      assert {:snooze, 1} = Archives.offload_oldest("gra-v1", 0, System.monotonic_time(:millisecond) - 1)
+      assert is_nil(Repo.reload!(oldest).archive_store)
+      assert Repo.reload!(next).archive_store == "gra-v1"
+
+      # Eight bytes short, four already scheduled for deletion.
+      report.(25 * @gib - 8)
+      assert :ok = Archives.offload_oldest("gra-v1", 0)
+      assert is_nil(Repo.reload!(next).archive_store)
+      assert :ok = Archives.offload_oldest("gra-v1", 0)
+      assert Repo.reload!(newest).archive_store == "gra-v1"
+
+      report.(25 * @gib)
+      assert :ok = Archives.offload_oldest("gra-v1", 0)
+      report.(21 * @gib)
+      assert :ok = Archives.offload_oldest("gra-v1", 0)
+      assert Repo.reload!(newest).archive_store == "gra-v1"
+    end
+
     test "a RustFS store admits by its signed storage info over the private endpoint", %{account: account} do
-      store =
-        @store
-        |> Map.delete("archive_capacity_urls")
-        |> Map.merge(%{
-          "access" => "public",
-          "endpoint" => "https://s3.tuist.dev",
-          "private_endpoint" => "http://rustfs-s3.rustfs-production.svc.cluster.local:9000",
-          "region" => "us-east-1",
-          "archive_capacity" => "rustfs"
-        })
+      store = rustfs_store()
 
       stub(Environment, :shard_storage_targets, fn -> %{"gra-v1" => store} end)
       stub(Storage, :multipart_complete_upload, fn _key, "upload-1", _parts, _actor -> :ok end)
@@ -3393,8 +3435,15 @@ defmodule Tuist.Sandboxes.ArchivesTest do
       end
 
       for {disks, expected} <- [
-            {[%{"availspace" => 200 * @gib}, %{"availspace" => required}], "gra-v1"},
-            {[%{"availspace" => 200 * @gib}, %{"availspace" => required - 1}], nil},
+            {[
+               %{"availspace" => 200 * @gib, "totalspace" => 400 * @gib},
+               %{"availspace" => required, "totalspace" => 4 * required}
+             ], "gra-v1"},
+            {[%{"availspace" => required - 1, "totalspace" => 3 * required}], nil},
+            {[%{"availspace" => 19 * @gib, "totalspace" => 100 * @gib}], nil},
+            {[%{"availspace" => 24 * @gib, "totalspace" => 100 * @gib}], nil},
+            {[%{"availspace" => 25 * @gib, "totalspace" => 100 * @gib}], "gra-v1"},
+            {[%{"availspace" => 200 * @gib}], nil},
             {[], nil},
             {[%{"availspace" => "lots"}], nil}
           ] do

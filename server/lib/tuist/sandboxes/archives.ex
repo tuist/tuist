@@ -65,7 +65,7 @@ defmodule Tuist.Sandboxes.Archives do
   not the only copy of anything, so it is deleted with its snapshot row.
   Both kinds count toward each in-rack store's `archive_budget_bytes`, shared
   by all accounts, including restored archives awaiting deletion. The budget
-  defaults to 100 GiB; production configures 500 GiB and canary 100 GiB to
+  defaults to 100 GiB; Gravelines configures 1,250 GiB and canary 100 GiB to
   leave room for shard artifacts on their respective stores. Once reached,
   new uploads use account storage (Tigris by default, `archive_store: nil`).
   There is no per-account archive limit. Account-storage bytes and archives
@@ -75,7 +75,10 @@ defmodule Tuist.Sandboxes.Archives do
   size plus 1 GiB of headroom: a Garage store through every URL in its
   `archive_capacity_urls` (data and metadata volumes), a RustFS store
   (`archive_capacity: "rustfs"`) through its signed admin storage info, taking
-  its tightest drive. Missing configuration, failed probes or missing readings
+  its tightest drive. Below 20% free on any RustFS drive, new archives go to
+  account storage and offloading targets 25% free on every drive. Pending
+  deletions count toward recovery for copying, but not for new uploads.
+  Missing configuration, failed probes or missing readings
   route new archives to account storage too. These readings include other
   objects and delayed reclamation, but concurrent writers can still consume
   space after admission.
@@ -111,6 +114,7 @@ defmodule Tuist.Sandboxes.Archives do
   alias Tuist.Accounts.Account
   alias Tuist.Environment
   alias Tuist.FeatureFlags
+  alias Tuist.KeyValueStore
   alias Tuist.Repo
   alias Tuist.Runners.Sites
   alias Tuist.Sandboxes
@@ -141,6 +145,8 @@ defmodule Tuist.Sandboxes.Archives do
   @archive_key_salt "tuist-sandbox-archive/v1"
   @gib 1024 * @mib
   @default_archive_budget_bytes 100 * @gib
+  @rustfs_low_percent 20
+  @rustfs_recovery_percent 25
   # How long a macOS sandbox archive's image stays cached on every host
   # (`restore_images/0`). Restores of the week to 2026-12-06 came within
   # two days of their archive.
@@ -2150,7 +2156,7 @@ defmodule Tuist.Sandboxes.Archives do
     budget = Map.get(config, "archive_budget_bytes", @default_archive_budget_bytes)
 
     with true <- in_rack_archived_bytes(id) < budget,
-         {:ok, free} <- free_bytes(id, config) do
+         {:ok, free, 0} <- archive_capacity(id, config) do
       free >= max_bytes + @gib
     else
       _ -> false
@@ -2160,7 +2166,7 @@ defmodule Tuist.Sandboxes.Archives do
   # RustFS reports drive space only through its signed admin API, which the
   # store's own service user may call for this (admin:StorageInfo). The
   # tightest drive bounds what one more archive can use.
-  defp free_bytes(id, %{"archive_capacity" => "rustfs"} = config) do
+  defp archive_capacity(id, %{"archive_capacity" => "rustfs"} = config) do
     with {:ok, %{config: aws}} <- ShardStorage.in_cluster_target(id, config),
          url = "#{aws.scheme}#{aws.host}:#{aws.port}/rustfs/admin/v3/storageinfo",
          {:ok, headers} <- ExAws.Auth.headers(:get, url, :s3, aws, [{"x-amz-content-sha256", @empty_sha256}], ""),
@@ -2173,15 +2179,39 @@ defmodule Tuist.Sandboxes.Archives do
              pool_timeout: 1_000,
              connect_options: [timeout: 1_000]
            ),
-         free = Enum.map(disks, &(is_map(&1) && &1["availspace"])),
-         true <- Enum.all?(free, &(is_integer(&1) and &1 >= 0)) do
-      {:ok, Enum.min(free)}
+         true <- Enum.all?(disks, &valid_drive?/1) do
+      free = Enum.min_by(disks, & &1["availspace"])["availspace"]
+      low = Enum.any?(disks, &(&1["availspace"] * 100 < &1["totalspace"] * @rustfs_low_percent))
+
+      deficit =
+        Enum.reduce(disks, 0, fn disk, needed ->
+          target = div(disk["totalspace"] * @rustfs_recovery_percent + 99, 100)
+          max(needed, target - disk["availspace"])
+        end)
+
+      # Passes can run on different replicas while copies await deletion.
+      # Only actual free space clears recovery, never projected reclamation.
+      key = "sandbox-archive-recovery:#{id}"
+      recovering = KeyValueStore.get(key, persist_across_deployments: true) == true
+
+      cond do
+        deficit == 0 ->
+          if recovering, do: KeyValueStore.invalidate(key, persist_across_deployments: true)
+          {:ok, free, 0}
+
+        low or recovering ->
+          KeyValueStore.put(key, true, persist_across_deployments: true, ttl: to_timeout(day: 1))
+          {:ok, free, deficit}
+
+        true ->
+          {:ok, free, 0}
+      end
     else
       _ -> :unknown
     end
   end
 
-  defp free_bytes(_id, %{"archive_capacity_urls" => [_ | _] = urls}) do
+  defp archive_capacity(_id, %{"archive_capacity_urls" => [_ | _] = urls}) do
     Enum.reduce_while(urls, nil, fn url, minimum ->
       with {:ok, %Req.Response{status: 200, body: body}} when is_binary(body) <-
              Req.get(url,
@@ -2192,14 +2222,20 @@ defmodule Tuist.Sandboxes.Archives do
                connect_options: [timeout: 1_000]
              ),
            {:ok, free} <- metric_free_bytes(body) do
-        {:cont, {:ok, if(minimum, do: min(elem(minimum, 1), free), else: free)}}
+        {:cont, {:ok, if(minimum, do: min(elem(minimum, 1), free), else: free), 0}}
       else
         _ -> {:halt, :unknown}
       end
     end)
   end
 
-  defp free_bytes(_id, _config), do: :unknown
+  defp archive_capacity(_id, _config), do: :unknown
+
+  defp valid_drive?(%{"availspace" => free, "totalspace" => total}) do
+    is_integer(total) and total > 0 and is_integer(free) and free >= 0 and free <= total
+  end
+
+  defp valid_drive?(_), do: false
 
   defp metric_free_bytes(metrics) do
     readings =
@@ -2316,8 +2352,8 @@ defmodule Tuist.Sandboxes.Archives do
     budget_deficit = max(0, routed_bytes(store) - budget + 1)
 
     space_deficit =
-      case free_bytes(store, config) do
-        {:ok, free} -> max(0, ceil(max_bytes + @gib - free) - retiring_bytes(store))
+      case archive_capacity(store, config) do
+        {:ok, free, recovery_deficit} -> max(recovery_deficit, ceil(max_bytes + @gib - free)) - retiring_bytes(store)
         :unknown -> 0
       end
 
