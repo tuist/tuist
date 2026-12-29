@@ -54,6 +54,7 @@ defmodule Tuist.Accounts.AccountToken do
 
   @fine_grained_scopes [
     @scim_scope,
+    "account:audit_log:read",
     "account:cache:read",
     "account:cache:write",
     "account:members:read",

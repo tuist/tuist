@@ -8,6 +8,7 @@ defmodule Tuist.Accounts.AccountTokenTest do
     test "exposes user-creatable scopes from the canonical scope list" do
       assert AccountToken.user_creatable_scopes() == [
                "ci",
+               "account:audit_log:read",
                "account:cache:read",
                "account:cache:write",
                "account:members:read",

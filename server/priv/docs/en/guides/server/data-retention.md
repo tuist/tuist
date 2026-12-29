@@ -74,6 +74,7 @@ Bazel indexed profile steps include nullable per-action remote queue, input-fetc
 | Source uploaded for a remote build (`tuist xcodebuild --remote`): the commit and the uncommitted changes | Until the build finishes, at most about 26 hours after the build was queued (or after the upload, when no build uses it). Deleted earlier when its project or account is deleted |
 | Vaults, their secrets and what they are connected to (`tuist secret`) | Until deleted. Deleted with the account |
 | Log of changes to vaults and of the jobs that received their secrets | Kept when a vault or secret is deleted. Deleted with the account |
+| Audit log of changes to an account's vaults, webhooks, trust policies, images and Amp connections | No fixed deletion schedule. Kept when what changed, or the account itself, is deleted |
 | Code coverage line detail (per-line and per-function coverage of each test run, shown on a file's coverage page) | 31 days |
 | Code coverage totals of each test run | 365 days |
 | Code coverage of a commit (its totals, targets and per-file figures) | 3 years; 90 days for commits only a pull request added |

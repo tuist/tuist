@@ -404,6 +404,7 @@ defmodule TuistWeb.AccountTokensLiveTest do
     {:ok, token} = Accounts.get_account_token_by_name(account, "full-access")
 
     assert token.scopes == [
+             "account:audit_log:read",
              "account:cache:read",
              "account:cache:write",
              "account:members:read",

@@ -40,6 +40,22 @@ Every organization member holds one of three roles:
 
 Pick a role when you invite someone, and change it later from **Members** in the dashboard. A role set this way is never overwritten by a later sign-in.
 
+### Audit log {#audit-log}
+
+**Settings > Audit log** lists who changed the account's vaults, webhooks, workload trust policies, images and Amp workspace connections, newest first. Filter it by event or by resource. Vault and secret changes never include a secret's value. The jobs that received a secret are in the vaults' own <.localized_link href="/guides/features/remote-builds#secrets">activity log</.localized_link>.
+
+Administrators can read the audit log. To let users read it too, turn on **View audit log** in **Members > User permissions**.
+
+You can also read it from the terminal:
+
+```bash
+tuist account audit-log {account-handle}
+tuist account audit-log {account-handle} --resource-type vault_secret --action deleted
+tuist account audit-log {account-handle} --json
+```
+
+To collect it from a script, for example to copy it into your own logging system, call `GET /api/accounts/{account_handle}/audit-log` with an <.localized_link href="/guides/server/authentication#account-tokens">account token</.localized_link> that has the `account:audit_log:read` scope and access to all projects. Pass the response's `next_cursor` as `after` to read the next page.
+
 ## Projects {#projects}
 
 Your projects need to be integrated with your account through a remote project. Continuing with the comparison with GitHub, it's like having a local and a remote repository where you push your changes. You can use the <.localized_link href="/cli/project">`tuist project`</.localized_link> to create and manage projects.

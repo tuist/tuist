@@ -1157,6 +1157,8 @@ defmodule TuistWeb.Router do
       # Not under /vaults, where it would take a vault's name.
       get "/vault-events", VaultsController, :events
 
+      get "/audit-log", AuditLogController, :index
+
       # Provider bodies hold API keys, so their params are never logged.
       scope "/ai" do
         get "/", OrganizationAIController, :show

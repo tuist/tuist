@@ -26,6 +26,7 @@ defmodule TuistWeb.API.Authorization.AuthorizationPlug do
 
   def init({:account, :sandboxes, :write}), do: {:account, :sandboxes, :write}
   def init({:account, :secrets, action} = opts) when action in [:read, :update], do: opts
+  def init({:account, :audit_log, :read}), do: {:account, :audit_log, :read}
   def init({:project, :project, :update}), do: {:project, :project, :update}
 
   def init(opts) when is_list(opts) do
@@ -58,6 +59,8 @@ defmodule TuistWeb.API.Authorization.AuthorizationPlug do
   def call(conn, {:account, :secrets, action}) when action in [:read, :update] do
     authorize_account(conn, :secrets, action)
   end
+
+  def call(conn, {:account, :audit_log, :read}), do: authorize_account(conn, :audit_log, :read)
 
   def call(conn, {:project, :project, action}) when action == :update do
     authorize_project(conn, :project, action: action)

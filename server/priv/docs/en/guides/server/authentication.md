@@ -267,6 +267,7 @@ The command accepts the following options:
 
 | Scope | Description |
 | --- | --- |
+| `account:audit_log:read` | Read the account's <.localized_link href="/guides/server/accounts-and-projects#audit-log">audit log</.localized_link>. The token needs access to all projects |
 | `account:cache:read` | Download account-scoped cached binaries |
 | `account:cache:write` | Upload account-scoped cached binaries |
 | `account:members:read` | Read account members |

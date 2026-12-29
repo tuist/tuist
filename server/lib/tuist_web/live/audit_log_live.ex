@@ -30,14 +30,14 @@ defmodule TuistWeb.AuditLogLive do
     available_filters = filters()
     active_filters = Filter.Operations.decode_filters_from_query(params, available_filters)
     page = Query.positive_integer(params["page"])
-    {events, has_next_page} = Audit.list_page(account, page, conditions(active_filters))
+    {events, next_cursor} = Audit.list_page(account, page: page, conditions: conditions(active_filters))
 
     {:noreply,
      assign(socket,
        events: events,
        actor_names: Audit.actor_names(events),
        page: page,
-       has_next_page: has_next_page,
+       has_next_page: next_cursor != nil,
        uri: URI.new!("?" <> URI.encode_query(params)),
        available_filters: available_filters,
        active_filters: active_filters
@@ -103,9 +103,6 @@ defmodule TuistWeb.AuditLogLive do
   defp action_color("deleted"), do: "destructive"
   defp action_color(_action), do: "neutral"
 
-  defp resource_name(%{metadata: metadata, resource_id: id}),
-    do: metadata["name"] || get_in(metadata, ["after", "name"]) || metadata["workspace_id"] || id
-
   defp resource_description(%{resource_type: "vault_secret", metadata: %{"vault_name" => vault}}),
     do: dgettext("dashboard_account", "Secret in %{vault}", vault: vault)
 
@@ -117,28 +114,23 @@ defmodule TuistWeb.AuditLogLive do
 
   defp resource_description(%{resource_type: type}), do: label(resource_types(), type)
 
-  defp actor_label(%{"type" => "user", "id" => id}, names),
-    do: names[{"user", id}] || dgettext("dashboard_account", "Deleted user")
+  defp actor_label(actor, names), do: Audit.actor_name(actor, names) || unnamed_actor(actor)
 
-  defp actor_label(%{"type" => "project", "id" => id}, names),
-    do: names[{"project", id}] || dgettext("dashboard_account", "Deleted project")
+  defp unnamed_actor(%{"type" => "user"}), do: dgettext("dashboard_account", "Deleted user")
+  defp unnamed_actor(%{"type" => "project"}), do: dgettext("dashboard_account", "Deleted project")
+  defp unnamed_actor(%{"type" => "system"}), do: "Tuist"
+  defp unnamed_actor(_actor), do: "—"
 
-  defp actor_label(%{"type" => "account_token"} = actor, names),
-    do: names[{"account_token", actor["token_id"]}] || names[{"user", actor["issued_by_user_id"]}] || "—"
-
-  defp actor_label(%{"type" => "system"}, _names), do: "Tuist"
-  defp actor_label(_actor, _names), do: "—"
-
-  defp actor_description(%{"type" => "user"}), do: dgettext("dashboard_account", "User")
-  defp actor_description(%{"type" => "project"}), do: dgettext("dashboard_account", "Project token")
-
-  defp actor_description(%{"connection" => %{"type" => "oauth_grant"}}),
-    do: dgettext("dashboard_account", "Connected app")
-
-  defp actor_description(%{"connection" => _}), do: dgettext("dashboard_account", "Agent")
-  defp actor_description(%{"workload_subject" => _}), do: dgettext("dashboard_account", "Agent")
-  defp actor_description(%{"type" => "account_token"}), do: dgettext("dashboard_account", "Account token")
-  defp actor_description(_actor), do: dgettext("dashboard_account", "Automatic")
+  defp actor_description(actor) do
+    case Audit.actor_type(actor) do
+      "user" -> dgettext("dashboard_account", "User")
+      "project_token" -> dgettext("dashboard_account", "Project token")
+      "account_token" -> dgettext("dashboard_account", "Account token")
+      "connected_app" -> dgettext("dashboard_account", "Connected app")
+      "agent" -> dgettext("dashboard_account", "Agent")
+      _system_or_unknown -> dgettext("dashboard_account", "Automatic")
+    end
+  end
 
   @impl true
   def render(assigns) do
@@ -188,7 +180,7 @@ defmodule TuistWeb.AuditLogLive do
             </:col>
             <:col :let={event} label={dgettext("dashboard_account", "Resource")}>
               <.text_and_description_cell
-                label={resource_name(event)}
+                label={Audit.resource_name(event) || event.resource_id}
                 description={resource_description(event)}
               />
             </:col>

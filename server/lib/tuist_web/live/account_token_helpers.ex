@@ -134,6 +134,7 @@ defmodule TuistWeb.AccountTokenHelpers do
 
   defp scope_label("admin", "read"), do: dgettext("dashboard_account", "Admin read")
   defp scope_label("admin", "write"), do: dgettext("dashboard_account", "Admin write")
+  defp scope_label("audit_log", "read"), do: dgettext("dashboard_account", "Audit log read")
   defp scope_label("builds", "read"), do: dgettext("dashboard_account", "Builds read")
   defp scope_label("builds", "write"), do: dgettext("dashboard_account", "Builds write")
   defp scope_label("bundles", "read"), do: dgettext("dashboard_account", "Bundles read")
@@ -158,6 +159,13 @@ defmodule TuistWeb.AccountTokenHelpers do
   defp scope_label("tests", "read"), do: dgettext("dashboard_account", "Tests read")
   defp scope_label("tests", "write"), do: dgettext("dashboard_account", "Tests write")
   defp scope_label(subject, access), do: "#{String.capitalize(subject)} #{access}"
+
+  defp scope_description("account", "audit_log", "read") do
+    dgettext(
+      "dashboard_account",
+      "See who changed the account's vaults, webhooks, trust policies, images and connections."
+    )
+  end
 
   defp scope_description("account", "cache", "read") do
     dgettext("dashboard_account", "Read account-level cache entries.")

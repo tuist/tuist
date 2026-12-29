@@ -21,6 +21,15 @@ defmodule Tuist.Accounts.Audit do
 
   @page_size 20
 
+  @actions ~w(created registered updated deleted connected disconnected secret_rotated build_requested)
+  @resource_types ~w(vault vault_secret webhook_endpoint oidc_trust_policy amp_workspace_connection account_image)
+
+  @doc "What can happen to a resource, as events name it."
+  def actions, do: @actions
+
+  @doc "What the log covers, as events name it."
+  def resource_types, do: @resource_types
+
   @doc """
   Inserts an audit event, raising on failure so a change and its record commit
   or roll back together when called inside the change's transaction.
@@ -77,29 +86,80 @@ defmodule Tuist.Accounts.Audit do
   end
 
   @doc """
-  A page of the account's log, newest first, as `{events, has_next_page?}`.
-  `conditions` are `{field, operator, value}`, where the field is `:action` or
+  A page of the account's log, newest first, as `{events, next_cursor}`, whose
+  cursor is nil on the last page.
+
+  Takes `:page_size`, and either the `:page` or the cursor to read `:after`.
+  `:conditions` are `{field, operator, value}`, where the field is `:action` or
   `:resource_type` and the operator `:==` or `:!=`.
   """
-  def list_page(%Account{id: account_id}, page, conditions \\ []) do
+  def list_page(%Account{id: account_id}, opts \\ []) do
+    page_size = min(opts[:page_size] || @page_size, 100)
+
     query =
       from e in AuditEvent,
         where: e.account_id == ^account_id,
         order_by: [desc: e.id],
-        limit: ^(@page_size + 1),
-        offset: ^((page - 1) * @page_size)
+        limit: ^(page_size + 1),
+        offset: ^(((opts[:page] || 1) - 1) * page_size)
+
+    query = if cursor = opts[:after], do: where(query, [e], e.id < ^cursor), else: query
 
     {events, rest} =
-      conditions
+      opts
+      |> Keyword.get(:conditions, [])
       |> Enum.reduce(query, fn
         {name, :==, value}, query -> where(query, [e], field(e, ^name) == ^value)
         {name, :!=, value}, query -> where(query, [e], field(e, ^name) != ^value)
       end)
       |> Repo.all()
-      |> Enum.split(@page_size)
+      |> Enum.split(page_size)
 
-    {events, rest != []}
+    {events, if(rest != [], do: List.last(events).id)}
   end
+
+  @doc """
+  The events as the API returns them. The metadata stays out, since it
+  holds the resource's whole configuration, such as webhook URLs.
+  """
+  def serialize(events) do
+    names = actor_names(events)
+
+    Enum.map(events, fn event ->
+      event
+      |> Map.take([:id, :action, :resource_type, :resource_id, :inserted_at])
+      |> Map.merge(%{
+        resource_name: resource_name(event),
+        vault_name: event.metadata["vault_name"],
+        project: event.metadata["project"],
+        actor_type: actor_type(event.actor),
+        actor_name: actor_name(event.actor, names)
+      })
+    end)
+  end
+
+  @doc "What the resource was called at the time, or nil."
+  def resource_name(%{metadata: metadata}),
+    do: metadata["name"] || get_in(metadata, ["after", "name"]) || metadata["workspace_id"]
+
+  @doc """
+  Who acted: a `user`, a `project_token`, an `account_token`, an app a user
+  connected (`connected_app`), an `agent`, Tuist itself (`system`) or `unknown`.
+  """
+  def actor_type(%{"type" => "project"}), do: "project_token"
+  def actor_type(%{"connection" => %{"type" => "oauth_grant"}}), do: "connected_app"
+  def actor_type(%{"connection" => _}), do: "agent"
+  def actor_type(%{"workload_subject" => _}), do: "agent"
+  def actor_type(%{"type" => type}) when type in ["user", "account_token", "system"], do: type
+  def actor_type(_actor), do: "unknown"
+
+  @doc "The actor's name, given `actor_names/1`, or nil once it is deleted."
+  def actor_name(%{"type" => type, "id" => id}, names) when type in ["user", "project"], do: names[{type, id}]
+
+  def actor_name(%{"type" => "account_token"} = actor, names),
+    do: names[{"account_token", actor["token_id"]}] || names[{"user", actor["issued_by_user_id"]}]
+
+  def actor_name(_actor, _names), do: nil
 
   @doc """
   What to call the people, tokens and projects behind the events, as a map of

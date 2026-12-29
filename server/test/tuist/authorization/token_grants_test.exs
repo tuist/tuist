@@ -29,7 +29,7 @@ defmodule Tuist.Authorization.TokenGrantsTest do
     # With the default User role, only scopes that manage something are withheld.
     # Reading members also reads pending invitations.
     assert Enum.sort(withheld) ==
-             ~w(account:members:read account:members:write account:remote_builds:write account:runners:write account:secrets:read account:secrets:write project:admin:write)
+             ~w(account:audit_log:read account:members:read account:members:write account:remote_builds:write account:runners:write account:secrets:read account:secrets:write project:admin:write)
 
     # A project:admin:write token also creates and deletes projects.
     allow(ctx.organization, ["project:admin:write", "account:projects:create"])

@@ -745,11 +745,15 @@ defmodule Tuist.Authorization do
     end
   end
 
-  # Entries name people and what they changed across the account's settings.
+  # Entries name people and what they changed across the account's settings, so
+  # tokens reach them under the same terms as the account's secrets.
   object :audit_log do
     action :read do
       desc("Allows members of an account to see who changed its settings.")
       allow([:authenticated_as_user, permits: "account:audit_log:read"])
+
+      desc("Allows an account token for all projects, granted account:audit_log:read by name, to do the same.")
+      allow([:authenticated_as_account, :covers_all_projects, scopes_granted: "account:audit_log:read"])
     end
   end
 
