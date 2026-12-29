@@ -1,12 +1,9 @@
 name: Notify Slack on deploy success
 
 # Announces every production deploy in Slack, so an unexpected one is seen.
-# Scoped to where a green run means production landed. The production deploy runs as a job inside the
-# "Server Production Deployment" workflow (the release pipeline). We
-# intentionally stay quiet on staging/canary successes and only ping when
-# production lands.
+# Production can land through the release pipeline or a manual Server Deployment.
 #
-# That run can be green without deploying (it can publish releases with no
+# A run can be green without deploying (it can publish releases with no
 # deployable change), so we notify only when its production deploy job
 # actually succeeded, not on any green run. That job is named
 # "… / Deploy to tuist" — "tuist" is the production namespace; canary/staging
@@ -16,6 +13,7 @@ on:
   workflow_run:
     workflows:
       - Server Production Deployment
+      - Server Deployment
     branches: [main]
     types: [completed]
 
