@@ -1,10 +1,16 @@
 defmodule Tuist.Authentication.SignupDomains do
   @moduledoc """
-  Hosted registration policy. Only reviewed programmatic inbox providers
-  supplement the standard disposable list. Lack of identity checks alone
-  would also exclude ordinary Outlook and privacy email accounts.
+  Hosted registration policy. Keep reviewed exceptions separate from the
+  daily snapshots. Only programmatic inbox providers block subdomains.
   """
 
+  @local_disposable ~w(shitpost.email)
+  @personal_relay_suffixes ~w(.mozmail.com .anonaddy.com .anonaddy.me .addy.io .simplelogin.com .simplelogin.co)
+  @privacy_relays MapSet.new(~w(
+    privaterelay.appleid.com duck.com mozmail.com relay.firefox.com addy.io anonaddy.com anonaddy.me
+    simplelogin.co simplelogin.com simplelogin.fr simplelogin.io slmail.me slmails.com aleeas.com
+    8alias.com 8shield.net dralias.com pass2mail.com passfwd.com passinbox.com passmail.com passmail.net silomails.com
+  ))
   @programmatic_providers ~w(agentmail.to)
 
   def load! do
@@ -31,22 +37,26 @@ defmodule Tuist.Authentication.SignupDomains do
     end
 
     domains
+    |> MapSet.difference(@privacy_relays)
+    |> MapSet.reject(&String.ends_with?(&1, @personal_relay_suffixes))
   end
 
-  def verify(email) when is_binary(email) do
+  def verify(email, policy \\ :persistent_term.get(__MODULE__))
+
+  def verify(email, policy) when is_binary(email) do
     case String.split(String.trim(email), "@", parts: 2) do
       [_, domain] when byte_size(domain) > 253 ->
         {:error, :unsupported_email}
 
       [_, domain] ->
-        domain |> String.downcase() |> check(:persistent_term.get(__MODULE__))
+        domain |> String.downcase() |> check(policy)
 
       _ ->
         :ok
     end
   end
 
-  def verify(_), do: :ok
+  def verify(_, _), do: :ok
 
   defp check(domain, {disposable, programmatic}) do
     cond do
@@ -56,7 +66,7 @@ defmodule Tuist.Authentication.SignupDomains do
       Enum.any?(programmatic, &(domain == &1 or String.ends_with?(domain, "." <> &1))) ->
         reject(:programmatic)
 
-      MapSet.member?(disposable, domain) ->
+      domain in @local_disposable or MapSet.member?(disposable, domain) ->
         reject(:disposable)
 
       true ->

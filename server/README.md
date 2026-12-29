@@ -11,15 +11,21 @@ Contributions to the Tuist Server require signing a Contributor License Agreemen
 Hosted web nodes load two MIT-licensed snapshots from `priv/signup` at startup:
 the standard [disposable domains](https://github.com/disposable/disposable-email-domains/blob/master/domains.txt)
 and [mail services](https://github.com/disposable/static-disposable-lists/blob/master/mailservices.json).
-Public email and social registrations reject exact disposable domains. Only
-reviewed programmatic providers (currently AgentMail) also block subdomains.
+Public email and social registrations reject exact disposable domains.
+In `SignupDomains`, keep confirmed omissions in `@local_disposable` and trusted
+privacy relay hosts in `@privacy_relays`, separate from the downloaded files.
+`@personal_relay_suffixes` also protects personal subdomains of Addy, Firefox
+Relay and SimpleLogin, matching only at a dot boundary.
+Only reviewed programmatic providers (AgentMail and Mailcat) also block subdomains.
 Don't use the strict list or block all providers without identity checks:
 that would reject Outlook users. Organization SSO and on-premise signups skip
 this policy. No network lookup or Castle credentials are required.
 
-The daily **Signup domains** workflow validates both downloads and produces
-`signup-domains.patch` when they change. Review the diff before applying it
-with `git apply signup-domains.patch` and deploying a new image. For a false
+The daily **Signup domains** workflow validates both downloads, decodes the mail
+services with the server's Elixir JSON decoder, and pushes
+changed snapshots together to `main` for normal server deployment. If validation
+fails or `main` moves before the push, the workflow leaves the snapshots alone.
+Inspect the failure before rerunning the workflow on `main`. For a false
 positive, set `TUIST_SIGNUP_DOMAIN_FILTER_ALLOWLIST` to comma-separated exact
 domains on all replicas and report it upstream. For widespread mistakes, enable
 `signup_domain_filter_kill_switch` in `/ops/flags` to stop local filtering on
