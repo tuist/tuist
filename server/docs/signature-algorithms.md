@@ -36,8 +36,9 @@ nor resets them:
 
 `server.runtimeOverrides.enabled` (on in `values-managed-common.yaml`, off for
 self-hosting) adds the server's references; tuist-ops always has its own. The
-overrides come last in `envFrom`, but `env` beats all of `envFrom`, so never
-also set one of these in `server.extraEnv`. A pod reads them at start, so
+server reads only the keys its Deployment names (`server-deployment.yaml`),
+never the whole objects, so a new switch needs a chart change as well. They
+come after `server.extraEnv` and win over it, so never set one in both. A pod reads them at start, so
 every change takes a rollout restart: about 40 s on staging, 30 s on canary,
 2 minutes on production (7 pods, one at a time), and about a minute for
 tuist-ops (one replica).

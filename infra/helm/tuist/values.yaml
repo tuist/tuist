@@ -794,7 +794,7 @@ server:
     # TUIST_INTERNAL_TLS_CAP in the operator-owned <release>-server-overrides
     # ConfigMap (server.runtimeOverrides), which caps `mode` here (and turns
     # remote execution's serverTLS off) on every later deploy until `... clear`
-    # removes the key. The server reads the key through envFrom. See README.md.
+    # removes the key. The server reads the key at start. See README.md.
   # Dedicated origin for build event traffic. Fronts the gRPC surface for
   # `once.events.v1` (build, test, cache, and exec invocations alike), and
   # on a follow-up will also carry native BEP. The subdomain is
@@ -846,7 +846,7 @@ server:
   # managed-deployment secrets (Mailgun, OAuth tokens, etc.) without listing
   # each one in values.yaml.
   extraEnvFrom: []
-  # Adds optional envFrom references to a ConfigMap and a Secret named
+  # Adds optional references to named keys of a ConfigMap and a Secret named
   # `<release>-server-overrides`, which the chart never creates. Operators
   # create them with kubectl to flip a switch that must be revertible without
   # a deployment (see server/docs/signature-algorithms.md); deploys leave

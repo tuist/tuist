@@ -20,7 +20,7 @@ set -euo pipefail
 # The cap is the TUIST_INTERNAL_TLS_CAP key of the operator-owned ConfigMap
 # <release>-server-overrides, shared with the other runtime switches
 # (server.runtimeOverrides); this script touches only its own key. Helm never
-# renders it; the server reads it through envFrom, the tuist chart with `lookup`
+# renders it; the server reads that key at start, the tuist chart with `lookup`
 # and renders the capped mode, and the remote-execution chart renders
 # serverTLS off while it exists, so every later deploy keeps the revert.
 # The script also sets the live server Deployment's mode annotation to the cap
@@ -94,7 +94,7 @@ exists() {
 }
 set_cap() { k -n "$namespace" patch configmap "$override" --type merge -p "{\"data\":{\"TUIST_INTERNAL_TLS_CAP\":\"$1\"}}" >/dev/null; }
 # restart_server <mode>: one patch restarts the pods, which read the cap at
-# start through envFrom (server.runtimeOverrides.enabled), and records the mode
+# start (server.runtimeOverrides.enabled), and records the mode
 # for the charts' step guards, so a repeat never sees only one of them.
 restart_server() {
   k -n "$namespace" patch deployment "$server" --type merge -p "$(jq -n --arg mode "$1" --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '{

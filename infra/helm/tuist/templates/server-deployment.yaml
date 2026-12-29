@@ -197,30 +197,40 @@ spec:
               value: {{ .Values.server.internalTLS.port | quote }}
             - name: TUIST_INTERNAL_TLS_DIR
               value: /var/run/secrets/server-internal-tls
-            # TUIST_INTERNAL_TLS_CAP comes from the runtime overrides (envFrom);
-            # an entry here would beat it, so the chart never sets it.
+            # TUIST_INTERNAL_TLS_CAP comes from the runtime overrides below, so
+            # the chart never sets it.
+            {{- end }}
+            {{- if .Values.server.runtimeOverrides.enabled }}
+            # Operator-owned switches the chart never renders, so a deploy
+            # neither creates nor resets them: `kubectl edit` plus a rollout
+            # restart turns one on or off. Only these keys, never the whole
+            # objects, so nothing else set there reaches the server unreported
+            # (Tuist.RuntimeOverrides, test-server-overrides.py). Last, so
+            # they win over extraEnv; never set one in both.
+            {{- $overrides := include "tuist.componentName" (dict "root" . "component" "server-overrides") }}
+            {{- range $key := list "TUIST_INTERNAL_TLS_CAP" "TUIST_SHARD_STORAGE_PRIVATE_TLS" "TUIST_OPERATOR_GRANT_ALGORITHMS" }}
+            - name: {{ $key }}
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ $overrides }}
+                  key: {{ $key }}
+                  optional: true
+            {{- end }}
+            - name: TUIST_OPERATOR_GRANT_ADDITIONAL_PUBLIC_KEYS
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $overrides }}
+                  key: TUIST_OPERATOR_GRANT_ADDITIONAL_PUBLIC_KEYS
+                  optional: true
             {{- end }}
           {{- $serverConfigEnvFrom := include "tuist.serverConfigEnvFrom" . | trim }}
-          {{- if or $serverConfigEnvFrom .Values.server.extraEnvFrom .Values.server.runtimeOverrides.enabled }}
+          {{- if or $serverConfigEnvFrom .Values.server.extraEnvFrom }}
           envFrom:
             {{- with $serverConfigEnvFrom }}
             {{- . | nindent 12 }}
             {{- end }}
             {{- with .Values.server.extraEnvFrom }}
             {{- toYaml . | nindent 12 }}
-            {{- end }}
-            {{- if .Values.server.runtimeOverrides.enabled }}
-            # Operator-owned switches the chart never renders, so a deploy
-            # neither creates nor resets them: `kubectl edit` plus a rollout
-            # restart turns one on or off. Last, so they win over the Secrets
-            # above; `env` still wins over all of envFrom, so a switch kept
-            # here must never also be set in extraEnv.
-            - configMapRef:
-                name: {{ include "tuist.componentName" (dict "root" . "component" "server-overrides") }}
-                optional: true
-            - secretRef:
-                name: {{ include "tuist.componentName" (dict "root" . "component" "server-overrides") }}
-                optional: true
             {{- end }}
           {{- end }}
           startupProbe:

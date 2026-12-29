@@ -1,7 +1,7 @@
 defmodule Tuist.RuntimeOverrides do
   @moduledoc """
   The TLS downgrade switches an operator sets in the `<release>-server-overrides`
-  ConfigMap (Helm's `server.runtimeOverrides`, read through envFrom). The chart
+  ConfigMap (Helm's `server.runtimeOverrides`, read key by key). The chart
   never renders that ConfigMap, so a switch outlives every deploy; this module
   is how one is seen: logged at boot and published as
   `tuist_runtime_override_active` (`Tuist.RuntimeOverrides.PromExPlugin`), which
