@@ -186,7 +186,9 @@ runs:
         cache_work="$(mktemp -d)"
         push_pids=()
         cleanup() {
-          for pid in "${push_pids[@]}"; do
+          # macOS bash 3.2 treats an empty array as unbound under `set -u`,
+          # and both caches hitting leaves it empty.
+          for pid in ${push_pids[@]+"${push_pids[@]}"}; do
             wait "$pid" || true
           done
           rm -rf "$cache_work"
