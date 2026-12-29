@@ -233,21 +233,25 @@ defmodule TuistWeb.Oauth.WorkloadAuthorizationGrantTest do
     assert describe.(build_conn(), sign(key, other)) == forged
   end
 
-  test "a grant from another customer of a shared issuer is refused, whatever aud_tenant it names", %{
+  test "a signed grant from another customer cannot reveal whether the account trusts the issuer", %{
     conn: conn,
     key: key,
     account: account
   } do
-    # The platform signed for another customer: same issuer and keys, the
-    # victim's handle in the customer-chosen aud_tenant.
-    grant =
-      sign(key, account, %{
-        "tenant" => "iss_attacker",
-        "sub" => "wimse://identity.anthropic.com/issuers/iss_attacker/agent/agent_evil",
-        "agent_id" => "agent_evil"
-      })
+    other = ProjectsFixtures.project_fixture(preload: [:account]).account
 
-    assert %{"error" => "invalid_grant"} = conn |> exchange(grant) |> json_response(400)
+    claims = %{
+      "tenant" => "iss_attacker",
+      "sub" => "wimse://identity.anthropic.com/issuers/iss_attacker/agent/agent_evil",
+      "agent_id" => "agent_evil"
+    }
+
+    mismatch = conn |> exchange(sign(key, account, claims)) |> json_response(400)
+    missing = build_conn() |> exchange(sign(key, other, claims)) |> json_response(400)
+
+    assert %{"error" => "invalid_grant", "error_description" => description} = mismatch
+    assert mismatch == missing
+    refute description =~ account.name
   end
 
   test "a policy saved without claims before they were required admits no grant", %{

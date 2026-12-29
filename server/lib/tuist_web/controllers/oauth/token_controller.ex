@@ -164,9 +164,9 @@ defmodule TuistWeb.Oauth.TokenController do
       {:ok, response} ->
         oauth_json(conn, response)
 
-      {:error, reason} = error ->
+      {:error, reason} ->
         log_refused_workload_authorization_grant(assertion, reason)
-        workload_authorization_grant_error(conn, error, tenant)
+        workload_authorization_grant_error(conn, reason)
     end
   end
 
@@ -184,7 +184,7 @@ defmodule TuistWeb.Oauth.TokenController do
     )
   end
 
-  defp workload_authorization_grant_error(conn, {:error, reason}, tenant) do
+  defp workload_authorization_grant_error(conn, reason) do
     case reason do
       :invalid_target ->
         oauth_error(
@@ -205,28 +205,17 @@ defmodule TuistWeb.Oauth.TokenController do
           workload_policy_error_uri()
         )
 
-      # Only a verified grant gets this far, so naming the account is no oracle.
-      :no_matching_policy ->
-        oauth_error(
-          conn,
-          "invalid_grant",
-          "No trust policy of the Tuist account #{tenant} admits this agent. " <>
-            "An administrator of that account must update its trust policies.",
-          workload_policy_error_uri()
-        )
-
       :replay_detected ->
         oauth_error(conn, "invalid_grant", "This grant was already exchanged. The agent platform must sign a new grant.")
 
-      # Everything decided before the signature verifies, a missing trust
-      # policy included, shares one answer: otherwise an unsigned grant would
-      # reveal which accounts trust which issuers.
+      # Customers of a shared issuer choose aud_tenant even on signed grants.
+      # A policy mismatch must look the same as a missing policy.
       _reason ->
         oauth_error(
           conn,
           "invalid_grant",
-          "The grant is invalid or expired, or the Tuist account it names in aud_tenant has no trust policy " <>
-            "for its issuer. Check aud_tenant and the account's AI agent platform trust policies.",
+          "The grant is invalid or expired, or no trust policy admits this agent. " <>
+            "Check aud_tenant and the account's AI agent platform trust policies.",
           workload_policy_error_uri()
         )
     end
