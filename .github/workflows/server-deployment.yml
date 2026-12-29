@@ -2777,7 +2777,7 @@ jobs:
           xcresult_overlap_started="$(mktemp -u)"
           xcresult_overlap_stop="$(mktemp -u)"
           xcresult_overlap_log="$(mktemp)"
-          if [ "${{ inputs.environment }}" != "production" ]; then
+          if [ "$TARGET_ENVIRONMENT" != "production" ]; then
             server_gen_before="$(kubectl -n "$NAMESPACE" get deploy/tuist-tuist-server -o jsonpath='{.metadata.generation}' 2>/dev/null || echo 0)"
             (
               set -euo pipefail
