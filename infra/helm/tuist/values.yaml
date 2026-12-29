@@ -4984,6 +4984,20 @@ clickhouse:
       # `svc:<hostname>` for the ProxyGroup's tag and grant the peers access
       # to it.
       proxyGroup: ""
+    # The ClickHouse identity of the xcresult processors, instead of
+    # `default`. They parse customer-uploaded bundles on Mac minis, and the
+    # host is granted every Secret the Pod's env names, so whatever they hold
+    # is as exposed as the host. With this on, they get a Secret of their own
+    # (`<release>-clickhouse-xcresult-credentials`) whose user can insert and
+    # read the test and coverage tables and nothing else, and never the
+    # `default` password. The migration Job creates the role and user and
+    # converges their grants (`Tuist.Release`) before the processor release
+    # switches to them, so one deploy turns it on. Turning it off moves the
+    # processors back to `default` and leaves the user in place.
+    xcresultProcessorUser:
+      enabled: false
+      username: tuist_xcresult
+      role: tuist_xcresult_writer
     persistence:
       size: 200Gi
       storageClassName: clickhouse-local

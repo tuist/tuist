@@ -1894,6 +1894,18 @@ defmodule Tuist.Environment do
     get([:grafana, :clickhouse_role], secrets)
   end
 
+  def xcresult_clickhouse_username(secrets \\ secrets()) do
+    get([:xcresult, :clickhouse_username], secrets)
+  end
+
+  def xcresult_clickhouse_password(secrets \\ secrets()) do
+    get([:xcresult, :clickhouse_password], secrets)
+  end
+
+  def xcresult_clickhouse_role(secrets \\ secrets()) do
+    get([:xcresult, :clickhouse_role], secrets)
+  end
+
   def build_ops_clickhouse_url(application_url, username, password)
       when is_binary(application_url) and application_url != "" and is_binary(username) and username != "" and
              is_binary(password) and password != "" do

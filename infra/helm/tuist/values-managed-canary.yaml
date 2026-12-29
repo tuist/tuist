@@ -468,6 +468,11 @@ clickhouse:
       # Switching needs the standalone proxy's device deleted by hand; see
       # the runbook in #14235.
       proxyGroup: tailnet-ingress
+    # The xcresult processors sign in as their own user, not `default`.
+    # Production follows once this env's processors ran on it without an
+    # ACCESS_DENIED (see infra/clickhouse/README.md).
+    xcresultProcessorUser:
+      enabled: true
     keeper:
       replicas: 1
     backup:

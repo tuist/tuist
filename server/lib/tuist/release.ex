@@ -54,6 +54,28 @@ defmodule Tuist.Release do
   )
   @swift_registry_sync_write_tables ~w(oban_jobs oban_peers)
   @grafana_query_log_view "grafana_query_log"
+  # What the macOS xcresult processors write and read in ClickHouse: one test
+  # run's rows, its coverage, and the history ingestion compares them with.
+  # They parse customer-uploaded bundles on internet-facing Mac minis, so a
+  # credential taken from one must not reach other tables, drop or alter
+  # anything, or manage users. The materialized views on these tables fill
+  # their targets without the inserting user's grants, so the targets need
+  # none. ClickHouse accepts a grant on a table that does not exist, so
+  # `Tuist.ReleaseXcresultClickHouseTest` checks every name against the schema.
+  @xcresult_clickhouse_insert_tables ~w(
+    coverage_file_layouts coverage_files coverage_run_files coverage_runs
+    shard_runs shard_test_reports test_case_events test_case_failures
+    test_case_run_arguments test_case_run_attachments
+    test_case_run_crash_reports test_case_run_repetitions test_case_runs
+    test_cases test_module_runs test_run_destinations test_run_errors
+    test_run_stress_candidates test_runs test_suite_runs
+  )
+  @xcresult_clickhouse_select_tables ~w(
+    coverage_file_layouts coverage_files coverage_run_files coverage_runs
+    shard_plans shard_runs test_case_branch_presence test_case_current_states
+    test_case_events test_case_runs test_case_runs_by_commit test_cases
+    test_run_destinations test_runs
+  )
 
   # Exact column allowlist for the Grafana role behind the "Tuist Product Usage"
   # dashboard, runner cache warm-rate alert and runner lifecycle incident queries.
@@ -117,6 +139,7 @@ defmodule Tuist.Release do
           grant_atlas_read_role(repo)
           reconcile_ops_clickhouse(repo)
           reconcile_grafana_clickhouse(repo)
+          reconcile_xcresult_clickhouse(repo)
         end)
     end
   end
@@ -633,6 +656,18 @@ defmodule Tuist.Release do
 
   defp reconcile_grafana_clickhouse(_repo), do: :ok
 
+  defp reconcile_xcresult_clickhouse(repo) when repo == IngestRepo do
+    reconcile_clickhouse_identity(
+      repo,
+      Environment.xcresult_clickhouse_username(),
+      Environment.xcresult_clickhouse_password(),
+      Environment.xcresult_clickhouse_role(),
+      &xcresult_clickhouse_reconciliation_queries/4
+    )
+  end
+
+  defp reconcile_xcresult_clickhouse(_repo), do: :ok
+
   # Querying another replica needs the `REMOTE` grant, which the Grafana
   # identity does not have, so this view reads every replica's query log with
   # its definer's rights instead. The `default` cluster comes from the server's
@@ -661,6 +696,7 @@ defmodule Tuist.Release do
     AS SELECT
       hostName() AS replica,
       event_time,
+      user,
       type,
       exception_code,
       query_duration_ms,
@@ -670,7 +706,7 @@ defmodule Tuist.Release do
     FROM clusterAllReplicas('default', system.query_log)
     WHERE event_time >= now() - INTERVAL 1 DAY
       AND is_initial_query
-      AND type IN ('QueryFinish', 'ExceptionWhileProcessing')
+      AND type IN ('QueryFinish', 'ExceptionBeforeStart', 'ExceptionWhileProcessing')
     """
   end
 
@@ -775,6 +811,24 @@ defmodule Tuist.Release do
     )
   end
 
+  @doc false
+  def xcresult_clickhouse_reconciliation_queries(database, username, role, password_hash) do
+    database = quote_clickhouse_identifier!(database, "ClickHouse database")
+    username = quote_clickhouse_identifier!(username, "TUIST_XCRESULT_CLICKHOUSE_USERNAME")
+    role = quote_clickhouse_identifier!(role, "TUIST_XCRESULT_CLICKHOUSE_ROLE")
+    password_hash = validate_clickhouse_password_hash!(password_hash)
+
+    # `system.clusters` tells the coverage writer whether to ask for a quorum.
+    [
+      {"CREATE ROLE IF NOT EXISTS #{role}", []},
+      {"REVOKE ALL ON *.* FROM #{role}", []}
+    ] ++
+      Enum.map(@xcresult_clickhouse_insert_tables, &{"GRANT INSERT ON #{database}.#{&1} TO #{role}", []}) ++
+      Enum.map(@xcresult_clickhouse_select_tables, &{"GRANT SELECT ON #{database}.#{&1} TO #{role}", []}) ++
+      [{"GRANT SELECT ON system.clusters TO #{role}", []}] ++
+      clickhouse_user_queries(username, role, password_hash)
+  end
+
   defp readonly_clickhouse_identity_queries(username, role, password_hash, role_settings, readable, unreadable \\ []) do
     [
       {"CREATE ROLE IF NOT EXISTS #{role}", []},
@@ -783,25 +837,29 @@ defmodule Tuist.Release do
     ] ++
       Enum.map(readable, &{"GRANT SELECT ON #{&1} TO #{role}", []}) ++
       Enum.map(unreadable, &{"REVOKE SELECT ON #{&1} FROM #{role}", []}) ++
-      [
-        {
-          """
-          CREATE USER IF NOT EXISTS #{username}
-          IDENTIFIED WITH sha256_hash BY '#{password_hash}'
-          """,
-          []
-        },
-        {
-          """
-          ALTER USER #{username}
-          IDENTIFIED WITH sha256_hash BY '#{password_hash}'
-          """,
-          []
-        },
-        {"REVOKE ALL ON *.* FROM #{username}", []},
-        {"GRANT #{role} TO #{username}", []},
-        {"ALTER USER #{username} DEFAULT ROLE #{role}", []}
-      ]
+      clickhouse_user_queries(username, role, password_hash)
+  end
+
+  defp clickhouse_user_queries(username, role, password_hash) do
+    [
+      {
+        """
+        CREATE USER IF NOT EXISTS #{username}
+        IDENTIFIED WITH sha256_hash BY '#{password_hash}'
+        """,
+        []
+      },
+      {
+        """
+        ALTER USER #{username}
+        IDENTIFIED WITH sha256_hash BY '#{password_hash}'
+        """,
+        []
+      },
+      {"REVOKE ALL ON *.* FROM #{username}", []},
+      {"GRANT #{role} TO #{username}", []},
+      {"ALTER USER #{username} DEFAULT ROLE #{role}", []}
+    ]
   end
 
   defp quote_clickhouse_identifier!(identifier, source) do

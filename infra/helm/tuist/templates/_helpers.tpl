@@ -1392,15 +1392,52 @@ The in-cluster ClickHouse, for every workload that reads or writes analytics.
 The same env, but reading the tailnet URL. Only for writers that are not on the
 pod network: the macOS fleet's xcresult-processor runs in a Tart VM with a
 tailnet address, so the in-cluster Service name in `url` does not resolve for
-it.
+it. With `clickhouse.managed.xcresultProcessorUser` the keys come from that
+user's Secret, so the processor's host is never granted `default`'s password.
 */}}
 {{- define "tuist.clickhouseManagedTailnetEnv" -}}
+{{- $secret := ternary (include "tuist.xcresultClickHouseSecretName" .) "" (eq (include "tuist.xcresultClickHouseUser" .) "true") }}
 {{- if .Values.clickhouse.managed.tailscale.enabled }}
-{{- include "tuist.clickhouseManagedUrlEnvForKey" (dict "root" . "key" "url-tailnet") }}
+{{- include "tuist.clickhouseManagedUrlEnvForKey" (dict "root" . "key" "url-tailnet" "secret" $secret) }}
 {{- else }}
-{{- include "tuist.clickhouseManagedUrlEnvForKey" (dict "root" . "key" "url") }}
+{{- include "tuist.clickhouseManagedUrlEnvForKey" (dict "root" . "key" "url" "secret" $secret) }}
 {{- end }}
 {{- end }}
+
+{{/*
+"true" when the xcresult processors sign in to the in-cluster ClickHouse as
+their own restricted user (`clickhouse.managed.xcresultProcessorUser`) rather
+than `default`.
+*/}}
+{{- define "tuist.xcresultClickHouseUser" -}}
+{{- $m := .Values.clickhouse.managed -}}
+{{- if and .Values.server.enabled (eq .Values.clickhouse.mode "managed") $m.enabled $m.xcresultProcessorUser.enabled .Values.xcresultProcessor.enabled -}}
+true
+{{- end -}}
+{{- end -}}
+
+{{- define "tuist.xcresultClickHouseSecretName" -}}
+{{- include "tuist.componentName" (dict "root" . "component" "clickhouse-xcresult-credentials") -}}
+{{- end -}}
+
+{{/*
+What the migration Job needs to create the xcresult processors' user and
+converge its grants (`Tuist.Release`). Only the Job: the server has no use for
+the password.
+*/}}
+{{- define "tuist.xcresultClickHouseEnv" -}}
+{{- if eq (include "tuist.xcresultClickHouseUser" .) "true" }}
+- name: TUIST_XCRESULT_CLICKHOUSE_USERNAME
+  value: {{ required "clickhouse.managed.xcresultProcessorUser.username is required when enabled" .Values.clickhouse.managed.xcresultProcessorUser.username | quote }}
+- name: TUIST_XCRESULT_CLICKHOUSE_ROLE
+  value: {{ required "clickhouse.managed.xcresultProcessorUser.role is required when enabled" .Values.clickhouse.managed.xcresultProcessorUser.role | quote }}
+- name: TUIST_XCRESULT_CLICKHOUSE_PASSWORD
+  valueFrom:
+    secretKeyRef:
+      name: {{ include "tuist.xcresultClickHouseSecretName" . }}
+      key: password
+{{- end }}
+{{- end -}}
 
 {{/*
 The name writers off the pod network dial the in-cluster ClickHouse at: the
@@ -1438,7 +1475,9 @@ let it fall back to another URL.
 */}}
 {{- define "tuist.clickhouseManagedUrlEnvForKey" -}}
 {{- $key := .key }}
+{{- $secret := .secret }}
 {{- with .root }}
+{{- $secret = $secret | default (printf "%s-credentials" (include "tuist.componentName" (dict "root" . "component" "clickhouse"))) }}
 {{- if eq .Values.clickhouse.mode "managed" }}
 {{- if not .Values.clickhouse.managed.enabled }}
 {{- fail "clickhouse.mode \"managed\" requires clickhouse.managed.enabled, which deploys the server it points at." }}
@@ -1446,7 +1485,7 @@ let it fall back to another URL.
 - name: TUIST_CLICKHOUSE_URL
   valueFrom:
     secretKeyRef:
-      name: {{ include "tuist.componentName" (dict "root" . "component" "clickhouse") }}-credentials
+      name: {{ $secret }}
       key: {{ $key }}{{ if include "tuist.clickhouseTLSUsed" . }}-tls{{ end }}
 {{- if include "tuist.clickhouseTLSUsed" . }}
 {{- /*
@@ -1458,7 +1497,7 @@ Secret also holds the CA's key.
 - name: TUIST_CLICKHOUSE_CA_CERT_PEM
   valueFrom:
     secretKeyRef:
-      name: {{ include "tuist.componentName" (dict "root" . "component" "clickhouse") }}-credentials
+      name: {{ $secret }}
       key: ca.crt
 {{- end }}
 {{- end }}

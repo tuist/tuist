@@ -34,6 +34,25 @@ def render(environment="canary", overrides=(), chart=CHART):
     return run(*command)
 
 
+def render_xcresult(environment, overrides=()):
+    command = ["helm", "template", "tailnet-validation-tuist-xcresult-processor", str(CHART.parent / "xcresult-processor"),
+               "--set", "tuistRelease=tailnet-validation"]
+    for value in ("values-managed-common.yaml", f"values-managed-{environment}.yaml", "values-ci.yaml"):
+        command.extend(["-f", str(CHART / value)])
+    for override in overrides:
+        command.extend(["--set", override])
+    return run(*command)
+
+
+def document(output, kind, name):
+    return next((doc for doc in output.split("---\n")
+                 if f"kind: {kind}\n" in doc and f"  name: {name}\n" in doc), "")
+
+
+def secret_refs(output):
+    return re.findall(r"secretKeyRef:\n\s+name: (\S+)\n\s+key: (\S+)", output)
+
+
 def tailnet_service(output):
     return next((doc for doc in output.split("---\n")
                  if "kind: Service\n" in doc and f"  name: {SERVICE}\n" in doc), "")
@@ -127,6 +146,47 @@ class ClickHouseTailnetTests(unittest.TestCase):
                     self.assertEqual(len(before), len(after))
                     self.assertEqual(len(changed), 1, changed)
                     self.assertIn("clickhouse/clickhouse-server:99.9.9.9", changed[0][1])
+
+    def test_xcresult_processor_never_names_the_default_credential(self):
+        # A macOS host is granted every Secret its Pod's env names, and the
+        # processor parses customer-uploaded bundles, so with its own user on
+        # it must not name the Secret holding `default`'s password.
+        default_secret = "tailnet-validation-tuist-clickhouse-credentials"
+        own_secret = "tailnet-validation-tuist-clickhouse-xcresult-credentials"
+        enable = "clickhouse.managed.xcresultProcessorUser.enabled=true"
+        cases = [(environment, ()) for environment in ("staging", "canary", "production")]
+        cases.append(("production", (enable,)))
+        cases.append(("production", (enable, "clickhouse.managed.tls.mode=use",
+                                     "clickhouse.managed.tls.allowModeJump=true", KEEPER_HOST_FIX)))
+        for environment, overrides in cases:
+            with self.subTest(environment=environment, overrides=overrides):
+                tuist, xcresult = render(environment, overrides), render_xcresult(environment, overrides)
+                clickhouse_refs = {ref for ref in secret_refs(xcresult) if "clickhouse" in ref[0]}
+                secret = document(tuist, "Secret", own_secret)
+                if environment == "production" and not overrides:
+                    # Off: unchanged, and no user or Secret of its own.
+                    self.assertTrue(clickhouse_refs)
+                    self.assertEqual({name for name, _ in clickhouse_refs}, {default_secret})
+                    self.assertFalse(secret)
+                    self.assertNotIn("TUIST_XCRESULT_CLICKHOUSE", tuist)
+                    continue
+                self.assertTrue(clickhouse_refs)
+                self.assertEqual({name for name, _ in clickhouse_refs}, {own_secret})
+                self.assertNotIn(default_secret, xcresult)
+                # Every URL signs in as the restricted user.
+                urls = re.findall(r"^  (url[\w-]*): \"(\w+)://(\w+):", secret, re.M)
+                self.assertIn("url-tailnet", [key for key, _, _ in urls])
+                self.assertEqual({user for _, _, user in urls}, {"tuist_xcresult"})
+                self.assertLessEqual({key for _, key in clickhouse_refs} - {"ca.crt"}, {key for key, _, _ in urls})
+                # Created before the migration Job (-1), which creates the user
+                # with its password, and only that Job reads the password.
+                self.assertIn('helm.sh/hook: pre-install,pre-upgrade\n    helm.sh/hook-weight: "-5"', secret)
+                password_readers = [doc for doc in tuist.split("---\n")
+                                    if f"name: {own_secret}\n                  key: password" in doc]
+                self.assertEqual(len(password_readers), 1)
+                self.assertIn("kind: Job\n", password_readers[0])
+                for name in ("USERNAME", "ROLE", "PASSWORD"):
+                    self.assertIn(f"- name: TUIST_XCRESULT_CLICKHOUSE_{name}\n", password_readers[0])
 
     def test_disabled_tailnet_and_self_hosted_defaults_have_no_tailnet_service(self):
         self.assertFalse(tailnet_service(render(overrides=["clickhouse.managed.tailscale.enabled=false"])))

@@ -123,6 +123,10 @@ defmodule Tuist.ReleaseTest do
       assert statement =~ "DEFINER = default SQL SECURITY DEFINER"
       assert statement =~ "FROM clusterAllReplicas('default', system.query_log)"
       assert statement =~ "WHERE event_time >= now() - INTERVAL 1 DAY"
+      # Which identity ran a query, so the xcresult processors' can be told apart.
+      assert statement =~ "  user,\n"
+      # Refused queries end before they start, which is how a missing grant shows.
+      assert statement =~ "'ExceptionBeforeStart'"
     end
 
     test "rejects a database name that could change the statement" do
