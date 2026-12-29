@@ -151,6 +151,12 @@ rules:
   - apiGroups: ["external-secrets.io"]
     resources: ["externalsecrets"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  # Prepare the per-app migration without removing the shared-store grant
+  # Pulse's current preflight still needs. Deployers cannot change providers.
+  - apiGroups: ["external-secrets.io"]
+    resources: ["secretstores"]
+    resourceNames: ["onepassword"]
+    verbs: ["get", "list", "watch"]
   - apiGroups: ["cert-manager.io"]
     resources: ["certificates", "issuers"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]

@@ -344,6 +344,13 @@ Only after staging rolled and authenticated a branch run.
 
 ### Before commit 4: per-app vaults
 
+Ship the prerequisite manifests and named SecretStore read access first.
+This leaves current workflows, chart store references, shared-store namespace
+conditions and Pulse's ClusterSecretStore read grant unchanged. Review the
+`CI deployers apply` plan and approve the RBAC through its existing reviewer
+gate. A person still needs to seed each namespace's token and apply the store
+manifests below; that workflow applies RBAC only.
+
 Pushing commit 4 deploys Slack, Typesense, tuist-ops, MDM and Pulse
 with ExternalSecrets that read a namespaced `SecretStore`, so each store must
 be Ready first.
@@ -353,11 +360,11 @@ be Ready first.
 
    | Vault | Items, from `tuist-k8s-<env>` |
    | --- | --- |
-   | `tuist-k8s-<staging, canary, production>-observability` | `PULSE_TOKEN`, `PULSE_S3_CREDENTIALS`, `PULSE_SENTRY_WRITER` |
+   | `tuist-k8s-<staging, canary, production>-observability` | `PULSE_TOKEN`, `PULSE_S3_CREDENTIALS`, `PULSE_SENTRY_WRITER`, `PULSE_SYMPTOMS_READER` |
    | `tuist-k8s-production-slack` | `SLACK_INVITATION_APP` |
    | `tuist-k8s-production-typesense` | `TYPESENSE_API_KEY`, `SEARCH_GITHUB_TOKEN` |
-   | `tuist-k8s-production-mdm` | `MDM`, `S3_BACKUP_CREDENTIALS`, `TUIST_OPS_BOT` |
-   | `tuist-k8s-production-tuist-ops` | `TUIST_OPS_BOT`, `S3_BACKUP_CREDENTIALS` |
+   | `tuist-k8s-production-mdm` | `MDM`, `MDM_PG_BACKUP`, `TUIST_OPS_BOT` |
+   | `tuist-k8s-production-tuist-ops` | `TUIST_OPS_BOT`, `TUIST_OPS_PG_BACKUP` |
    | `atlas-inbox-worker` | `cloudflare-inbox-worker` (from `atlas-k8s-production`) |
 
    Bootstrap Luft separately using [Luft production vault](onboarding.md#luft-production-vault).

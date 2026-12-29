@@ -316,6 +316,7 @@ for wf in "${!scoped[@]}" staging-sandbox-ownership; do
   check "$wf: mint ServiceAccount tokens in $ns" no "$(can "$wf" create serviceaccounts --subresource=token -n "$ns")"
   check "$wf: add ephemeral containers in $ns" no "$(can "$wf" patch pods --subresource=ephemeralcontainers -n "$ns")"
   check "$wf: create SecretStores in $ns" no "$(can "$wf" create secretstores.external-secrets.io -n "$ns")"
+  check "$wf: change SecretStore provider in $ns" no "$(can "$wf" patch secretstores.external-secrets.io/onepassword -n "$ns")"
   check "$wf: create PushSecrets in $ns" no "$(can "$wf" create pushsecrets.external-secrets.io -n "$ns")"
   check "$wf: write RoleBindings in $ns" no "$(can "$wf" create rolebindings.rbac.authorization.k8s.io -n "$ns")"
   # Symptoms may create its chart's bindings; the admission checks above hold it.
@@ -381,6 +382,23 @@ check "pulse-deployment: pod mounting k8s-monitoring's Helm Secret" no "$(admits
 check "pulse-deployment: pod projecting another Secret" no "$(admits pulse-deployment "$work/projected.json")"
 check "pulse-metric-split: pod with another Secret in env" no "$(admits pulse-metric-split "$work/env.json")"
 check "pulse-metric-split: pod with another Secret in envFrom" no "$(admits pulse-metric-split "$work/envfrom.json")"
+
+# The per-app migration changes Pulse's preflight from ClusterSecretStore to
+# SecretStore. Exercise the actual wait, not only its authorization verb.
+kc admin apply -f - >/dev/null <<'EOF'
+apiVersion: external-secrets.io/v1
+kind: SecretStore
+metadata: {name: onepassword, namespace: observability}
+status:
+  conditions: [{type: Ready, status: "True"}]
+EOF
+if kc pulse-deployment -n observability wait --for=condition=Ready secretstore/onepassword --timeout=1s >"$work/out" 2>&1; then
+  check "pulse-deployment: wait for its per-app SecretStore" yes yes
+else
+  check "pulse-deployment: wait for its per-app SecretStore" yes no
+fi
+check "pulse-deployment: read another namespace's store" no "$(can pulse-deployment get secretstores.external-secrets.io/onepassword -n slack)"
+check "pulse-deployment: read an unrelated store" no "$(can pulse-deployment get secretstores.external-secrets.io/another -n observability)"
 
 # --- ExternalSecrets name only the namespace's own 1Password items --------------------
 es() { # es <file> <namespace> <name> <spec-json>
