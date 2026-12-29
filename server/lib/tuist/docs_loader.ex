@@ -157,8 +157,8 @@ defmodule Tuist.Docs.Loader do
     end
   end
 
-  defp build_page!(source_path) do
-    relative_path = Path.relative_to(source_path, docs_root())
+  def build_page!(source_path, root \\ docs_root()) do
+    relative_path = Path.relative_to(source_path, root)
     slug = source_to_slug(relative_path)
     locale = relative_path |> String.split("/") |> List.first()
     contents = File.read!(source_path)
@@ -491,6 +491,10 @@ defmodule Tuist.Docs.Loader do
       |> rewrite_image_paths()
       |> replace_heading_ids(custom_ids)
       |> HTML.add_heading_anchors()
+
+    # MDExMermaid enables unsafe rendering. Sanitize after all HTML generation,
+    # before either compiling HEEx or returning the raw fallback body.
+    html = if locale == "en", do: html, else: HTML.sanitize_translation(html)
 
     {safe_html, code_blocks} = extract_code_contents(html)
     safe_html = escape_heex_expressions(safe_html)
