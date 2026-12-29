@@ -1816,7 +1816,8 @@ socket, the poller and the caller share a replica:
   (`running_or_resume/1`). The minute sweep cancels active commands and
   pauses spent agent sandboxes with their files intact. For hosted Amp
   Orbs, the signed creator ID gets the monthly free allowance on one
-  account (`AmpFreeAllowances`). `FreeCompute.state/3` is the one decision
+  account (`AmpFreeAllowances`). Enforce the one-hour verification deadline from Orb creation, even across resumes or if capture never runs.
+  `FreeCompute.state/3` is the one decision
   every refusal and the sweep read; its moduledoc lists the states. Runners and remote execution spend the pool first
   (`Allowance.sandbox_charges/3`). Usage before
   `TUIST_SANDBOXES_BILLING_STARTS_AT` (Helm `sandboxes.billingStartsAt`),

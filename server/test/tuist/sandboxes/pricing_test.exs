@@ -19,6 +19,7 @@ defmodule Tuist.Sandboxes.PricingTest do
   alias Tuist.Sandboxes.Pricing
   alias Tuist.Sandboxes.Query
   alias Tuist.Sandboxes.SandboxEvent
+  alias Tuist.Sandboxes.Workers.CaptureAmpCreatorWorker
 
   @period {~U[2026-10-01 00:00:00Z], ~U[2026-11-01 00:00:00Z]}
 
@@ -480,9 +481,16 @@ defmodule Tuist.Sandboxes.PricingTest do
       assert FreeCompute.state(account, claimed, :check) == :not_billed
 
       assert Enum.filter(
-               [:not_billed, :trial, :billed, :spent, :claimed_elsewhere, :free],
+               [:not_billed, :trial, :billed, :spent, :unverified, :claimed_elsewhere, :free],
                &FreeCompute.refused?/1
-             ) == [:spent, :claimed_elsewhere]
+             ) == [:spent, :unverified, :claimed_elsewhere]
+    end
+
+    test "an unverified Orb loses free compute exactly one hour after creation", %{account: account} do
+      paused = orb(account, nil, :paused)
+      now = DateTime.utc_now()
+      assert FreeCompute.state(account, %{paused | inserted_at: DateTime.add(now, -3599)}, :check) == :free
+      assert FreeCompute.state(account, %{paused | inserted_at: DateTime.add(now, -3600)}, :check) == :unverified
     end
 
     test "a create or resume only reads the allowance, so a refused one claims nothing", %{account: account} do
@@ -499,6 +507,78 @@ defmodule Tuist.Sandboxes.PricingTest do
       assert {:error, :allowance_exhausted} = Sandboxes.resume(paused)
       assert AmpFreeAllowances.state(account, paused) == :claimed_elsewhere
     end
+  end
+
+  test "failed creator verification pauses a free Orb and a resume cannot renew its grace period", %{account: account} do
+    stub(Environment, :tuist_hosted?, fn -> true end)
+    stub(Billing, :effective_plan, fn _ -> :air end)
+    old = DateTime.add(DateTime.utc_now(), -61, :minute)
+
+    orb =
+      sandbox_fixture(account: account, amp_orb_id: "amp-#{Ecto.UUID.generate()}", node_name: "node-a", inserted_at: old)
+
+    stub(Sandboxes, :exec_running, fn _, command, _ ->
+      assert command == ["/usr/local/bin/amp", "orb", "id-token", "--audience", "https://tuist.dev"]
+      {:ok, %{exit_code: 1}}
+    end)
+
+    stub(Sentry, :capture_message, fn _, _ -> {:ok, "event"} end)
+    expect(Nodes, :call, fn "node-a", "pause", _, _ -> {:ok, %{}} end)
+
+    assert {:cancel, {:creator_command_failed, 1}} =
+             perform_job(CaptureAmpCreatorWorker, %{sandbox_id: orb.id}, inserted_at: old)
+
+    paused = Repo.reload!(orb)
+    assert paused.state == :paused
+    assert {:error, :allowance_exhausted} = Sandboxes.resume(paused)
+  end
+
+  test "rejected proof pauses only unverified hosted free Orbs", %{account: account} do
+    stub(Sandboxes, :exec_running, fn _, _, _ -> {:ok, %{exit_code: 0, stdout: "invalid"}} end)
+    stub(Tuist.OIDC, :amp_creator, fn _, _ -> {:error, :invalid_token} end)
+    stub(Sentry, :capture_message, fn _, _ -> {:ok, "event"} end)
+    expect(Nodes, :call, fn "node-a", "pause", _, _ -> {:ok, %{}} end)
+
+    for {hosted, plan, creator, state} <- [
+          {true, :air, nil, :paused},
+          {true, :air, "verified", :running},
+          {true, :pro, nil, :running},
+          {false, :air, nil, :running}
+        ] do
+      stub(Environment, :tuist_hosted?, fn -> hosted end)
+      stub(Billing, :effective_plan, fn _ -> plan end)
+
+      orb =
+        [account: account, amp_orb_id: "amp-#{Ecto.UUID.generate()}", node_name: "node-a"]
+        |> sandbox_fixture()
+        |> Ecto.Changeset.change(amp_creator_user_id: creator)
+        |> Repo.update!()
+
+      assert {:cancel, :invalid_creator_proof} = perform_job(CaptureAmpCreatorWorker, %{sandbox_id: orb.id})
+      assert Repo.reload!(orb).state == state
+    end
+  end
+
+  test "the sweep enforces verification per Orb even if capture never ran", %{account: account} do
+    stub(Environment, :tuist_hosted?, fn -> true end)
+    stub(Billing, :effective_plan, fn _ -> :air end)
+    old = DateTime.add(DateTime.utc_now(), -61, :minute)
+
+    expired =
+      sandbox_fixture(account: account, amp_orb_id: "amp-#{Ecto.UUID.generate()}", node_name: "node-a", inserted_at: old)
+
+    booting = sandbox_fixture(account: account, amp_orb_id: "amp-#{Ecto.UUID.generate()}")
+    plain = sandbox_fixture(account: account, inserted_at: old)
+
+    expect(Nodes, :call, fn "node-a", "pause", %{sandbox_id: id}, _ ->
+      assert id == expired.id
+      {:ok, %{}}
+    end)
+
+    Sandboxes.pause_spent_sandboxes()
+    assert Repo.reload!(expired).state == :paused
+    assert Repo.reload!(booting).state == :running
+    assert Repo.reload!(plain).state == :running
   end
 
   describe "the free tier" do

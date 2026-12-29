@@ -223,6 +223,7 @@ defmodule Tuist.Sandboxes.AmpOrbsTest do
              })
 
     assert id == sandbox.id
+    assert_enqueued(worker: CaptureAmpCreatorWorker, args: %{sandbox_id: id})
   end
 
   test "passes the Tuist URL and the Node's site-local cache endpoint but no Tuist credential", %{account: account} do

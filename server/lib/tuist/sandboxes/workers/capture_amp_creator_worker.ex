@@ -27,7 +27,18 @@ defmodule Tuist.Sandboxes.Workers.CaptureAmpCreatorWorker do
     case Repo.get(Sandbox, id) do
       %Sandbox{amp_orb_id: "amp-" <> uuid, state: :running} = sandbox
       when is_nil(sandbox.amp_creator_user_id) or is_nil(sandbox.amp_creator_email) ->
-        capture(sandbox, "T-" <> uuid, job)
+        result = capture(sandbox, "T-" <> uuid, job)
+
+        # Email enrichment can fail after the creator has already been verified.
+        if is_nil(sandbox.amp_creator_user_id) do
+          case result do
+            {:cancel, _} -> Sandboxes.enforce_amp_allowance(sandbox, :capture_failed)
+            {:error, _} when job.attempt >= job.max_attempts -> Sandboxes.enforce_amp_allowance(sandbox, :capture_failed)
+            _ -> :ok
+          end
+        end
+
+        result
 
       _ ->
         :ok
@@ -75,17 +86,24 @@ defmodule Tuist.Sandboxes.Workers.CaptureAmpCreatorWorker do
   defp capture(sandbox, thread_id, job) do
     # The guest's existing Amp workload identity signs the proof. Never accept
     # arbitrary guest output as a user ID, persist the JWT, or log its output.
-    # macOS bootstrap installs in ~/.amp/bin, outside the exec bridge's PATH.
-    command = [
-      "/bin/sh",
-      "-c",
-      ~S(export PATH="$HOME/.amp/bin:$PATH"; exec amp "$@"),
-      "sh",
-      "orb",
-      "id-token",
-      "--audience",
-      @audience
-    ]
+    # Use the image binary on Linux and only known bootstrap locations on macOS.
+    args = ["orb", "id-token", "--audience", @audience]
+
+    command =
+      case sandbox.platform do
+        :linux ->
+          ["/usr/local/bin/amp" | args]
+
+        :darwin ->
+          script = ~S"""
+          for bin in "$HOME/.amp/bin/amp" /opt/homebrew/bin/amp /usr/local/bin/amp; do
+            if [ -x "$bin" ]; then exec "$bin" "$@"; fi
+          done
+          exit 127
+          """
+
+          ["/bin/sh", "-c", script, "sh" | args]
+      end
 
     with {:ok, %{exit_code: 0, stdout: token}} <- Sandboxes.exec_running(sandbox, command, timeout_ms: 10_000),
          {:ok, creator} <- OIDC.amp_creator(String.trim(token), @audience),

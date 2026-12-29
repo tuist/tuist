@@ -2999,7 +2999,7 @@ defmodule Tuist.Sandboxes do
         as: :sandbox,
         where: s.state == :running and s.purpose == :agent and not s.simulator_host and not is_nil(s.account_id),
         where: ^not_thread(),
-        select: struct(s, [:id, :account_id, :running_since, :state, :amp_creator_user_id])
+        select: struct(s, [:id, :account_id, :running_since, :state, :amp_creator_user_id, :amp_orb_id, :inserted_at])
       )
       |> Repo.all()
       |> Repo.preload(account: :subscriptions)
@@ -3013,7 +3013,11 @@ defmodule Tuist.Sandboxes do
   # Running Orbs claim their creator's month (`FreeCompute` `:claim`).
   defp pause_spent_runs(account, runs) do
     runs
-    |> Enum.group_by(& &1.amp_creator_user_id)
+    |> Enum.group_by(fn
+      # Unverified Orbs have individual deadlines. Plain sandboxes have none.
+      %{amp_creator_user_id: creator, amp_orb_id: id} when creator in [nil, ""] -> {:unverified, id}
+      sandbox -> sandbox.amp_creator_user_id
+    end)
     |> Enum.each(fn {_creator, [first | _] = group} ->
       if FreeCompute.refused?(FreeCompute.state(account, first, :claim)),
         do: Enum.each(group, &stop_run(&1, @spent_note))
@@ -3021,22 +3025,22 @@ defmodule Tuist.Sandboxes do
   end
 
   @doc """
-  Claims a running Orb's creator allowance for its account once the creator
-  is captured, and pauses the Orb when `FreeCompute` refuses it.
+  Checks a running Orb after creator capture succeeds or fails permanently,
+  and pauses the Orb when `FreeCompute` refuses it.
   """
-  def enforce_amp_allowance(%Sandbox{} = sandbox) do
+  def enforce_amp_allowance(%Sandbox{} = sandbox, mode \\ :claim) do
     with %Account{} = account <- Repo.get(Account, sandbox.account_id),
-         true <- FreeCompute.refused?(FreeCompute.state(account, sandbox, :claim)) do
+         true <- FreeCompute.refused?(FreeCompute.state(account, sandbox, mode)) do
       stop_run(sandbox, @spent_note)
     end
   end
 
-  defp stop_run(%Sandbox{id: id, running_since: since}, note) do
+  defp stop_run(%Sandbox{id: id, running_since: since, amp_creator_user_id: creator}, note) do
     with_sandbox_lock(
       id,
       fn ->
         with_fresh(id, fn
-          %Sandbox{state: :running, running_since: ^since} = sandbox ->
+          %Sandbox{state: :running, running_since: ^since, amp_creator_user_id: ^creator} = sandbox ->
             Commands.cancel_expired(sandbox, note)
             do_pause(sandbox, force: true)
 
