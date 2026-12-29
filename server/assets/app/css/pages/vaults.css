@@ -156,7 +156,10 @@
   gap: var(--noora-spacing-8);
 }
 
-:is(#account-vaults-settings [data-part="activity-table"], #account-vault-settings [data-part="activity-card-section"]) {
+:is(
+  #account-vaults-settings [data-part="activity-table"],
+  #account-vault-settings [data-part="activity-card-section"]
+) {
   & > :is([data-part="filters"], [data-part="active-filters"]) {
     display: flex;
     flex-direction: row;
