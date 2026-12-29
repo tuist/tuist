@@ -556,6 +556,30 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
     assert byte_size(har) == size
     assert %{"log" => %{"entries" => entries}} = JSON.decode!(har)
     assert Enum.map(entries, & &1["request"]["url"]) == for(i <- 1..1200, do: "https://api.test/items/#{i}")
+
+    # Older recorders kept credentials and omitted the capture mode on pending requests.
+    url = "https://user:secret@example.com:8443/@me?q=*"
+    clean = "https://example.com:8443/@me?q=*"
+    request = %{"method" => "GET", "url" => url, "started_at" => 1_766_400_000_000}
+
+    File.write!(log, [
+      JSON.encode!(Map.merge(request, %{"t" => "s", "id" => "pending"})),
+      "\n",
+      JSON.encode!(Map.merge(request, %{"t" => "e", "id" => "metadata", "full" => false})),
+      "\n",
+      JSON.encode!(Map.merge(request, %{"t" => "e", "id" => "full", "full" => true})),
+      "\n"
+    ])
+
+    assert {:ok, %{requests: records}} = Query.run({:simulator, :network_requests}, account, args)
+    assert Enum.map(records, & &1.url) == [clean, clean, url]
+
+    assert {:ok, %{url: ^clean}} =
+             Query.run({:simulator, :network_request}, account, Map.put(args, "request_id", "metadata"))
+
+    assert {:ok, _} = Query.run({:simulator, :network_har}, account, args)
+    entries = JSON.decode!(File.read!(Path.join(home, "uploaded.har")))["log"]["entries"]
+    assert Enum.map(entries, & &1["request"]["url"]) == [clean, url]
   end
 
   test "the simulated world and settings reach only the simulator's own device, with checked values as environment" do

@@ -18,7 +18,7 @@
 // directory switch what it records, checked for every request: `paused` stops
 // recording, and `full` keeps headers and bodies (bodies up to 1 MB each, in
 // `bodies/<id>.req` and `bodies/<id>.res`). With
-// `full` absent it keeps the method, the URL with its query values hidden, the
+// `full` absent it keeps the method, the redacted URL, the
 // status, the timing and the sizes. Authorization and cookie headers are always
 // hidden.
 #import <Foundation/Foundation.h>
@@ -78,19 +78,20 @@ static NSArray *headerPairs(NSDictionary *headers) {
   return pairs;
 }
 
-// The URL with each query value replaced by `*`, keys kept, and no fragment,
-// which can hold a token, such as an OAuth redirect's.
-static NSString *withoutQueryValues(NSURL *url) {
+// Keep query keys, but omit credentials, query values and fragments.
+static NSString *metadataURL(NSURL *url) {
   NSURLComponents *c = [NSURLComponents componentsWithURL:url resolvingAgainstBaseURL:NO];
+  c.password = nil;
+  c.user = nil;
   c.fragment = nil;
-  if (!c.percentEncodedQuery.length) return c.URL.absoluteString ?: url.absoluteString;
+  if (!c.percentEncodedQuery.length) return c.URL.absoluteString ?: @"";
   NSMutableArray *items = [NSMutableArray array];
   for (NSString *part in [c.percentEncodedQuery componentsSeparatedByString:@"&"]) {
     NSRange eq = [part rangeOfString:@"="];
     [items addObject:eq.location == NSNotFound ? part : [[part substringToIndex:eq.location] stringByAppendingString:@"=*"]];
   }
   c.percentEncodedQuery = [items componentsJoinedByString:@"&"];
-  return c.URL.absoluteString ?: url.absoluteString;
+  return c.URL.absoluteString ?: @"";
 }
 
 // Keeps a body as `bodies/<id>.<kind>` beside the log, at most 1 MB of it.
@@ -196,7 +197,8 @@ static TNRecorder *recorderFor(NSURLSessionTask *task) {
     @"id" : self.recordId,
     @"app" : gApp,
     @"method" : self.request.HTTPMethod ?: @"GET",
-    @"url" : self.full ? self.request.URL.absoluteString : withoutQueryValues(self.request.URL),
+    @"url" : self.full ? self.request.URL.absoluteString : metadataURL(self.request.URL),
+    @"full" : @(self.full),
     @"started_at" : msSince1970(self.start)
   });
   self.replay = [replaySession() dataTaskWithRequest:request];
@@ -219,7 +221,7 @@ static TNRecorder *recorderFor(NSURLSessionTask *task) {
     @"id" : self.recordId,
     @"app" : gApp,
     @"method" : self.request.HTTPMethod ?: @"GET",
-    @"url" : self.full ? self.request.URL.absoluteString : withoutQueryValues(self.request.URL),
+    @"url" : self.full ? self.request.URL.absoluteString : metadataURL(self.request.URL),
     @"started_at" : msSince1970(self.start),
     @"duration_ms" : span(self.start, [NSDate date]),
     @"status" : @(response.statusCode),

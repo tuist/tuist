@@ -935,6 +935,18 @@ defmodule Tuist.Sandboxes.Devices do
   def flags():
       return {"paused": os.path.exists(os.path.join(d, "paused")), "full": os.path.exists(os.path.join(d, "full"))}
 
+  def read_record(line):
+      record = json.loads(line)
+      # Older recorders kept URL credentials and did not mark pending requests as full.
+      if record.get("full") is not True and "@" in record.get("url", ""):
+          try:
+              url = urllib.parse.urlsplit(record["url"])
+              if "@" in url.netloc:
+                  record["url"] = url._replace(netloc=url.netloc.rsplit("@", 1)[1]).geturl()
+          except ValueError:
+              record["url"] = ""
+      return record
+
   def records():
       if not os.path.exists(log):
           return []
@@ -942,7 +954,7 @@ defmodule Tuist.Sandboxes.Devices do
           out = []
           for line in f:
               try:
-                  out.append(json.loads(line))
+                  out.append(read_record(line))
               except ValueError:
                   pass
           return out
@@ -1017,7 +1029,7 @@ defmodule Tuist.Sandboxes.Devices do
                   if not line.endswith(b"\\n"):
                       break
                   try:
-                      event = json.loads(line)
+                      event = read_record(line)
                   except ValueError:
                       offset += len(line)
                       continue
@@ -1124,7 +1136,7 @@ defmodule Tuist.Sandboxes.Devices do
               sys.stdout.write('{"log": ' + json.dumps(head)[:-1] + ', "entries": [')
               for index, (at, _) in enumerate(kept):
                   f.seek(at)
-                  sys.stdout.write((", " if index else "") + json.dumps(entry(json.loads(f.readline()))))
+                  sys.stdout.write((", " if index else "") + json.dumps(entry(read_record(f.readline()))))
               print("]}}")
       else:
           print(json.dumps({"log": {"version": "1.2", "creator": {"name": "Tuist", "version": "1"}, "entries": []}}))
