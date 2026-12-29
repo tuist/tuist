@@ -985,3 +985,14 @@ ipv4OptionsTcpDrop:
   imagePullPolicy: IfNotPresent
   table: tuist_ipopts
   reconcileIntervalSeconds: 30
+
+# Refuses setsockopt(SOL_TCP, TCP_ULP) on every Linux node, so nothing can
+# attach kernel TLS to a socket (CVE-2026-145930). Managed clusters only. See
+# templates/ktls-guard.yaml and infra/ktls-guard.
+ktlsGuard:
+  enabled: false
+  # ghcr.io/tuist/ktls-guard, published by .github/workflows/ktls-guard-image.yml.
+  # Pin by digest.
+  image: ""
+  imagePullPolicy: IfNotPresent
+  intervalSeconds: 30

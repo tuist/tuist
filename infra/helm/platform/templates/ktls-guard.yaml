@@ -1,0 +1,85 @@
+{{- /*
+Refuses setsockopt(SOL_TCP, TCP_ULP) on every Linux node, so no process can
+attach kernel TLS to a socket (CVE-2026-145930, "DirtyWrap": kTLS lets an
+unprivileged process write into page cache pages of a file it can only read;
+Ubuntu 24.04's 6.8 kernels carry no fix). The pod attaches an fmod_ret BPF
+program to security_socket_setsockopt and holds it: the program detaches when
+the process exits, so deleting the pod or the release restores the node. The
+module itself cannot be blacklisted: bonding and mlx5_core depend on it. See
+infra/ktls-guard.
+
+A surged pod attaches its own program before the old one goes, and is Ready
+only once its program holds, so a rollout leaves no gap.
+
+This file is shared with infra/helm/rack-cache-gateways through a symlink. The
+platform release is waited on, so it renders for every Linux node except a
+rack's; rack-cache-gateways, which nothing waits on, renders for rack nodes.
+*/ -}}
+{{- with .Values.ktlsGuard }}
+{{- if .enabled }}
+{{- $rack := eq $.Chart.Name "rack-cache-gateways" }}
+{{- $name := ternary "tuist-ktls-guard-rack" "tuist-ktls-guard" $rack }}
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: {{ $name }}
+  namespace: kube-system
+  labels:
+    app.kubernetes.io/name: {{ $name }}
+    app.kubernetes.io/component: node-hardening
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ $name }}
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ $name }}
+        app.kubernetes.io/component: node-hardening
+    spec:
+      priorityClassName: system-node-critical
+      terminationGracePeriodSeconds: 10
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      nodeSelector:
+        kubernetes.io/os: linux
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: node.cluster.x-k8s.io/instance-type
+                    operator: {{ ternary "In" "NotIn" $rack }}
+                    values: ["rack"]
+      tolerations:
+        - operator: Exists
+      containers:
+        - name: guard
+          image: {{ required "ktlsGuard.image is required when ktlsGuard.enabled" .image | quote }}
+          imagePullPolicy: {{ .imagePullPolicy | quote }}
+          args:
+            - -interval={{ .intervalSeconds }}s
+          securityContext:
+            # CAP_BPF and CAP_PERFMON load and attach the tracing program;
+            # privileged is the configuration qualified on staging.
+            privileged: true
+            runAsUser: 0
+          readinessProbe:
+            exec:
+              command: ["/usr/local/bin/ktls-guard", "ready"]
+            periodSeconds: 2
+          resources:
+            requests:
+              cpu: 1m
+              memory: 32Mi
+            limits:
+              # Resolving the attach target parses the kernel's BTF; 24 MB
+              # peak on Ubuntu 6.8.0-155.
+              memory: 96Mi
+{{- end }}
+{{- end }}

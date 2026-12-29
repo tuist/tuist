@@ -20,6 +20,7 @@ Platform-level Helm umbrella chart installed **once per Kubernetes cluster** tha
 | `clusterPortsHostPolicy` | Cilium host policy that drops VXLAN (8472/udp), cilium-health (4240/tcp), Hubble (4244/tcp), the kubelet (10250/tcp), ingress-nginx health/metrics (10254/tcp), the Cilium agent, Hubble, operator and Envoy metrics (9962-9965/tcp) and node-exporter (9100/tcp) from sources outside the cluster |
 | `ipv4OptionsTcpDrop` | Host-network DaemonSet that drops incoming IPv4 TCP packets carrying IP options (CVE-2026-98432) in a nftables table of its own; rack nodes get it from `infra/helm/rack-cache-gateways` |
 | `disableMultipathTCP` | Managed-only DaemonSet that sets `net.mptcp.enabled = 0` in every Linux node's host network namespace and persists it in `/etc/sysctl.d`. Listeners opened before it ran stay MPTCP until their process restarts; rack nodes get it from `infra/helm/rack-cache-gateways` |
+| `ktlsGuard` | Managed-only DaemonSet that refuses `setsockopt(SOL_TCP, TCP_ULP)` host-wide with an fmod_ret BPF program on `security_socket_setsockopt`, so nothing can attach kernel TLS (CVE-2026-145930). Deleting it detaches the program; rack nodes get it from `infra/helm/rack-cache-gateways`. See `infra/ktls-guard` |
 
 ## Workload etcd maintenance
 

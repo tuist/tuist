@@ -10,3 +10,5 @@ ipv4OptionsTcpDrop:
   enabled: false
 disableMultipathTCP:
   enabled: false
+ktlsGuard:
+  enabled: false

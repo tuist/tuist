@@ -1,0 +1,89 @@
+name: kTLS Guard Image
+
+# Tests and builds ktls-guard (infra/ktls-guard/), the node-hardening
+# DaemonSet that refuses setsockopt(SOL_TCP, TCP_ULP) for CVE-2026-145930.
+# Pushes ghcr.io/tuist/ktls-guard:sha-<git-sha> outside pull requests; the
+# platform chart pins the image by digest (ktlsGuard.image).
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - infra/ktls-guard/**
+      - .github/workflows/ktls-guard-image.yml
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - infra/ktls-guard/**
+      - .github/workflows/ktls-guard-image.yml
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: tuist/ktls-guard
+
+jobs:
+  test:
+    if: github.repository == 'tuist/tuist' && (github.event.pull_request.draft == false || github.event_name != 'pull_request')
+    runs-on: tuist-linux
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: infra/ktls-guard/go.mod
+          cache-dependency-path: infra/ktls-guard/go.sum
+      # TestGuard attaches the program only where it can (root, BTF,
+      # fmod_ret); a runner's Kata guest skips it. It was run on staging.
+      - name: Test
+        working-directory: infra/ktls-guard
+        run: go test ./...
+      - name: Vet
+        working-directory: infra/ktls-guard
+        run: go vet ./...
+      # The probe must keep building for 386: that build is how a node is
+      # checked against the compat setsockopt path.
+      - name: Build 386 probe
+        working-directory: infra/ktls-guard
+        run: GOARCH=386 CGO_ENABLED=0 go build -o /dev/null ./cmd/ktls-probe
+
+  # Builds on every run; pushes to ghcr only outside pull_request events,
+  # which also keeps fork PRs away from the registry.
+  build:
+    needs: test
+    if: github.repository == 'tuist/tuist' && github.event_name != 'pull_request'
+    runs-on: tuist-linux-publish
+    permissions:
+      contents: read
+      packages: write
+    steps: &build-steps
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3.7.0
+        with:
+          cache-image: false
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        if: github.event_name != 'pull_request'
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: .
+          file: infra/ktls-guard/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:sha-${{ github.sha }}
+          cache-from: type=registry,ref=ghcr.io/tuist/ktls-guard:buildcache-v2
+          cache-to: ${{ github.ref == 'refs/heads/main' && 'type=registry,ref=ghcr.io/tuist/ktls-guard:buildcache-v2,mode=max,ignore-error=true' || '' }}
+
+  # The same steps on a pull request, without a token that can publish.
+  build-pr:
+    needs: test
+    if: github.repository == 'tuist/tuist' && github.event_name == 'pull_request'
+    runs-on: tuist-linux
+    steps: *build-steps
