@@ -17,7 +17,7 @@
       />
     </.sidebar>
     <div class="layout__content layout__content--account">
-      <div id="user-settings" data-layout="compact">
+      <div id="user-settings">
         <h1 data-part="title">{@page_title}</h1>
         <.alert
           :if={@flash_message}
@@ -343,7 +343,7 @@
               {dgettext("dashboard_account", "Delete account")}
             </span>
             <span data-part="subtitle">
-              {deletion_warning(@current_user.account)}
+              {dgettext("dashboard_account", "This action cannot be undone.")}
             </span>
           </div>
           <div data-part="content">
@@ -356,6 +356,7 @@
               <.modal
                 id="delete-user-modal"
                 title={dgettext("dashboard_account", "Delete your account?")}
+                description={deletion_warning(@current_user.account)}
                 header_size="large"
                 on_dismiss="close-delete-user-modal"
               >
@@ -369,12 +370,6 @@
                 </:trigger>
                 <.content_divider />
                 <div data-part="content">
-                  <.alert
-                    status="warning"
-                    type="secondary"
-                    size="small"
-                    title={deletion_warning(@current_user.account)}
-                  />
                   <.text_input
                     label={
                       dgettext("dashboard_account", "Enter %{name} to confirm",

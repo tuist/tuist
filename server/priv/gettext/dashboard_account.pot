@@ -112,7 +112,7 @@ msgstr ""
 #: lib/tuist_web/live/organization_ai_settings_live.html.heex:563
 #: lib/tuist_web/live/organization_ai_settings_live.html.heex:677
 #: lib/tuist_web/live/organization_ai_settings_live.html.heex:782
-#: lib/tuist_web/live/user_settings_live.html.heex:395
+#: lib/tuist_web/live/user_settings_live.html.heex:390
 #: lib/tuist_web/live/vault_live.ex:191
 #: lib/tuist_web/live/vault_live.ex:274
 #: lib/tuist_web/live/vault_live.ex:403
@@ -228,7 +228,7 @@ msgstr ""
 #: lib/tuist_web/live/account_settings_live.ex:508
 #: lib/tuist_web/live/account_settings_live.ex:520
 #: lib/tuist_web/live/account_settings_live.html.heex:190
-#: lib/tuist_web/live/user_settings_live.html.heex:403
+#: lib/tuist_web/live/user_settings_live.html.heex:398
 #: lib/tuist_web/live/vault_live.ex:171
 #: lib/tuist_web/live/vault_live.ex:199
 #: lib/tuist_web/live/vault_live.ex:317
@@ -237,7 +237,7 @@ msgid "Delete"
 msgstr ""
 
 #: lib/tuist_web/live/user_settings_live.html.heex:343
-#: lib/tuist_web/live/user_settings_live.html.heex:364
+#: lib/tuist_web/live/user_settings_live.html.heex:365
 #, elixir-autogen, elixir-format
 msgid "Delete account"
 msgstr ""
@@ -784,6 +784,7 @@ msgid "Tailored agreements to meet your specific needs"
 msgstr ""
 
 #: lib/tuist_web/live/account_settings_live.html.heex:132
+#: lib/tuist_web/live/user_settings_live.html.heex:346
 #, elixir-autogen, elixir-format
 msgid "This action cannot be undone."
 msgstr ""
@@ -915,7 +916,7 @@ msgid "User"
 msgstr ""
 
 #: lib/tuist_web/live/account_settings_live.ex:284
-#: lib/tuist_web/live/user_settings_live.html.heex:386
+#: lib/tuist_web/live/user_settings_live.html.heex:381
 #, elixir-autogen, elixir-format
 msgid "Username"
 msgstr ""
@@ -5222,7 +5223,7 @@ msgstr ""
 msgid "Deleting your account permanently deletes your personal projects and any previews you published in other workspaces."
 msgstr ""
 
-#: lib/tuist_web/live/user_settings_live.html.heex:380
+#: lib/tuist_web/live/user_settings_live.html.heex:375
 #, elixir-autogen, elixir-format
 msgid "Enter %{name} to confirm"
 msgstr ""

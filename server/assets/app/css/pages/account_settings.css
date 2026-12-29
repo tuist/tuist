@@ -254,10 +254,6 @@
   }
 }
 
-#user-settings > [data-part="delete-user-card-section"] > [data-part="content"] {
-  flex-shrink: 0;
-}
-
 @media (max-width: 1024px) {
   #personal-sidebar {
     display: block;
@@ -276,24 +272,6 @@
       gap: var(--noora-spacing-2);
       padding-inline: var(--noora-spacing-2);
       height: auto;
-    }
-  }
-}
-
-@media (max-width: 768px) {
-  #user-settings > [data-part="dashboard-language-card-section"],
-  #user-settings > [data-part="delete-user-card-section"],
-  #user-settings > [data-part="rename-card-section"] {
-    flex-direction: column;
-    align-items: stretch;
-
-    & > [data-part="header"] {
-      padding-bottom: var(--noora-spacing-3);
-    }
-
-    & > [data-part="content"] {
-      padding-top: 0;
-      width: auto;
     }
   }
 }

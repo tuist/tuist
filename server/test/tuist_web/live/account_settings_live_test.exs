@@ -125,10 +125,8 @@ defmodule TuistWeb.AccountSettingsLiveTest do
     refute has_element?(view, "#rename-account")
     refute has_element?(view, "#two-factor-settings")
 
-    for selector <- ["[data-part='delete-user-card-section'] [data-part='subtitle']", "#delete-user-modal-portal"] do
-      assert has_element?(view, selector, "your organization #{user.account.name}")
-      assert has_element?(view, selector, "previews you published in other workspaces")
-    end
+    assert has_element?(view, "#delete-user-modal", "your organization #{user.account.name}")
+    assert has_element?(view, "#delete-user-modal", "previews you published in other workspaces")
 
     render_hook(view, "rename_account", %{"account" => %{"name" => "forged"}})
     assert Accounts.get_account_from_user(user).name == user.account.name
