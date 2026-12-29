@@ -63,8 +63,8 @@
     & > [data-part="heading"] {
       display: flex;
       flex-wrap: wrap;
-      align-items: center;
       justify-content: space-between;
+      align-items: center;
       gap: var(--noora-spacing-4);
     }
 
@@ -526,9 +526,9 @@
   & > [data-part="pagination-control"] {
     display: flex;
     flex-direction: column;
-    gap: var(--noora-spacing-5);
     justify-content: center;
     align-items: center;
+    gap: var(--noora-spacing-5);
     padding: var(--noora-spacing-9) var(--noora-spacing-8);
     /* 32px above/below the group, in a 96px-tall box per the comp (a min, so
        it grows instead of clipping if the group ever wraps). */
