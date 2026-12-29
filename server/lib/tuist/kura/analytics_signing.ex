@@ -14,6 +14,11 @@ defmodule Tuist.Kura.AnalyticsSigning do
   which kind of key signed it (`tuist_kura_analytics_webhooks_verified_count`):
   set the flag only once `key="fleet"` stays at zero, because Kura retries a
   refused batch indefinitely.
+
+  Each request's log line also names the fleet key it was signed with, or its
+  tenant key derived from (`webhook_key_id`, such as `fleet/cache_api_key` or
+  `tenant/kura:1a2b3c4d5e6f`): `cache_api_key` for the legacy cache service's
+  `CACHE_API_KEY`, otherwise the first 12 hex digits of the key's SHA-256.
   """
   import Ecto.Query
 
@@ -44,12 +49,13 @@ defmodule Tuist.Kura.AnalyticsSigning do
   """
   def webhook_secrets(%Plug.Conn{body_params: params}) do
     fleet_keys = Environment.cache_webhook_secrets()
+    legacy = legacy_key()
 
     tenant_keys =
       case fleet_keys != [] and named_account(params) do
         account when is_map(account) ->
           tenant = Identity.tenant_id(account)
-          Enum.map(fleet_keys, &{"tenant", tenant_key(&1, tenant)})
+          Enum.map(fleet_keys, &{"tenant", tenant_key(&1, tenant), "tenant/" <> key_id(&1, legacy)})
 
         _ ->
           []
@@ -58,7 +64,24 @@ defmodule Tuist.Kura.AnalyticsSigning do
     if Environment.kura_analytics_tenant_keys_only?() do
       tenant_keys
     else
-      tenant_keys ++ Enum.map(fleet_keys, &{"fleet", &1})
+      tenant_keys ++ Enum.map(fleet_keys, &{"fleet", &1, "fleet/" <> key_id(&1, legacy)})
+    end
+  end
+
+  defp legacy_key do
+    case Environment.cache_api_key() do
+      key when is_binary(key) -> String.trim(key)
+      _ -> nil
+    end
+  end
+
+  # Trimmed, as Kura's keys are, so a stored value with stray whitespace still
+  # reads as the legacy key.
+  defp key_id(fleet_key, legacy) do
+    if String.trim(fleet_key) == legacy do
+      "cache_api_key"
+    else
+      "kura:" <> (:sha256 |> :crypto.hash(fleet_key) |> Base.encode16(case: :lower) |> binary_part(0, 12))
     end
   end
 

@@ -274,6 +274,7 @@ defmodule Tuist.Application do
         :feature_flag_actor_id,
         :operator_grant_jti,
         :operator_grant_sub,
+        :webhook_key_id,
         :atlas_operator_email,
         :atlas_operator_read_account_id,
         :method,

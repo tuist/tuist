@@ -129,6 +129,13 @@ defmodule TuistWeb.Plugs.WebhookPlug do
         :telemetry.execute(@signature_verified_event, %{count: 1}, %{webhook: conn.request_path, key: label})
         handle_verified_webhook(conn, module)
 
+      {label, _secret, key_id} ->
+        :telemetry.execute(@signature_verified_event, %{count: 1}, %{webhook: conn.request_path, key: label})
+        # Which key signed the request, on its request line, so a leaked key's
+        # use can be told apart from its owner's.
+        Logger.metadata(webhook_key_id: key_id)
+        conn |> assign(:webhook_key_id, key_id) |> handle_verified_webhook(module)
+
       _secret ->
         handle_verified_webhook(conn, module)
     end
@@ -146,7 +153,10 @@ defmodule TuistWeb.Plugs.WebhookPlug do
 
   # A list accepts a signature made with any of its secrets, so a sender's key
   # can be rotated, or several senders keep keys of their own. An entry may be
-  # `{label, secret}`: the label of the one that verified is counted.
+  # `{label, secret}`, whose label is counted when it verifies, or
+  # `{label, secret, key_id}`, whose key ID is also assigned as
+  # `:webhook_key_id` and logged. The label is a metric tag, so keep it to a
+  # few values; the key ID names one key.
   defp checked_secret(secret, conn) when is_binary(secret), do: {:ok, secret, conn}
   defp checked_secret([], _conn), do: {:error, "no secret"}
 
@@ -158,6 +168,8 @@ defmodule TuistWeb.Plugs.WebhookPlug do
 
   defp secret_entry?(secret) when is_binary(secret), do: true
   defp secret_entry?({label, secret}) when is_binary(label) and is_binary(secret), do: true
+
+  defp secret_entry?({label, secret, key_id}) when is_binary(label) and is_binary(secret) and is_binary(key_id), do: true
   defp secret_entry?(_entry), do: false
 
   defp handle_verified_webhook(conn, module) do
@@ -193,6 +205,7 @@ defmodule TuistWeb.Plugs.WebhookPlug do
     |> List.wrap()
     |> Enum.find(fn
       {_label, secret} -> verify_signature(payload, secret, signature, signature_prefix)
+      {_label, secret, _key_id} -> verify_signature(payload, secret, signature, signature_prefix)
       secret -> verify_signature(payload, secret, signature, signature_prefix)
     end)
   end

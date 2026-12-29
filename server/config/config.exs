@@ -358,6 +358,8 @@ config :logger, :console,
     # Operator project-access grant (forensic join key for the audit trail)
     :operator_grant_jti,
     :operator_grant_sub,
+    # Which key verified a signed Kura analytics webhook
+    :webhook_key_id,
     # LiveView an operator opened under a grant (socket navigations have no
     # request line of their own)
     :live_view,

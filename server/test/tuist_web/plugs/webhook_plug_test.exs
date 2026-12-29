@@ -455,4 +455,37 @@ defmodule TuistWeb.Plugs.WebhookPlugTest do
       assert WebhookPlug.call(conn, empty).status == 403
     end
   end
+
+  describe "call/2 with key IDs" do
+    test "assigns and logs the ID of the key that verified the request, and only on success" do
+      payload = ~s({"event": "cache"})
+
+      options =
+        WebhookPlug.init(
+          at: "/webhooks/cache",
+          secret: fn -> [{"fleet", "old-key", "fleet/old"}, {"fleet", "new-key", "fleet/new"}] end,
+          handler: TestHandler,
+          signature_header: "x-cache-signature"
+        )
+
+      conn = webhook_request(:post, "/webhooks/cache", payload, "new-key", "x-cache-signature")
+      result = WebhookPlug.call(conn, options)
+
+      assert result.status == 200
+      assert result.assigns.webhook_key_id == "fleet/new"
+      assert Logger.metadata()[:webhook_key_id] == "fleet/new"
+
+      Logger.reset_metadata()
+      conn = webhook_request(:post, "/webhooks/cache", payload, "other-key", "x-cache-signature")
+      result = WebhookPlug.call(conn, options)
+
+      assert result.status == 403
+      refute Map.has_key?(result.assigns, :webhook_key_id)
+      assert Logger.metadata()[:webhook_key_id] == nil
+
+      malformed = WebhookPlug.init(Keyword.put(options, :secret, fn -> [{"fleet", "new-key", nil}] end))
+      conn = webhook_request(:post, "/webhooks/cache", payload, "new-key", "x-cache-signature")
+      assert WebhookPlug.call(conn, malformed).status == 403
+    end
+  end
 end
