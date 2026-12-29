@@ -143,7 +143,7 @@ As Tuist 4 marked a significant milestone in the project's history, we took the 
 
 In this new logo, Matthew skillfully preserved Tuist's identity through the choice of colors and the iconic shell, while also incorporating elements that give it a distinct developer tooling feel. The result is truly impressive, and we couldn't be happier with the outcome. If you're in need of a design for your app icon, we wholeheartedly recommend Matthew. It was an incredible experience collaborating with him.
 
-<img src="/logos/logo.png" width="200" height="200"/>
+<img src="/marketing/images/blog/2024/02/07/logo.png" alt="Tuist 4 app icon with a wrench over a purple shell" width="200" height="200" style="max-width: 200px; margin-inline: auto;"/>
 
 ## Strengthening our partnership with Codemagic
 
