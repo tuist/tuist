@@ -170,7 +170,7 @@ paths = [".build"]
 
 ### Секреты сборки {#secrets}
 
-Приватным пакетам Swift и репозиториям CocoaPods требуются учетные данные. Сохраните их как <.localized_link href="/guides/features/remote-builds#secrets">секреты сборки</.localized_link> аккаунта. Сборка получит их в виде переменных окружения, и вы сможете использовать их в скрипте подготовки, например, чтобы предоставить Git доступ к приватным пакетам:
+Приватные Swift-пакеты и репозитории CocoaPods требуют учетных данных. Сохраните их как <.localized_link href="/guides/features/remote-builds#secrets">секреты</.localized_link> учетной записи и разрешите удаленным сборкам проекта использовать их. Сборка получает их в виде переменных окружения, которые может прочитать скрипт подготовки, например, чтобы предоставить Git доступ к приватным пакетам:
 
 ```bash
 git config --global url."https://x-access-token:${GITHUB_TOKEN}@github.com/".insteadOf "https://github.com/"

@@ -278,6 +278,8 @@ tuist account tokens create account-handle \
 | `account:runners:read` | ランナージョブ、ワークフロー、プロファイル、およびボリュームを読み取る |
 | `account:runners:write` | ランナープロファイルを管理し、ランナーボリュームを削除 |
 | `account:sandboxes:write` | サンドボックスを作成し、アカウントメンバーのようにその中でコマンドを実行 |
+| `account:secrets:read` | アカウントの<.localized_link href="/guides/features/remote-builds#secrets">ボルト</.localized_link>、シークレット、それらの受信先、およびログを一覧表示できます。値自体は表示されません。 |
+| `account:secrets:write` | アカウントのボルトの作成と削除、シークレットの値の変更と削除、ボルトの連携解除ができます。シークレットの追加やボルトの連携は、サインイン済みのユーザーのみ可能です。 |
 | `project:previews:read` | プレビューをダウンロード |
 | `project:previews:write` | プレビューをアップロード |
 | `project:admin:read` | プロジェクトとその設定を読み取る |

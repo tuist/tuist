@@ -72,7 +72,8 @@ Los pasos de perfil indexados de Bazel incluyen tiempos nulos por acción para l
 | Metadatos de identidad persistentes de tareas, acciones, módulos y archivos | 365 días sin una observación |
 | Registros de trabajos del runner, registros archivados del runner y métricas de la máquina de trabajos del runner | 90 días |
 | Código fuente subido para una compilación remota (`tuist xcodebuild --remote`): el commit y los cambios no confirmados | Hasta que finalice la compilación, como máximo unas 26 horas después de que se haya puesto en cola (o después de la subida, cuando ninguna compilación la usa). Se elimina antes si se elimina su proyecto o cuenta |
-| Secrets de compilación para trabajos del runner (`tuist runner secret set`) | Hasta su eliminación. Se eliminan junto con la cuenta |
+| Bóvedas, sus secretos y a qué están conectadas (`tuist secret`) | Hasta su eliminación. Se eliminan junto con la cuenta |
+| Registro de cambios en las bóvedas y de los trabajos que recibieron sus secretos | Se conservan cuando se elimina una bóveda o un secreto. Se eliminan con la cuenta |
 | Detalle de líneas de cobertura de código (cobertura por línea y por función de cada ejecución de tests, mostrada en la página de cobertura de un archivo) | 31 días |
 | Totales de cobertura de código de cada ejecución de tests | 365 días |
 | Cobertura de código de un commit (sus totales, targets y cifras por archivo) | 3 años; 90 días para los commits añadidos solo por una pull request |

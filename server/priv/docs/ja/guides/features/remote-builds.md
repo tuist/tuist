@@ -53,7 +53,7 @@
 
 ## エージェント、API、MCP {#agents}
 
-エージェントは、あなたと同じように `tuist xcodebuild --remote` または `tuist gradle --remote` を使用してリモートビルドを開始します。ビルドを開始するには、アカウント管理者権限または `account:remote_builds:write` スコープが必要です。このスコープでは、ランナープロファイル、シークレット、ボリュームを管理することなく、アカウントのリモートビルドの開始、追跡、キャンセルが可能です。一部のプロジェクトに限定されたトークンの場合、そのプロジェクトのビルドの追跡とキャンセルのみを行うことができます。エージェントが開始するビルドには、アカウントの [ビルドシークレット](#secrets). アカウントに接続された環境の <.localized_link href="/guides/server/authentication#amp-orbs">Amp orbs</.localized_link> および <.localized_link href="/guides/server/authentication#claude-code-sessions">Claude Code sessions</.localized_link> はサインイン時にそれを取得できるため、独自のトークンは不要です。
+エージェントは、あなたと同じように `tuist xcodebuild --remote` または `tuist gradle --remote` を使用してリモートビルドを開始します。ビルドを開始するには、アカウント管理者権限または `account:remote_builds:write` スコープが必要です。このスコープでは、ランナープロファイル、シークレット、ボリュームを管理することなく、アカウントのリモートビルドの開始、追跡、キャンセルが可能です。一部のプロジェクトに限定されたトークンの場合、そのプロジェクトのビルドの追跡とキャンセルのみを行うことができます。エージェントが開始するビルドには、アカウントの [シークレット](#secrets). アカウントに接続された環境の <.localized_link href="/guides/server/authentication#amp-orbs">Amp orbs</.localized_link> および <.localized_link href="/guides/server/authentication#claude-code-sessions">Claude Code sessions</.localized_link> はサインイン時にそれを取得できるため、独自のトークンは不要です。
 
 他のツールもCLIと同じエンドポイントを使用できます。`createRemoteBuild`はビルドをキューに入れ、`getRemoteBuild`はそのジョブとPreviewを返します。詳細は [APIリファレンス](https://tuist.dev/api/docs).
 
@@ -61,15 +61,43 @@
 
 ## ビルドシークレット {#secrets}
 
-プライベート依存関係には、プライベートパッケージリポジトリのトークンなどの認証情報が必要です。これらはアカウントのビルドシークレットとして保存され、リモートビルドでは環境変数として受け取られます。
+プライベートな依存関係には、プライベートなパッケージリポジトリのトークンなどの認証情報が必要です。これらをVaultにシークレットとして保存し、リモートビルドで環境変数として受け取るプロジェクトにVaultを接続します。どちらの操作も以下から行えます。 **設定 > Vault** またはCLIで実行します。
 
 ```bash
-tuist runner secret set GITHUB_TOKEN          # prompts for the value without echoing it
-printf %s "$TOKEN" | tuist runner secret set GITHUB_TOKEN
-tuist runner secret list                      # names only; values never leave Tuist
-tuist runner secret delete GITHUB_TOKEN
+tuist secret vault create ios
+tuist secret set GITHUB_TOKEN --vault ios            # prompts for the value without echoing it
+printf %s "$TOKEN" | tuist secret set GITHUB_TOKEN --vault ios
+tuist secret vault connect ios --project app
+tuist secret list                                    # the vaults, their secrets and what receives them
+tuist secret delete GITHUB_TOKEN --vault ios --yes
 ```
 
-ビルドがシークレットを受け取れるのは、開始したユーザーがそれらを管理できる場合、つまりアカウント管理者、または `account:runners:write` スコープを持ちすべてのプロジェクトにアクセスできるトークンである場合に限られます。シークレットはアカウント全体に属するため、特定のプロジェクトのみに限定されたトークンがそれらを受け取ることはありません。ビルドは開始者が送信したスクリプトを実行するため、シークレットを渡してビルドを開始できるユーザーは、誰でもそれらのシークレットを読み取れる可能性があります。`account:remote_builds:write` を使用してエージェントが開始するビルド（Amp orbs や Claude Code のセッションなど）は、シークレットなしで実行されます。アカウントが公開設定の場合でも、シークレット名を一覧表示できるのはアカウントのメンバーのみです。
+保存されたシークレットはすべて漏洩のリスクがあるため、保存する数は最小限に抑えてください。ビルドに必要なものだけを読み取れ、かつ有効期限付きの認証情報を優先し、使用されなくなったら削除してください。 **最終使用日** がVaultのページに表示され、どのシークレットが該当するかを示します。
 
-シークレットの値はジョブのログでマスクされます。名前は文字またはアンダースコアで始まり、文字、数字、アンダースコアのみを含み、Tuist自身が設定する`TUIST_`で始まることはできません。値は最大32KBまで保持でき、アカウントは最大100個のシークレットを保持できます。
+Vaultは接続するまでどのプロジェクトにもアクセスできません。コマンドを再度実行してさらに多くのプロジェクトに接続するか、`--all-projects`を使用して今後追加されるプロジェクトを含むすべてのプロジェクトに接続します。同じプロジェクトに接続する2つのVaultに、同じ名前のシークレットを保持することはできません。
+
+ビルドは呼び出し元がアップロードしたソースを実行するため、ビルドを開始した者は受け取ったシークレットを読み取ることができます。そのため、アカウントのシークレットを管理できる権限を持つサインイン済みユーザーが開始したビルドのみがシークレットを受け取ります。他のメンバー、エージェント、アカウントトークンが開始するビルドはシークレットなしで実行され、その旨がログに記録されます。
+
+シークレットの値はジョブログでマスクされます。名前は英字またはアンダースコアで始まり、英字、数字、アンダースコアのみを含む必要があり、Tuist自身が設定する`TUIST_`で始まることはできません。ビルドの実行内容を変更できる名前（`PATH`など）, `BASH_ENV`や`LD_`で始まるものも拒否されます。値の最大サイズは32 KBで、1つのアカウントあたり最大100個のシークレットを保持できます。
+
+GitHub Actionsのジョブはアカウントのシークレットを受け取らず、GitHub独自のシークレットを使用します。
+
+### シークレットへのアクセスを制限する {#secrets-reach}
+
+Vaultの外部にある3つの要素も、誰がシークレットにアクセスできるかを決定します。
+
+- リモートビルドは、リポジトリのCIジョブが保存する<.localized_link href="/guides/features/runners/cache-volumes#choose-which-branches-save">キャッシュボリューム</.localized_link>をロードします。どのブランチでも保存できるようにすると、ブランチのコードがシークレットを保持するビルドに混入する可能性があります。デフォルトブランチのみが保存できるようにしてください。
+- あなたのマシンであなたのログイン情報を使用してCLIを実行するエージェントは、あなた自身として認識され、そのビルドはあなたのビルドと同じシークレットを受け取ります。エージェントには、接続されたAmpやClaude Code環境、またはアカウントトークンなど、独自のIDを与えてください。
+- `[remote.linux] profile`でアカウントのイメージを使用するLinuxビルドは、そのイメージ内の内容を実行します。管理者としてMCPサーバーに接続されたエージェントを含め、イメージやプロファイルを変更できるユーザーは、そこで実行されるビルドのシークレットにアクセスできます。
+
+### アクセスとアクティビティ {#secrets-access}
+
+アカウント管理者、 **シークレットの表示** または **シークレットの管理** 権限を持つロール、および`account:secrets:read`または`account:secrets:write`スコープを持つすべてのプロジェクトのアカウントトークンのみが、アカウントのVaultを閲覧または変更できます。値が再度表示されることはなく、Tuistはアカウント固有のキーでそれらを暗号化します。
+
+ダッシュボードまたはCLIでシークレットを追加したりVaultを接続したりできるのは、サインイン済みのユーザーのみです。環境変数はビルドの実行内容を変更できるため、シークレットを追加できるエージェントや漏洩したトークンは、ビルドの他のシークレットを読み取ることも可能です。ただし、アカウントトークンやMCPクライアントは、既存のシークレットの値の変更（ローテーションなど）、接続解除、削除は引き続き行えます。
+
+Vaultがすべてのプロジェクトに接続されている場合、1つのプロジェクトからの接続を解除しようとすると拒否されるか、そのプロジェクトのビルドがシークレットを受け取り続けることになります。`--all-projects`を使用して接続を解除してから、必要なプロジェクトに再接続してください。
+
+**設定 > Vault** では、各Vaultを変更したユーザー、シークレットを受け取ったジョブ、および拒否されたジョブのログも保持されます。Tuistはジョブがシークレットを受け取る前に配信を記録します。このログはVaultやシークレットが削除されても残存し、`tuist secret events`（スクリプトの場合は`--json`を追加）や`GET /api/accounts/{account_handle}/vault-events`、MCPサーバーからも利用できます。
+
+シークレットを受け取ったジョブのターミナルや画面を開くには、シークレットを変更する権限が必要です。ジョブにアクセスできるユーザーは誰でもシークレットを読み取れるためです。

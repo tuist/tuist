@@ -278,6 +278,8 @@ tuist account tokens create account-handle \
 | `account:runners:read` | 讀取 Runner 作業、工作流程、設定檔同磁碟區 |
 | `account:runners:write` | 管理 Runner 設定檔同刪除 Runner 磁碟區 |
 | `account:sandboxes:write` | 建立沙盒並喺其中執行指令，猶如帳戶成員咁 |
+| `account:secrets:read` | 列出帳戶嘅<.localized_link href="/guides/features/remote-builds#secrets">金庫</.localized_link>、入面嘅機密、接收方同埋日誌。絕不顯示數值 |
+| `account:secrets:write` | 建立同刪除帳戶嘅金庫、更改機密數值、刪除機密，同埋解除金庫連接。只有已登入嘅用戶先可以新增機密或連接金庫 |
 | `project:previews:read` | 下載預覽 |
 | `project:previews:write` | 上傳預覽 |
 | `project:admin:read` | 讀取專案及其設定 |

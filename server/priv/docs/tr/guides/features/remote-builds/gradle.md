@@ -83,7 +83,7 @@ paths = ["~/.npm"]
 | `[remote.linux] prepare` | Gradle'dan önce çalışan, deponun kök dizinine göreli bir betik |
 | `[[remote.linux.caches]]` | <.localized_link href="/guides/features/remote-builds/xcode#ci-caches">Xcode uzak derlemelerinde</.localized_link> olduğu gibi bağlanacak CI önbellekleri |
 
-`profile` olmadan derleme, hesabın Android SDK'ya sahip olan Tuist imajını kullanan ilk Linux profili (ada göre) üzerinde çalışır. `prepare` varsayılan olarak `[sandbox.linux] boot` olur. Hesabın <.localized_link href="/guides/features/remote-builds#secrets">derleme sırları</.localized_link> ortam değişkenleri olarak gelir, örneğin özel bir Maven deposunu okumak için.
+`profile` belirtilmediğinde, derleme, hesabın Android SDK içeren Tuist imajını kullanan ilk Linux profilinde (isme göre) çalışır. `prepare` varsayılan olarak `[sandbox.linux] boot` değerini alır. Projenin uzak derlemelerinin kullanabileceği <.localized_link href="/guides/features/remote-builds#secrets">hesap sırları</.localized_link> ortam değişkenleri olarak sağlanır; örneğin özel bir Maven deposunu okumak için kullanılabilir.
 
 ## Komut referansı {#reference}
 

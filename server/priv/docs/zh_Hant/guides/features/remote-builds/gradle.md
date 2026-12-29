@@ -83,7 +83,7 @@ paths = ["~/.npm"]
 | `[remote.linux] prepare` | 相對於儲存庫根目錄的指令碼，在 Gradle 之前執行 |
 | `[[remote.linux.caches]]` | 要掛接的 CI 快取，如 <.localized_link href="/guides/features/remote-builds/xcode#ci-caches">Xcode 遠端建置</.localized_link> 中所述 |
 
-若未指定 `profile`，建置會在帳號中第一個按名稱排序、使用 Tuist 映像檔（包含 Android SDK）的 Linux 設定檔上執行。`prepare` 預設為 `[sandbox.linux] boot`。帳號的 <.localized_link href="/guides/features/remote-builds#secrets">建置機密</.localized_link> 會作為環境變數傳入，例如用於讀取私人 Maven 儲存庫。
+若未指定 `profile`，建置作業會依名稱選擇帳戶中第一個使用 Tuist 映像檔（內含 Android SDK）的 Linux 設定檔來執行。`prepare` 預設為 `[sandbox.linux] boot`。專案的遠端建置可能用到的<.localized_link href="/guides/features/remote-builds#secrets">帳戶機密</.localized_link>會以環境變數的形式傳入，例如用於讀取私有 Maven 儲存庫。
 
 ## 命令參考 {#reference}
 

@@ -170,7 +170,7 @@ paths = [".build"]
 
 ### ビルドシークレット {#secrets}
 
-プライベートなSwiftパッケージとCocoaPodsリポジトリには認証情報が必要です。これらをアカウントの<.localized_link href="/guides/features/remote-builds#secrets">ビルドシークレット</.localized_link>として保存すると、ビルド時に環境変数として受け取ります。prepareスクリプトでこれらを使用します。例えば、Gitにプライベートパッケージへのアクセス権を付与する場合などです。
+プライベートなSwiftパッケージとCocoaPodsリポジトリには認証情報が必要です。アカウントの<.localized_link href="/guides/features/remote-builds#secrets">シークレット</.localized_link>として保存し、プロジェクトのリモートビルドで利用できるようにします。ビルドはこれらを環境変数として受け取り、prepareスクリプトで読み取ることができます。たとえば、Gitにプライベートパッケージへのアクセス権を付与する際などに使用します:
 
 ```bash
 git config --global url."https://x-access-token:${GITHUB_TOKEN}@github.com/".insteadOf "https://github.com/"

@@ -278,6 +278,8 @@ tuist account tokens create account-handle \
 | `account:runners:read` | 讀取 runner 作業、工作流程、設定檔和儲存區 |
 | `account:runners:write` | 管理 runner 設定檔並刪除 runner 儲存區 |
 | `account:sandboxes:write` | 建立沙箱並在其中執行指令，如同帳戶成員一般 |
+| `account:secrets:read` | 列出帳戶的<.localized_link href="/guides/features/remote-builds#secrets">保險庫</.localized_link>、其機密、接收方及其日誌。絕不顯示其值 |
+| `account:secrets:write` | 建立與刪除帳戶的保險庫、變更機密值、刪除機密，以及中斷保險庫連線。僅限已登入的使用者才能新增機密或連線保險庫 |
 | `project:previews:read` | 下載預覽 |
 | `project:previews:write` | 上傳預覽 |
 | `project:admin:read` | 讀取專案及其設定 |

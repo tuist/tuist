@@ -83,7 +83,7 @@ paths = ["~/.npm"]
 | `[remote.linux] prepare` | 相对于仓库根目录的脚本，在 Gradle 之前运行 |
 | `[[remote.linux.caches]]` | 要附加的 CI 缓存，如 <.localized_link href="/guides/features/remote-builds/xcode#ci-caches">Xcode 远程构建</.localized_link> 中所述 |
 
-如果没有指定 `profile`，构建将在账户中第一个按名称排序、使用包含 Android SDK 的 Tuist 镜像的 Linux 配置文件上运行。`prepare` 默认为 `[sandbox.linux] boot`。账户的 <.localized_link href="/guides/features/remote-builds#secrets">构建密钥</.localized_link> 会作为环境变量传入，例如用于读取私有 Maven 仓库。
+未指定 `profile` 时，构建将在账户中按名称排序的第一个使用 Tuist 镜像（内置 Android SDK）的 Linux 配置上运行。`prepare` 默认为 `[sandbox.linux] boot`。项目的远程构建可能使用的<.localized_link href="/guides/features/remote-builds#secrets">账户密钥</.localized_link>会作为环境变量传入，例如用于读取私有 Maven 仓库。
 
 ## 命令参考 {#reference}
 

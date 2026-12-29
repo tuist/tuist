@@ -170,7 +170,7 @@ Uzak derleme bir önbellek birimini okur ve asla kaydetmez, bu nedenle yalnızca
 
 ### Derleme sırları {#secrets}
 
-Özel Swift paketleri ve CocoaPods depoları kimlik bilgilerine ihtiyaç duyar. Bunları, derlemenin ortam değişkenleri olarak aldığı hesabın <.localized_link href="/guides/features/remote-builds#secrets">derleme sırları</.localized_link> olarak saklayın ve hazırlık betiğinde kullanın; örneğin Git'in özel paketlere erişim sağlaması için:
+Özel Swift paketleri ve CocoaPods depoları kimlik bilgileri gerektirir. Bunları hesabın <.localized_link href="/guides/features/remote-builds#secrets">gizli anahtarları</.localized_link> olarak saklayın ve projenin uzak derlemelerinin bunları kullanmasını sağlayın. Derleme bunları ortam değişkenleri olarak alır; prepare betiği bunları okuyabilir, örneğin Git'in özel paketlere erişmesini sağlamak için:
 
 ```bash
 git config --global url."https://x-access-token:${GITHUB_TOKEN}@github.com/".insteadOf "https://github.com/"

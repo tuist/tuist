@@ -53,7 +53,7 @@ Derleme komutu, işi bitene kadar takip eder ve Ctrl-C onu iptal eder. İşi kuy
 
 ## Ajanlar, API ve MCP {#agents}
 
-Ajanlar uzak derlemeleri sizinle aynı şekilde, `tuist xcodebuild --remote` veya `tuist gradle --remote` ile başlatır. Bir derlemeyi başlatmak için hesap yöneticisi veya `account:remote_builds:write` kapsamı gerekir. Bu kapsam, çalıştırıcı profillerini, gizli bilgileri veya birimleri yönetmeden hesabın uzak derlemelerini başlatır, takip eder ve iptal eder; yalnızca bazı projelerle sınırlı bir belirteç ise yalnızca bu projelerin derlemelerini takip edip iptal edebilir. Başlattığı derlemeler hesabın [derleme sırları](#secrets). <.localized_link href="/guides/server/authentication#amp-orbs">Amp orbs</.localized_link> ve <.localized_link href="/guides/server/authentication#claude-code-sessions">Claude Code oturumları</.localized_link> hesaba bağlı ortamlar oturum açtıklarında bunu alırlar, bu nedenle sizin belirtecinize ihtiyaç duymazlar.
+Ajanlar uzak derlemeleri sizinle aynı şekilde, `tuist xcodebuild --remote` veya `tuist gradle --remote` ile başlatır. Bir derlemeyi başlatmak için hesap yöneticisi veya `account:remote_builds:write` kapsamı gerekir. Bu kapsam, çalıştırıcı profillerini, gizli bilgileri veya birimleri yönetmeden hesabın uzak derlemelerini başlatır, takip eder ve iptal eder; yalnızca bazı projelerle sınırlı bir belirteç ise yalnızca bu projelerin derlemelerini takip edip iptal edebilir. Başlattığı derlemeler hesabın [Gizli anahtarlar](#secrets). <.localized_link href="/guides/server/authentication#amp-orbs">Amp orbs</.localized_link> ve <.localized_link href="/guides/server/authentication#claude-code-sessions">Claude Code oturumları</.localized_link> hesaba bağlı ortamlar oturum açtıklarında bunu alırlar, bu nedenle sizin belirtecinize ihtiyaç duymazlar.
 
 Diğer araçlar CLI'ın kullandığı aynı uç noktaları kullanabilir: `createRemoteBuild` bir derlemeyi kuyruğa alır ve `getRemoteBuild` işini ve Preview'ını döndürür. Şuraya bakın: [API referansı](https://tuist.dev/api/docs).
 
@@ -61,15 +61,43 @@ Diğer araçlar CLI'ın kullandığı aynı uç noktaları kullanabilir: `create
 
 ## Derleme sırları {#secrets}
 
-Özel bağımlılıklar, özel bir paket deposu için bir belirteç gibi kimlik bilgilerine ihtiyaç duyar. Bunları hesabın derleme gizli bilgileri olarak saklayın; uzak derlemeler bunları ortam değişkenleri olarak alır:
+Özel bağımlılıklar, özel bir paket deposu için bir belirteç gibi kimlik bilgilerine ihtiyaç duyar. Bunları bir kasada gizli anahtar olarak saklayın ve kasayı, uzak derlemelerinin bunları ortam değişkeni olarak aldığı projelere bağlayın. Her ikisini de şuradan yapabilirsiniz: **Ayarlar > Kasalar** veya CLI ile:
 
 ```bash
-tuist runner secret set GITHUB_TOKEN          # prompts for the value without echoing it
-printf %s "$TOKEN" | tuist runner secret set GITHUB_TOKEN
-tuist runner secret list                      # names only; values never leave Tuist
-tuist runner secret delete GITHUB_TOKEN
+tuist secret vault create ios
+tuist secret set GITHUB_TOKEN --vault ios            # prompts for the value without echoing it
+printf %s "$TOKEN" | tuist secret set GITHUB_TOKEN --vault ios
+tuist secret vault connect ios --project app
+tuist secret list                                    # the vaults, their secrets and what receives them
+tuist secret delete GITHUB_TOKEN --vault ios --yes
 ```
 
-Bir derleme, sırları ancak bunları yönetme yetkisine sahip olan biri başlattığında alır: bu bir hesap yöneticisi veya `account:runners:write` kapsamına ve tüm projelere erişimi olan bir belirteç olabilir. Sırlar tüm hesaba ait olduğundan, yalnızca belirli projelerle sınırlı bir belirteç bu sırları asla alamaz. Bir derleme, kendisini başlatan kişinin gönderdiği betikleri çalıştırır; bu nedenle sırlarla birlikte bir derlemeyi başlatabilecek herkes bu sırları okuyabilir. Amp orb'ları ve Claude Code oturumları da dahil olmak üzere, aracıların `account:remote_builds:write` yetkisiyle başlattığı derlemeler sırlar olmadan çalışır. Hesap herkese açık olduğunda bile, sır adlarını yalnızca hesabın üyeleri listeleyebilir.
+Saklanan her gizli anahtar sızıntı riski taşır, bu yüzden mümkün olduğunca az saklayın. Yalnızca derlemenin ihtiyaç duyduğunu okuyabilen ve süresi dolan bir kimlik bilgisini tercih edin ve hiçbir şey onu kullanmadığında silin. **Son kullanım** kasanın sayfasında bunların hangileri olduğunu gösterir.
 
-Gizli değerler işin logunda maskelenir. Bir isim bir harf veya alt çizgi ile başlar, yalnızca harf, rakam ve alt çizgi içerir ve Tuist'in kendisinin ayarladığı `TUIST_` ile başlayamaz. Bir değer 32 KB'a kadar tutabilir ve bir hesap 100'e kadar sır tutabilir.
+Bir kasa, siz bağlayana kadar hiçbir şeye ulaşamaz. Komutu yeniden çalıştırarak daha fazla projeye veya `--all-projects` ile daha sonra eklenenler dahil tüm projelere bağlayın. Aynı projeye ulaşan iki kasa, aynı ada sahip gizli anahtarlar barındıramaz.
+
+Bir derleme, çağrıcısının yüklediği kaynağı çalıştırır, bu yüzden onu başlatan herkes aldığı gizli anahtarları okuyabilir. Bu nedenle, yalnızca hesabın gizli anahtarlarını yönetebilen oturum açmış bir kişi tarafından başlatılan derlemeler gizli anahtar alır. Diğer üyelerin, aracıların ve hesap belirteçlerinin başlattığı derlemeler bunlar olmadan çalışır ve günlükleri de bunu belirtir.
+
+Gizli değerler işin günlüğünde maskelenir. Bir ad bir harf veya alt çizgi ile başlar, yalnızca harf, rakam ve alt çizgi içerir ve Tuist'in kendisinin ayarladığı `TUIST_` ile başlayamaz. Bir derlemenin çalıştırdığını değiştirebilen adlar, örneğin `PATH`, `BASH_ENV` ve `LD_` ile başlayanlar da reddedilir. Bir değer en fazla 32 KB tutabilir ve bir hesap en fazla 100 gizli anahtar barındırabilir.
+
+GitHub Actions işleri hesap gizli anahtarlarını almaz; GitHub'ın kendi gizli anahtarlarını kullanır.
+
+### Gizli anahtarları güvende tutun {#secrets-reach}
+
+Bir kasanın dışındaki üç şey de kimlerin onun gizli anahtarlarına ulaşabileceğini belirler:
+
+- Bir uzak derleme, deponuzun CI işlerinin kaydettiği <.localized_link href="/guides/features/runners/cache-volumes#choose-which-branches-save">önbellek birimlerini</.localized_link> yükler. Herhangi bir dal bunları kaydedebiliyorsa, bir daldaki kod gizli anahtar içeren bir derlemede son bulabilir. Yalnızca varsayılan dalın kaydetmesine izin verin.
+- Makinenizde CLI'yi sizin oturum açma bilgilerinizle kullanan bir aracı sizin gibi görünür ve onun derlemeleri sizinkilerin aldığı gizli anahtarları alır. Aracılara, bağlı bir Amp veya Claude Code ortamı ya da bir hesap belirteci gibi kendilerine ait bir kimlik verin.
+- `[remote.linux] profile` bir hesap imajı kullanan bir Linux derlemesi, o imajdakini çalıştırır. İmajı veya profili değiştirebilen herkes, MCP sunucusuna yönetici olarak bağlı bir aracı dahil, içinde çalışan derlemelerin gizli anahtarlarına ulaşabilir.
+
+### Erişim ve etkinlik {#secrets-access}
+
+Yalnızca hesap yöneticileri, **Gizli anahtarları görüntüle** veya **Gizli anahtarları yönet** iznine sahip roller ve `account:secrets:read` veya `account:secrets:write` kapsamına sahip tüm projeler için hesap belirteçleri hesabın kasalarını görebilir veya değiştirebilir. Değerler bir daha asla gösterilmez ve Tuist bunları hesabınıza ait bir anahtarla şifreler.
+
+Yalnızca oturum açmış bir kişi, panoda veya CLI ile bir gizli anahtar ekleyebilir veya bir kasa bağlayabilir. Bir ortam değişkeni bir derlemenin çalıştırdığını değiştirebileceğinden, bir tane ekleyebilen bir aracı veya sızdırılmış bir belirteç, derlemenin diğer gizli anahtarlarını da okuyabilir. Hesap belirteçleri ve MCP istemcileri, mevcut gizli anahtarların değerlerini değiştirebilir, örneğin bunları döndürebilir, bağlantılarını kesebilir veya silebilir.
+
+Bir kasa tüm projelere bağlıysa, onu bir projeden ayırmak reddedilir veya o projenin derlemelerinin onun gizli anahtarlarını almaya devam etmesine neden olur. Onu `--all-projects` ile ayırın, ardından ona ihtiyaç duyan projeleri bağlayın.
+
+**Ayarlar > Kasalar** ayrıca her kasayı kimin değiştirdiğinin, hangi işlerin onun gizli anahtarlarını aldığının ve hangilerinin reddedildiğinin bir günlüğünü tutar. Tuist, iş gizli anahtarı almadan önce bir teslimat kaydeder. Bir kasa veya gizli anahtar silindiğinde günlük kalır ve ayrıca `tuist secret events` (betikler için `--json` ekleyin), `GET /api/accounts/{account_handle}/vault-events` ve MCP sunucusundan da kullanılabilir.
+
+Gizli anahtar almış bir işin terminalini veya ekranını açmak, gizli anahtarları değiştirme izni gerektirir çünkü işte bulunan herkes onları okuyabilir.

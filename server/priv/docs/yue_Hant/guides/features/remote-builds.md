@@ -53,7 +53,7 @@
 
 ## Agents、API 同 MCP {#agents}
 
-Agents 啟動遠端建置嘅方式同你一樣，使用 `tuist xcodebuild --remote` 或 `tuist gradle --remote`。啟動建置需要帳戶管理員或 `account:remote_builds:write` 權限。呢個權限可以啟動、追蹤同取消帳戶嘅遠端建置，但無法管理 runner profiles、secrets 或 volumes，而僅限於某啲專案嘅 token 就只能追蹤同取消嗰啲專案嘅建置。佢啟動嘅建置唔會收到帳戶嘅 [build secrets](#secrets). 連接至帳戶嘅環境所產生嘅 <.localized_link href="/guides/server/authentication#amp-orbs">Amp orbs</.localized_link> 同 <.localized_link href="/guides/server/authentication#claude-code-sessions">Claude Code sessions</.localized_link> 喺登入時就會自動取得呢個權限，所以唔需要你提供自己嘅 token。
+Agents 啟動遠端建置嘅方式同你一樣，使用 `tuist xcodebuild --remote` 或 `tuist gradle --remote`。啟動建置需要帳戶管理員或 `account:remote_builds:write` 權限。呢個權限可以啟動、追蹤同取消帳戶嘅遠端建置，但無法管理 runner profiles、secrets 或 volumes，而僅限於某啲專案嘅 token 就只能追蹤同取消嗰啲專案嘅建置。佢啟動嘅建置唔會收到帳戶嘅 [機密](#secrets). 連接至帳戶嘅環境所產生嘅 <.localized_link href="/guides/server/authentication#amp-orbs">Amp orbs</.localized_link> 同 <.localized_link href="/guides/server/authentication#claude-code-sessions">Claude Code sessions</.localized_link> 喺登入時就會自動取得呢個權限，所以唔需要你提供自己嘅 token。
 
 其他工具可以使用同 CLI 一樣嘅 endpoints：`createRemoteBuild` 會將構建加入 queue，而 `getRemoteBuild` 會返返佢嘅 job 同 Preview。請參閱 [API 參考](https://tuist.dev/api/docs).
 
@@ -61,15 +61,43 @@ Agents 啟動遠端建置嘅方式同你一樣，使用 `tuist xcodebuild --remo
 
 ## Build secrets {#secrets}
 
-私有依賴需要憑證，例如私有套件庫嘅 token。請將佢哋儲存為帳戶嘅建置 secrets，遠端建置會以環境變數嘅形式接收佢哋：
+私有依賴需要憑證，例如私有 package repository 嘅 token。請將佢哋儲存為 vault 入面嘅機密，並將 vault 連接到需要喺遠端 build 接收佢哋作為環境變數嘅 project。你可以喺以下位置進行呢兩項設定： **Settings > Vaults** 或者使用 CLI：
 
 ```bash
-tuist runner secret set GITHUB_TOKEN          # prompts for the value without echoing it
-printf %s "$TOKEN" | tuist runner secret set GITHUB_TOKEN
-tuist runner secret list                      # names only; values never leave Tuist
-tuist runner secret delete GITHUB_TOKEN
+tuist secret vault create ios
+tuist secret set GITHUB_TOKEN --vault ios            # prompts for the value without echoing it
+printf %s "$TOKEN" | tuist secret set GITHUB_TOKEN --vault ios
+tuist secret vault connect ios --project app
+tuist secret list                                    # the vaults, their secrets and what receives them
+tuist secret delete GITHUB_TOKEN --vault ios --yes
 ```
 
-建置只有在啟動者能夠管理機密時才會接收機密：即帳戶管理員，或擁有 `account:runners:write` 權限範圍且可存取所有專案的權杖。權限僅限於部分專案的權杖永遠不會接收機密，因為機密屬於整個帳戶。建置會執行啟動者傳送的腳本，因此任何能夠帶著機密啟動建置的人都可以讀取這些機密。由代理使用 `account:remote_builds:write` 啟動的建置（包括 Amp orbs 和 Claude Code 工作階段）不會接收機密。只有帳戶成員可以列出機密名稱，即使帳戶設為公開。
+每個儲存嘅機密都有洩漏風險，所以請盡量減少儲存數量。優先使用只能讀取 build 所需內容且會過期嘅憑證，並喺冇人使用時將佢刪除。 **最後使用** vault 頁面會顯示邊啲機密係最近使用過嘅。
 
-Secret 嘅值會喺 job 嘅 log 入面被遮蔽。名稱必須以字母或底線開頭，只包含字母、數字同底線，並且唔能夠以 `TUIST_` 開頭，因為呢個係 Tuist 自己設定嘅。一個值最大可以容納 32 KB，一個帳戶最多可以容納 100 個 secrets。
+除非你連接 vault，否則佢唔會存取任何內容。你可以再次執行指令嚟連接更多 project，或者使用 `--all-projects` 連接所有 project（包括之後新增嘅）。連接同一個 project 嘅兩個 vault 唔可以包含同名嘅機密。
+
+Build 會執行上傳者提供嘅 source，所以啟動 build 嘅人就可以讀取佢接收到嘅機密。因此，只有由已登入且可以管理 account 機密嘅用戶啟動嘅 build 先會接收機密。其他成員、agent 同 account token 啟動嘅 build 唔會接收機密，佢哋嘅 log 亦會顯示呢點。
+
+機密值會喺 job log 中被遮罩。名稱必須以字母或底線開頭，只包含字母、數字同底線，並且唔可以 `TUIST_` 開頭，因為呢個係 Tuist 自己設定嘅。會改變 build 執行內容嘅名稱，例如 `PATH`, `BASH_ENV` 同以 `LD_` 開頭嘅名稱亦會被拒絕。每個值最大可達 32 KB，而每個 account 最多可儲存 100 個機密。
+
+GitHub Actions job 唔會接收 account 機密；佢哋會使用 GitHub 自己嘅機密。
+
+### 防止機密外洩 {#secrets-reach}
+
+除 vault 外，仲有三樣嘢決定邊個可以存取佢嘅機密：
+
+- 遠端 build 會載入你 repository 嘅 CI job 儲存嘅 <.localized_link href="/guides/features/runners/cache-volumes#choose-which-branches-save">cache volumes</.localized_link>。如果任何 branch 都可以儲存佢哋，branch 入面嘅 code 就可能出現喺持有機密嘅 build 入面。請只允許 default branch 儲存。
+- 使用你嘅登入身份喺你部機度用 CLI 嘅 agent 會睇落同你一樣，佢嘅 build 亦會接收你 build 所接收嘅機密。請為 agent 賦予獨立身份，例如連接嘅 Amp 或 Claude Code 環境，或者使用 account token。
+- 如果 `[remote.linux] profile` 使用 account image，Linux build 就會執行該 image 入面嘅內容。任何可以更改 image 或 profile 嘅人，包括以管理員身份連接到 MCP server 嘅 agent，都可以存取喺其中運行嘅 build 嘅機密。
+
+### 存取與活動 {#secrets-access}
+
+只有 account 管理員、具有 **查看機密** 或 **管理機密** 權限嘅角色，以及具有 `account:secrets:read` 或 `account:secrets:write` scope 嘅所有 project account token，先可以查看或更改 account 嘅 vault。值永遠唔會再次顯示，而且 Tuist 會使用你 account 專屬嘅密鑰對佢哋進行加密。
+
+只有已登入嘅用戶先可以喺 dashboard 或使用 CLI 新增機密或連接 vault。環境變數可以改變 build 嘅執行內容，所以如果 agent 或洩漏嘅 token 可以新增環境變數，佢亦可以讀取 build 嘅其他機密。Account token 同 MCP client 仍然可以更改現有嘅機密值，例如輪換佢哋，或者中斷連接或刪除佢哋。
+
+如果 vault 已連接到所有 project，拒絕將佢從單個 project 中斷連接，或者會導致該 project 嘅 build 繼續接收佢嘅機密。請使用 `--all-projects` 中斷連接，然後再連接需要佢嘅 project。
+
+**Settings > Vaults** 亦會記錄邊個更改咗每個 vault、邊啲 job 接收到佢嘅機密以及邊啲被拒絕。Tuist 會喺 job 接收機密之前記錄傳遞。當 vault 或機密被刪除時，記錄會保留，並且亦可以透過 `tuist secret events`（script 請加 `--json`）、`GET /api/accounts/{account_handle}/vault-events` 同 MCP server 查看。
+
+開啟接收到機密嘅 job 嘅終端機或畫面需要更改機密嘅權限，因為任何進入該 job 嘅人都可以讀取佢哋。

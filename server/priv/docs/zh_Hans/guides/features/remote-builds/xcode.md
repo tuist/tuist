@@ -170,7 +170,7 @@ paths = [".build"]
 
 ### 构建密钥 {#secrets}
 
-私有 Swift 包和 CocoaPods 仓库需要凭据。将它们存储为账户的<.localized_link href="/guides/features/remote-builds#secrets">构建密钥</.localized_link>，构建会将其作为环境变量接收，并在准备脚本中使用它们，例如为 Git 授予访问私有包的权限：
+私有 Swift 包和 CocoaPods 仓库需要凭据。请将它们存储为账户的<.localized_link href="/guides/features/remote-builds#secrets">密钥</.localized_link>，以便项目的远程构建使用。构建时会将其作为环境变量传入，准备脚本可读取这些变量，例如让 Git 能够访问私有包：
 
 ```bash
 git config --global url."https://x-access-token:${GITHUB_TOKEN}@github.com/".insteadOf "https://github.com/"

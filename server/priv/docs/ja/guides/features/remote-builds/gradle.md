@@ -83,7 +83,7 @@ paths = ["~/.npm"]
 | `[remote.linux] prepare` | Gradle より前に実行される、リポジトリのルートからの相対パスのスクリプト |
 | `[[remote.linux.caches]]` | <.localized_link href="/guides/features/remote-builds/xcode#ci-caches">Xcode リモートビルド</.localized_link>と同様にアタッチする CI キャッシュ |
 
-`profile` を指定しない場合、ビルドはアカウント内で名前順最初の、Android SDK を含む Tuist のイメージを使用する Linux プロファイルで実行されます。`prepare` のデフォルトは `[sandbox.linux] boot` です。アカウントの <.localized_link href="/guides/features/remote-builds#secrets">ビルドシークレット</.localized_link> は環境変数として渡されるため、例えばプライベートな Maven リポジトリの読み取りなどに使用できます。
+`profile`を指定しない場合、ビルドはアカウントの最初のLinuxプロファイル（名前順）で実行されます。このプロファイルはTuistのイメージ（Android SDKを含む）を使用します。`prepare`のデフォルトは`[sandbox.linux] boot`です。プロジェクトのリモートビルドで利用する可能性のある<.localized_link href="/guides/features/remote-builds#secrets">アカウントシークレット</.localized_link>は環境変数として渡されます。たとえば、プライベートMavenリポジトリの読み取りなどに使用されます。
 
 ## コマンドリファレンス {#reference}
 

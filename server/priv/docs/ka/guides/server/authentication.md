@@ -278,6 +278,8 @@ tuist account tokens create account-handle \
 | `account:runners:read` | runner-ის დავალებების, სამუშაო პროცესების, პროფილებისა და ტომების წაკითხვა |
 | `account:runners:write` | runner-ის პროფილების მართვა და runner-ის ტომების წაშლა |
 | `account:sandboxes:write` | სენდბოქსების შექმნა და მათში ბრძანებების გაშვება, ანგარიშის წევრივით |
+| `account:secrets:read` | ანგარიშის <.localized_link href="/guides/features/remote-builds#secrets">საცავების</.localized_link>, მათი საიდუმლოებების, მიმღებებისა და ლოგის ჩამოთვლა. არასდროს თავად მნიშვნელობები |
+| `account:secrets:write` | ანგარიშის საცავების შექმნა და წაშლა, საიდუმლოებების მნიშვნელობების შეცვლა, საიდუმლოებების წაშლა და საცავების გათიშვა. საიდუმლოების დამატება ან საცავის მიერთება მხოლოდ ავტორიზებულ მომხმარებელს შეუძლია |
 | `project:previews:read` | პრევიუების ჩამოტვირთვა |
 | `project:previews:write` | პრევიუების ატვირთვა |
 | `project:admin:read` | პროექტებისა და მათი პარამეტრების წაკითხვა |

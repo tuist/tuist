@@ -1,8 +1,8 @@
 {
-  "hash": "33a42a29a0130370d9f627471b1262154c9faa95592d7eaabfb1679110af15ac",
+  "hash": "f5220265a79f53814e221e7a204d92040399b89bd845e8e56eb53cd844ca2f61",
   "source_path": "server/priv/docs/en/guides/features/remote-builds/gradle.md",
   "output_path": "server/priv/docs/zh_Hans/guides/features/remote-builds/gradle.md",
-  "output_hash": "86da55bf571f374020aeb3a06809524a5bee29ebd7aed12e344e5028649fe74f",
+  "output_hash": "6746c46b0e13f055c6ff768adb9a7917978e47459d34df7b01001203d34a6ace",
   "hash_tree": {
     "root": {
       "kind": "translation_input",
@@ -13,10 +13,10 @@
           "kind": "source",
           "label": "server/priv/docs/en/guides/features/remote-builds/gradle.md",
           "metadata": {
-            "content_hash": "d70cb91574630fb07b8c63d03985a0b3ce6896f8677dc83115f2366da5548856"
+            "content_hash": "e800a0435e8130ed7f523d1def8c28f69993af716d9da4601fd0949956927b6d"
           },
           "children": [],
-          "hash": "dac5070d5925af043610b1b3f83a73eb4593c59fe2e938abd83a499a124a51c3"
+          "hash": "58cbd59d9d08ce8d1c08433fc52fe35c549091bb771964e5e46e5d27f0e8a57d"
         },
         {
           "kind": "translation_config",
@@ -48,7 +48,7 @@
           "hash": "b4954774398a5a5f5798388f80f1f5e527deb6373554099facd7680fde58f7e0"
         }
       ],
-      "hash": "33a42a29a0130370d9f627471b1262154c9faa95592d7eaabfb1679110af15ac"
+      "hash": "f5220265a79f53814e221e7a204d92040399b89bd845e8e56eb53cd844ca2f61"
     }
   },
   "baseline_schema_version": 1,
@@ -56,7 +56,7 @@
   "protection_state": "recorded",
   "provider": "openai-compatible",
   "server_context": null,
-  "source_commit_sha": "6ed6a4b19504c545c9a78c1004c8ba4940de9c21",
-  "translated_at": "2026-12-26T18:40:28Z",
+  "source_commit_sha": "3897272f77f570f47cbef75a3868e9baefb2832f",
+  "translated_at": "2026-12-29T10:47:35Z",
   "translation_session_id": null
 }

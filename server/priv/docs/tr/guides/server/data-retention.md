@@ -72,7 +72,8 @@ Bazel dizinlenmiş profil adımları, bir eylemle güvenle ilişkilendirilebildi
 | Kalıcı görev/eylem/modül/dosya kimlik meta verileri | Gözlem olmadan 365 gün |
 | Çalıştırıcı iş günlükleri, arşivlenmiş çalıştırıcı günlükleri ve çalıştırıcı iş makinesi ölçümleri | 90 gün |
 | Uzak derleme için yüklenen kaynak (`tuist xcodebuild --remote`): commit ve commitlenmemiş değişiklikler | Derleme tamamlanana kadar, derleme kuyruğa alındıktan (veya hiçbir derleme tarafından kullanılmadığı durumlarda yükleme işleminden) sonra en fazla yaklaşık 26 saat saklanır. Proje veya hesap silindiğinde daha erken silinir |
-| Runner işleri için derleme sırları (`tuist runner secret set`) | Silinene kadar. Hesapla birlikte silinir |
+| Kasalar, sırları ve bağlı oldukları öğeler (`tuist secret`) | Silinene kadar. Hesapla birlikte silinir |
+| Kasalardaki değişikliklerin ve sırlarını alan işlerin günlüğü | Bir kasa veya sır silindiğinde saklanır. Hesapla birlikte silinir |
 | Kod kapsamı satır ayrıntısı (her test çalıştırmasının satır ve fonksiyon bazlı kapsamı, bir dosyanın kapsam sayfasında gösterilir) | 31 gün |
 | Her test çalıştırmasının toplam kod kapsamı | 365 gün |
 | Bir commit'in kod kapsamı (toplamları, hedefleri ve dosya bazlı değerleri) | 365 gün |

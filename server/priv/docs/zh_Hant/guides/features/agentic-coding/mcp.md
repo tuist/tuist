@@ -19,13 +19,14 @@ Tuist 於以下位置提供伺服器端 Model Context Protocol 端點： `https:
 - **通知規則**: `create_notification_rule`, `update_notification_rule`，與 `delete_notification_rule`.
 - **建置發布**: `record_build_release`（記錄哪個建置已交付，但不進行發布）。
 - **遠端建置**: `start_remote_build` (在帳號的 runner 上建置或測試已推送的 commit，會消耗該帳號的 runner 分鐘數)。
-- **持續整合執行器**: `create_runner_profile`, `update_runner_profile` （縮減儲存快取磁碟區的工作範圍會捨棄待儲存的資料）， `delete_runner_profile`, `register_account_image`, `build_account_image`, `update_account_image`, `delete_account_image`, `delete_runner_volume` （刪除磁碟區已儲存的內容），以及 `run_runner_job_command` （在已認領或執行中的工作 VM 中執行命令，此操作會存取工作的機密）。
+- **持續整合執行器**: `create_runner_profile`, `update_runner_profile` （縮減儲存快取磁碟區的工作範圍會捨棄待儲存的資料）， `delete_runner_profile`, `register_account_image`, `build_account_image`, `update_account_image`, `delete_account_image`, `delete_runner_volume`（刪除磁碟區儲存的內容），以及 `run_runner_job_command`（在已認領或執行中作業的 VM 中執行指令，但接收帳號機密的遠端建置除外）。
+- **保險庫與機密**: `create_vault`, `delete_vault`, `disconnect_vault`, `set_secret`（變更現有機密的值），以及 `delete_secret`.
 - **沙箱**: `update_sandbox_settings`, `create_sandbox`, `pause_sandbox`, `resume_sandbox`, `extend_sandbox`, `archive_sandbox`, `delete_sandbox` (刪除其磁碟), `update_sandbox_egress` (Linux 沙箱可存取的範圍), `create_sandbox_egress_policy`, `update_sandbox_egress_policy` 和 `delete_sandbox_egress_policy`，以及在沙箱的裝置上 (目前為 macOS 沙箱的 iOS 模擬器)，`create_sandbox_device`, `boot_sandbox_device`, `launch_sandbox_app`, `open_sandbox_url` 與 `delete_sandbox_device`；雲端模擬器（在 Tuist 於帳戶模擬器之間共享的 Mac 上執行）： `create_simulator`, `install_simulator_app`, `delete_simulator`, `start_simulator_recording`, `stop_simulator_recording`, `set_simulator_location`, `push_simulator_notification`, `update_simulator_settings`, `set_simulator_status_bar`, `set_simulator_clipboard` 與 `set_simulator_privacy`.
 - **回饋**: `report_feedback` (將工具或提示的報告傳送給 Tuist 團隊；僅在 tuist.dev 上可用)。
 - **組織 AI**: `save_organization_ai_model`, `remove_organization_ai_model`, `set_organization_ai_default_model`, `save_organization_ai_task_route`, `remove_organization_ai_task_route`，與 `remove_organization_ai_provider` (刪除供應者的金鑰和模型，並取消連結 Anthropic 上已連結的 Claude 組織)。
 - **代理整合**: `connect_amp_workspace` (授予工作區的 orbs CI 存取帳戶的權限)， `disconnect_amp_workspace`, `connect_claude_environment`（讓 Claude Managed Agents 環境在 Tuist 沙箱中執行工作階段）、`set_agent_environment_image`（變更 Linux 環境新工作階段啟動時使用的映像檔），以及 `connect_devin`（讓 Devin 組織在 Tuist 沙箱中執行工作階段）。
 
-`add_organization_member`, `invite_organization_member`, `cancel_organization_invitation`, `complete_project_logo_upload`, `disconnect_project_repository`, `update_test_case`, `update_notification_rule`, `delete_notification_rule`, `update_runner_profile`, `delete_runner_profile`, `update_account_image`, `delete_account_image`, `delete_runner_volume`, `run_runner_job_command`, `delete_sandbox`, `delete_sandbox_device`, `delete_simulator`, `delete_webhook_endpoint`, `disconnect_amp_workspace`, `disconnect_devin`, `remove_organization_ai_provider`, `remove_organization_ai_model` 與 `remove_organization_ai_task_route` 會標示 `destructiveHint: true`，因為它們會取代或移除現有狀態；`invite_organization_member` 會授予外部位址組織的存取權限，最高可達管理員權限；而 `run_runner_job_command` 則能變更正在執行的作業。`invite_organization_member`, `update_test_case`, `create_webhook_endpoint`, `update_webhook_endpoint`, `create_automation_alert`, `update_automation_alert`, `connect_claude_environment`, `connect_devin`, `remove_organization_ai_provider` 和 `report_feedback` 會宣告 `openWorldHint: true`，因為它們會發送電子郵件、通知外部 webhook 端點、將事件傳送至呼叫者指定的 URL、呼叫 Anthropic 或 Devin，或將報告傳送給 Tuist 團隊。
+`add_organization_member`, `invite_organization_member`, `cancel_organization_invitation`, `complete_project_logo_upload`, `disconnect_project_repository`, `update_test_case`, `update_notification_rule`, `delete_notification_rule`, `update_runner_profile`, `delete_runner_profile`, `update_account_image`, `delete_account_image`, `delete_runner_volume`, `run_runner_job_command`, `delete_vault`, `disconnect_vault`, `set_secret`, `delete_secret`, `delete_sandbox`, `delete_sandbox_device`, `delete_simulator`, `delete_webhook_endpoint`, `disconnect_amp_workspace`, `disconnect_devin`, `remove_organization_ai_provider`, `remove_organization_ai_model` 與 `remove_organization_ai_task_route` 會標示 `destructiveHint: true`，因為它們會取代或移除現有狀態；`invite_organization_member` 會授予外部位址組織的存取權限，最高可達管理員權限；而 `run_runner_job_command` 則能變更正在執行的作業。`invite_organization_member`, `update_test_case`, `create_webhook_endpoint`, `update_webhook_endpoint`, `create_automation_alert`, `update_automation_alert`, `connect_claude_environment`, `connect_devin`, `remove_organization_ai_provider` 和 `report_feedback` 會宣告 `openWorldHint: true`，因為它們會發送電子郵件、通知外部 webhook 端點、將事件傳送至呼叫者指定的 URL、呼叫 Anthropic 或 Devin，或將報告傳送給 Tuist 團隊。
 
 結果中會夾帶 Tuist 未撰寫的文字：測試名稱與失敗訊息、建置與作業日誌、回報的版本與指令輸出，皆來自專案 CI 中所執行的任何程式碼。每個讀取工具，以及回傳指令或裝置輸出的工具，皆在其描述中標明此文字為不受信任的資料，且伺服器的指示也會在每個工作階段中宣告一次。會確認破壞性呼叫的客戶端會在 `invite_organization_member` 執行前進行提示確認，因此，植入在失敗訊息中的指令無法在未經察覺的情況下新增管理員。
 
@@ -422,7 +423,7 @@ tuist auth login --url https://tuist.dev
 | `list_runner_job_steps` | 檢查單一作業的步驟名稱、耗時與結果。 | `account_handle`, `workflow_job_id` |
 | `list_runner_job_metrics` | 檢查單一作業的 CPU、記憶體、磁碟、網路與記憶體不足事件。 | `account_handle`, `workflow_job_id` |
 | `list_runner_job_logs` | 列出持續整合執行器作業擷取的最多 500 行日誌。 | `account_handle`, `workflow_job_id` |
-| `start_remote_build` | 在帳號的 runner 上，針對已推送至其連線 GitHub 儲存庫的 commit 建置或測試專案，如同 `tuist xcodebuild --remote` (`action` 為 `build` 或 `test`，並搭配 `scheme`) 以及 `tuist gradle --remote` (`action` `gradle`（搭配 `arguments`）會執行的操作，並回傳該作業。建置完成的 App 會成為私人預覽版；Gradle 建置會將其 APK 分享至最新版的 Tuist。需要帳戶管理權限或 `account:remote_builds:write` 權限範圍；該建置只有在呼叫者為管理員，或為具有所有專案存取權限的 `account:runners:write` 權杖時，才會接收帳戶的建置秘密。 | `account_handle`, `project_handle`, `action`, `commit_sha` |
+| `start_remote_build` | 在帳號的 runner 上，針對已推送至其連線 GitHub 儲存庫的 commit 建置或測試專案，如同 `tuist xcodebuild --remote` (`action` 為 `build` 或 `test`，並搭配 `scheme`) 以及 `tuist gradle --remote` (`action` `gradle`，搭配 `arguments`）的作用，並回傳作業。建置完成的應用程式會成為私人預覽；Gradle 建置會將其 APK 與最新的 Tuist 版本分享。需要帳號管理權限或 `account:remote_builds:write` 範圍；建置不會接收任何帳號機密。 | `account_handle`, `project_handle`, `action`, `commit_sha` |
 | `run_runner_job_command` | 在已認領或執行中的 runner 作業虛擬機器中，以該作業的使用者身分，透過其互動式 shell 執行 bash 指令，並傳回結束狀態及最多 64 KiB 的輸出。執行時間超過 `timeout_seconds` 將逾時（預設為 30，上限為 120）。若有人已在該作業開啟終端機，則會拒絕執行；待終端機關閉後，系統會先等待最多 60 秒讓使用者重新連線。接收帳戶機密的遠端建置將被拒絕。必須為已登入且具備互動式 runner 存取權限的帳戶成員；每次呼叫皆會記錄。 | `account_handle`, `workflow_job_id`, `command` |
 | `list_runner_workflows` | 列出帳號的持續整合工作流程彙總。 | `account_handle` |
 | `list_runner_profiles` | 列出帳號的持續整合執行器設定檔，以及其 `runs-on` 各自的標籤。 | `account_handle` |
@@ -854,6 +855,20 @@ Cargo crate 會依照精確記錄的 crate 根目錄、名稱和類型進行分�
 | `list_previews` | 列出專案可共用的應用程式預覽。 | `account_handle`, `project_handle` |
 | `get_preview` | 取得其建置的預覽與暫時下載 URL。在支援 MCP Apps 的客戶端中，會呈現附有 QR code 的安裝卡片。 | `preview_id` |
 | `get_latest_preview` | 尋找執行中 App 二進位檔的最新預覽。在支援 MCP Apps 的客戶端中，會呈現相同的安裝卡片。 | `account_handle`, `project_handle`, `binary_id`, `build_version` |
+
+#### 保險庫與機密
+
+這些工具需要帳號管理權限，或 `account:secrets:read` 範圍以列出，以及 `account:secrets:write` 範圍以變更。值永遠不會被回傳。只有登入的使用者可以新增機密或連線保險庫，位於 **設定 > 保險庫** 或使用 `tuist secret`.
+
+| 工具 | 說明 | 必要參數 |
+|------|-------------|---------------------|
+| `list_vaults` | 列出帳號的保險庫：其機密名稱、作業最後接收各項機密的時間，以及保險庫連線的目標。 | `account_handle` |
+| `list_vault_events` | 列出變更帳號保險庫的人員，以及哪些作業接收或被拒絕機密，由新到舊排序。依 `vault` 篩選, `secret_name` 或 `type`. | `account_handle` |
+| `create_vault` | 建立空的保險庫。在連線之前，沒有任何項目會接收其機密。 | `account_handle`, `vault` |
+| `delete_vault` | 刪除保險庫及其機密和連線。其紀錄會保留。 | `account_handle`, `vault` |
+| `disconnect_vault` | 從保險庫移除連線（`feature` `remote_builds`; `project` 為代號，或為 `*` 表示連線至所有項目）。 | `account_handle`, `vault`, `feature`, `project` |
+| `set_secret` | 變更保險庫已有機密的值。 | `account_handle`, `vault`, `name`, `value` |
+| `delete_secret` | 從保險庫刪除機密。其紀錄會保留。 | `account_handle`, `vault`, `name` |
 
 #### 快照
 

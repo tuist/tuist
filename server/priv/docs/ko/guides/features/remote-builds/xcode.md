@@ -170,7 +170,7 @@ paths = [".build"]
 
 ### 빌드 시크릿 {#secrets}
 
-비공개 Swift 패키지 및 CocoaPods 저장소에는 자격 증명이 필요합니다. 이를 계정의 <.localized_link href="/guides/features/remote-builds#secrets">빌드 시크릿</.localized_link>으로 저장하면 빌드에서 환경 변수로 수신하며, prepare 스크립트에서 사용하여 예를 들어 Git이 비공개 패키지에 접근할 수 있도록 할 수 있습니다.
+비공개 Swift 패키지 및 CocoaPods 저장소에는 자격 증명이 필요합니다. 계정 <.localized_link href="/guides/features/remote-builds#secrets">시크릿</.localized_link>으로 저장하여 프로젝트의 원격 빌드에서 사용할 수 있게 하세요. 빌드는 이를 환경 변수로 전달받으며, prepare 스크립트에서 이를 읽어 Git이 비공개 패키지에 접근할 수 있도록 할 수 있습니다:
 
 ```bash
 git config --global url."https://x-access-token:${GITHUB_TOKEN}@github.com/".insteadOf "https://github.com/"

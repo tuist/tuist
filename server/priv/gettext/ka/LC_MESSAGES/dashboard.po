@@ -62,17 +62,17 @@ msgstr "არასწორი მოთხოვნა"
 msgid "Billing"
 msgstr "ბილინგი"
 
-#: lib/tuist_web/components/app_layout_components.ex:73 lib/tuist_web/components/app_layout_components.ex:341 lib/tuist_web/components/dashboard_navigation.ex:196 lib/tuist_web/components/dashboard_search.ex:74
+#: lib/tuist_web/components/app_layout_components.ex:73 lib/tuist_web/components/app_layout_components.ex:341 lib/tuist_web/components/dashboard_navigation.ex:203 lib/tuist_web/components/dashboard_search.ex:74
 #, elixir-autogen, elixir-format
 msgid "Build Runs"
 msgstr "ბილდის გაშვებები"
 
-#: lib/tuist_web/components/app_layout_components.ex:62 lib/tuist_web/components/app_layout_components.ex:328 lib/tuist_web/components/dashboard_navigation.ex:194 lib/tuist_web/components/dashboard_navigation.ex:362
+#: lib/tuist_web/components/app_layout_components.ex:62 lib/tuist_web/components/app_layout_components.ex:328 lib/tuist_web/components/dashboard_navigation.ex:201 lib/tuist_web/components/dashboard_navigation.ex:369
 #, elixir-autogen, elixir-format
 msgid "Builds"
 msgstr "ბილდები"
 
-#: lib/tuist_web/components/app_layout_components.ex:500 lib/tuist_web/components/dashboard_navigation.ex:270 lib/tuist_web/components/dashboard_navigation.ex:309
+#: lib/tuist_web/components/app_layout_components.ex:500 lib/tuist_web/components/dashboard_navigation.ex:277 lib/tuist_web/components/dashboard_navigation.ex:316
 #, elixir-autogen, elixir-format
 msgid "Bundles"
 msgstr "ბანდლები"
@@ -82,7 +82,7 @@ msgstr "ბანდლები"
 msgid "CI"
 msgstr "CI"
 
-#: lib/tuist_web/components/app_layout_components.ex:279 lib/tuist_web/components/dashboard_navigation.ex:252
+#: lib/tuist_web/components/app_layout_components.ex:279 lib/tuist_web/components/dashboard_navigation.ex:259
 #, elixir-autogen, elixir-format
 msgid "Cache Runs"
 msgstr "ქეშის გაშვებები"
@@ -97,7 +97,7 @@ msgstr "ორგანიზაციის შექმნა"
 msgid "Download macOS app"
 msgstr "macOS აპის ჩამოტვირთვა"
 
-#: lib/tuist_web/components/app_layout_components.ex:716
+#: lib/tuist_web/components/app_layout_components.ex:723
 #, elixir-autogen, elixir-format
 msgid "Emails"
 msgstr "ელფოსტები"
@@ -107,12 +107,12 @@ msgstr "ელფოსტები"
 msgid "Error"
 msgstr "შეცდომა"
 
-#: lib/tuist_web/components/app_layout_components.ex:731 lib/tuist_web/components/dashboard_navigation.ex:91
+#: lib/tuist_web/components/app_layout_components.ex:738 lib/tuist_web/components/dashboard_navigation.ex:91
 #, elixir-autogen, elixir-format
 msgid "Errors"
 msgstr "შეცდომები"
 
-#: lib/tuist_web/components/app_layout_components.ex:709
+#: lib/tuist_web/components/app_layout_components.ex:716
 #, elixir-autogen, elixir-format
 msgid "Flags"
 msgstr "ფლაგები"
@@ -127,12 +127,12 @@ msgstr "დაწყება"
 msgid "Go to dashboard"
 msgstr "დაშბორდზე გადასვლა"
 
-#: lib/tuist_web/components/app_layout_components.ex:739 lib/tuist_web/live/ops_account_kura_deployment_live.html.heex:52
+#: lib/tuist_web/components/app_layout_components.ex:746 lib/tuist_web/live/ops_account_kura_deployment_live.html.heex:52
 #, elixir-autogen, elixir-format
 msgid "Grafana"
 msgstr "Grafana"
 
-#: lib/tuist_web/components/app_layout_components.ex:623 lib/tuist_web/components/dashboard_navigation.ex:307
+#: lib/tuist_web/components/app_layout_components.ex:624 lib/tuist_web/components/dashboard_navigation.ex:314
 #, elixir-autogen, elixir-format
 msgid "Integrations"
 msgstr "ინტეგრაციები"
@@ -147,7 +147,7 @@ msgstr "GitHub აპის არასწორი ინსტალაცი
 msgid "Invalid installation request. Please try again."
 msgstr "ინსტალაციის არასწორი მოთხოვნა. გთხოვთ, სცადოთ ხელახლა."
 
-#: lib/tuist_web/components/app_layout_components.ex:703 lib/tuist_web/components/dashboard_navigation.ex:40
+#: lib/tuist_web/components/app_layout_components.ex:710 lib/tuist_web/components/dashboard_navigation.ex:40
 #, elixir-autogen, elixir-format
 msgid "Jobs"
 msgstr "დავალებები"
@@ -157,7 +157,7 @@ msgstr "დავალებები"
 msgid "Learn more"
 msgstr "გაიგეთ მეტი"
 
-#: lib/tuist_web/components/app_layout_components.ex:697
+#: lib/tuist_web/components/app_layout_components.ex:704
 #, elixir-autogen, elixir-format
 msgid "LiveDashboard"
 msgstr "LiveDashboard"
@@ -172,7 +172,7 @@ msgstr "გამოსვლა"
 msgid "Members"
 msgstr "წევრები"
 
-#: lib/tuist_web/components/app_layout_components.ex:262 lib/tuist_web/components/dashboard_navigation.ex:250 lib/tuist_web/components/dashboard_navigation.ex:363
+#: lib/tuist_web/components/app_layout_components.ex:262 lib/tuist_web/components/dashboard_navigation.ex:257 lib/tuist_web/components/dashboard_navigation.ex:370
 #, elixir-autogen, elixir-format
 msgid "Module Cache"
 msgstr "მოდულის ქეში"
@@ -197,7 +197,7 @@ msgstr "მონაცემები ჯერ არ არის"
 msgid "Not found"
 msgstr "ვერ მოიძებნა"
 
-#: lib/tuist_web/authorization.ex:50
+#: lib/tuist_web/authorization.ex:51
 #, elixir-autogen, elixir-format
 msgid "Only operations roles can access this page."
 msgstr "ამ გვერდზე წვდომა მხოლოდ ოპერაციული როლების მქონე მომხმარებლებს შეუძლიათ."
@@ -217,7 +217,7 @@ msgstr "უი, ეს გვერდი ვერ მოიძებნა"
 msgid "Operations"
 msgstr "ოპერაციები"
 
-#: lib/tuist_web/components/app_layout_components.ex:32 lib/tuist_web/components/dashboard_navigation.ex:193 lib/tuist_web/live/ops_database_live.html.heex:8 lib/tuist_web/live/pulse_error_live.ex:151 lib/tuist_web/live/pulse_error_live.ex:167
+#: lib/tuist_web/components/app_layout_components.ex:32 lib/tuist_web/components/dashboard_navigation.ex:200 lib/tuist_web/live/ops_database_live.html.heex:8 lib/tuist_web/live/pulse_error_live.ex:151 lib/tuist_web/live/pulse_error_live.ex:167
 #, elixir-autogen, elixir-format
 msgid "Overview"
 msgstr "მიმოხილვა"
@@ -232,7 +232,7 @@ msgstr "გთხოვთ, დარწმუნდით, რომ სწო�
 msgid "Prev"
 msgstr "წინა"
 
-#: lib/tuist_web/components/app_layout_components.ex:488 lib/tuist_web/components/dashboard_navigation.ex:269 lib/tuist_web/components/dashboard_search.ex:76 lib/tuist_web/controllers/dashboard_search_controller.ex:137
+#: lib/tuist_web/components/app_layout_components.ex:488 lib/tuist_web/components/dashboard_navigation.ex:276 lib/tuist_web/components/dashboard_search.ex:76 lib/tuist_web/controllers/dashboard_search_controller.ex:141
 #, elixir-autogen, elixir-format
 msgid "Previews"
 msgstr "Previews"
@@ -252,12 +252,12 @@ msgstr "პროექტები"
 msgid "Server error"
 msgstr "სერვერის შეცდომა"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:19 lib/tuist_web/components/dashboard_navigation.ex:119 lib/tuist_web/components/dashboard_navigation.ex:299 lib/tuist_web/components/dashboard_navigation.ex:306
+#: lib/tuist_web/components/dashboard_navigation.ex:19 lib/tuist_web/components/dashboard_navigation.ex:119 lib/tuist_web/components/dashboard_navigation.ex:306 lib/tuist_web/components/dashboard_navigation.ex:313
 #, elixir-autogen, elixir-format
 msgid "Settings"
 msgstr "პარამეტრები"
 
-#: lib/tuist_web/components/app_layout_components.ex:512 lib/tuist_web/components/dashboard_navigation.ex:375
+#: lib/tuist_web/components/app_layout_components.ex:512 lib/tuist_web/components/dashboard_navigation.ex:382
 #, elixir-autogen, elixir-format
 msgid "Project Settings"
 msgstr "პროექტის პარამეტრები"
@@ -277,7 +277,7 @@ msgstr "ბოდიში, გვერდი, რომელსაც ეძ�
 msgid "Sorry, you made too many requests. Please try again later."
 msgstr "ბოდიში, თქვენ განახორციელეთ ზედმეტად ბევრი მოთხოვნა. გთხოვთ, სცადოთ მოგვიანებით."
 
-#: lib/tuist_web/components/app_layout_components.ex:723
+#: lib/tuist_web/components/app_layout_components.ex:730
 #, elixir-autogen, elixir-format
 msgid "Storage"
 msgstr "საცავი"
@@ -287,17 +287,17 @@ msgstr "საცავი"
 msgid "Switch to your preferred theme"
 msgstr "გადართეთ სასურველ თემაზე"
 
-#: lib/tuist_web/components/app_layout_components.ex:127 lib/tuist_web/components/app_layout_components.ex:398 lib/tuist_web/components/dashboard_navigation.ex:206 lib/tuist_web/components/dashboard_search.ex:73
+#: lib/tuist_web/components/app_layout_components.ex:127 lib/tuist_web/components/app_layout_components.ex:398 lib/tuist_web/components/dashboard_navigation.ex:213 lib/tuist_web/components/dashboard_search.ex:73
 #, elixir-autogen, elixir-format
 msgid "Test Cases"
 msgstr "სატესტო შემთხვევები"
 
-#: lib/tuist_web/components/app_layout_components.ex:115 lib/tuist_web/components/app_layout_components.ex:383 lib/tuist_web/components/dashboard_navigation.ex:202 lib/tuist_web/components/dashboard_search.ex:75
+#: lib/tuist_web/components/app_layout_components.ex:115 lib/tuist_web/components/app_layout_components.ex:383 lib/tuist_web/components/dashboard_navigation.ex:209 lib/tuist_web/components/dashboard_search.ex:75
 #, elixir-autogen, elixir-format
 msgid "Test Runs"
 msgstr "ტესტების გაშვებები"
 
-#: lib/tuist_web/components/app_layout_components.ex:104 lib/tuist_web/components/app_layout_components.ex:370 lib/tuist_web/components/dashboard_navigation.ex:200 lib/tuist_web/components/dashboard_navigation.ex:361
+#: lib/tuist_web/components/app_layout_components.ex:104 lib/tuist_web/components/app_layout_components.ex:370 lib/tuist_web/components/dashboard_navigation.ex:207 lib/tuist_web/components/dashboard_navigation.ex:368
 #, elixir-autogen, elixir-format
 msgid "Tests"
 msgstr "ტესტები"
@@ -312,22 +312,22 @@ msgstr "ანგარიში %{account_handle} ვერ მოიძებ�
 msgid "The account you are looking for doesn't exist or has been moved."
 msgstr "ანგარიში, რომელსაც ეძებთ, არ არსებობს ან გადატანილია."
 
-#: lib/tuist_web/controllers/auth_controller.ex:49 lib/tuist_web/controllers/auth_controller.ex:292
+#: lib/tuist_web/controllers/auth_controller.ex:51
 #, elixir-autogen, elixir-format
 msgid "The authentication URL is not supported"
 msgstr "ავთენტიფიკაციის URL მხარდაუჭერელია"
 
-#: lib/tuist_web/authorization.ex:77
+#: lib/tuist_web/authorization.ex:78
 #, elixir-autogen, elixir-format
 msgid "The page you are looking for doesn't exist or has been moved."
 msgstr "გვერდი, რომელსაც ეძებთ, არ არსებობს ან გადატანილია."
 
-#: lib/tuist_web/controllers/preview_controller.ex:150
+#: lib/tuist_web/controllers/preview_controller.ex:154
 #, elixir-autogen, elixir-format
 msgid "The preview ipa doesn't exist or has expired."
 msgstr "პრევიუს ipa არ არსებობს ან ვადაგასულია."
 
-#: lib/tuist_web/controllers/api/analytics_controller.ex:688 lib/tuist_web/controllers/api/cache/plugs/loader_query_plug.ex:36 lib/tuist_web/plugs/loader_plug.ex:138
+#: lib/tuist_web/controllers/api/analytics_controller.ex:704 lib/tuist_web/controllers/api/cache/plugs/loader_query_plug.ex:36 lib/tuist_web/plugs/loader_plug.ex:138
 #, elixir-autogen, elixir-format
 msgid "The project %{project_slug} was not found."
 msgstr "პროექტი %{project_slug} ვერ მოიძებნა."
@@ -357,7 +357,7 @@ msgstr "ზედმეტად ბევრი მოთხოვნა"
 msgid "Too many requests."
 msgstr "ზედმეტად ბევრი მოთხოვნა."
 
-#: lib/tuist_web/components/app_layout_components.ex:778 lib/tuist_web/components/app_layout_components.ex:816
+#: lib/tuist_web/components/app_layout_components.ex:785 lib/tuist_web/components/app_layout_components.ex:823
 #, elixir-autogen, elixir-format
 msgid "Tuist Icon"
 msgstr "Tuist-ის ხატულა"
@@ -372,7 +372,7 @@ msgstr "არაავტორიზებული"
 msgid "Unknown"
 msgstr "უცნობი"
 
-#: lib/tuist_web/components/app_layout_components.ex:318 lib/tuist_web/components/dashboard_navigation.ex:243
+#: lib/tuist_web/components/app_layout_components.ex:318 lib/tuist_web/components/dashboard_navigation.ex:250
 #, elixir-autogen, elixir-format
 msgid "Xcode Cache"
 msgstr "Xcode-ის ქეში"
@@ -382,7 +382,7 @@ msgstr "Xcode-ის ქეში"
 msgid "You are not authorized to view this page"
 msgstr "თქვენ არ გაქვთ ამ გვერდის ნახვის უფლება"
 
-#: lib/tuist_web/authorization.ex:47 lib/tuist_web/authorization.ex:70
+#: lib/tuist_web/authorization.ex:48 lib/tuist_web/authorization.ex:71
 #, elixir-autogen, elixir-format
 msgid "You need to be authenticated to access this page."
 msgstr "ამ გვერდზე წვდომისთვის საჭიროა ავტორიზაციის გავლა."
@@ -412,7 +412,7 @@ msgstr "p90"
 msgid "p99"
 msgstr "p99"
 
-#: lib/tuist_web/components/app_layout_components.ex:166 lib/tuist_web/components/app_layout_components.ex:437 lib/tuist_web/components/dashboard_navigation.ex:207
+#: lib/tuist_web/components/app_layout_components.ex:166 lib/tuist_web/components/app_layout_components.ex:437 lib/tuist_web/components/dashboard_navigation.ex:214
 #, elixir-autogen, elixir-format
 msgid "Flaky Tests"
 msgstr "არასტაბილური ტესტები"
@@ -432,17 +432,17 @@ msgstr "დაგვიკავშირდით"
 msgid "This is a public dashboard for the %{account_name}/%{project_name} project."
 msgstr "ეს არის საჯარო დეშბორდი %{account_name}/%{project_name} პროექტისთვის."
 
-#: lib/tuist_web/components/app_layout_components.ex:177 lib/tuist_web/components/app_layout_components.ex:448 lib/tuist_web/components/dashboard_navigation.ex:208
+#: lib/tuist_web/components/app_layout_components.ex:177 lib/tuist_web/components/app_layout_components.ex:448 lib/tuist_web/components/dashboard_navigation.ex:215
 #, elixir-autogen, elixir-format
 msgid "Quarantined Tests"
 msgstr "იზოლირებული ტესტები"
 
-#: lib/tuist_web/components/app_layout_components.ex:291 lib/tuist_web/components/dashboard_navigation.ex:258
+#: lib/tuist_web/components/app_layout_components.ex:291 lib/tuist_web/components/dashboard_navigation.ex:265
 #, elixir-autogen, elixir-format
 msgid "Generations"
 msgstr "გენერაციები"
 
-#: lib/tuist_web/components/app_layout_components.ex:479 lib/tuist_web/components/dashboard_navigation.ex:245
+#: lib/tuist_web/components/app_layout_components.ex:479 lib/tuist_web/components/dashboard_navigation.ex:252
 #, elixir-autogen, elixir-format
 msgid "Gradle Cache"
 msgstr "Gradle-ის ქეში"
@@ -452,12 +452,12 @@ msgstr "Gradle-ის ქეში"
 msgid "Create project"
 msgstr "პროექტის შექმნა"
 
-#: lib/tuist_web/components/app_layout_components.ex:666 lib/tuist_web/components/dashboard_navigation.ex:106 lib/tuist_web/live/bazel_cache_live.ex:24 lib/tuist_web/live/ops_cache_live.html.heex:3
+#: lib/tuist_web/components/app_layout_components.ex:673 lib/tuist_web/components/dashboard_navigation.ex:106 lib/tuist_web/live/bazel_cache_live.ex:24 lib/tuist_web/live/ops_cache_live.html.heex:3
 #, elixir-autogen, elixir-format
 msgid "Cache"
 msgstr "ქეში"
 
-#: lib/tuist_web/controllers/preview_controller.ex:171
+#: lib/tuist_web/controllers/preview_controller.ex:175
 #, elixir-autogen, elixir-format
 msgid "The preview APK doesn't exist or has expired."
 msgstr "Preview APK არ არსებობს ან ვადა ამოეწურა."
@@ -472,52 +472,52 @@ msgstr "მეტრიკები"
 msgid "Authentication failed"
 msgstr "ავთენტიფიკაცია ვერ მოხერხდა"
 
-#: lib/tuist_web/controllers/auth_controller.ex:872 lib/tuist_web/controllers/auth_controller.ex:1067
+#: lib/tuist_web/controllers/auth_controller.ex:875 lib/tuist_web/controllers/auth_controller.ex:1070
 #, elixir-autogen, elixir-format
 msgid "Your identity provider denied access. Please ask your organization admin to assign you to the Tuist application."
 msgstr "თქვენმა იდენტობის პროვაიდერმა წვდომა უარყო. გთხოვთ, მიმართოთ თქვენი ორგანიზაციის ადმინისტრატორს, რომ Tuist აპლიკაციაზე წვდომა მოგანიჭოთ."
 
-#: lib/tuist_web/components/app_layout_components.ex:192 lib/tuist_web/components/app_layout_components.ex:459 lib/tuist_web/components/dashboard_navigation.ex:210
+#: lib/tuist_web/components/app_layout_components.ex:192 lib/tuist_web/components/app_layout_components.ex:459 lib/tuist_web/components/dashboard_navigation.ex:217
 #, elixir-autogen, elixir-format
 msgid "Shards"
 msgstr "შარდები"
 
-#: lib/tuist_web/controllers/auth_controller.ex:881
+#: lib/tuist_web/controllers/auth_controller.ex:884
 #, elixir-autogen, elixir-format
 msgid "Authentication with the identity provider failed. Please try again."
 msgstr "იდენტობის პროვაიდერთან ავთენტიფიკაცია ვერ მოხერხდა. გთხოვთ, სცადოთ ხელახლა."
 
-#: lib/tuist_web/controllers/auth_controller.ex:1165
+#: lib/tuist_web/controllers/auth_controller.ex:1168
 #, elixir-autogen, elixir-format
 msgid "Failed to authenticate with the SSO provider. Please try again."
 msgstr "SSO პროვაიდერთან ავთენტიფიკაცია ვერ მოხერხდა. გთხოვთ, სცადოთ ხელახლა."
 
-#: lib/tuist_web/controllers/auth_controller.ex:1046
+#: lib/tuist_web/controllers/auth_controller.ex:1049
 #, elixir-autogen, elixir-format
 msgid "SSO is not fully configured for this organization. Ask an organization admin to review the SSO settings."
 msgstr "SSO ამ ორგანიზაციისთვის ბოლომდე არ არის კონფიგურირებული. სთხოვეთ ორგანიზაციის ადმინისტრატორს, გადახედოს SSO პარამეტრებს."
 
-#: lib/tuist_web/controllers/auth_controller.ex:1109
+#: lib/tuist_web/controllers/auth_controller.ex:1112
 #, elixir-autogen, elixir-format
 msgid "The SSO authorization code is invalid or expired. Please restart the sign-in flow."
 msgstr "SSO ავტორიზაციის კოდი არასწორია ან ვადაგასულია. გთხოვთ, ხელახლა დაიწყოთ შესვლის პროცესი."
 
-#: lib/tuist_web/controllers/auth_controller.ex:1081
+#: lib/tuist_web/controllers/auth_controller.ex:1084
 #, elixir-autogen, elixir-format
 msgid "The SSO provider callback is missing an authorization code. Please restart the sign-in flow."
 msgstr "SSO პროვაიდერის callback-ს აკლია ავტორიზაციის კოდი. გთხოვთ, ხელახლა დაიწყოთ შესვლის პროცესი."
 
-#: lib/tuist_web/controllers/auth_controller.ex:1032
+#: lib/tuist_web/controllers/auth_controller.ex:1035
 #, elixir-autogen, elixir-format
 msgid "The SSO request is missing an organization identifier. Please start the sign-in flow again from the login page."
 msgstr "SSO მოთხოვნას აკლია ორგანიზაციის იდენტიფიკატორი. გთხოვთ, ხელახლა დაიწყოთ შესვლის პროცესი შესვლის გვერდიდან."
 
-#: lib/tuist_web/controllers/auth_controller.ex:1060
+#: lib/tuist_web/controllers/auth_controller.ex:1063
 #, elixir-autogen, elixir-format
 msgid "The SSO response could not be validated because the request state did not match. Please try again."
 msgstr "SSO პასუხის ვალიდაცია ვერ მოხერხდა, რადგან მოთხოვნის მდგომარეობა არ ემთხვევა. გთხოვთ, სცადოთ ხელახლა."
 
-#: lib/tuist_web/controllers/auth_controller.ex:1088
+#: lib/tuist_web/controllers/auth_controller.ex:1091
 #, elixir-autogen, elixir-format
 msgid "The configured SSO endpoints are invalid. Ask your organization admin to review the SSO settings."
 msgstr "კონფიგურირებული SSO ენდპოინტები არასწორია. სთხოვეთ თქვენი ორგანიზაციის ადმინისტრატორს გადახედოს SSO პარამეტრებს."
@@ -527,52 +527,52 @@ msgstr "კონფიგურირებული SSO ენდპოინ�
 msgid "Tuist Ops"
 msgstr "Tuist Ops"
 
-#: lib/tuist_web/controllers/auth_controller.ex:1095
+#: lib/tuist_web/controllers/auth_controller.ex:1098
 #, elixir-autogen, elixir-format
 msgid "Tuist couldn't exchange the authorization code with your identity provider. Ask your organization admin to verify the SSO credentials and callback URL."
 msgstr "Tuist-მა ვერ მოახდინა ავტორიზაციის კოდის გაცვლა თქვენს იდენტიფიკაციის პროვაიდერთან. სთხოვეთ თქვენი ორგანიზაციის ადმინისტრატორს გადაამოწმოს SSO მომართავი მონაცემები და callback URL."
 
-#: lib/tuist_web/controllers/auth_controller.ex:1102
+#: lib/tuist_web/controllers/auth_controller.ex:1105
 #, elixir-autogen, elixir-format
 msgid "Tuist couldn't fetch your profile from your identity provider. Ask your organization admin to verify the user info endpoint and configured scopes."
 msgstr "Tuist-მა ვერ მიიღო თქვენი პროფილი თქვენი იდენტიფიკაციის პროვაიდერისგან. სთხოვეთ თქვენი ორგანიზაციის ადმინისტრატორს გადაამოწმოს მომხმარებლის ინფორმაციის ენდპოინტი და კონფიგურირებული scope-ები."
 
-#: lib/tuist_web/controllers/auth_controller.ex:1158
+#: lib/tuist_web/controllers/auth_controller.ex:1161
 #, elixir-autogen, elixir-format
 msgid "We couldn't complete the SSO callback for this request. Please try again."
 msgstr "ამ მოთხოვნისთვის SSO callback-ის დასრულება ვერ მოხერხდა. გთხოვთ, სცადოთ ხელახლა."
 
-#: lib/tuist_web/controllers/auth_controller.ex:1039
+#: lib/tuist_web/controllers/auth_controller.ex:1042
 #, elixir-autogen, elixir-format
 msgid "We couldn't find the organization for this SSO request. Please verify that you are using the correct SSO link."
 msgstr "ამ SSO მოთხოვნისთვის ორგანიზაცია ვერ მოიძებნა. გთხოვთ, გადაამოწმოთ, რომ იყენებთ სწორ SSO ბმულს."
 
-#: lib/tuist_web/controllers/auth_controller.ex:1151
+#: lib/tuist_web/controllers/auth_controller.ex:1154
 #, elixir-autogen, elixir-format
 msgid "We couldn't start the SSO flow for this organization. Please verify the SSO configuration and try again."
 msgstr "ამ ორგანიზაციისთვის SSO პროცესის დაწყება ვერ მოხერხდა. გთხოვთ, გადაამოწმოთ SSO კონფიგურაცია და სცადოთ ხელახლა."
 
-#: lib/tuist_web/controllers/auth_controller.ex:1053 lib/tuist_web/live/choose_username_live.ex:281
+#: lib/tuist_web/controllers/auth_controller.ex:1056 lib/tuist_web/live/choose_username_live.ex:281
 #, elixir-autogen, elixir-format
 msgid "Your SSO session has expired. Please restart the sign-in flow from the login page."
 msgstr "თქვენი SSO სესია ამოიწურა. გთხოვთ, ხელახლა დაიწყოთ შესვლის პროცესი შესვლის გვერდიდან."
 
-#: lib/tuist_web/controllers/auth_controller.ex:1130
+#: lib/tuist_web/controllers/auth_controller.ex:1133
 #, elixir-autogen, elixir-format
 msgid "Your Tuist account already exists, but it isn't a member of this organization. Ask an organization admin to add you, then sign in with SSO again."
 msgstr "თქვენი Tuist ანგარიში უკვე არსებობს, მაგრამ ის არ არის ამ ორგანიზაციის წევრი. სთხოვეთ ორგანიზაციის ადმინისტრატორს დაგამატოთ, შემდეგ კი ხელახლა შედით SSO-ს საშუალებით."
 
-#: lib/tuist_web/controllers/auth_controller.ex:1116
+#: lib/tuist_web/controllers/auth_controller.ex:1119
 #, elixir-autogen, elixir-format
 msgid "Your identity provider response is missing a stable user identifier. Ask your organization admin to review the user info claims."
 msgstr "თქვენი იდენტიფიკაციის პროვაიდერის პასუხს აკლია სტაბილური მომხმარებლის იდენტიფიკატორი. სთხოვეთ თქვენი ორგანიზაციის ადმინისტრატორს გადახედოს მომხმარებლის ინფორმაციის claims-ებს."
 
-#: lib/tuist_web/controllers/auth_controller.ex:1123
+#: lib/tuist_web/controllers/auth_controller.ex:1126
 #, elixir-autogen, elixir-format
 msgid "Your identity provider response is missing an email address. Ask your organization admin to include the email claim."
 msgstr "თქვენი იდენტიფიკაციის პროვაიდერის პასუხს აკლია ელფოსტის მისამართი. სთხოვეთ თქვენი ორგანიზაციის ადმინისტრატორს ჩართოს email claim."
 
-#: lib/tuist_web/controllers/auth_controller.ex:1074
+#: lib/tuist_web/controllers/auth_controller.ex:1077
 #, elixir-autogen, elixir-format
 msgid "Your identity provider returned an authentication error. Please try again or contact your organization admin."
 msgstr "თქვენი იდენტიფიკაციის პროვაიდერმა დააბრუნა ავთენტიფიკაციის შეცდომა. გთხოვთ, სცადოთ ხელახლა ან დაუკავშირდეთ თქვენი ორგანიზაციის ადმინისტრატორს."
@@ -582,12 +582,12 @@ msgstr "თქვენი იდენტიფიკაციის პრო�
 msgid "Dashboard"
 msgstr "დაფა"
 
-#: lib/tuist_web/components/app_layout_components.ex:679 lib/tuist_web/live/ops_accounts_live.ex:19 lib/tuist_web/live/ops_accounts_live.html.heex:3 lib/tuist_web/live/ops_accounts_live.html.heex:5
+#: lib/tuist_web/components/app_layout_components.ex:686 lib/tuist_web/live/ops_accounts_live.ex:19 lib/tuist_web/live/ops_accounts_live.html.heex:3 lib/tuist_web/live/ops_accounts_live.html.heex:5
 #, elixir-autogen, elixir-format
 msgid "Accounts"
 msgstr "ანგარიშები"
 
-#: lib/tuist_web/components/app_layout_components.ex:636
+#: lib/tuist_web/components/app_layout_components.ex:643
 #, elixir-autogen, elixir-format
 msgid "Authentication"
 msgstr "ავთენტიფიკაცია"
@@ -852,7 +852,7 @@ msgstr "იტალია"
 msgid "Japan"
 msgstr "იაპონია"
 
-#: lib/tuist_web/components/app_layout_components.ex:672 lib/tuist_web/live/ops_account_live.html.heex:25
+#: lib/tuist_web/components/app_layout_components.ex:679 lib/tuist_web/live/ops_account_live.html.heex:25
 #, elixir-autogen, elixir-format
 msgid "Kura"
 msgstr "Kura"
@@ -1222,7 +1222,7 @@ msgstr "GitHub Enterprise Server-მა დააბრუნა 404 მან�
 msgid "GitHub Enterprise Server returned HTTP %{status} when converting the manifest. Check the server logs for the request body and retry."
 msgstr "GitHub Enterprise Server-მა დააბრუნა HTTP %{status} მანიფესტის კონვერტაციისას. შეამოწმეთ სერვერის ლოგები მოთხოვნის სხეულისთვის და სცადეთ ხელახლა."
 
-#: lib/tuist_web/components/app_layout_components.ex:608
+#: lib/tuist_web/components/app_layout_components.ex:609
 #, elixir-autogen, elixir-format
 msgid "General"
 msgstr "ზოგადი"
@@ -1327,7 +1327,7 @@ msgstr "Markdown-ად კოპირება"
 msgid "Could not read the cluster's Backup resources from the Kubernetes API — check the server ServiceAccount's RBAC on postgresql.cnpg.io."
 msgstr "კლასტერის Backup რესურსების Kubernetes API-დან წაკითხვა ვერ მოხერხდა - შეამოწმეთ სერვერის ServiceAccount-ის RBAC postgresql.cnpg.io-ზე."
 
-#: lib/tuist_web/components/app_layout_components.ex:691 lib/tuist_web/live/ops_database_live.html.heex:3 lib/tuist_web/live/ops_database_live.html.heex:58
+#: lib/tuist_web/components/app_layout_components.ex:698 lib/tuist_web/live/ops_database_live.html.heex:3 lib/tuist_web/live/ops_database_live.html.heex:58
 #, elixir-autogen, elixir-format
 msgid "Database"
 msgstr "მონაცემთა ბაზა"
@@ -1702,12 +1702,12 @@ msgstr "ჩაწერის დაყოვნება (ბაიტებშ
 msgid "Usage"
 msgstr "მოხმარება"
 
-#: lib/tuist_web/components/app_layout_components.ex:799 lib/tuist_web/components/dashboard_search.ex:93
+#: lib/tuist_web/components/app_layout_components.ex:806 lib/tuist_web/components/dashboard_search.ex:93
 #, elixir-autogen, elixir-format
 msgid "Documentation"
 msgstr "დოკუმენტაცია"
 
-#: lib/tuist_web/components/app_layout_components.ex:614
+#: lib/tuist_web/components/app_layout_components.ex:615
 #, elixir-autogen, elixir-format
 msgid "Tokens"
 msgstr "ტოკენები"
@@ -1757,7 +1757,7 @@ msgstr "macOS"
 msgid "vCPU limit"
 msgstr "vCPU ლიმიტი"
 
-#: lib/tuist_web/controllers/auth_controller.ex:1137
+#: lib/tuist_web/controllers/auth_controller.ex:1140
 #, elixir-autogen, elixir-format
 msgid "Your organization does not allow automatic enrollment for this email domain. Ask an organization admin to invite you."
 msgstr "თქვენი ორგანიზაცია არ იძლევა ამ ელფოსტის დომეინისთვის ავტომატური რეგისტრაციის ნებას. სთხოვეთ ორგანიზაციის ადმინისტრატორს, მოგიწვიოთ."
@@ -2431,12 +2431,12 @@ msgstr "დროებით მიუწვდომელია"
 msgid "Temporarily unavailable."
 msgstr "დროებით მიუწვდომელია."
 
-#: lib/tuist_web/components/app_layout_components.ex:305 lib/tuist_web/components/dashboard_navigation.ex:264
+#: lib/tuist_web/components/app_layout_components.ex:305 lib/tuist_web/components/dashboard_navigation.ex:271
 #, elixir-autogen, elixir-format
 msgid "Modules"
 msgstr "მოდულები"
 
-#: lib/tuist_web/components/app_layout_components.ex:352 lib/tuist_web/components/dashboard_navigation.ex:228
+#: lib/tuist_web/components/app_layout_components.ex:352 lib/tuist_web/components/dashboard_navigation.ex:235
 #, elixir-autogen, elixir-format
 msgid "Tasks"
 msgstr "ამოცანები"
@@ -2467,7 +2467,7 @@ msgstr[0] "ნანახია გაზომვის %{count} დღეს 
 msgid "Placement proposes moving this account off its first region, %{from}, to %{to}."
 msgstr "განთავსება გთავაზობთ ამ ანგარიშის გადატანას მისი პირველი რეგიონიდან, %{from}, რეგიონში %{to}."
 
-#: lib/tuist_web/components/app_layout_components.ex:212 lib/tuist_web/components/dashboard_navigation.ex:233
+#: lib/tuist_web/components/app_layout_components.ex:212 lib/tuist_web/components/dashboard_navigation.ex:240
 #, elixir-autogen, elixir-format
 msgid "Bazel Cache"
 msgstr "Bazel ქეში"
@@ -2564,12 +2564,12 @@ msgstr "დისკის ზომა ავტომატურად რე
 msgid "PR #%{number}"
 msgstr "PR #%{number}"
 
-#: lib/tuist_web/controllers/auth_controller.ex:1144
+#: lib/tuist_web/controllers/auth_controller.ex:1147
 #, elixir-autogen, elixir-format
 msgid "Your organization hasn't verified a login email domain that matches your email, so single sign-on can't create a Tuist account for you. If you were invited, sign up with the invited email address, accept the invitation, and then sign in with single sign-on to link your account."
 msgstr "თქვენი ორგანიზაციისთვის არ დადასტურებულა შესვლის ელფოსტის დომენი, რომელიც ემთხვევა თქვენს ელფოსტას, ამიტომ ერთიანი შესვლა ვერ შეგიქმნით Tuist-ის ანგარიშს. თუ მოწვეული იყავით, დარეგისტრირდით მოსაწვევი ელფოსტის მისამართით, მიიღეთ მოწვევა და შემდეგ შედით ერთიანი შესვლით თქვენი ანგარიშის დასაკავშირებლად."
 
-#: lib/tuist_web/components/app_layout_components.ex:143 lib/tuist_web/components/app_layout_components.ex:414 lib/tuist_web/components/dashboard_navigation.ex:216
+#: lib/tuist_web/components/app_layout_components.ex:143 lib/tuist_web/components/app_layout_components.ex:414 lib/tuist_web/components/dashboard_navigation.ex:223
 #, elixir-autogen, elixir-format
 msgid "Code Coverage"
 msgstr "კოდის დაფარვა"
@@ -2789,22 +2789,22 @@ msgstr "ბოლო 7 დღე"
 msgid "Local"
 msgstr "ლოკალური"
 
-#: lib/tuist_web/components/app_layout_components.ex:254 lib/tuist_web/components/dashboard_navigation.ex:242 lib/tuist_web/live/toolchain_cache_live.ex:189
+#: lib/tuist_web/components/app_layout_components.ex:254 lib/tuist_web/components/dashboard_navigation.ex:249 lib/tuist_web/live/toolchain_cache_live.ex:189
 #, elixir-autogen, elixir-format
 msgid "Mix Cache"
 msgstr "Mix ქეში"
 
-#: lib/tuist_web/live/mix_build_live.ex:281 lib/tuist_web/live/mix_build_live.ex:322 lib/tuist_web/live/pulse_live.ex:632 lib/tuist_web/live/toolchain_cache_live.ex:220
+#: lib/tuist_web/live/mix_build_live.ex:282 lib/tuist_web/live/mix_build_live.ex:323 lib/tuist_web/live/pulse_live.ex:632 lib/tuist_web/live/toolchain_cache_live.ex:220
 #, elixir-autogen, elixir-format
 msgid "No data"
 msgstr "მონაცემები არ არის"
 
-#: lib/tuist_web/components/reapi_cache_outputs.ex:171 lib/tuist_web/live/mix_build_live.ex:346
+#: lib/tuist_web/components/reapi_cache_outputs.ex:171 lib/tuist_web/live/mix_build_live.ex:347
 #, elixir-autogen, elixir-format
 msgid "All results"
 msgstr "ყველა შედეგი"
 
-#: lib/tuist_web/live/mix_build_live.ex:298
+#: lib/tuist_web/live/mix_build_live.ex:299
 #, elixir-autogen, elixir-format
 msgid "Hits divided by hits plus misses. Work without a cache lookup is excluded."
 msgstr "მოხვედრები გაყოფილი მოხვედრებისა და არყოფნების ჯამზე. ქეშის ძიების გარეშე შესრულებული სამუშაო გამორიცხულია."
@@ -2814,7 +2814,7 @@ msgstr "მოხვედრები გაყოფილი მოხვე�
 msgid "No matching cache entries"
 msgstr "შესაბამისი ქეშის ჩანაწერები არ არის"
 
-#: lib/tuist_web/live/mix_build_live.ex:340 lib/tuist_web/live/mix_build_live.ex:345 lib/tuist_web/live/toolchain_cache_live.ex:378
+#: lib/tuist_web/live/mix_build_live.ex:341 lib/tuist_web/live/mix_build_live.ex:346 lib/tuist_web/live/toolchain_cache_live.ex:378
 #, elixir-autogen, elixir-format
 msgid "Not cached"
 msgstr "ქეშში არაა"
@@ -2834,12 +2834,12 @@ msgstr "ცალკეული ბილდის ქეშში მოხვ
 msgid "No cache measurements yet"
 msgstr "ქეშის გაზომვები ჯერ არ არის"
 
-#: lib/tuist_web/live/mix_build_live.ex:293
+#: lib/tuist_web/live/mix_build_live.ex:294
 #, elixir-autogen, elixir-format
 msgid "Artifacts restored from local snapshots or the shared remote CAS."
 msgstr "არტეფაქტები აღდგენილია ლოკალური სნეპშოტებიდან ან საერთო დისტანციური CAS-იდან."
 
-#: lib/tuist_web/live/mix_build_live.ex:295
+#: lib/tuist_web/live/mix_build_live.ex:296
 #, elixir-autogen, elixir-format
 msgid "Cache lookups without reusable local or remote artifacts."
 msgstr "ქეშის ძიებები ხელახლა გამოსაყენებელი ლოკალური ან დისტანციური არტეფაქტების გარეშე."
@@ -2854,12 +2854,12 @@ msgstr "კლიენტის წარმატებული CAS ტრა
 msgid "Successful client CAS transfers and local fallback copies, with provenance on each build's task rows. Remote timings measure transfers; local timings include verification and installation. Throughput is bytes divided by operation time. Compilation and linked resources are excluded. CAS Outputs separately shows only Kura-reported remote transfers."
 msgstr "წარმატებული კლიენტის CAS ტრანსფერები და ლოკალური სარეზერვო ასლები, თითოეული ბილდის ამოცანის სტრიქონებზე წარმომავლობის მითითებით. დისტანციური დროის მონაცემები ზომავს ტრანსფერებს; ლოკალური დროის მონაცემები მოიცავს ვერიფიკაციას და ინსტალაციას. გამტარუნარიანობა არის ბაიტები გაყოფილი ოპერაციის დროზე. კომპილაცია და დაკავშირებული რესურსები გამორიცხულია. CAS Outputs ცალკე აჩვენებს მხოლოდ Kura-ს მიერ შეტყობინებულ დისტანციურ ტრანსფერებს."
 
-#: lib/tuist_web/live/mix_build_live.ex:302
+#: lib/tuist_web/live/mix_build_live.ex:303
 #, elixir-autogen, elixir-format
 msgid "Successful client CAS download bytes and local snapshot copy bytes. CAS Outputs shows only Kura-reported remote transfers."
 msgstr "კლიენტის წარმატებული CAS ჩამოტვირთვის ბაიტები და ლოკალური სნეპშოტის კოპირების ბაიტები. CAS Outputs აჩვენებს მხოლოდ Kura-ს მიერ აღრიცხულ დისტანციურ ტრანსფერებს."
 
-#: lib/tuist_web/live/mix_build_live.ex:309
+#: lib/tuist_web/live/mix_build_live.ex:310
 #, elixir-autogen, elixir-format
 msgid "Successful client CAS upload bytes and local snapshot copy bytes. CAS Outputs shows only Kura-reported remote transfers."
 msgstr "კლიენტის წარმატებული CAS ატვირთვის ბაიტები და ლოკალური სნეპშოტის კოპირების ბაიტები. CAS Outputs აჩვენებს მხოლოდ Kura-ს მიერ აღრიცხულ დისტანციურ ტრანსფერებს."
@@ -2869,7 +2869,7 @@ msgstr "კლიენტის წარმატებული CAS ატვ
 msgid "This account already has a GitHub App registered for a different GitHub host."
 msgstr "ამ ანგარიშს უკვე აქვს GitHub App რეგისტრირებული სხვა GitHub ჰოსტისთვის."
 
-#: lib/tuist_web/components/app_layout_components.ex:245 lib/tuist_web/components/dashboard_navigation.ex:241 lib/tuist_web/live/toolchain_cache_live.ex:181
+#: lib/tuist_web/components/app_layout_components.ex:245 lib/tuist_web/components/dashboard_navigation.ex:248 lib/tuist_web/live/toolchain_cache_live.ex:181
 #, elixir-autogen, elixir-format
 msgid "Cargo Cache"
 msgstr "Cargo ქეში"
@@ -2924,7 +2924,7 @@ msgstr "პული არის რანერების კრედიტ
 msgid "Credit granted per dollar paid: the on-demand price per minute divided by the deal's prepaid price per minute."
 msgstr "გაცემული კრედიტი გადახდილ დოლარზე: მოთხოვნისამებრი ფასი წუთზე, გაყოფილი გარიგების წინასწარ გადახდილ ფასზე წუთზე."
 
-#: lib/tuist_web/components/app_layout_components.ex:652 lib/tuist_web/live/organization_ai_settings_live.ex:15
+#: lib/tuist_web/components/app_layout_components.ex:659 lib/tuist_web/live/organization_ai_settings_live.ex:15
 #, elixir-autogen, elixir-format
 msgid "AI"
 msgstr "AI"
@@ -2949,17 +2949,17 @@ msgstr "დაშორებული შესრულების ლიმ�
 msgid "Save remote execution limits"
 msgstr "დაშორებული შესრულების ლიმიტების შენახვა"
 
-#: lib/tuist_web/controllers/auth_controller.ex:309
+#: lib/tuist_web/controllers/auth_controller.ex:312
 #, elixir-autogen, elixir-format
 msgid "Verify your email address with your sign-in provider, then try again."
 msgstr "დაადასტურეთ თქვენი ელფოსტის მისამართი შესვლის პროვაიდერთან, შემდეგ სცადეთ ხელახლა."
 
-#: lib/tuist_web/controllers/auth_controller.ex:525
+#: lib/tuist_web/controllers/auth_controller.ex:528
 #, elixir-autogen, elixir-format
 msgid "Your account changed while you were signing in. Please try again."
 msgstr "თქვენი ანგარიში შეიცვალა შესვლის პროცესში. გთხოვთ, სცადოთ ხელახლა."
 
-#: lib/tuist_web/components/app_layout_components.ex:155 lib/tuist_web/components/app_layout_components.ex:426 lib/tuist_web/components/dashboard_navigation.ex:222
+#: lib/tuist_web/components/app_layout_components.ex:155 lib/tuist_web/components/app_layout_components.ex:426 lib/tuist_web/components/dashboard_navigation.ex:229
 #, elixir-autogen, elixir-format
 msgid "Test Selection"
 msgstr "ტესტების შერჩევა"
@@ -2974,12 +2974,12 @@ msgstr "ლოგები"
 msgid "Traces"
 msgstr "ტრეისები"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:163
+#: lib/tuist_web/components/dashboard_navigation.ex:170
 #, elixir-autogen, elixir-format
 msgid "Account AI"
 msgstr "ანგარიშის AI"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:156
+#: lib/tuist_web/components/dashboard_navigation.ex:163
 #, elixir-autogen, elixir-format
 msgid "Account Authentication"
 msgstr "ანგარიშის ავთენტიფიკაცია"
@@ -3004,12 +3004,12 @@ msgstr "ანგარიშის ტოკენები"
 msgid "Account: %{name}"
 msgstr "ანგარიში: %{name}"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:364 lib/tuist_web/controllers/dashboard_search_controller.ex:139
+#: lib/tuist_web/components/dashboard_navigation.ex:371 lib/tuist_web/controllers/dashboard_search_controller.ex:143
 #, elixir-autogen, elixir-format
 msgid "App previews"
 msgstr "აპის პრევიუები"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:365
+#: lib/tuist_web/components/dashboard_navigation.ex:372
 #, elixir-autogen, elixir-format
 msgid "App size analysis"
 msgstr "აპის ზომის ანალიზი"
@@ -3024,7 +3024,7 @@ msgstr "ავტომატიზაციები"
 msgid "Back to search"
 msgstr "ძიებაზე დაბრუნება"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:355
+#: lib/tuist_web/components/dashboard_navigation.ex:362
 #, elixir-autogen, elixir-format
 msgid "Build and test insights"
 msgstr "ბილდებისა და ტესტების ანალიტიკა"
@@ -3034,7 +3034,7 @@ msgstr "ბილდებისა და ტესტების ანალ
 msgid "Builds and test runs appear when you search by ID or link, or with a filter like is:test-run."
 msgstr "ბილდები და ტესტების გაშვებები ჩნდება, როცა ეძებთ ID-ით, ბმულით ან ფილტრით, მაგალითად is:test-run."
 
-#: lib/tuist_web/components/dashboard_navigation.ex:384
+#: lib/tuist_web/components/dashboard_navigation.ex:391
 #, elixir-autogen, elixir-format
 msgid "Bundle Settings"
 msgstr "ბანდლის პარამეტრები"
@@ -3049,22 +3049,22 @@ msgstr "ძიების დახურვა"
 msgid "Commit SHA or prefix"
 msgstr "კომიტის SHA ან პრეფიქსი"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:366
+#: lib/tuist_web/components/dashboard_navigation.ex:373
 #, elixir-autogen, elixir-format
 msgid "Compilation cache"
 msgstr "კომპილაციის ქეში"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:359
+#: lib/tuist_web/components/dashboard_navigation.ex:366
 #, elixir-autogen, elixir-format
 msgid "Configure app bundle analysis"
 msgstr "აპის ბანდლის ანალიზის მორგება"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:358
+#: lib/tuist_web/components/dashboard_navigation.ex:365
 #, elixir-autogen, elixir-format
 msgid "Configure automated project workflows"
 msgstr "პროექტის ავტომატიზებული სამუშაო პროცესების მორგება"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:357
+#: lib/tuist_web/components/dashboard_navigation.ex:364
 #, elixir-autogen, elixir-format
 msgid "Configure project notifications"
 msgstr "პროექტის შეტყობინებების მორგება"
@@ -3074,7 +3074,7 @@ msgstr "პროექტის შეტყობინებების მ�
 msgid "Connect repositories and CI providers"
 msgstr "რეპოზიტორიებისა და CI პროვაიდერების დაკავშირება"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:356
+#: lib/tuist_web/components/dashboard_navigation.ex:363
 #, elixir-autogen, elixir-format
 msgid "Connect this project to a repository"
 msgstr "ამ პროექტის რეპოზიტორიასთან დაკავშირება"
@@ -3099,12 +3099,12 @@ msgstr "Git შტო"
 msgid "Help"
 msgstr "დახმარება"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:165
+#: lib/tuist_web/components/dashboard_navigation.ex:172
 #, elixir-autogen, elixir-format
 msgid "Manage AI subscriptions and routing"
 msgstr "AI გამოწერებისა და მარშრუტიზაციის მართვა"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:158
+#: lib/tuist_web/components/dashboard_navigation.ex:165
 #, elixir-autogen, elixir-format
 msgid "Manage SSO, SCIM and sign-in security"
 msgstr "SSO, SCIM და შესვლის უსაფრთხოების მართვა"
@@ -3134,7 +3134,7 @@ msgstr "“%{query}”-ისთვის შედეგები არ მო
 msgid "No results."
 msgstr "შედეგები არ მოიძებნა."
 
-#: lib/tuist_web/components/dashboard_navigation.ex:308
+#: lib/tuist_web/components/dashboard_navigation.ex:315
 #, elixir-autogen, elixir-format
 msgid "Notifications"
 msgstr "შეტყობინებები"
@@ -3149,12 +3149,12 @@ msgstr "გახსენი %{page}…-ში"
 msgid "Pages"
 msgstr "გვერდები"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:376
+#: lib/tuist_web/components/dashboard_navigation.ex:383
 #, elixir-autogen, elixir-format
 msgid "Project Integrations"
 msgstr "პროექტის ინტეგრაციები"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:378
+#: lib/tuist_web/components/dashboard_navigation.ex:385
 #, elixir-autogen, elixir-format
 msgid "Project Notifications"
 msgstr "პროექტის შეტყობინებები"
@@ -3164,7 +3164,7 @@ msgstr "პროექტის შეტყობინებები"
 msgid "Project name"
 msgstr "პროექტის სახელი"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:360
+#: lib/tuist_web/components/dashboard_navigation.ex:367
 #, elixir-autogen, elixir-format
 msgid "Project settings"
 msgstr "პროექტის პარამეტრები"
@@ -3199,7 +3199,7 @@ msgstr "გაშვების შედეგი"
 msgid "Search"
 msgstr "ძიება"
 
-#: lib/tuist_web/components/app_layout_components.ex:826 lib/tuist_web/components/dashboard_search.ex:12 lib/tuist_web/components/dashboard_search.ex:134 lib/tuist_web/components/dashboard_search.ex:150
+#: lib/tuist_web/components/app_layout_components.ex:833 lib/tuist_web/components/dashboard_search.ex:12 lib/tuist_web/components/dashboard_search.ex:134 lib/tuist_web/components/dashboard_search.ex:150
 #, elixir-autogen, elixir-format
 msgid "Search Tuist"
 msgstr "Tuist-ში ძიება"
@@ -3249,7 +3249,7 @@ msgstr "შედეგის ტიპი"
 msgid "to close"
 msgstr "დასახურად"
 
-#: lib/tuist_web/components/app_layout_components.ex:236 lib/tuist_web/components/dashboard_navigation.ex:236 lib/tuist_web/live/remote_execution_live.ex:39
+#: lib/tuist_web/components/app_layout_components.ex:236 lib/tuist_web/components/dashboard_navigation.ex:243 lib/tuist_web/live/remote_execution_live.ex:39
 #, elixir-autogen, elixir-format
 msgid "Remote execution"
 msgstr "დაშორებული შესრულება"
@@ -3264,7 +3264,7 @@ msgstr "ამ ანგარიშს არ აქვს ფასიან�
 msgid "Snapshots"
 msgstr "სნეპშოტები"
 
-#: lib/tuist_web/components/app_layout_components.ex:224 lib/tuist_web/components/dashboard_navigation.ex:234 lib/tuist_web/live/once_cache_live.ex:28
+#: lib/tuist_web/components/app_layout_components.ex:224 lib/tuist_web/components/dashboard_navigation.ex:241 lib/tuist_web/live/once_cache_live.ex:28
 #, elixir-autogen, elixir-format
 msgid "Struo Cache"
 msgstr "Struo Cache"
@@ -3314,7 +3314,7 @@ msgstr "Linux-ის vCPU ლიმიტი"
 msgid "macOS vCPU limit"
 msgstr "macOS-ის vCPU-ის ლიმიტი"
 
-#: lib/tuist_web/components/app_layout_components.ex:642
+#: lib/tuist_web/components/app_layout_components.ex:649
 #, elixir-autogen, elixir-format
 msgid "Sandboxes"
 msgstr "სენდბოქსები"
@@ -3334,7 +3334,7 @@ msgstr "ყველა ფილტრი გამოყენებული�
 msgid "GitHub Enterprise Server's answer did not include all of the new app's credentials, so Tuist did not save it. Start the flow again from the integrations page."
 msgstr "GitHub Enterprise Server-ის პასუხი არ შეიცავდა ახალი აპის ყველა ავტორიზაციის მონაცემს, ამიტომ Tuist-მა ის არ შეინახა. დაიწყეთ პროცესი ხელახლა ინტეგრაციების გვერდიდან."
 
-#: lib/tuist_web/authorization.ex:60
+#: lib/tuist_web/authorization.ex:61
 #, elixir-autogen, elixir-format
 msgid "Sign in with your Tuist Google Workspace account to access this page."
 msgstr "ამ გვერდზე წვდომისთვის შედით თქვენი Tuist Google Workspace ანგარიშით."
@@ -3349,7 +3349,7 @@ msgstr "სურათები"
 msgid "Copy command"
 msgstr "ბრძანების კოპირება"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:310
+#: lib/tuist_web/components/dashboard_navigation.ex:317
 #, elixir-autogen, elixir-format
 msgid "Test selection"
 msgstr "ტესტების შერჩევა"
@@ -3364,7 +3364,22 @@ msgstr "სენდბოქსის ლიმიტები CI-ისგა�
 msgid "iOS simulator limit"
 msgstr "iOS სიმულატორის ლიმიტი"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:311
+#: lib/tuist_web/components/dashboard_navigation.ex:318
 #, elixir-autogen, elixir-format
 msgid "Code coverage"
 msgstr "კოდის დაფარვა"
+
+#: lib/tuist_web/components/dashboard_navigation.ex:156
+#, elixir-autogen, elixir-format
+msgid "Account Vaults"
+msgstr "ანგარიშის საცავები"
+
+#: lib/tuist_web/components/dashboard_navigation.ex:158
+#, elixir-autogen, elixir-format
+msgid "Manage the vaults that give remote builds their secrets"
+msgstr "მართეთ საცავები, რომლებიც დისტანციურ ბილდებს საიდუმლოებებს აწვდიან"
+
+#: lib/tuist_web/components/app_layout_components.ex:630
+#, elixir-autogen, elixir-format
+msgid "Vaults"
+msgstr "საცავები"

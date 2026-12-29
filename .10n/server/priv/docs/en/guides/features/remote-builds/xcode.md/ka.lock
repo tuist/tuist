@@ -1,8 +1,8 @@
 {
-  "hash": "6949e2a4c5cdfc4430110df6823970f90f380329141f5c91ab08befefadc1604",
+  "hash": "6ae57cf97ca79e2f835960782bf02532b9ba461f04faaa4e4ab544281a17994f",
   "source_path": "server/priv/docs/en/guides/features/remote-builds/xcode.md",
   "output_path": "server/priv/docs/ka/guides/features/remote-builds/xcode.md",
-  "output_hash": "a5ca29a94fb86d39cb9f6732f6381228ca5fd39038a6269726b1b8ba06737e20",
+  "output_hash": "fb16da69bda5e5dfbe92b424f5f26df8bd03f90ebdfbc02cf119c341c51e6715",
   "hash_tree": {
     "root": {
       "kind": "translation_input",
@@ -13,10 +13,10 @@
           "kind": "source",
           "label": "server/priv/docs/en/guides/features/remote-builds/xcode.md",
           "metadata": {
-            "content_hash": "02a564456f3098aee8cae4f5ee62173e2440ec667866e410ecd81f0c8f9bc318"
+            "content_hash": "aece3b31c51e588a92d682ff6a9400983d65dfd972085f1755c0ff816dc5969b"
           },
           "children": [],
-          "hash": "32e79a64d8c984dbc99fe9e8bb44775caf3ed297b8b683caaa9bf34a24b4200c"
+          "hash": "ab976cc866d97995d21368cefa13e0b70af7b6fbd86f65c8845b9a613dbba2f1"
         },
         {
           "kind": "translation_config",
@@ -48,7 +48,7 @@
           "hash": "940b48971e8d26f74e1198983815d33044737583a1e0a452a53087f5a5a4b5d0"
         }
       ],
-      "hash": "6949e2a4c5cdfc4430110df6823970f90f380329141f5c91ab08befefadc1604"
+      "hash": "6ae57cf97ca79e2f835960782bf02532b9ba461f04faaa4e4ab544281a17994f"
     }
   },
   "baseline_schema_version": 1,
@@ -56,7 +56,7 @@
   "protection_state": "recorded",
   "provider": "openai-compatible",
   "server_context": null,
-  "source_commit_sha": "6ed6a4b19504c545c9a78c1004c8ba4940de9c21",
-  "translated_at": "2026-12-26T18:40:29Z",
+  "source_commit_sha": "3897272f77f570f47cbef75a3868e9baefb2832f",
+  "translated_at": "2026-12-29T10:47:36Z",
   "translation_session_id": null
 }

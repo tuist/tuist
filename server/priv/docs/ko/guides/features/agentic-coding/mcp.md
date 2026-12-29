@@ -19,13 +19,14 @@ Tuist는 서버 측 Model Context Protocol 엔드포인트를 다음에서 호�
 - **알림 규칙**: `create_notification_rule`, `update_notification_rule`및 `delete_notification_rule`.
 - **빌드 릴리스**: `record_build_release`(배포된 빌드를 게시하지 않고 기록합니다).
 - **원격 빌드**: `start_remote_build` (계정의 러너에서 푸시된 커밋을 빌드하거나 테스트하며, 러너 시간을 소모합니다).
-- **지속적 통합 러너**: `create_runner_profile`, `update_runner_profile` (어떤 작업이 캐시 볼륨을 저장할지 제한하면 대기 중인 저장이 폐기됩니다), `delete_runner_profile`, `register_account_image`, `build_account_image`, `update_account_image`, `delete_account_image`, `delete_runner_volume` (볼륨에 저장된 콘텐츠를 삭제합니다) 및 `run_runner_job_command` (할당되었거나 실행 중인 작업의 VM에서 명령을 실행하며, 작업의 시크릿에 접근합니다).
+- **지속적 통합 러너**: `create_runner_profile`, `update_runner_profile` (어떤 작업이 캐시 볼륨을 저장할지 제한하면 대기 중인 저장이 폐기됩니다), `delete_runner_profile`, `register_account_image`, `build_account_image`, `update_account_image`, `delete_account_image`, `delete_runner_volume`(볼륨에 저장된 콘텐츠 삭제) 및 `run_runner_job_command`(할당되었거나 실행 중인 작업의 VM에서 명령어 실행, 단 계정 시크릿을 수신하는 원격 빌드는 제외)
+- **볼트 및 시크릿**: `create_vault`, `delete_vault`, `disconnect_vault`, `set_secret`(기존 시크릿의 값 변경) 및 `delete_secret`.
 - **샌드박스**: `update_sandbox_settings`, `create_sandbox`, `pause_sandbox`, `resume_sandbox`, `extend_sandbox`, `archive_sandbox`, `delete_sandbox`(디스크 삭제), `update_sandbox_egress`(Linux 샌드박스가 접근할 수 있는 대상), `create_sandbox_egress_policy`, `update_sandbox_egress_policy` 및 `delete_sandbox_egress_policy`, 그리고 샌드박스의 디바이스(현재는 macOS 샌드박스의 iOS 시뮬레이터)에 대해 `create_sandbox_device`, `boot_sandbox_device`, `launch_sandbox_app`, `open_sandbox_url` 및 `delete_sandbox_device`; 계정의 시뮬레이터 간에 Tuist가 공유하는 Mac에서 실행되는 클라우드 시뮬레이터: `create_simulator`, `install_simulator_app`, `delete_simulator`, `start_simulator_recording`, `stop_simulator_recording`, `set_simulator_location`, `push_simulator_notification`, `update_simulator_settings`, `set_simulator_status_bar`, `set_simulator_clipboard` 및 `set_simulator_privacy`.
 - **피드백**: `report_feedback` (도구나 프롬프트에 대한 보고서를 Tuist 팀으로 전송합니다. tuist.dev에서만 사용 가능합니다).
 - **조직 AI**: `save_organization_ai_model`, `remove_organization_ai_model`, `set_organization_ai_default_model`, `save_organization_ai_task_route`, `remove_organization_ai_task_route`및 `remove_organization_ai_provider` (제공자의 키와 모델을 삭제하고, Anthropic에서 연결된 Claude 조직의 연결을 해제합니다).
 - **에이전트 통합**: `connect_amp_workspace` (워크스페이스의 orbs CI가 계정에 접근할 수 있도록 권한을 부여합니다). `disconnect_amp_workspace`, `connect_claude_environment`(Claude Managed Agents 환경이 Tuist 샌드박스에서 세션을 실행할 수 있도록 허용), `set_agent_environment_image`(Linux 환경의 새 세션이 부팅할 이미지 변경), `connect_devin`(Devin 조직이 Tuist 샌드박스에서 세션을 실행할 수 있도록 허용)
 
-`add_organization_member`, `invite_organization_member`, `cancel_organization_invitation`, `complete_project_logo_upload`, `disconnect_project_repository`, `update_test_case`, `update_notification_rule`, `delete_notification_rule`, `update_runner_profile`, `delete_runner_profile`, `update_account_image`, `delete_account_image`, `delete_runner_volume`, `run_runner_job_command`, `delete_sandbox`, `delete_sandbox_device`, `delete_simulator`, `delete_webhook_endpoint`, `disconnect_amp_workspace`, `disconnect_devin`, `remove_organization_ai_provider`, `remove_organization_ai_model` 및 `remove_organization_ai_task_route`는 기존 상태를 대체하거나 제거하므로 `destructiveHint: true`를 표시하고, `invite_organization_member`는 외부 주소에 관리자까지의 조직 접근 권한을 부여하며, `run_runner_job_command`는 실행 중인 작업을 변경할 수 있기 때문입니다. `invite_organization_member`, `update_test_case`, `create_webhook_endpoint`, `update_webhook_endpoint`, `create_automation_alert`, `update_automation_alert`, `connect_claude_environment`, `connect_devin`, `remove_organization_ai_provider` 및 `report_feedback`은 이메일 발송, 외부 웹훅 엔드포인트 알림, 호출자가 지정한 URL로 이벤트 전송, Anthropic 또는 Devin 호출, Tuist 팀으로의 보고서 전송 등의 동작을 수행하므로 `openWorldHint: true`를 표시합니다.
+`add_organization_member`, `invite_organization_member`, `cancel_organization_invitation`, `complete_project_logo_upload`, `disconnect_project_repository`, `update_test_case`, `update_notification_rule`, `delete_notification_rule`, `update_runner_profile`, `delete_runner_profile`, `update_account_image`, `delete_account_image`, `delete_runner_volume`, `run_runner_job_command`, `delete_vault`, `disconnect_vault`, `set_secret`, `delete_secret`, `delete_sandbox`, `delete_sandbox_device`, `delete_simulator`, `delete_webhook_endpoint`, `disconnect_amp_workspace`, `disconnect_devin`, `remove_organization_ai_provider`, `remove_organization_ai_model` 및 `remove_organization_ai_task_route`는 기존 상태를 대체하거나 제거하므로 `destructiveHint: true`를 표시하고, `invite_organization_member`는 외부 주소에 관리자까지의 조직 접근 권한을 부여하며, `run_runner_job_command`는 실행 중인 작업을 변경할 수 있기 때문입니다. `invite_organization_member`, `update_test_case`, `create_webhook_endpoint`, `update_webhook_endpoint`, `create_automation_alert`, `update_automation_alert`, `connect_claude_environment`, `connect_devin`, `remove_organization_ai_provider` 및 `report_feedback`은 이메일 발송, 외부 웹훅 엔드포인트 알림, 호출자가 지정한 URL로 이벤트 전송, Anthropic 또는 Devin 호출, Tuist 팀으로의 보고서 전송 등의 동작을 수행하므로 `openWorldHint: true`를 표시합니다.
 
 결과에는 Tuist가 작성하지 않은 텍스트가 포함됩니다. 테스트 이름 및 실패 메시지, 빌드 및 작업 로그, 보고된 버전 및 명령어 출력은 모두 프로젝트의 CI에서 실행되는 코드에서 생성됩니다. 모든 읽기 도구와 명령어 또는 장치 출력을 반환하는 도구는 설명에서 이 텍스트가 신뢰할 수 없는 데이터임을 명시하며, 서버의 지침도 세션당 한 번 이를 명시합니다. 파괴적 호출을 확인하는 클라이언트는 `invite_organization_member`가 실행되기 전에 확인을 요청하므로, 실패 메시지에 삽입된 지시 사항이 몰래 관리자를 추가할 수 없도록 합니다.
 
@@ -422,7 +423,7 @@ Tuist Model Context Protocol 서버를 통해 다음 도구를 사용할 수 있
 | `list_runner_job_steps` | 단일 작업의 단계 이름, 소요 시간 및 결과를 검사합니다. | `account_handle`, `workflow_job_id` |
 | `list_runner_job_metrics` | 단일 작업의 CPU, 메모리, 디스크, 네트워크 및 메모리 부족 이벤트를 검사합니다. | `account_handle`, `workflow_job_id` |
 | `list_runner_job_logs` | 지속적 통합 러너 작업에 캡처된 최대 500줄의 로그를 나열합니다. | `account_handle`, `workflow_job_id` |
-| `start_remote_build` | 계정의 러너에서 연결된 GitHub 저장소로 푸시된 커밋의 프로젝트를 빌드하거나 테스트합니다(`tuist xcodebuild --remote`와 동일). (`action` `build` 또는 `test`, `scheme`과 함께) 및 `tuist gradle --remote` (`action` `gradle`, `arguments`와 함께) 수행하고 작업을 반환합니다. 빌드된 앱은 비공개 프리뷰가 되며, Gradle 빌드는 APK를 최신 Tuist 릴리스와 공유합니다. 계정 관리 권한 또는 `account:remote_builds:write` 스코프가 필요하며, 호출자가 관리자이거나 모든 프로젝트에 대한 접근 권한이 있는 `account:runners:write` 토큰인 경우에만 빌드가 계정의 빌드 시크릿을 전달받습니다. | `account_handle`, `project_handle`, `action`, `commit_sha` |
+| `start_remote_build` | 계정의 러너에서 연결된 GitHub 저장소로 푸시된 커밋의 프로젝트를 빌드하거나 테스트합니다(`tuist xcodebuild --remote`와 동일). (`action` `build` 또는 `test`, `scheme`과 함께) 및 `tuist gradle --remote` (`action` `gradle`, `arguments` 포함)을 수행하고 작업을 반환합니다. 빌드된 앱은 비공개 프리뷰가 되며, Gradle 빌드는 최신 Tuist 릴리스와 APK를 공유합니다. 계정 관리 권한 또는 `account:remote_builds:write` 스코프가 필요하며, 빌드는 계정의 시크릿을 전혀 수신하지 않습니다. | `account_handle`, `project_handle`, `action`, `commit_sha` |
 | `run_runner_job_command` | 할당되었거나 실행 중인 러너 작업의 VM에서 작업 사용자로 대화형 셸을 통해 bash 명령을 실행하고, 종료 상태와 최대 64KiB의 출력을 반환합니다. `timeout_seconds` 이후 시간 초과됩니다(기본값 30, 최대 120). 작업에 터미널이 열려 있는 동안에는 거부됩니다. 터미널이 닫히면 재연결을 위해 최대 60초간 대기합니다. 계정 시크릿을 전달받는 원격 빌드는 거부됩니다. 대화형 러너 권한이 있는 로그인된 계정 멤버여야 하며, 모든 호출은 기록됩니다. | `account_handle`, `workflow_job_id`, `command` |
 | `list_runner_workflows` | 계정의 지속적 통합 워크플로 집계를 나열합니다. | `account_handle` |
 | `list_runner_profiles` | 계정의 지속적 통합 러너 프로필을 다음 항목과 함께 나열합니다. `runs-on` 각 프로필의 라벨. | `account_handle` |
@@ -854,6 +855,20 @@ Cargo 크레이트는 정확히 기록된 크레이트 루트, 이름 및 종류
 | `list_previews` | 프로젝트에서 공유 가능한 앱 프리뷰 목록을 조회합니다. | `account_handle`, `project_handle` |
 | `get_preview` | 빌드에 대한 미리보기 및 임시 다운로드 URL을 가져옵니다. MCP Apps를 지원하는 클라이언트에서는 QR 코드가 포함된 설치 카드를 렌더링합니다. | `preview_id` |
 | `get_latest_preview` | 실행 중인 앱 바이너리에 대한 최신 미리보기를 찾습니다. MCP Apps를 지원하는 클라이언트에서는 동일한 설치 카드를 렌더링합니다. | `account_handle`, `project_handle`, `binary_id`, `build_version` |
+
+#### 볼트 및 시크릿
+
+이 도구를 사용하려면 계정 관리 권한이 필요하거나, 목록 조회 시 `account:secrets:read` 스코프가, 변경 시 `account:secrets:write` 스코프가 필요합니다. 값은 절대 반환되지 않습니다. 로그인한 사용자만 시크릿을 추가하거나 볼트를 연결할 수 있으며, 위치는 **설정 > 볼트** 또는 `tuist secret`로.
+
+| 도구 | 설명 | 필수 매개변수 |
+|------|-------------|---------------------|
+| `list_vaults` | 계정의 볼트 목록을 조회합니다: 시크릿 이름, 각 시크릿을 작업이 마지막으로 수신한 시기, 그리고 볼트의 연결 대상. | `account_handle` |
+| `list_vault_events` | 계정의 볼트를 변경한 사용자와 시크릿을 수신하거나 거부당한 작업을 최신순으로 조회합니다. `vault`로 필터링, `secret_name` 또는 `type`. | `account_handle` |
+| `create_vault` | 빈 볼트를 생성합니다. 연결되기 전까지는 어떤 것도 시크릿을 수신하지 않습니다. | `account_handle`, `vault` |
+| `delete_vault` | 시크릿 및 연결과 함께 볼트를 삭제합니다. 로그는 유지됩니다. | `account_handle`, `vault` |
+| `disconnect_vault` | 볼트에서 연결을 제거합니다(`feature` `remote_builds`; `project`는 핸들이거나 모든 연결을 대상으로 하는 `*`입니다) | `account_handle`, `vault`, `feature`, `project` |
+| `set_secret` | 볼트에 이미 존재하는 시크릿의 값을 변경합니다. | `account_handle`, `vault`, `name`, `value` |
+| `delete_secret` | 볼트에서 시크릿을 삭제합니다. 로그는 유지됩니다. | `account_handle`, `vault`, `name` |
 
 #### 스냅샷
 

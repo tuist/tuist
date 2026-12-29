@@ -170,7 +170,7 @@ paths = [".build"]
 
 ### ბილდის საიდუმლოები {#secrets}
 
-კერძო Swift პაკეტები და CocoaPods რეპოზიტორიები საჭიროებენ მანდატებს. შეინახეთ ისინი, როგორც ანგარიშის <.localized_link href="/guides/features/remote-builds#secrets">build secrets</.localized_link>, რომლებსაც ბილდი იღებს გარემოს ცვლადების სახით და გამოიყენეთ ისინი prepare სკრიპტში, მაგალითად, Git-ისთვის კერძო პაკეტებზე წვდომის მისანიჭებლად:
+პირად Swift პაკეტებსა და CocoaPods რეპოზიტორიებს სჭირდებათ ავტორიზაციის მონაცემები. შეინახეთ ისინი ანგარიშის <.localized_link href="/guides/features/remote-builds#secrets">საიდუმლოებებში</.localized_link>, რათა პროექტის დაშორებულმა ბილდებმა შეძლონ მათი გამოყენება. ბილდი მათ იღებს გარემოს ცვლადების სახით, რომლების წაკითხვაც მომზადების სკრიპტს შეუძლია, მაგალითად, Git-ისთვის პირად პაკეტებზე წვდომის მისაცემად:
 
 ```bash
 git config --global url."https://x-access-token:${GITHUB_TOKEN}@github.com/".insteadOf "https://github.com/"

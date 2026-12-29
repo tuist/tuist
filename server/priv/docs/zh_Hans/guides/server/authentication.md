@@ -278,6 +278,8 @@ tuist account tokens create account-handle \
 | `account:runners:read` | 读取 runner 任务、工作流、配置和卷 |
 | `account:runners:write` | 管理 runner 配置并删除 runner 卷 |
 | `account:sandboxes:write` | 创建沙盒并在其中运行命令，如同账户成员一样 |
+| `account:secrets:read` | 列出账户的<.localized_link href="/guides/features/remote-builds#secrets">密钥库</.localized_link>、其中的密钥、接收方及其日志，但无法查看具体值 |
+| `account:secrets:write` | 创建和删除账户的密钥库，更改密钥的值，删除密钥，以及断开密钥库连接。只有已登录用户才能添加密钥或连接密钥库 |
 | `project:previews:read` | 下载预览 |
 | `project:previews:write` | 上传预览 |
 | `project:admin:read` | 读取项目及其设置 |

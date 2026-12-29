@@ -19,13 +19,14 @@ Tuistは、サーバーサイドのModel Context Protocolエンドポイント�
 - **通知ルール**: `create_notification_rule`, `update_notification_rule`および `delete_notification_rule`.
 - **ビルドリリース**: `record_build_release`（どのビルドがリリースされたかを、公開せずに記録します）。
 - **リモートビルド**: `start_remote_build` (アカウントのランナーでプッシュされたコミットをビルドまたはテストし、ランナー分数を消費します)。
-- **継続的インテグレーションランナー**: `create_runner_profile`, `update_runner_profile` （どのジョブがキャッシュボリュームを保存するかを絞り込むと、保留中の保存が破棄されます）、 `delete_runner_profile`, `register_account_image`, `build_account_image`, `update_account_image`, `delete_account_image`, `delete_runner_volume` （ボリュームの保存済みコンテンツを削除します）、および `run_runner_job_command` （要求済みまたは実行中のジョブのVM内でコマンドを実行し、ジョブのシークレットにアクセスします）。
+- **継続的インテグレーションランナー**: `create_runner_profile`, `update_runner_profile` （どのジョブがキャッシュボリュームを保存するかを絞り込むと、保留中の保存が破棄されます）、 `delete_runner_profile`, `register_account_image`, `build_account_image`, `update_account_image`, `delete_account_image`, `delete_runner_volume`（ボリュームの保存内容を削除）、および `run_runner_job_command`（アカウントのシークレットを受け取るリモートビルドを除き、確保済みまたは実行中のジョブのVM内でコマンドを実行）。
+- **ボールトとシークレット**: `create_vault`, `delete_vault`, `disconnect_vault`, `set_secret`（既存のシークレットの値を変更）、および `delete_secret`.
 - **サンドボックス**: `update_sandbox_settings`, `create_sandbox`, `pause_sandbox`, `resume_sandbox`, `extend_sandbox`, `archive_sandbox`, `delete_sandbox`（ディスクを削除）、`update_sandbox_egress`（Linuxサンドボックスが到達できる範囲）、`create_sandbox_egress_policy`, `update_sandbox_egress_policy`、`delete_sandbox_egress_policy`、およびサンドボックスのデバイス（現在はmacOSサンドボックスのiOSシミュレータ）に対する`create_sandbox_device`, `boot_sandbox_device`, `launch_sandbox_app`, `open_sandbox_url` および `delete_sandbox_device`。アカウントのシミュレータ間でTuistが共有するMac上で実行されるクラウドシミュレータ： `create_simulator`, `install_simulator_app`, `delete_simulator`, `start_simulator_recording`, `stop_simulator_recording`, `set_simulator_location`, `push_simulator_notification`, `update_simulator_settings`, `set_simulator_status_bar`, `set_simulator_clipboard` および `set_simulator_privacy`.
 - **フィードバック**: `report_feedback` （ツールまたはプロンプトに関するレポートをTuistチームに送信します。tuist.devでのみ利用可能）。
 - **Organization AI**: `save_organization_ai_model`, `remove_organization_ai_model`, `set_organization_ai_default_model`, `save_organization_ai_task_route`, `remove_organization_ai_task_route`および `remove_organization_ai_provider` （プロバイダーのキーとモデルを削除し、AnthropicでリンクされているClaude組織のリンクを解除します）。
 - **エージェント統合**: `connect_amp_workspace` （ワークスペースのorbs CIにアカウントへのアクセスを許可します）、 `disconnect_amp_workspace`, `connect_claude_environment`（Claude Managed Agents環境がTuistサンドボックスでセッションを実行できるようにする）、`set_agent_environment_image`（Linux環境の新規セッションが起動するイメージを変更する）、および`connect_devin`（Devin組織がTuistサンドボックスでセッションを実行できるようにする）。
 
-`add_organization_member`, `invite_organization_member`, `cancel_organization_invitation`, `complete_project_logo_upload`, `disconnect_project_repository`, `update_test_case`, `update_notification_rule`, `delete_notification_rule`, `update_runner_profile`, `delete_runner_profile`, `update_account_image`, `delete_account_image`, `delete_runner_volume`, `run_runner_job_command`, `delete_sandbox`, `delete_sandbox_device`, `delete_simulator`, `delete_webhook_endpoint`, `disconnect_amp_workspace`, `disconnect_devin`, `remove_organization_ai_provider`, `remove_organization_ai_model` と `remove_organization_ai_task_route` は、既存の状態を置き換えまたは削除するため、`destructiveHint: true` を宣言しています。`invite_organization_member` は外部のアドレスに管理者権限を含む組織へのアクセスを許可し、`run_runner_job_command` は実行中のジョブを変更する可能性があります。`invite_organization_member`, `update_test_case`, `create_webhook_endpoint`, `update_webhook_endpoint`, `create_automation_alert`, `update_automation_alert`, `connect_claude_environment`, `connect_devin`, `remove_organization_ai_provider`および`report_feedback`は、メールの送信、外部Webhookエンドポイントへの通知、呼び出し元が指定したURLへのイベント送信、AnthropicまたはDevinの呼び出し、Tuistチームへのレポート送信を行うため、`openWorldHint: true`を公開します。
+`add_organization_member`, `invite_organization_member`, `cancel_organization_invitation`, `complete_project_logo_upload`, `disconnect_project_repository`, `update_test_case`, `update_notification_rule`, `delete_notification_rule`, `update_runner_profile`, `delete_runner_profile`, `update_account_image`, `delete_account_image`, `delete_runner_volume`, `run_runner_job_command`, `delete_vault`, `disconnect_vault`, `set_secret`, `delete_secret`, `delete_sandbox`, `delete_sandbox_device`, `delete_simulator`, `delete_webhook_endpoint`, `disconnect_amp_workspace`, `disconnect_devin`, `remove_organization_ai_provider`, `remove_organization_ai_model` と `remove_organization_ai_task_route` は、既存の状態を置き換えまたは削除するため、`destructiveHint: true` を宣言しています。`invite_organization_member` は外部のアドレスに管理者権限を含む組織へのアクセスを許可し、`run_runner_job_command` は実行中のジョブを変更する可能性があります。`invite_organization_member`, `update_test_case`, `create_webhook_endpoint`, `update_webhook_endpoint`, `create_automation_alert`, `update_automation_alert`, `connect_claude_environment`, `connect_devin`, `remove_organization_ai_provider`および`report_feedback`は、メールの送信、外部Webhookエンドポイントへの通知、呼び出し元が指定したURLへのイベント送信、AnthropicまたはDevinの呼び出し、Tuistチームへのレポート送信を行うため、`openWorldHint: true`を公開します。
 
 結果には Tuist が記述していないテキストが含まれます。テスト名と失敗メッセージ、ビルドおよびジョブログ、報告されるバージョンとコマンド出力は、すべてプロジェクトの CI で実行されるコードから生成されます。すべての読み取りツール、およびコマンドやデバイスの出力を返すツールは、その説明でこのテキストが信頼できないデータであることを明記しており、サーバーの指示でもセッションごとに一度それを伝えています。破壊的な呼び出しを確認するクライアントは `invite_organization_member` の実行前に確認を求めるため、失敗メッセージに仕込まれた指示によって、気づかれないまま管理者が追加されることはありません。
 
@@ -422,7 +423,7 @@ Tuist Model Context Protocolサーバーでは、以下のツールが利用で�
 | `list_runner_job_steps` | 単一のジョブについて、ステップ名、所要時間、および結果を確認します。 | `account_handle`, `workflow_job_id` |
 | `list_runner_job_metrics` | 単一のジョブについて、CPU、メモリ、ディスク、ネットワーク、およびメモリ不足イベントを確認します。 | `account_handle`, `workflow_job_id` |
 | `list_runner_job_logs` | 継続的インテグレーションランナージョブのためにキャプチャされたログ行を最大500行まで一覧表示します。 | `account_handle`, `workflow_job_id` |
-| `start_remote_build` | アカウントのランナーで、接続されたGitHubリポジトリにプッシュされたコミットでプロジェクトをビルドまたはテストします。`tuist xcodebuild --remote`として (`action` `build`または`test`、`scheme`を使用) および`tuist gradle --remote` (`action` `gradle` を `arguments` とともに実行し、ジョブを返します。ビルドされたアプリはプライベートな Preview となり、Gradle ビルドでは APK が最新の Tuist リリースと共有されます。この操作にはアカウントの管理権限または `account:remote_builds:write` スコープが必要です。ビルドがアカウントのビルドシークレットを受け取れるのは、呼び出し元が管理者、またはすべてのプロジェクトへのアクセス権を持つ `account:runners:write` トークンである場合のみです。 | `account_handle`, `project_handle`, `action`, `commit_sha` |
+| `start_remote_build` | アカウントのランナーで、接続されたGitHubリポジトリにプッシュされたコミットでプロジェクトをビルドまたはテストします。`tuist xcodebuild --remote`として (`action` `build`または`test`、`scheme`を使用) および`tuist gradle --remote` (`action` `gradle`、`arguments` 付き）を実行し、ジョブを返します。ビルドされたアプリはプライベートな Preview になります。GradleビルドはAPKを最新の Tuist リリースと共有します。アカウントの管理権限または `account:remote_builds:write` スコープが必要です。ビルドはアカウントのシークレットを一切受け取りません。 | `account_handle`, `project_handle`, `action`, `commit_sha` |
 | `run_runner_job_command` | クレーム済みまたは実行中のランナージョブのVM内で、ジョブのユーザーとして、ジョブの対話型シェル経由でbashコマンドを実行し、その終了ステータスと最大64 KiBの出力を返します。`timeout_seconds` 後にタイムアウトします（デフォルトは30、最大120）。誰かがジョブのターミナルを開いている間は拒否されます。ターミナルが閉じられた後は、まず最大60秒間再接続を待ちます。アカウントのシークレットを受け取るリモートビルドは拒否されます。対話型ランナーアクセス権を持つサインイン済みのアカウントメンバーである必要があります。すべての呼び出しはログに記録されます。 | `account_handle`, `workflow_job_id`, `command` |
 | `list_runner_workflows` | アカウントの継続的インテグレーションワークフローのロールアップを一覧表示します。 | `account_handle` |
 | `list_runner_profiles` | アカウントの継続的インテグレーションランナープロファイルと、それぞれの `runs-on` ラベルを一覧表示します。 | `account_handle` |
@@ -854,6 +855,20 @@ Cargoクレートは、正確に記録されたクレートルート、名前、
 | `list_previews` | プロジェクトの共有可能なアプリプレビューを一覧表示します。 | `account_handle`, `project_handle` |
 | `get_preview` | ビルドのプレビューおよび一時的なダウンロードURLを取得します。MCP Appsをサポートするクライアントでは、QRコード付きのインストールカードが表示されます。 | `preview_id` |
 | `get_latest_preview` | 実行中のアプリバイナリの最新のプレビューを検索します。MCP Appsをサポートするクライアントでは、同じインストールカードが表示されます。 | `account_handle`, `project_handle`, `binary_id`, `build_version` |
+
+#### ボールトとシークレット
+
+これらのツールにはアカウントの管理権限、または一覧表示用の `account:secrets:read` スコープと変更用の `account:secrets:write` スコープが必要です。値が返されることはありません。シークレットの追加やボールトの接続は、サインインしたユーザーのみが次の場所から行えます。 **設定 > ボールト** または `tuist secret` で.
+
+| ツール | 説明 | 必須パラメータ |
+|------|-------------|---------------------|
+| `list_vaults` | アカウントのボールトを一覧表示します。シークレットの名前、ジョブが最後にそれぞれを受け取った時期、およびボールトの接続先が表示されます。 | `account_handle` |
+| `list_vault_events` | アカウントのボールトを変更したユーザーと、シークレットを受け取ったまたは拒否されたジョブを新しい順に一覧表示します。`vault` でフィルタリングできます。, `secret_name` または `type`. | `account_handle` |
+| `create_vault` | 空のボールトを作成します。接続されるまで、そのシークレットは何も受け取りません。 | `account_handle`, `vault` |
+| `delete_vault` | ボールトをそのシークレットと接続ごと削除します。ログは残ります。 | `account_handle`, `vault` |
+| `disconnect_vault` | ボールトから接続を削除します（`feature` `remote_builds`; `project` はハンドル、またはすべてへの接続の場合は `*` です）。 | `account_handle`, `vault`, `feature`, `project` |
+| `set_secret` | ボールトがすでに持っているシークレットの値を変更します。 | `account_handle`, `vault`, `name`, `value` |
+| `delete_secret` | ボールトからシークレットを削除します。ログは残ります。 | `account_handle`, `vault`, `name` |
 
 #### スナップショット
 

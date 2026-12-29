@@ -278,6 +278,8 @@ tuist account tokens create account-handle \
 | `account:runners:read` | 러너 작업, 워크플로, 프로필 및 볼륨 읽기 |
 | `account:runners:write` | 러너 프로필 관리 및 러너 볼륨 삭제 |
 | `account:sandboxes:write` | 계정 구성원처럼 샌드박스를 생성하고 그 안에서 명령어 실행 |
+| `account:secrets:read` | 계정의 <.localized_link href="/guides/features/remote-builds#secrets">볼트</.localized_link>, 시크릿, 수신 대상 및 로그를 조회할 수 있습니다. 단, 실제 값은 제외됩니다. |
+| `account:secrets:write` | 계정의 볼트를 생성 및 삭제하고, 시크릿 값을 변경하거나 삭제하며, 볼트 연결을 해제할 수 있습니다. 로그인한 사용자만 시크릿을 추가하거나 볼트를 연결할 수 있습니다. |
 | `project:previews:read` | 미리보기 다운로드 |
 | `project:previews:write` | 미리보기 업로드 |
 | `project:admin:read` | 프로젝트 및 해당 설정 읽기 |

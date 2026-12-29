@@ -170,7 +170,7 @@ paths = [".build"]
 
 ### 建置機密 {#secrets}
 
-私人 Swift 套件和 CocoaPods 儲存庫需要憑證。將它們儲存為帳戶的<.localized_link href="/guides/features/remote-builds#secrets">建置機密</.localized_link>，建置會將其作為環境變數接收，並在準備指令碼中使用它們，例如讓 Git 存取私人套件：
+私有 Swift 套件與 CocoaPods 儲存庫需要憑證。請將它們儲存為帳號的<.localized_link href="/guides/features/remote-builds#secrets">機密</.localized_link>，並讓專案的遠端建置使用。建置會透過環境變數接收這些憑證，準備腳本即可讀取，例如用來讓 Git 存取私有套件：
 
 ```bash
 git config --global url."https://x-access-token:${GITHUB_TOKEN}@github.com/".insteadOf "https://github.com/"

@@ -83,7 +83,7 @@ paths = ["~/.npm"]
 | `[remote.linux] prepare` | Gradle 이전에 실행되는 저장소 루트 기준 상대 경로 스크립트 |
 | `[[remote.linux.caches]]` | <.localized_link href="/guides/features/remote-builds/xcode#ci-caches">Xcode 원격 빌드</.localized_link>와 같이 첨부할 CI 캐시 |
 
-`profile`이 없으면 빌드는 Android SDK가 포함된 Tuist 이미지를 사용하는 계정의 첫 번째 Linux 프로필(이름 기준)에서 실행됩니다. `prepare`의 기본값은 `[sandbox.linux] boot`입니다. 계정의 <.localized_link href="/guides/features/remote-builds#secrets">빌드 시크릿</.localized_link>은 환경 변수로 전달되며, 예를 들어 비공개 Maven 저장소를 읽는 데 사용할 수 있습니다.
+`profile`이 지정되지 않으면 빌드는 Android SDK가 포함된 Tuist 이미지를 사용하는 이름 기준 첫 번째 Linux 프로필에서 실행됩니다. `prepare`의 기본값은 `[sandbox.linux] boot`입니다. 프로젝트의 원격 빌드에서 사용할 수 있는 <.localized_link href="/guides/features/remote-builds#secrets">계정 시크릿</.localized_link>은 환경 변수로 전달되며, 예를 들어 비공개 Maven 저장소를 읽는 데 사용됩니다.
 
 ## 명령어 레퍼런스 {#reference}
 

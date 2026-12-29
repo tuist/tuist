@@ -83,7 +83,7 @@ paths = ["~/.npm"]
 | `[remote.linux] prepare` | Скрипт относительно корня репозитория, который запускается перед Gradle |
 | `[[remote.linux.caches]]` | Кэши CI для подключения, как в <.localized_link href="/guides/features/remote-builds/xcode#ci-caches">удалённых сборках Xcode</.localized_link> |
 
-Без указания `profile` сборка выполняется на первом Linux-профиле аккаунта (по имени), который использует образ Tuist с Android SDK. Значение `prepare` по умолчанию — `[sandbox.linux] boot`. <.localized_link href="/guides/features/remote-builds#secrets">Секреты сборки</.localized_link> аккаунта поступают в виде переменных окружения, например, для доступа к приватному репозиторию Maven.
+Без `profile` сборка выполняется в первом по алфавиту Linux-профиле аккаунта, использующем образ Tuist с Android SDK. По умолчанию `prepare` равен `[sandbox.linux] boot`. <.localized_link href="/guides/features/remote-builds#secrets">Секретные данные аккаунта</.localized_link>, которые могут использоваться в удаленных сборках проекта, передаются в виде переменных окружения, например, для чтения приватного репозитория Maven.
 
 ## Справочник команд {#reference}
 

@@ -53,7 +53,7 @@
 
 ## 代理、API 与 MCP {#agents}
 
-AI 代理启动远程构建的方式与你相同，使用 `tuist xcodebuild --remote` 或 `tuist gradle --remote`。启动构建需要账户管理员权限或 `account:remote_builds:write` 作用域。该作用域可以启动、跟踪和取消账户的远程构建，但不能管理 Runner 配置文件、密钥或卷，而仅限于某些项目的令牌只能跟踪和取消这些项目的构建。它启动的构建不会接收账户的 [构建密钥](#secrets). <.localized_link href="/guides/server/authentication#amp-orbs">Amp orbs</.localized_link> 和连接到账户的 <.localized_link href="/guides/server/authentication#claude-code-sessions">Claude Code sessions</.localized_link> 在登录时会自动获取，因此无需你的令牌。
+AI 代理启动远程构建的方式与你相同，使用 `tuist xcodebuild --remote` 或 `tuist gradle --remote`。启动构建需要账户管理员权限或 `account:remote_builds:write` 作用域。该作用域可以启动、跟踪和取消账户的远程构建，但不能管理 Runner 配置文件、密钥或卷，而仅限于某些项目的令牌只能跟踪和取消这些项目的构建。它启动的构建不会接收账户的 [密钥](#secrets). <.localized_link href="/guides/server/authentication#amp-orbs">Amp orbs</.localized_link> 和连接到账户的 <.localized_link href="/guides/server/authentication#claude-code-sessions">Claude Code sessions</.localized_link> 在登录时会自动获取，因此无需你的令牌。
 
 其他工具可以使用 CLI 相同的端点：`createRemoteBuild` 将构建加入队列，`getRemoteBuild` 返回其作业和 Preview。请参阅 [API 参考](https://tuist.dev/api/docs).
 
@@ -61,15 +61,43 @@ AI 代理启动远程构建的方式与你相同，使用 `tuist xcodebuild --re
 
 ## 构建密钥 {#secrets}
 
-私有依赖需要凭据，例如私有包仓库的令牌。请将它们作为账户的构建密钥进行存储，远程构建会将其作为环境变量接收：
+私有依赖需要凭据，例如私有包仓库的令牌。请将它们作为密钥存储在 Vault 中，并将该 Vault 连接到需要通过环境变量接收这些密钥的远程构建项目。你可以在以下位置完成这两项操作： **设置 > 密钥库** 或通过 CLI：
 
 ```bash
-tuist runner secret set GITHUB_TOKEN          # prompts for the value without echoing it
-printf %s "$TOKEN" | tuist runner secret set GITHUB_TOKEN
-tuist runner secret list                      # names only; values never leave Tuist
-tuist runner secret delete GITHUB_TOKEN
+tuist secret vault create ios
+tuist secret set GITHUB_TOKEN --vault ios            # prompts for the value without echoing it
+printf %s "$TOKEN" | tuist secret set GITHUB_TOKEN --vault ios
+tuist secret vault connect ios --project app
+tuist secret list                                    # the vaults, their secrets and what receives them
+tuist secret delete GITHUB_TOKEN --vault ios --yes
 ```
 
-只有当启动构建的主体具备密钥管理权限时，构建才会接收这些密钥：该主体可以是账户管理员，也可以是拥有 `account:runners:write` 作用域并能访问所有项目的令牌。由于密钥归属于整个账户，因此权限仅限于部分项目的令牌永远不会接收这些密钥。构建会执行启动者发送的脚本，因此任何能够携带密钥启动构建的人都可以读取这些密钥。由代理使用 `account:remote_builds:write` 作用域启动的构建（包括 Amp orbs 和 Claude Code 会话）将在不接收密钥的情况下运行。即使账户设为公开，也只有账户成员才能列出密钥名称。
+存储的每个密钥都有泄露风险，因此应尽可能少地存储。优先使用仅能读取构建所需内容且会过期的凭据，并在不再使用时将其删除。 **上次使用** 页面会显示具体是哪些密钥。
 
-密钥值在作业日志中会被掩码。名称以字母或下划线开头，仅包含字母、数字和下划线，且不能以 `TUIST_` 开头，因为这是 Tuist 自身设置的。值最大可达 32 KB，一个账户最多可保存 100 个密钥。
+Vault 在连接之前不会生效。你可以再次运行命令将其连接到更多项目，或使用 `--all-projects` 将其连接到所有项目（包括后续创建的项目）。连接到同一项目的两个 Vault 不能包含同名的密钥。
+
+构建会运行调用者上传的源代码，因此启动构建的人可以读取其接收到的密钥。这就是为什么只有已登录且有权管理账户密钥的用户启动的构建才会接收密钥。其他成员、代理和账户令牌启动的构建不会接收密钥，其日志中也会注明这一点。
+
+密钥值在作业日志中会被掩码处理。名称必须以字母或下划线开头，仅包含字母、数字和下划线，且不能以 Tuist 自身设置的 `TUIST_` 开头。可能会改变构建运行方式的名称（如 `PATH`）, 、`BASH_ENV` 以及以 `LD_` 开头的名称也会被拒绝。每个值的最大容量为 32 KB，每个账户最多可存储 100 个密钥。
+
+GitHub Actions 作业不会接收账户密钥；它们使用 GitHub 自身的密钥。
+
+### 防止密钥被越权访问 {#secrets-reach}
+
+Vault 之外的三个因素也会决定谁可以访问其密钥：
+
+- 远程构建会加载仓库 CI 作业保存的<.localized_link href="/guides/features/runners/cache-volumes#choose-which-branches-save">缓存卷</.localized_link>。如果任何分支都可以保存它们，某个分支的代码就可能进入包含密钥的构建中。请仅允许默认分支进行保存。
+- 使用你的登录身份在本地机器上运行 CLI 的代理看起来就像是你本人，其构建也会接收你的构建所接收的密钥。请为代理分配独立的身份，例如连接的 Amp 或 Claude Code 环境，或者使用账户令牌。
+- 如果 Linux 构建的 `[remote.linux] profile` 使用了账户镜像，它将运行该镜像中的内容。任何能够更改该镜像或配置的人（包括以管理员身份连接到 MCP 服务器的代理）都可以访问在其中运行的构建的密钥。
+
+### 访问与活动 {#secrets-access}
+
+只有账户管理员、具有 **查看密钥** 或 **管理密钥** 权限的角色，以及具有 `account:secrets:read` 或 `account:secrets:write` 作用域的所有项目账户令牌，才能查看或更改账户的 Vault。密钥值不会再次显示，且 Tuist 会使用你账户专属的密钥对其进行加密。
+
+只有已登录的用户才能在控制台或通过 CLI 添加密钥或连接 Vault。环境变量可以改变构建的运行方式，因此能够添加环境变量的代理或泄露的令牌也能读取构建的其他密钥。账户令牌和 MCP 客户端仍然可以更改现有密钥的值（例如轮换密钥），以及断开连接或删除它们。
+
+如果 Vault 已连接到所有项目，则拒绝将其从单个项目断开连接，否则会导致该项目的构建继续接收其密钥。请使用 `--all-projects` 断开连接，然后重新连接需要它的项目。
+
+**设置 > 密钥库** 还会记录谁更改了每个 Vault、哪些作业接收了其密钥以及哪些作业被拒绝。Tuist 会在作业接收密钥之前记录传递操作。删除 Vault 或密钥后，日志仍会保留，你也可以通过 `tuist secret events`（脚本可添加 `--json`）、`GET /api/accounts/{account_handle}/vault-events` 以及 MCP 服务器查看日志。
+
+打开接收了密钥的作业的终端或屏幕需要具有更改密钥的权限，因为进入该作业的任何人都可以读取这些密钥。

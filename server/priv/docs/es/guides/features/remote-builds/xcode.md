@@ -170,7 +170,7 @@ Una compilación remota lee un volumen de caché y nunca lo guarda, por lo que s
 
 ### Secretos de compilación {#secrets}
 
-Los paquetes privados de Swift y los repositorios de CocoaPods necesitan credenciales. Guárdalas como los <.localized_link href="/guides/features/remote-builds#secrets">secretos de compilación</.localized_link> de la cuenta, que la compilación recibe como variables de entorno, y úsalas en el script de preparación, por ejemplo para dar acceso de Git a paquetes privados:
+Los paquetes privados de Swift y los repositorios de CocoaPods necesitan credenciales. Guárdalas como los <.localized_link href="/guides/features/remote-builds#secrets">secretos</.localized_link> de la cuenta y permite que las compilaciones remotas del proyecto las usen. La compilación las recibe como variables de entorno, que el script de preparación puede leer, por ejemplo, para dar a Git acceso a paquetes privados:
 
 ```bash
 git config --global url."https://x-access-token:${GITHUB_TOKEN}@github.com/".insteadOf "https://github.com/"

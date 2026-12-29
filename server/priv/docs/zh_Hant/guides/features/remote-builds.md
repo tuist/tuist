@@ -53,7 +53,7 @@
 
 ## 代理程式、API 與 MCP {#agents}
 
-代理程式會像您一樣啟動遠端建置，使用 `tuist xcodebuild --remote` 或 `tuist gradle --remote`。啟動建置需要帳戶管理員身分或 `account:remote_builds:write` 權限範圍。該權限範圍可啟動、追蹤及取消帳戶的遠端建置，但不包含管理執行器設定檔、機密或磁碟區；而僅限於特定專案的權杖則只能追蹤及取消這些專案的建置。由其啟動的建置不會收到帳戶的 [建置機密](#secrets). 連線至帳戶的 <.localized_link href="/guides/server/authentication#amp-orbs">Amp orbs</.localized_link> 和 <.localized_link href="/guides/server/authentication#claude-code-sessions">Claude Code sessions</.localized_link> 環境在登入時會自動取得這些機密，因此不需要您的權杖。
+代理程式會像您一樣啟動遠端建置，使用 `tuist xcodebuild --remote` 或 `tuist gradle --remote`。啟動建置需要帳戶管理員身分或 `account:remote_builds:write` 權限範圍。該權限範圍可啟動、追蹤及取消帳戶的遠端建置，但不包含管理執行器設定檔、機密或磁碟區；而僅限於特定專案的權杖則只能追蹤及取消這些專案的建置。由其啟動的建置不會收到帳戶的 [機密](#secrets). 連線至帳戶的 <.localized_link href="/guides/server/authentication#amp-orbs">Amp orbs</.localized_link> 和 <.localized_link href="/guides/server/authentication#claude-code-sessions">Claude Code sessions</.localized_link> 環境在登入時會自動取得這些機密，因此不需要您的權杖。
 
 其他工具可以使用與 CLI 相同的端點：`createRemoteBuild` 會將建置加入佇列，而 `getRemoteBuild` 會傳回其工作與 Preview。請參閱 [API 參考文件](https://tuist.dev/api/docs).
 
@@ -61,15 +61,43 @@
 
 ## 建置機密 {#secrets}
 
-私有相依性需要憑證，例如私有套件儲存庫的權杖。請將它們儲存為帳戶的建置機密，遠端建置會以環境變數的形式接收這些機密：
+私有相依性需要憑證，例如私有套件儲存庫的權杖。請將它們作為機密儲存在保管庫中，並將保管庫連線至接收它們作為環境變數的遠端建置專案。你可以在以下位置執行這兩項操作： **設定 > 保管庫** 或使用 CLI：
 
 ```bash
-tuist runner secret set GITHUB_TOKEN          # prompts for the value without echoing it
-printf %s "$TOKEN" | tuist runner secret set GITHUB_TOKEN
-tuist runner secret list                      # names only; values never leave Tuist
-tuist runner secret delete GITHUB_TOKEN
+tuist secret vault create ios
+tuist secret set GITHUB_TOKEN --vault ios            # prompts for the value without echoing it
+printf %s "$TOKEN" | tuist secret set GITHUB_TOKEN --vault ios
+tuist secret vault connect ios --project app
+tuist secret list                                    # the vaults, their secrets and what receives them
+tuist secret delete GITHUB_TOKEN --vault ios --yes
 ```
 
-建置只有在啟動者有權管理這些祕密時，才會接收它們：啟動者必須是帳戶管理員，或是擁有 `account:runners:write` 權限範圍且可存取所有專案的權杖。由於祕密屬於整個帳戶，因此權限僅限於部分專案的權杖永遠不會接收這些祕密。建置會執行啟動者傳送的指令稿，因此任何能夠帶著這些祕密啟動建置的人，都能讀取這些祕密。由代理程式使用 `account:remote_builds:write` 權限啟動的建置（包括 Amp orbs 和 Claude Code 工作階段），則不會接收這些祕密。即使帳戶設為公開，也只有帳戶成員才能列出祕密名稱。
+每一個儲存的機密都有可能洩漏，因此請盡量減少儲存數量。建議使用僅能讀取建置所需內容且會過期的憑證，並在無人使用時將其刪除。 **最後使用時間** 在保管庫頁面上會顯示哪些機密被使用過。
 
-機密值會在工作日誌中被遮蔽。名稱必須以字母或底線開頭，僅包含字母、數字和底線，且不能以 `TUIST_` 開頭，因為這是 Tuist 自行設定的。值最多可容納 32 KB，而一個帳號最多可容納 100 個機密。
+保管庫在連線之前不會生效。你可以再次執行指令將其連線至更多專案，或使用 `--all-projects` 將其連線至所有專案（包含後續新增的專案）。連線至同一專案的兩個保管庫不能包含同名的機密。
+
+建置會執行呼叫者上傳的原始碼，因此啟動建置的人可以讀取它接收到的機密。這就是為什麼只有由已登入且能管理帳號機密的人員啟動的建置才會接收機密。由其他成員、代理程式和帳號權杖啟動的建置不會接收機密，其日誌中也會說明這一點。
+
+機密值會在工作日誌中被遮蔽。名稱必須以字母或底線開頭，僅包含字母、數字和底線，且不能以 Tuist 自行設定的 `TUIST_` 開頭。會改變建置執行內容的名稱（例如 `PATH`）, `BASH_ENV` 以及以 `LD_` 開頭的名稱也會被拒絕。一個值最多可容納 32 KB，一個帳號最多可容納 100 個機密。
+
+GitHub Actions 工作不會接收帳號機密；它們會使用 GitHub 自己的機密。
+
+### 確保機密安全 {#secrets-reach}
+
+保管庫外部的三個因素也會決定誰可以存取其機密：
+
+- 遠端建置會載入你的儲存庫 CI 作業所儲存的<.localized_link href="/guides/features/runners/cache-volumes#choose-which-branches-save">快取磁碟區</.localized_link>。如果任何分支都可以儲存它們，來自分支的程式碼可能會出現在包含機密的建置中。請僅允許預設分支進行儲存。
+- 使用你的登入憑證在你的機器上執行 CLI 的代理程式，其行為與你相同，其建置也會接收你所能接收的機密。請為代理程式指派專屬的身分識別，例如已連線的 Amp 或 Claude Code 環境，或是帳戶權杖。
+- 如果 Linux 建置的 `[remote.linux] profile` 使用帳戶映像檔，它將執行該映像檔中的內容。任何能變更映像檔或設定檔的人（包括以管理員身分連線至 MCP 伺服器的代理程式），都能存取在其中執行的建置機密。
+
+### 存取與活動 {#secrets-access}
+
+僅限帳戶管理員、擁有 **檢視機密** 或 **管理機密** 權限的角色，以及擁有所有專案 `account:secrets:read` 或 `account:secrets:write` 範圍的帳戶權杖，才能檢視或變更帳戶的保管庫。值不會再次顯示，且 Tuist 會使用帳戶專屬金鑰進行加密。
+
+只有在儀表板或使用 CLI 登入的使用者，才能新增機密或連線保管庫。環境變數可以變更建置執行的內容，因此能新增機密的代理程式或洩漏的權杖，也能讀取建置的其他機密。帳戶權杖和 MCP 用戶端仍可變更現有權杖的值（例如輪換），以及中斷連線或刪除它們。
+
+如果保管庫已連線至所有專案，系統會拒絕將其從單一專案中斷連線，否則會導致該專案的建置繼續接收其機密。請先使用 `--all-projects` 將其中斷連線，然後再連線需要它的專案。
+
+**設定 > 保管庫** 也會記錄誰變更了每個保管庫、哪些作業接收了其機密，以及哪些作業被拒絕。Tuist 會在作業接收機密前記錄傳遞情況。刪除保管庫或機密時，紀錄仍會保留，也可透過 `tuist secret events`（為腳本新增 `--json`）、`GET /api/accounts/{account_handle}/vault-events` 以及 MCP 伺服器取得。
+
+開啟接收過機密的作業的終端機或畫面，需要具備變更機密的權限，因為在作業中的任何人都能讀取這些機密。

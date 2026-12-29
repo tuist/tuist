@@ -278,6 +278,8 @@ Komut aşağıdaki seçenekleri kabul eder:
 | `account:runners:read` | Çalıştırıcı işlerini, iş akışlarını, profilleri ve birimleri oku |
 | `account:runners:write` | Çalıştırıcı profillerini yönet ve çalıştırıcı birimlerini sil |
 | `account:sandboxes:write` | Hesap üyesi gibi korumalı alanlar oluştur ve bunlarda komutlar çalıştır |
+| `account:secrets:read` | Hesabın <.localized_link href="/guides/features/remote-builds#secrets">kasalarını</.localized_link>, gizli anahtarlarını, bunları hangi hedeflerin aldığını ve günlüklerini listeler. Değerleri asla göstermez |
+| `account:secrets:write` | Hesabın kasalarını oluşturun ve silin, gizli anahtarlarının değerlerini değiştirin, gizli anahtarları silin ve kasaların bağlantısını kesin. Yalnızca oturum açmış bir kullanıcı gizli anahtar ekleyebilir veya bir kasa bağlayabilir |
 | `project:previews:read` | Önizlemeleri indir |
 | `project:previews:write` | Önizlemeleri yükle |
 | `project:admin:read` | Projeleri ve ayarlarını oku |

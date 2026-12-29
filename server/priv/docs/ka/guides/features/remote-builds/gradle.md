@@ -83,7 +83,7 @@ paths = ["~/.npm"]
 | `[remote.linux] prepare` | სკრიპტი, რეპოზიტორიის ძირის მიმართ, რომელიც ეშვება Gradle-მდე |
 | `[[remote.linux.caches]]` | CI ქეშები მისამაგრებლად, როგორც <.localized_link href="/guides/features/remote-builds/xcode#ci-caches">Xcode-ის დისტანციურ ბილდებში</.localized_link> |
 
-`profile`-ის გარეშე, ბილდი ეშვება ანგარიშის პირველ Linux პროფილზე, სახელით, რომელიც იყენებს Tuist-ის იმიჯს, რომელსაც აქვს Android SDK. `prepare`-ის ნაგულისხმევია `[sandbox.linux] boot`. ანგარიშის <.localized_link href="/guides/features/remote-builds#secrets">ბილდის საიდუმლოებები</.localized_link> მოდის გარემოს ცვლადების სახით, მაგალითად, პრივატული Maven რეპოზიტორიის წასაკითხად.
+`profile`-ის გარეშე, ბილდი ანგარიშის პირველ Linux პროფილზე გაეშვება სახელის მიხედვით, რომელიც იყენებს Tuist-ის იმიჯს Android SDK-ით. `prepare`-ის ნაგულისხმები მნიშვნელობაა `[sandbox.linux] boot`. პროექტის დაშორებული ბილდებისთვის გამოყენებული <.localized_link href="/guides/features/remote-builds#secrets">ანგარიშის საიდუმლოებები</.localized_link> გადაიცემა გარემოს ცვლადების სახით, მაგალითად, კერძო Maven რეპოზიტორიის წასაკითხად.
 
 ## ბრძანებების ცნობარი {#reference}
 

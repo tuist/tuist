@@ -53,7 +53,7 @@ El comando de compilación sigue su trabajo hasta que termina, y Ctrl-C lo cance
 
 ## Agentes, la API y MCP {#agents}
 
-Los agentes inician las compilaciones remotas igual que tú, con `tuist xcodebuild --remote` o `tuist gradle --remote`. Iniciar una compilación requiere ser administrador de la cuenta o tener el scope `account:remote_builds:write`. Este scope permite iniciar, seguir y cancelar las compilaciones remotas de la cuenta, sin gestionar perfiles de runner, secretos ni volúmenes, y un token limitado a algunos proyectos solo puede seguir y cancelar sus compilaciones. Las compilaciones que inicia no reciben los de la cuenta [secretos de compilación](#secrets). Los <.localized_link href="/guides/server/authentication#amp-orbs">Amp orbs</.localized_link> y las <.localized_link href="/guides/server/authentication#claude-code-sessions">sesiones de Claude Code</.localized_link> de los entornos conectados a la cuenta lo obtienen al iniciar sesión, por lo que no necesitan ningún token tuyo.
+Los agentes inician las compilaciones remotas igual que tú, con `tuist xcodebuild --remote` o `tuist gradle --remote`. Iniciar una compilación requiere ser administrador de la cuenta o tener el scope `account:remote_builds:write`. Este scope permite iniciar, seguir y cancelar las compilaciones remotas de la cuenta, sin gestionar perfiles de runner, secretos ni volúmenes, y un token limitado a algunos proyectos solo puede seguir y cancelar sus compilaciones. Las compilaciones que inicia no reciben los de la cuenta [secretos](#secrets). Los <.localized_link href="/guides/server/authentication#amp-orbs">Amp orbs</.localized_link> y las <.localized_link href="/guides/server/authentication#claude-code-sessions">sesiones de Claude Code</.localized_link> de los entornos conectados a la cuenta lo obtienen al iniciar sesión, por lo que no necesitan ningún token tuyo.
 
 Otras herramientas pueden usar los mismos endpoints que la CLI: `createRemoteBuild` pone en cola una compilación y `getRemoteBuild` devuelve su trabajo y su Preview. Consulta la [referencia de la API](https://tuist.dev/api/docs).
 
@@ -61,15 +61,43 @@ La herramienta `start_remote_build` del <.localized_link href="/guides/features/
 
 ## Secretos de compilación {#secrets}
 
-Las dependencias privadas necesitan credenciales, como un token para un repositorio de paquetes privado. Guárdalas como secretos de compilación de la cuenta, que las compilaciones remotas reciben como variables de entorno:
+Las dependencias privadas necesitan credenciales, como un token para un repositorio de paquetes privado. Guárdalas como secretos en una bóveda y conecta la bóveda a los proyectos cuyas compilaciones remotas las reciban como variables de entorno. Puedes hacer ambas cosas en **Ajustes > Bóvedas** o con la CLI:
 
 ```bash
-tuist runner secret set GITHUB_TOKEN          # prompts for the value without echoing it
-printf %s "$TOKEN" | tuist runner secret set GITHUB_TOKEN
-tuist runner secret list                      # names only; values never leave Tuist
-tuist runner secret delete GITHUB_TOKEN
+tuist secret vault create ios
+tuist secret set GITHUB_TOKEN --vault ios            # prompts for the value without echoing it
+printf %s "$TOKEN" | tuist secret set GITHUB_TOKEN --vault ios
+tuist secret vault connect ios --project app
+tuist secret list                                    # the vaults, their secrets and what receives them
+tuist secret delete GITHUB_TOKEN --vault ios --yes
 ```
 
-Un build recibe los secretos solo cuando quien lo inició puede gestionarlos: un administrador de la cuenta o un token con el alcance `account:runners:write` y acceso a todos los proyectos. Un token limitado a algunos proyectos nunca los recibe, ya que pertenecen a la cuenta en su conjunto. Un build ejecuta los scripts que envía quien lo inicia, por lo que cualquiera que pudiera iniciarlo con los secretos podría leerlos. Los builds que inician los agentes con `account:remote_builds:write`, incluidas las Amp orbs y las sesiones de Claude Code, se ejecutan sin ellos. Solo los miembros de la cuenta pueden listar los nombres de los secretos, incluso cuando la cuenta es pública.
+Cada secreto almacenado es uno que puede filtrarse, así que guarda la menor cantidad posible. Prefiere una credencial que solo pueda leer lo que la compilación necesita y que expire, y elimínala cuando nada la use. **Último uso** en la página de la bóveda muestra cuáles son.
 
-Los valores de los secretos se ocultan en el log del trabajo. Un nombre empieza por una letra o un guion bajo, contiene solo letras, dígitos y guiones bajos, y no puede empezar por `TUIST_`, que lo establece el propio Tuist. Un valor ocupa hasta 32 KB, y una cuenta puede tener hasta 100 secretos.
+Una bóveda no llega a nada hasta que la conectas. Conéctala a más proyectos ejecutando el comando de nuevo, o a todos ellos, incluidos los futuros, con `--all-projects`. Dos bóvedas que lleguen al mismo proyecto no pueden contener secretos con el mismo nombre.
+
+Una compilación ejecuta el código que sube quien la inicia, por lo que quien la inicie puede leer los secretos que recibe. Por eso, solo las compilaciones iniciadas por alguien conectado con permisos para gestionar los secretos de la cuenta reciben alguno. Las compilaciones que inician otros miembros, agentes y tokens de cuenta se ejecutan sin ellos, y su registro lo indica.
+
+Los valores de los secretos se ocultan en el registro de la tarea. Un nombre empieza con una letra o guion bajo, contiene solo letras, dígitos y guiones bajos, y no puede empezar con `TUIST_`, que establece Tuist. Los nombres que pueden cambiar lo que ejecuta una compilación, como `PATH`, `BASH_ENV` y los que empiezan con `LD_` también se rechazan. Un valor ocupa hasta 32 KB y una cuenta puede tener hasta 100 secretos.
+
+Las tareas de GitHub Actions no reciben los secretos de la cuenta; usan los propios de GitHub.
+
+### Mantén los secretos fuera de alcance {#secrets-reach}
+
+Tres cosas fuera de una bóveda también deciden quién puede acceder a sus secretos:
+
+- Una compilación remota carga los <.localized_link href="/guides/features/runners/cache-volumes#choose-which-branches-save">volúmenes de caché</.localized_link> que guardan las tareas de CI de tu repositorio. Si cualquier rama puede guardarlos, el código de una rama puede terminar en una compilación que contenga secretos. Permite que solo la rama por defecto los guarde.
+- Un agente que usa la CLI en tu máquina con tu inicio de sesión parece que eres tú, y sus compilaciones reciben los mismos secretos que las tuyas. Dale a los agentes una identidad propia, como un entorno de Amp o Claude Code conectado, o un token de cuenta.
+- Una compilación de Linux cuyo `[remote.linux] profile` utiliza una imagen de la cuenta ejecuta el contenido de esa imagen. Cualquiera que pueda modificar la imagen o el perfil, incluido un agente conectado al servidor MCP como administrador, puede acceder a los secretos de las compilaciones que se ejecuten en ella.
+
+### Acceso y actividad {#secrets-access}
+
+Solo los administradores de la cuenta, los roles con el permiso de **Ver secretos** o **Gestionar secretos** y los tokens de cuenta para todos los proyectos con el ámbito `account:secrets:read` o `account:secrets:write` pueden ver o cambiar las bóvedas de la cuenta. Los valores nunca se vuelven a mostrar y Tuist los cifra con una clave propia de tu cuenta.
+
+Solo alguien conectado puede añadir un secreto o conectar una bóveda, en el panel o con la CLI. Una variable de entorno puede cambiar lo que ejecuta una compilación, así que un agente o un token filtrado que pudiera añadir una también podría leer los otros secretos de la compilación. Los tokens de cuenta y los clientes MCP aún pueden cambiar los valores de los secretos existentes, por ejemplo para rotarlos, y desconectarlos o eliminarlos.
+
+Si una bóveda está conectada a todos los proyectos, se rechaza desconectarla de un solo proyecto, o las compilaciones de ese proyecto seguirán recibiendo sus secretos. Desconéctala con `--all-projects` y luego conecta los proyectos que la necesiten.
+
+**Ajustes > Bóvedas** también guarda un registro de quién cambió cada bóveda, qué tareas recibieron sus secretos y cuáles fueron rechazadas. Tuist registra una entrega antes de que la tarea reciba el secreto. El registro se mantiene cuando se elimina una bóveda o un secreto, y también está disponible con `tuist secret events` (añade `--json` para scripts), desde `GET /api/accounts/{account_handle}/vault-events` y desde el servidor MCP.
+
+Abrir un terminal o la pantalla de una tarea que recibió secretos requiere permisos para cambiar secretos, porque quien esté en la tarea puede leerlos.
