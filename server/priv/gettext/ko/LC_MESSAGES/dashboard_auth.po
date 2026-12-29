@@ -407,7 +407,7 @@ msgstr "SSO로 로그인"
 msgid "No SSO organization is configured for this email. Check the address and ask your organization admin to verify the SSO domain setup."
 msgstr "이 이메일에 구성된 SSO 조직이 없습니다. 이메일 주소를 확인하고, 조직 관리자에게 SSO 도메인 설정을 확인해 달라고 요청하세요."
 
-#: lib/tuist_web/controllers/auth_controller.ex:861
+#: lib/tuist_web/controllers/auth_controller.ex:864
 #, elixir-autogen, elixir-format
 msgid "An account with this email already exists. Please log in instead."
 msgstr "이 이메일로 등록된 계정이 이미 있습니다. 대신 로그인해 주세요."
@@ -507,7 +507,7 @@ msgstr "인증에 실패했습니다. 다시 시도해 주세요."
 msgid "Verify you're human"
 msgstr "사람인지 확인"
 
-#: lib/tuist_web/controllers/auth_controller.ex:117
+#: lib/tuist_web/controllers/auth_controller.ex:119
 #, elixir-autogen, elixir-format
 msgid "Google sign-in could not be completed. Please try logging in again."
 msgstr "Google 로그인을 완료할 수 없습니다. 다시 로그인을 시도해 주세요."
@@ -517,7 +517,7 @@ msgstr "Google 로그인을 완료할 수 없습니다. 다시 로그인을 시�
 msgid "Already linked"
 msgstr "이미 연결됨"
 
-#: lib/tuist_web/components/user_security.ex:86 lib/tuist_web/components/user_security.ex:144 lib/tuist_web/components/user_security.ex:212 lib/tuist_web/components/user_security.ex:293 lib/tuist_web/components/user_security.ex:346 lib/tuist_web/controllers/device_code_html/confirm.html.heex:51 lib/tuist_web/controllers/github_connect_html/show.html.heex:46 lib/tuist_web/controllers/integration_installation_html/show.html.heex:39 lib/tuist_web/controllers/oauth/authorize_html/consent.html.heex:57 lib/tuist_web/controllers/sso_link_html/show.html.heex:46 lib/tuist_web/controllers/user_mfa_html/settings.html.heex:189 lib/tuist_web/controllers/user_passkey_html/confirm_delete.html.heex:58 lib/tuist_web/controllers/user_passkey_html/settings.html.heex:61 lib/tuist_web/live/authentication_settings_live.html.heex:204 lib/tuist_web/live/authentication_settings_live.html.heex:304 lib/tuist_web/live/ssh_connection_live.ex:68 lib/tuist_web/live/ssh_key_link_live.ex:173
+#: lib/tuist_web/components/user_security.ex:86 lib/tuist_web/components/user_security.ex:144 lib/tuist_web/components/user_security.ex:212 lib/tuist_web/components/user_security.ex:293 lib/tuist_web/components/user_security.ex:346 lib/tuist_web/controllers/device_code_html/confirm.html.heex:51 lib/tuist_web/controllers/github_connect_html/show.html.heex:46 lib/tuist_web/controllers/integration_installation_html/show.html.heex:39 lib/tuist_web/controllers/oauth/authorize_html/consent.html.heex:57 lib/tuist_web/controllers/sso_link_html/show.html.heex:46 lib/tuist_web/controllers/user_mfa_html/settings.html.heex:189 lib/tuist_web/controllers/user_passkey_html/confirm_delete.html.heex:58 lib/tuist_web/controllers/user_passkey_html/settings.html.heex:61 lib/tuist_web/live/authentication_settings_live.html.heex:204 lib/tuist_web/live/authentication_settings_live.html.heex:304 lib/tuist_web/live/ssh_connection_live.ex:69 lib/tuist_web/live/ssh_key_link_live.ex:162
 #, elixir-autogen, elixir-format
 msgid "Cancel"
 msgstr "취소"
@@ -547,7 +547,7 @@ msgstr "싱글 사인온 연결 · Tuist"
 msgid "Link single sign-on?"
 msgstr "싱글 사인온을 연결하시겠습니까?"
 
-#: lib/tuist_web/controllers/auth_controller.ex:641
+#: lib/tuist_web/controllers/auth_controller.ex:644
 #, elixir-autogen, elixir-format
 msgid "Log in to your Tuist account to link it to your organization's single sign-on."
 msgstr "조직의 싱글 사인온에 연결하려면 Tuist 계정에 로그인하세요."
@@ -557,7 +557,7 @@ msgstr "조직의 싱글 사인온에 연결하려면 Tuist 계정에 로그인�
 msgid "Sign in with single sign-on again to link your account."
 msgstr "계정을 연결하려면 싱글 사인온으로 다시 로그인하세요."
 
-#: lib/tuist_web/controllers/device_code_html/confirm.html.heex:18 lib/tuist_web/controllers/sso_link_html/show.html.heex:15 lib/tuist_web/live/device_authorization_live.ex:69 lib/tuist_web/live/ssh_key_link_live.ex:120
+#: lib/tuist_web/controllers/device_code_html/confirm.html.heex:18 lib/tuist_web/controllers/sso_link_html/show.html.heex:15 lib/tuist_web/live/device_authorization_live.ex:69 lib/tuist_web/live/ssh_key_link_live.ex:109
 #, elixir-autogen, elixir-format
 msgid "Signed in to Tuist as %{email}"
 msgstr "%{email}(으)로 Tuist에 로그인됨"
@@ -857,7 +857,7 @@ msgstr "이 브라우저는 패스키를 지원하지 않습니다."
 msgid "Use a passkey"
 msgstr "패스키 사용"
 
-#: lib/tuist_web/controllers/auth_controller.ex:537
+#: lib/tuist_web/controllers/auth_controller.ex:540
 #, elixir-autogen, elixir-format
 msgid "An account with this email already exists. Log in with its email and password instead."
 msgstr "해당 이메일로 등록된 계정이 이미 존재합니다. 이메일과 비밀번호로 로그인해 주세요."
@@ -882,7 +882,7 @@ msgstr "사용 중인 터미널의 코드만 입력하세요. 다른 사람이 �
 msgid "Sign in"
 msgstr "로그인"
 
-#: lib/tuist_web/controllers/auth_controller.ex:728 lib/tuist_web/live/device_authorization_live.ex:47
+#: lib/tuist_web/controllers/auth_controller.ex:731 lib/tuist_web/live/device_authorization_live.ex:47
 #, elixir-autogen, elixir-format
 msgid "Sign in to Tuist"
 msgstr "Tuist 로그인"
@@ -902,7 +902,7 @@ msgstr "Tuist CLI에 로그인하시겠습니까?"
 msgid "Sign in to the Tuist app?"
 msgstr "Tuist 앱에 로그인하시겠습니까?"
 
-#: lib/tuist_web/controllers/auth_controller.ex:804 lib/tuist_web/controllers/device_code_html/unavailable.html.heex:2
+#: lib/tuist_web/controllers/auth_controller.ex:807 lib/tuist_web/controllers/device_code_html/unavailable.html.heex:2
 #, elixir-autogen, elixir-format
 msgid "Sign-in link expired"
 msgstr "로그인 링크 만료됨"
@@ -912,7 +912,7 @@ msgstr "로그인 링크 만료됨"
 msgid "Signing in gives whoever started it access to your Tuist account. If you did not start it, cancel."
 msgstr "로그인하면 해당 로그인을 시작한 사람이 Tuist 계정에 접근할 수 있습니다. 직접 시작하지 않았다면 취소하세요."
 
-#: lib/tuist_web/controllers/auth_controller.ex:771
+#: lib/tuist_web/controllers/auth_controller.ex:774
 #, elixir-autogen, elixir-format
 msgid "That code is incorrect or has expired. Check it and try again."
 msgstr "해당 코드가 올바르지 않거나 만료되었습니다. 확인 후 다시 시도하세요."
@@ -922,7 +922,7 @@ msgstr "해당 코드가 올바르지 않거나 만료되었습니다. 확인 �
 msgid "This sign-in link has expired or was already used. Start the sign-in again."
 msgstr "이 로그인 링크가 만료되었거나 이미 사용되었습니다. 로그인을 다시 시작하세요."
 
-#: lib/tuist_web/controllers/auth_controller.ex:777
+#: lib/tuist_web/controllers/auth_controller.ex:780
 #, elixir-autogen, elixir-format
 msgid "Too many attempts. Wait a few minutes and try again."
 msgstr "시도 횟수가 너무 많습니다. 몇 분 후 다시 시도하세요."
@@ -1172,7 +1172,7 @@ msgstr "작업"
 msgid "Created"
 msgstr "생성됨"
 
-#: lib/tuist_web/components/user_security.ex:12 lib/tuist_web/components/user_security.ex:171 lib/tuist_web/live/authentication_settings_live.html.heex:292 lib/tuist_web/live/ssh_key_link_live.ex:156
+#: lib/tuist_web/components/user_security.ex:12 lib/tuist_web/components/user_security.ex:171 lib/tuist_web/live/authentication_settings_live.html.heex:292 lib/tuist_web/live/ssh_key_link_live.ex:145
 #, elixir-autogen, elixir-format
 msgid "Name"
 msgstr "이름"
@@ -1292,7 +1292,7 @@ msgstr "방금 직접 이 애플리케이션을 Tuist에 연결한 경우에만 
 msgid "Sends access to"
 msgstr "접근 권한 부여 대상"
 
-#: lib/tuist_web/controllers/oauth/authorize_html/consent.html.heex:32 lib/tuist_web/live/ssh_connection_live.ex:48
+#: lib/tuist_web/controllers/oauth/authorize_html/consent.html.heex:32 lib/tuist_web/live/ssh_connection_live.ex:49
 #, elixir-autogen, elixir-format
 msgid "Signed in as"
 msgstr "로그인 계정"
@@ -1332,7 +1332,7 @@ msgstr "%{name}이(가) 더 이상 샌드박스에 연결되지 않습니다. �
 msgid "Add"
 msgstr "추가"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:251 lib/tuist_web/live/authentication_settings_live.html.heex:256 lib/tuist_web/live/authentication_settings_live.html.heex:269 lib/tuist_web/live/ssh_key_link_live.ex:33
+#: lib/tuist_web/live/authentication_settings_live.html.heex:251 lib/tuist_web/live/authentication_settings_live.html.heex:256 lib/tuist_web/live/authentication_settings_live.html.heex:269 lib/tuist_web/live/ssh_key_link_live.ex:32
 #, elixir-autogen, elixir-format
 msgid "Add SSH key"
 msgstr "SSH 키 추가"
@@ -1372,57 +1372,52 @@ msgstr "SSH 키를 제거하시겠습니까?"
 msgid "SSH key added."
 msgstr "SSH 키가 추가되었습니다."
 
-#: lib/tuist_web/live/authentication_settings_live.ex:198
+#: lib/tuist_web/live/authentication_settings_live.ex:187
 #, elixir-autogen, elixir-format
 msgid "SSH key removed."
 msgstr "SSH 키가 제거되었습니다."
 
-#: lib/tuist_web/live/authentication_settings_live.ex:179
+#: lib/tuist_web/live/authentication_settings_live.ex:168
 #, elixir-autogen, elixir-format
 msgid "You can add up to %{count} SSH keys."
 msgstr "최대 %{count}개의 SSH 키를 추가할 수 있습니다."
 
-#: lib/tuist_web/live/authentication_settings_live.ex:169 lib/tuist_web/live/ssh_key_link_live.ex:51
-#, elixir-autogen, elixir-format
-msgid "Sign in with your organization's single sign-on and two-factor requirements before adding an SSH key."
-msgstr "SSH 키를 추가하기 전에 조직의 단일 로그인 및 2단계 인증 요구 사항으로 로그인하세요."
-
-#: lib/tuist_web/live/ssh_key_link_live.ex:105
+#: lib/tuist_web/live/ssh_key_link_live.ex:94
 #, elixir-autogen, elixir-format
 msgid "Add this SSH key to your profile?"
 msgstr "이 SSH 키를 프로필에 추가하시겠습니까?"
 
-#: lib/tuist_web/live/ssh_key_link_live.ex:129
+#: lib/tuist_web/live/ssh_key_link_live.ex:118
 #, elixir-autogen, elixir-format
 msgid "Connected from"
 msgstr "연결 위치"
 
-#: lib/tuist_web/live/ssh_connection_live.ex:51 lib/tuist_web/live/ssh_key_link_live.ex:88 lib/tuist_web/live/ssh_key_link_live.ex:125
+#: lib/tuist_web/live/ssh_connection_live.ex:52 lib/tuist_web/live/ssh_key_link_live.ex:77 lib/tuist_web/live/ssh_key_link_live.ex:114
 #, elixir-autogen, elixir-format
 msgid "Key"
 msgstr "키"
 
-#: lib/tuist_web/live/ssh_key_link_live.ex:145
+#: lib/tuist_web/live/ssh_key_link_live.ex:134
 #, elixir-autogen, elixir-format
 msgid "Sign in again to add it"
 msgstr "추가하려면 다시 로그인하세요"
 
-#: lib/tuist_web/live/ssh_key_link_live.ex:157
+#: lib/tuist_web/live/ssh_key_link_live.ex:146
 #, elixir-autogen, elixir-format
 msgid "Such as MacBook"
 msgstr "예: MacBook"
 
-#: lib/tuist_web/live/ssh_key_link_live.ex:96
+#: lib/tuist_web/live/ssh_key_link_live.ex:85
 #, elixir-autogen, elixir-format
 msgid "This link has expired"
 msgstr "이 링크는 만료되었습니다"
 
-#: lib/tuist_web/live/ssh_key_link_live.ex:107
+#: lib/tuist_web/live/ssh_key_link_live.ex:96
 #, elixir-autogen, elixir-format
 msgid "Continue only if you just ran ssh %{host} and it showed this code: %{code}"
 msgstr "방금 ssh %{host}를 실행하여 다음 코드가 표시된 경우에만 계속하세요: %{code}"
 
-#: lib/tuist_web/live/ssh_key_link_live.ex:98
+#: lib/tuist_web/live/ssh_key_link_live.ex:87
 #, elixir-autogen, elixir-format
 msgid "Run ssh %{host} again to get a new one."
 msgstr "새로운 코드를 받으려면 ssh %{host}를 다시 실행하세요."
@@ -1593,27 +1588,27 @@ msgstr "1분 미만 전"
 msgid "This version of Tuist signs in through a link that stops working on %{date}. Update Tuist to keep signing in through the browser."
 msgstr "이 버전의 Tuist는 %{date}에 만료되는 링크를 통해 로그인합니다. 브라우저를 통해 계속 로그인하려면 Tuist를 업데이트하세요."
 
-#: lib/tuist_web/live/ssh_key_link_live.ex:168
+#: lib/tuist_web/live/ssh_key_link_live.ex:157
 #, elixir-autogen, elixir-format
 msgid "Approve key"
 msgstr "키 승인"
 
-#: lib/tuist_web/live/ssh_connection_live.ex:87 lib/tuist_web/live/ssh_key_link_live.ex:84
+#: lib/tuist_web/live/ssh_connection_live.ex:88 lib/tuist_web/live/ssh_key_link_live.ex:73
 #, elixir-autogen, elixir-format
 msgid "Code"
 msgstr "코드"
 
-#: lib/tuist_web/live/ssh_key_link_live.ex:61
+#: lib/tuist_web/live/ssh_key_link_live.ex:50
 #, elixir-autogen, elixir-format
 msgid "Names can be up to %{count} characters."
 msgstr "이름은 최대 %{count}자까지 입력할 수 있습니다."
 
-#: lib/tuist_web/live/ssh_key_link_live.ex:75
+#: lib/tuist_web/live/ssh_key_link_live.ex:64
 #, elixir-autogen, elixir-format
 msgid "The key is added once you type it where you ran ssh %{host}. Never share this code: anyone who has it can add their key to your profile."
 msgstr "ssh %{host}를 실행한 위치에 이 코드를 입력하면 키가 추가됩니다. 이 코드를 절대 공유하지 마세요. 이 코드를 가진 사람은 누구나 자신의 키를 프로필에 추가할 수 있습니다."
 
-#: lib/tuist_web/live/ssh_key_link_live.ex:73
+#: lib/tuist_web/live/ssh_key_link_live.ex:62
 #, elixir-autogen, elixir-format
 msgid "Type this code in your terminal"
 msgstr "터미널에 이 코드를 입력하세요"
@@ -1628,42 +1623,42 @@ msgstr "해당 이메일 주소는 사용할 수 없습니다. 다른 업무용 
 msgid "We couldn't verify your sign-up. Please reload the page and try again."
 msgstr "회원가입을 확인할 수 없습니다. 페이지를 새로고침한 후 다시 시도해 주세요."
 
-#: lib/tuist_web/live/ssh_connection_live.ex:30
+#: lib/tuist_web/live/ssh_connection_live.ex:31
 #, elixir-autogen, elixir-format
 msgid "Check that you signed in as the key owner, then run SSH again."
 msgstr "키 소유자로 로그인했는지 확인한 후 SSH를 다시 실행하세요."
 
-#: lib/tuist_web/live/ssh_connection_live.ex:14
+#: lib/tuist_web/live/ssh_connection_live.ex:15
 #, elixir-autogen, elixir-format
 msgid "Confirm SSH connection"
 msgstr "SSH 연결 확인"
 
-#: lib/tuist_web/live/ssh_connection_live.ex:37
+#: lib/tuist_web/live/ssh_connection_live.ex:38
 #, elixir-autogen, elixir-format
 msgid "Connect to %{account} over SSH?"
 msgstr "SSH를 통해 %{account}에 연결하시겠습니까?"
 
-#: lib/tuist_web/live/ssh_connection_live.ex:76
+#: lib/tuist_web/live/ssh_connection_live.ex:77
 #, elixir-autogen, elixir-format
 msgid "Enter this code in your terminal"
 msgstr "터미널에 이 코드를 입력하세요"
 
-#: lib/tuist_web/live/ssh_connection_live.ex:63
+#: lib/tuist_web/live/ssh_connection_live.ex:64
 #, elixir-autogen, elixir-format
 msgid "Get confirmation code"
 msgstr "확인 코드 받기"
 
-#: lib/tuist_web/live/ssh_connection_live.ex:40
+#: lib/tuist_web/live/ssh_connection_live.ex:41
 #, elixir-autogen, elixir-format
 msgid "Only continue if you started this connection. It can access this workspace’s sandboxes for up to eight hours."
 msgstr "이 연결을 직접 시작한 경우에만 계속하세요. 이 연결은 최대 8시간 동안 이 워크스페이스의 샌드박스에 접근할 수 있습니다."
 
-#: lib/tuist_web/live/ssh_connection_live.ex:28
+#: lib/tuist_web/live/ssh_connection_live.ex:29
 #, elixir-autogen, elixir-format
 msgid "This connection is unavailable"
 msgstr "이 연결을 사용할 수 없습니다"
 
-#: lib/tuist_web/live/ssh_connection_live.ex:78
+#: lib/tuist_web/live/ssh_connection_live.ex:79
 #, elixir-autogen, elixir-format
 msgid "Use only the terminal where you started SSH for %{account}. Never share this code."
 msgstr "%{account}에 대한 SSH를 시작한 터미널에서만 사용하세요. 이 코드를 절대 공유하지 마세요."
