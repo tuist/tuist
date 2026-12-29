@@ -68,11 +68,11 @@ type upcomingImages map[string]string
 const heldLinesAnnotation = "tuist.dev/runner-image-held-lines"
 
 func listUpcomingImages(ctx context.Context, k8s client.Reader, namespace string) (upcomingImages, error) {
-	list := &corev1.ConfigMapList{}
-	if err := k8s.List(ctx, list, client.InNamespace(namespace), client.MatchingLabels{upcomingImagesLabel: "true"}); err != nil {
+	items, err := listAnnouncements(ctx, k8s, namespace, upcomingImagesLabel)
+	if err != nil {
 		return nil, err
 	}
-	return upcomingFrom(list.Items), nil
+	return upcomingFrom(items), nil
 }
 
 // upcomingFrom merges the announcements' data keys, then puts each held
@@ -97,12 +97,36 @@ func upcomingFrom(items []corev1.ConfigMap) upcomingImages {
 	return out
 }
 
+// announcementNames are the one ConfigMap each announcement label may mark.
+// The writers' admission policy (tuist-ci-runner-announcements in
+// infra/k8s/mgmt/ci-deployers.yaml) pins them to these names, so a ConfigMap
+// that merely carries the label is someone else's and names no image.
+var announcementNames = map[string]string{
+	upcomingImagesLabel: "tuist-upcoming-runner-images",
+	upcomingBasesLabel:  "tuist-upcoming-runner-bases",
+}
+
 func listImageAnnouncements(ctx context.Context, k8s client.Reader, namespace, label string) (upcomingImages, error) {
+	items, err := listAnnouncements(ctx, k8s, namespace, label)
+	if err != nil {
+		return nil, err
+	}
+	return imagesFrom(items), nil
+}
+
+// listAnnouncements returns the announcement the label marks, by its name.
+func listAnnouncements(ctx context.Context, k8s client.Reader, namespace, label string) ([]corev1.ConfigMap, error) {
 	list := &corev1.ConfigMapList{}
 	if err := k8s.List(ctx, list, client.InNamespace(namespace), client.MatchingLabels{label: "true"}); err != nil {
 		return nil, err
 	}
-	return imagesFrom(list.Items), nil
+	var items []corev1.ConfigMap
+	for _, cm := range list.Items {
+		if cm.Name == announcementNames[label] {
+			items = append(items, cm)
+		}
+	}
+	return items, nil
 }
 
 func imagesFrom(items []corev1.ConfigMap) upcomingImages {

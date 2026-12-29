@@ -61,8 +61,13 @@ plan="$(jq -cn --argjson existing "$existing" --argjson images "$images" \
        if $previous[.key] == .value and $times[.key] != null then $times[.key] else $now end))),
      kept: ($kept | keys - ($images | keys))}')"
 
+# Each write records the workflow run and commit that made it
+# (`tuist.dev/announced-by-run`, `tuist.dev/announced-from-commit`), so an
+# announcement can be traced to a run without the API server's audit log.
 jq -n --argjson plan "$plan" --arg namespace "$namespace" --arg name "$name" \
-  --arg version "$version" --arg now "$now" --arg staging "$staging" '{
+  --arg version "$version" --arg now "$now" --arg staging "$staging" \
+  --arg run "${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-tuist/tuist}/actions/runs/${GITHUB_RUN_ID:-local}/attempts/${GITHUB_RUN_ATTEMPT:-1}" \
+  --arg commit "${GITHUB_SHA:-$(git rev-parse HEAD 2>/dev/null || echo unknown)}" '{
     apiVersion: "v1", kind: "ConfigMap",
     metadata: {name: $name, namespace: $namespace,
       labels: {"tuist.dev/upcoming-runner-images": "true"},
@@ -70,7 +75,7 @@ jq -n --argjson plan "$plan" --arg namespace "$namespace" --arg name "$name" \
         "tuist.dev/runner-image-release": $version,
         "tuist.dev/runner-image-announced-at": $now,
         "tuist.dev/runner-image-announced-at-by-image": ($plan.times | tojson),
-        "tuist.dev/runner-image-staging": $staging}},
+        "tuist.dev/runner-image-staging": $staging} + {"tuist.dev/announced-by-run": $run, "tuist.dev/announced-from-commit": $commit}},
     data: $plan.data}' |
   kubectl --request-timeout=30s apply --server-side --field-manager=runner-image-release --force-conflicts -f - >/dev/null
 

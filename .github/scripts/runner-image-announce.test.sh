@@ -13,6 +13,8 @@ now=2026-12-03T15:51:33Z
 
 # get prints the fixture (nothing when it is absent); apply records its flags
 # and the object it was given.
+# The run that writes the announcement, as GitHub Actions sets it.
+export GITHUB_SERVER_URL=https://github.com GITHUB_REPOSITORY=tuist/tuist GITHUB_RUN_ID=42 GITHUB_RUN_ATTEMPT=2 GITHUB_SHA=abc123
 cat > "$scratch/kubectl" <<BASH
 #!/usr/bin/env bash
 case " \$* " in
@@ -55,7 +57,9 @@ jq -e --arg now "$now" '.metadata.labels["tuist.dev/upcoming-runner-images"] == 
   and .metadata.namespace == "tuist-runners" and .metadata.name == "tuist-upcoming-runner-images"
   and .metadata.annotations["tuist.dev/runner-image-release"] == "0.71.0"
   and .metadata.annotations["tuist.dev/runner-image-announced-at"] == $now
-  and .metadata.annotations["tuist.dev/runner-image-staging"] == "wait"' "$scratch/applied.json" > /dev/null ||
+  and .metadata.annotations["tuist.dev/runner-image-staging"] == "wait"
+  and .metadata.annotations["tuist.dev/announced-by-run"] == "https://github.com/tuist/tuist/actions/runs/42/attempts/2"
+  and .metadata.annotations["tuist.dev/announced-from-commit"] == "abc123"' "$scratch/applied.json" > /dev/null ||
   fail "announcement metadata: $(jq -c .metadata "$scratch/applied.json")"
 grep -q -- '--server-side --field-manager=runner-image-release --force-conflicts' "$scratch/apply.args" ||
   fail "apply flags: $(cat "$scratch/apply.args")"

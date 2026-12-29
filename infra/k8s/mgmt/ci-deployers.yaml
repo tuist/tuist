@@ -731,14 +731,20 @@ subjects:
   - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "github-actions:workflow:linux-runner-image-release.yml"}
   - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "github-actions:workflow:runner-image-base-announce.yml"}
 ---
+# The announcements live beside the RunnerPools, in the runner namespace
+# (`runnersFleet.namespace`, `tuist-runners` in every env), the only namespace
+# whose ConfigMaps tart-kubelet lists. RBAC cannot limit `create` by name
+# (server-side apply creates the ConfigMap the first time), so
+# tuist-ci-runner-announcements below holds each identity to its own
+# ConfigMap and label. Without it, `create` reached every ConfigMap here and
+# in the server's namespace, including the optional
+# `<release>-clickhouse-tls-revert` that ClickHouse merges last into config.d.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
   name: tuist-ci-runner-image-announcer
   namespace: tuist-runners
 rules:
-  # Server-side apply creates the ConfigMap the first time; create cannot be
-  # limited by name.
   - apiGroups: [""]
     resources: ["configmaps"]
     verbs: ["create"]
@@ -766,7 +772,7 @@ subjects:
   - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "github-actions:workflow:runner-image-release.yml"}
 ---
 # Base publication can start host prewarming before runner overlays exist. It
-# cannot edit release readiness, pools, Pods, or Secrets.
+# cannot edit release readiness, golden budgets, pools, Pods, or Secrets.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -818,6 +824,56 @@ roleRef:
   name: tuist-ci-warm-simulators-reader
 subjects:
   - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "github-actions:workflow:macos-xcode-image.yml"}
+---
+# Each announcer writes one ConfigMap, labelled only with its own label: a
+# golden-budget label would set how many images every Mac host keeps, and the
+# other announcement's label would feed its images to the staging gate.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: tuist-ci-runner-announcements
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["*"]
+        resources: ["configmaps"]
+        operations: ["CREATE", "UPDATE"]
+  matchConditions:
+    - name: announcers
+      expression: >-
+        request.userInfo.groups.exists(g, g in [
+          'github-actions:workflow:runner-image-release.yml',
+          'github-actions:workflow:runner-image-base-announce.yml'])
+  variables:
+    - name: own
+      expression: >-
+        request.userInfo.groups.exists(g, g == 'github-actions:workflow:runner-image-base-announce.yml')
+        ? 'tuist-upcoming-runner-bases' : 'tuist-upcoming-runner-images'
+    - name: label
+      expression: >-
+        variables.own == 'tuist-upcoming-runner-bases'
+        ? 'tuist.dev/upcoming-runner-bases' : 'tuist.dev/upcoming-runner-images'
+  validations:
+    - expression: >-
+        request.namespace == 'tuist-runners' && object.metadata.name == variables.own
+      messageExpression: >-
+        'This announcer may write only ConfigMap tuist-runners/' + variables.own +
+        ', not ' + request.namespace + '/' + object.metadata.name
+    - expression: >-
+        !has(object.metadata.labels) ||
+        object.metadata.labels.all(k, k == variables.label && object.metadata.labels[k] == 'true')
+      messageExpression: >-
+        'ConfigMap ' + variables.own + ' may carry only the label ' + variables.label + '=true'
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: tuist-ci-runner-announcements
+spec:
+  policyName: tuist-ci-runner-announcements
+  validationActions: ["Deny"]
 ---
 # Linux image staging (.github/scripts/linux-runner-image-prepare.sh) runs
 # pre-pull DaemonSets in their own namespace, watches their pods, and deletes

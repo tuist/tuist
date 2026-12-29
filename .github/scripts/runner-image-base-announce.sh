@@ -32,11 +32,17 @@ existing="$(kubectl --request-timeout=30s -n "$namespace" get configmap "$name" 
 # a release now carries it.
 # This ConfigMap has its own serialized writer; it never edits runner images
 # or the timestamps the deployment's staging gate uses.
+# Each write records the workflow run and commit that made it
+# (`tuist.dev/announced-by-run`, `tuist.dev/announced-from-commit`), so an
+# announcement can be traced to a run without the API server's audit log.
 jq -n --arg namespace "$namespace" --arg name "$name" --argjson images "$images" \
-  --argjson existing "$existing" --argjson profiles "$profiles" --argjson released "$released" '{
+  --argjson existing "$existing" --argjson profiles "$profiles" --argjson released "$released" \
+  --arg run "${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-tuist/tuist}/actions/runs/${GITHUB_RUN_ID:-local}/attempts/${GITHUB_RUN_ATTEMPT:-1}" \
+  --arg commit "${GITHUB_SHA:-$(git rev-parse HEAD 2>/dev/null || echo unknown)}" '{
     apiVersion: "v1", kind: "ConfigMap",
     metadata: {name: $name, namespace: $namespace,
-      labels: {"tuist.dev/upcoming-runner-bases": "true"}},
+      labels: {"tuist.dev/upcoming-runner-bases": "true"},
+      annotations: {"tuist.dev/announced-by-run": $run, "tuist.dev/announced-from-commit": $commit}},
     data: (($existing.data // {} | with_entries(select(
       .key as $key | any($profiles[]; $key == (. + ".stacked"))))) + $images
       | with_entries(select(.value != $released[.key])))}' |

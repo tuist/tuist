@@ -66,7 +66,9 @@ func (l *poolLister) List(_ context.Context, list client.ObjectList, opts ...cli
 		selector := (&client.ListOptions{}).ApplyOptions(opts).LabelSelector
 		if selector != nil && selector.Matches(labels.Set{upcomingBasesLabel: "true"}) {
 			if l.bases != nil {
-				cms.Items = append(cms.Items, corev1.ConfigMap{Data: l.bases})
+				cm := corev1.ConfigMap{Data: l.bases}
+				cm.SetName("tuist-upcoming-runner-bases")
+				cms.Items = append(cms.Items, cm)
 			}
 			return nil
 		}

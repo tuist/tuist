@@ -617,7 +617,7 @@ func TestRunOnceReapsImagesNoPoolRuns(t *testing.T) {
 					bundlePool("cold", current, "bundle-27", "stacked", 0, 0),
 				}}
 				bases := &corev1.ConfigMap{
-					ObjectMeta: metav1.ObjectMeta{Name: "bases", Labels: map[string]string{upcomingBasesLabel: "true"}},
+					ObjectMeta: metav1.ObjectMeta{Name: "tuist-upcoming-runner-bases", Labels: map[string]string{upcomingBasesLabel: "true"}},
 					Data:       map[string]string{"bundle-26.stacked": tc.next, "bundle-27.stacked": other},
 				}
 				budget := &corev1.ConfigMap{
