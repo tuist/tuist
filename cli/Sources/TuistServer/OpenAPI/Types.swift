@@ -850,6 +850,13 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `PUT /api/projects/{account_handle}/{project_handle}/cache/clean`.
     /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/cache/clean/put(cleanCache)`.
     func cleanCache(_ input: Operations.cleanCache.Input) async throws -> Operations.cleanCache.Output
+    /// List who changed the account's settings.
+    ///
+    /// The account's audit log, newest first: who changed its vaults, webhooks, workload trust policies, images and Amp connections. It never holds a secret's value. The jobs that received a secret are in the vaults' own log. Tokens need the `account:audit_log:read` scope and access to all projects.
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/audit-log`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/audit-log/get(listAuditEvents)`.
+    func listAuditEvents(_ input: Operations.listAuditEvents.Input) async throws -> Operations.listAuditEvents.Output
     /// List runner jobs for an account.
     ///
     /// - Remark: HTTP `GET /api/accounts/{account_handle}/runners/jobs`.
@@ -4449,6 +4456,23 @@ extension APIProtocol {
     ) async throws -> Operations.cleanCache.Output {
         try await cleanCache(Operations.cleanCache.Input(
             path: path,
+            headers: headers
+        ))
+    }
+    /// List who changed the account's settings.
+    ///
+    /// The account's audit log, newest first: who changed its vaults, webhooks, workload trust policies, images and Amp connections. It never holds a secret's value. The jobs that received a secret are in the vaults' own log. Tokens need the `account:audit_log:read` scope and access to all projects.
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/audit-log`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/audit-log/get(listAuditEvents)`.
+    public func listAuditEvents(
+        path: Operations.listAuditEvents.Input.Path,
+        query: Operations.listAuditEvents.Input.Query = .init(),
+        headers: Operations.listAuditEvents.Input.Headers = .init()
+    ) async throws -> Operations.listAuditEvents.Output {
+        try await listAuditEvents(Operations.listAuditEvents.Input(
+            path: path,
+            query: query,
             headers: headers
         ))
     }
@@ -30939,6 +30963,7 @@ public enum Components {
                 case ci = "ci"
                 case mcp = "mcp"
                 case account_colon_scim_colon_write = "account:scim:write"
+                case account_colon_audit_log_colon_read = "account:audit_log:read"
                 case account_colon_cache_colon_read = "account:cache:read"
                 case account_colon_cache_colon_write = "account:cache:write"
                 case account_colon_members_colon_read = "account:members:read"
@@ -30950,6 +30975,8 @@ public enum Components {
                 case account_colon_runners_colon_read = "account:runners:read"
                 case account_colon_runners_colon_write = "account:runners:write"
                 case account_colon_sandboxes_colon_write = "account:sandboxes:write"
+                case account_colon_secrets_colon_read = "account:secrets:read"
+                case account_colon_secrets_colon_write = "account:secrets:write"
                 case project_colon_previews_colon_read = "project:previews:read"
                 case project_colon_previews_colon_write = "project:previews:write"
                 case project_colon_admin_colon_read = "project:admin:read"
@@ -46321,6 +46348,7 @@ public enum Components {
                     case ci = "ci"
                     case mcp = "mcp"
                     case account_colon_scim_colon_write = "account:scim:write"
+                    case account_colon_audit_log_colon_read = "account:audit_log:read"
                     case account_colon_cache_colon_read = "account:cache:read"
                     case account_colon_cache_colon_write = "account:cache:write"
                     case account_colon_members_colon_read = "account:members:read"
@@ -46332,6 +46360,8 @@ public enum Components {
                     case account_colon_runners_colon_read = "account:runners:read"
                     case account_colon_runners_colon_write = "account:runners:write"
                     case account_colon_sandboxes_colon_write = "account:sandboxes:write"
+                    case account_colon_secrets_colon_read = "account:secrets:read"
+                    case account_colon_secrets_colon_write = "account:secrets:write"
                     case project_colon_previews_colon_read = "project:previews:read"
                     case project_colon_previews_colon_write = "project:previews:write"
                     case project_colon_admin_colon_read = "project:admin:read"
@@ -51490,6 +51520,7 @@ public enum Components {
             /// - Remark: Generated from `#/components/schemas/CreateAccountToken/scopesPayload`.
             @frozen public enum scopesPayloadPayload: String, Codable, Hashable, Sendable, CaseIterable {
                 case ci = "ci"
+                case account_colon_audit_log_colon_read = "account:audit_log:read"
                 case account_colon_cache_colon_read = "account:cache:read"
                 case account_colon_cache_colon_write = "account:cache:write"
                 case account_colon_members_colon_read = "account:members:read"
@@ -51501,6 +51532,8 @@ public enum Components {
                 case account_colon_runners_colon_read = "account:runners:read"
                 case account_colon_runners_colon_write = "account:runners:write"
                 case account_colon_sandboxes_colon_write = "account:sandboxes:write"
+                case account_colon_secrets_colon_read = "account:secrets:read"
+                case account_colon_secrets_colon_write = "account:secrets:write"
                 case project_colon_previews_colon_read = "project:previews:read"
                 case project_colon_previews_colon_write = "project:previews:write"
                 case project_colon_admin_colon_read = "project:admin:read"
@@ -128217,6 +128250,545 @@ public enum Operations {
             }
         }
     }
+    /// List who changed the account's settings.
+    ///
+    /// The account's audit log, newest first: who changed its vaults, webhooks, workload trust policies, images and Amp connections. It never holds a secret's value. The jobs that received a secret are in the vaults' own log. Tokens need the `account:audit_log:read` scope and access to all projects.
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/audit-log`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/audit-log/get(listAuditEvents)`.
+    public enum listAuditEvents {
+        public static let id: Swift.String = "listAuditEvents"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/audit-log/GET/path`.
+            public struct Path: Sendable, Hashable {
+                /// The handle of the account.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/audit-log/GET/path/account_handle`.
+                public var account_handle: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - account_handle: The handle of the account.
+                public init(account_handle: Swift.String) {
+                    self.account_handle = account_handle
+                }
+            }
+            public var path: Operations.listAuditEvents.Input.Path
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/audit-log/GET/query`.
+            public struct Query: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/audit-log/GET/query/action`.
+                @frozen public enum actionPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                    case created = "created"
+                    case registered = "registered"
+                    case updated = "updated"
+                    case deleted = "deleted"
+                    case connected = "connected"
+                    case disconnected = "disconnected"
+                    case secret_rotated = "secret_rotated"
+                    case build_requested = "build_requested"
+                }
+                /// Only events with this action.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/audit-log/GET/query/action`.
+                public var action: Operations.listAuditEvents.Input.Query.actionPayload?
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/audit-log/GET/query/resource_type`.
+                @frozen public enum resource_typePayload: String, Codable, Hashable, Sendable, CaseIterable {
+                    case vault = "vault"
+                    case vault_secret = "vault_secret"
+                    case webhook_endpoint = "webhook_endpoint"
+                    case oidc_trust_policy = "oidc_trust_policy"
+                    case amp_workspace_connection = "amp_workspace_connection"
+                    case account_image = "account_image"
+                }
+                /// Only events of this kind of resource.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/audit-log/GET/query/resource_type`.
+                public var resource_type: Operations.listAuditEvents.Input.Query.resource_typePayload?
+                ///
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/audit-log/GET/query/page_size`.
+                public var page_size: Swift.Int?
+                /// The `next_cursor` of the previous page.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/audit-log/GET/query/after`.
+                public var after: Swift.Int?
+                /// Creates a new `Query`.
+                ///
+                /// - Parameters:
+                ///   - action: Only events with this action.
+                ///   - resource_type: Only events of this kind of resource.
+                ///   - page_size:
+                ///   - after: The `next_cursor` of the previous page.
+                public init(
+                    action: Operations.listAuditEvents.Input.Query.actionPayload? = nil,
+                    resource_type: Operations.listAuditEvents.Input.Query.resource_typePayload? = nil,
+                    page_size: Swift.Int? = nil,
+                    after: Swift.Int? = nil
+                ) {
+                    self.action = action
+                    self.resource_type = resource_type
+                    self.page_size = page_size
+                    self.after = after
+                }
+            }
+            public var query: Operations.listAuditEvents.Input.Query
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/audit-log/GET/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.listAuditEvents.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.listAuditEvents.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.listAuditEvents.Input.Headers
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - query:
+            ///   - headers:
+            public init(
+                path: Operations.listAuditEvents.Input.Path,
+                query: Operations.listAuditEvents.Input.Query = .init(),
+                headers: Operations.listAuditEvents.Input.Headers = .init()
+            ) {
+                self.path = path
+                self.query = query
+                self.headers = headers
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/audit-log/GET/responses/200/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/audit-log/GET/responses/200/content/json`.
+                    public struct jsonPayload: Codable, Hashable, Sendable {
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/audit-log/GET/responses/200/content/json/eventsPayload`.
+                        public struct eventsPayloadPayload: Codable, Hashable, Sendable {
+                            /// What happened: `created`, `registered`, `updated`, `deleted`, `connected`, `disconnected`, `secret_rotated`, `build_requested`. More may be added.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/audit-log/GET/responses/200/content/json/eventsPayload/action`.
+                            public var action: Swift.String
+                            /// The user's handle, the token's name or the project's handle. For an app or agent without a token of its own, the user who connected it. Null when Tuist can't name it, for example once it is deleted.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/audit-log/GET/responses/200/content/json/eventsPayload/actor_name`.
+                            public var actor_name: Swift.String?
+                            /// Who did it: `user`, `account_token`, `project_token`, `connected_app` (an app a user connected), `agent`, `system` (Tuist itself) or `unknown`. More may be added.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/audit-log/GET/responses/200/content/json/eventsPayload/actor_type`.
+                            public var actor_type: Swift.String
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/audit-log/GET/responses/200/content/json/eventsPayload/id`.
+                            public var id: Swift.Int
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/audit-log/GET/responses/200/content/json/eventsPayload/inserted_at`.
+                            public var inserted_at: Foundation.Date
+                            /// The project a vault was connected to or disconnected from, or `*` for all of them.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/audit-log/GET/responses/200/content/json/eventsPayload/project`.
+                            public var project: Swift.String?
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/audit-log/GET/responses/200/content/json/eventsPayload/resource_id`.
+                            public var resource_id: Swift.String
+                            /// What the resource was called at the time.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/audit-log/GET/responses/200/content/json/eventsPayload/resource_name`.
+                            public var resource_name: Swift.String?
+                            /// What it happened to: `vault`, `vault_secret`, `webhook_endpoint`, `oidc_trust_policy`, `amp_workspace_connection`, `account_image`. More may be added.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/audit-log/GET/responses/200/content/json/eventsPayload/resource_type`.
+                            public var resource_type: Swift.String
+                            /// The vault, for vaults and their secrets.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/audit-log/GET/responses/200/content/json/eventsPayload/vault_name`.
+                            public var vault_name: Swift.String?
+                            /// Creates a new `eventsPayloadPayload`.
+                            ///
+                            /// - Parameters:
+                            ///   - action: What happened: `created`, `registered`, `updated`, `deleted`, `connected`, `disconnected`, `secret_rotated`, `build_requested`. More may be added.
+                            ///   - actor_name: The user's handle, the token's name or the project's handle. For an app or agent without a token of its own, the user who connected it. Null when Tuist can't name it, for example once it is deleted.
+                            ///   - actor_type: Who did it: `user`, `account_token`, `project_token`, `connected_app` (an app a user connected), `agent`, `system` (Tuist itself) or `unknown`. More may be added.
+                            ///   - id:
+                            ///   - inserted_at:
+                            ///   - project: The project a vault was connected to or disconnected from, or `*` for all of them.
+                            ///   - resource_id:
+                            ///   - resource_name: What the resource was called at the time.
+                            ///   - resource_type: What it happened to: `vault`, `vault_secret`, `webhook_endpoint`, `oidc_trust_policy`, `amp_workspace_connection`, `account_image`. More may be added.
+                            ///   - vault_name: The vault, for vaults and their secrets.
+                            public init(
+                                action: Swift.String,
+                                actor_name: Swift.String? = nil,
+                                actor_type: Swift.String,
+                                id: Swift.Int,
+                                inserted_at: Foundation.Date,
+                                project: Swift.String? = nil,
+                                resource_id: Swift.String,
+                                resource_name: Swift.String? = nil,
+                                resource_type: Swift.String,
+                                vault_name: Swift.String? = nil
+                            ) {
+                                self.action = action
+                                self.actor_name = actor_name
+                                self.actor_type = actor_type
+                                self.id = id
+                                self.inserted_at = inserted_at
+                                self.project = project
+                                self.resource_id = resource_id
+                                self.resource_name = resource_name
+                                self.resource_type = resource_type
+                                self.vault_name = vault_name
+                            }
+                            public enum CodingKeys: String, CodingKey {
+                                case action
+                                case actor_name
+                                case actor_type
+                                case id
+                                case inserted_at
+                                case project
+                                case resource_id
+                                case resource_name
+                                case resource_type
+                                case vault_name
+                            }
+                        }
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/audit-log/GET/responses/200/content/json/events`.
+                        public typealias eventsPayload = [Operations.listAuditEvents.Output.Ok.Body.jsonPayload.eventsPayloadPayload]
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/audit-log/GET/responses/200/content/json/events`.
+                        public var events: Operations.listAuditEvents.Output.Ok.Body.jsonPayload.eventsPayload
+                        /// Null on the last page.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/audit-log/GET/responses/200/content/json/next_cursor`.
+                        public var next_cursor: Swift.Int?
+                        /// Creates a new `jsonPayload`.
+                        ///
+                        /// - Parameters:
+                        ///   - events:
+                        ///   - next_cursor: Null on the last page.
+                        public init(
+                            events: Operations.listAuditEvents.Output.Ok.Body.jsonPayload.eventsPayload,
+                            next_cursor: Swift.Int? = nil
+                        ) {
+                            self.events = events
+                            self.next_cursor = next_cursor
+                        }
+                        public enum CodingKeys: String, CodingKey {
+                            case events
+                            case next_cursor
+                        }
+                    }
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/audit-log/GET/responses/200/content/application\/json`.
+                    case json(Operations.listAuditEvents.Output.Ok.Body.jsonPayload)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Operations.listAuditEvents.Output.Ok.Body.jsonPayload {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.listAuditEvents.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.listAuditEvents.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// Events
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/audit-log/get(listAuditEvents)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.listAuditEvents.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            public var ok: Operations.listAuditEvents.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct BadRequest: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/audit-log/GET/responses/400/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/audit-log/GET/responses/400/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.listAuditEvents.Output.BadRequest.Body
+                /// Creates a new `BadRequest`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.listAuditEvents.Output.BadRequest.Body) {
+                    self.body = body
+                }
+            }
+            /// The request is invalid
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/audit-log/get(listAuditEvents)/responses/400`.
+            ///
+            /// HTTP response code: `400 badRequest`.
+            case badRequest(Operations.listAuditEvents.Output.BadRequest)
+            /// The associated value of the enum case if `self` is `.badRequest`.
+            ///
+            /// - Throws: An error if `self` is not `.badRequest`.
+            /// - SeeAlso: `.badRequest`.
+            public var badRequest: Operations.listAuditEvents.Output.BadRequest {
+                get throws {
+                    switch self {
+                    case let .badRequest(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "badRequest",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Forbidden: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/audit-log/GET/responses/403/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/audit-log/GET/responses/403/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.listAuditEvents.Output.Forbidden.Body
+                /// Creates a new `Forbidden`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.listAuditEvents.Output.Forbidden.Body) {
+                    self.body = body
+                }
+            }
+            /// Forbidden
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/audit-log/get(listAuditEvents)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Operations.listAuditEvents.Output.Forbidden)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Operations.listAuditEvents.Output.Forbidden {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct NotFound: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/audit-log/GET/responses/404/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/audit-log/GET/responses/404/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.listAuditEvents.Output.NotFound.Body
+                /// Creates a new `NotFound`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.listAuditEvents.Output.NotFound.Body) {
+                    self.body = body
+                }
+            }
+            /// No such account
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/audit-log/get(listAuditEvents)/responses/404`.
+            ///
+            /// HTTP response code: `404 notFound`.
+            case notFound(Operations.listAuditEvents.Output.NotFound)
+            /// The associated value of the enum case if `self` is `.notFound`.
+            ///
+            /// - Throws: An error if `self` is not `.notFound`.
+            /// - SeeAlso: `.notFound`.
+            public var notFound: Operations.listAuditEvents.Output.NotFound {
+                get throws {
+                    switch self {
+                    case let .notFound(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "notFound",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct TooManyRequests: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/audit-log/GET/responses/429/headers`.
+                public struct Headers: Sendable, Hashable {
+                    /// Whole seconds to wait before retrying.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/audit-log/GET/responses/429/headers/retry-after`.
+                    public var retry_hyphen_after: Swift.String?
+                    /// Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/audit-log/GET/responses/429/headers/x-tuist-throttle-reason`.
+                    public var x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String?
+                    /// Creates a new `Headers`.
+                    ///
+                    /// - Parameters:
+                    ///   - retry_hyphen_after: Whole seconds to wait before retrying.
+                    ///   - x_hyphen_tuist_hyphen_throttle_hyphen_reason: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    public init(
+                        retry_hyphen_after: Swift.String? = nil,
+                        x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String? = nil
+                    ) {
+                        self.retry_hyphen_after = retry_hyphen_after
+                        self.x_hyphen_tuist_hyphen_throttle_hyphen_reason = x_hyphen_tuist_hyphen_throttle_hyphen_reason
+                    }
+                }
+                /// Received HTTP response headers
+                public var headers: Operations.listAuditEvents.Output.TooManyRequests.Headers
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/audit-log/GET/responses/429/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/audit-log/GET/responses/429/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.listAuditEvents.Output.TooManyRequests.Body
+                /// Creates a new `TooManyRequests`.
+                ///
+                /// - Parameters:
+                ///   - headers: Received HTTP response headers
+                ///   - body: Received HTTP response body
+                public init(
+                    headers: Operations.listAuditEvents.Output.TooManyRequests.Headers = .init(),
+                    body: Operations.listAuditEvents.Output.TooManyRequests.Body
+                ) {
+                    self.headers = headers
+                    self.body = body
+                }
+            }
+            /// You've made too many unauthorized requests.
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/audit-log/get(listAuditEvents)/responses/429`.
+            ///
+            /// HTTP response code: `429 tooManyRequests`.
+            case tooManyRequests(Operations.listAuditEvents.Output.TooManyRequests)
+            /// The associated value of the enum case if `self` is `.tooManyRequests`.
+            ///
+            /// - Throws: An error if `self` is not `.tooManyRequests`.
+            /// - SeeAlso: `.tooManyRequests`.
+            public var tooManyRequests: Operations.listAuditEvents.Output.TooManyRequests {
+                get throws {
+                    switch self {
+                    case let .tooManyRequests(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "tooManyRequests",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
     /// List runner jobs for an account.
     ///
     /// - Remark: HTTP `GET /api/accounts/{account_handle}/runners/jobs`.
@@ -139300,6 +139872,7 @@ public enum Operations {
                                 case ci = "ci"
                                 case mcp = "mcp"
                                 case account_colon_scim_colon_write = "account:scim:write"
+                                case account_colon_audit_log_colon_read = "account:audit_log:read"
                                 case account_colon_cache_colon_read = "account:cache:read"
                                 case account_colon_cache_colon_write = "account:cache:write"
                                 case account_colon_members_colon_read = "account:members:read"
@@ -139311,6 +139884,8 @@ public enum Operations {
                                 case account_colon_runners_colon_read = "account:runners:read"
                                 case account_colon_runners_colon_write = "account:runners:write"
                                 case account_colon_sandboxes_colon_write = "account:sandboxes:write"
+                                case account_colon_secrets_colon_read = "account:secrets:read"
+                                case account_colon_secrets_colon_write = "account:secrets:write"
                                 case project_colon_previews_colon_read = "project:previews:read"
                                 case project_colon_previews_colon_write = "project:previews:write"
                                 case project_colon_admin_colon_read = "project:admin:read"
@@ -139683,6 +140258,7 @@ public enum Operations {
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/tokens/POST/requestBody/json/scopesPayload`.
                     @frozen public enum scopesPayloadPayload: String, Codable, Hashable, Sendable, CaseIterable {
                         case ci = "ci"
+                        case account_colon_audit_log_colon_read = "account:audit_log:read"
                         case account_colon_cache_colon_read = "account:cache:read"
                         case account_colon_cache_colon_write = "account:cache:write"
                         case account_colon_members_colon_read = "account:members:read"
@@ -139694,6 +140270,8 @@ public enum Operations {
                         case account_colon_runners_colon_read = "account:runners:read"
                         case account_colon_runners_colon_write = "account:runners:write"
                         case account_colon_sandboxes_colon_write = "account:sandboxes:write"
+                        case account_colon_secrets_colon_read = "account:secrets:read"
+                        case account_colon_secrets_colon_write = "account:secrets:write"
                         case project_colon_previews_colon_read = "project:previews:read"
                         case project_colon_previews_colon_write = "project:previews:write"
                         case project_colon_admin_colon_read = "project:admin:read"
@@ -206722,6 +207300,7 @@ public enum Operations {
                             case ci = "ci"
                             case mcp = "mcp"
                             case account_colon_scim_colon_write = "account:scim:write"
+                            case account_colon_audit_log_colon_read = "account:audit_log:read"
                             case account_colon_cache_colon_read = "account:cache:read"
                             case account_colon_cache_colon_write = "account:cache:write"
                             case account_colon_members_colon_read = "account:members:read"
@@ -206733,6 +207312,8 @@ public enum Operations {
                             case account_colon_runners_colon_read = "account:runners:read"
                             case account_colon_runners_colon_write = "account:runners:write"
                             case account_colon_sandboxes_colon_write = "account:sandboxes:write"
+                            case account_colon_secrets_colon_read = "account:secrets:read"
+                            case account_colon_secrets_colon_write = "account:secrets:write"
                             case project_colon_previews_colon_read = "project:previews:read"
                             case project_colon_previews_colon_write = "project:previews:write"
                             case project_colon_admin_colon_read = "project:admin:read"

@@ -14685,6 +14685,7 @@ components:
               - ci
               - mcp
               - account:scim:write
+              - account:audit_log:read
               - account:cache:read
               - account:cache:write
               - account:members:read
@@ -14696,6 +14697,8 @@ components:
               - account:runners:read
               - account:runners:write
               - account:sandboxes:write
+              - account:secrets:read
+              - account:secrets:write
               - project:previews:read
               - project:previews:write
               - project:admin:read
@@ -24345,6 +24348,7 @@ components:
                     - ci
                     - mcp
                     - account:scim:write
+                    - account:audit_log:read
                     - account:cache:read
                     - account:cache:write
                     - account:members:read
@@ -24356,6 +24360,8 @@ components:
                     - account:runners:read
                     - account:runners:write
                     - account:sandboxes:write
+                    - account:secrets:read
+                    - account:secrets:write
                     - project:previews:read
                     - project:previews:write
                     - project:admin:read
@@ -27645,6 +27651,7 @@ components:
             description: A scope string in format entity:object:access_level.
             enum:
               - ci
+              - account:audit_log:read
               - account:cache:read
               - account:cache:write
               - account:members:read
@@ -27656,6 +27663,8 @@ components:
               - account:runners:read
               - account:runners:write
               - account:sandboxes:write
+              - account:secrets:read
+              - account:secrets:write
               - project:previews:read
               - project:previews:write
               - project:admin:read
@@ -53787,6 +53796,204 @@ paths:
       summary: Cleans cache for a given project
       tags:
         - Cache
+  /api/accounts/{account_handle}/audit-log:
+    get:
+      callbacks: {}
+      description: "The account's audit log, newest first: who changed its vaults, webhooks, workload trust policies, images and Amp connections. It never holds a secret's value. The jobs that received a secret are in the vaults' own log. Tokens need the `account:audit_log:read` scope and access to all projects."
+      operationId: listAuditEvents
+      parameters:
+        - description: The handle of the account.
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: Only events with this action.
+          in: query
+          name: action
+          required: false
+          schema:
+            enum:
+              - created
+              - registered
+              - updated
+              - deleted
+              - connected
+              - disconnected
+              - secret_rotated
+              - build_requested
+            type: string
+            x-struct:
+            x-validate:
+        - description: Only events of this kind of resource.
+          in: query
+          name: resource_type
+          required: false
+          schema:
+            enum:
+              - vault
+              - vault_secret
+              - webhook_endpoint
+              - oidc_trust_policy
+              - amp_workspace_connection
+              - account_image
+            type: string
+            x-struct:
+            x-validate:
+        - description: ''
+          in: query
+          name: page_size
+          required: false
+          schema:
+            default: 20
+            maximum: 100
+            minimum: 1
+            type: integer
+            x-struct:
+            x-validate:
+        - description: The `next_cursor` of the previous page.
+          in: query
+          name: after
+          required: false
+          schema:
+            maximum: 9223372036854775807
+            minimum: 1
+            type: integer
+            x-struct:
+            x-validate:
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                properties:
+                  events:
+                    items:
+                      properties:
+                        action:
+                          description: 'What happened: `created`, `registered`, `updated`, `deleted`, `connected`, `disconnected`, `secret_rotated`, `build_requested`. More may be added.'
+                          type: string
+                          x-struct:
+                          x-validate:
+                        actor_name:
+                          description: "The user's handle, the token's name or the project's handle. For an app or agent without a token of its own, the user who connected it. Null when Tuist can't name it, for example once it is deleted."
+                          nullable: true
+                          type: string
+                          x-struct:
+                          x-validate:
+                        actor_type:
+                          description: 'Who did it: `user`, `account_token`, `project_token`, `connected_app` (an app a user connected), `agent`, `system` (Tuist itself) or `unknown`. More may be added.'
+                          type: string
+                          x-struct:
+                          x-validate:
+                        id:
+                          type: integer
+                          x-struct:
+                          x-validate:
+                        inserted_at:
+                          format: date-time
+                          type: string
+                          x-struct:
+                          x-validate:
+                        project:
+                          description: The project a vault was connected to or disconnected from, or `*` for all of them.
+                          nullable: true
+                          type: string
+                          x-struct:
+                          x-validate:
+                        resource_id:
+                          type: string
+                          x-struct:
+                          x-validate:
+                        resource_name:
+                          description: What the resource was called at the time.
+                          nullable: true
+                          type: string
+                          x-struct:
+                          x-validate:
+                        resource_type:
+                          description: 'What it happened to: `vault`, `vault_secret`, `webhook_endpoint`, `oidc_trust_policy`, `amp_workspace_connection`, `account_image`. More may be added.'
+                          type: string
+                          x-struct:
+                          x-validate:
+                        vault_name:
+                          description: The vault, for vaults and their secrets.
+                          nullable: true
+                          type: string
+                          x-struct:
+                          x-validate:
+                      required:
+                        - id
+                        - action
+                        - resource_type
+                        - resource_id
+                        - actor_type
+                        - inserted_at
+                      title: AuditEvent
+                      type: object
+                      x-struct:
+                      x-validate:
+                    type: array
+                    x-struct:
+                    x-validate:
+                  next_cursor:
+                    description: Null on the last page.
+                    nullable: true
+                    type: integer
+                    x-struct:
+                    x-validate:
+                required:
+                  - events
+                  - next_cursor
+                title: AuditEvents
+                type: object
+                x-struct:
+                x-validate:
+          description: Events
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: The request is invalid
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: No such account
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: You've made too many unauthorized requests.
+          headers:
+            retry-after:
+              description: Whole seconds to wait before retrying.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+            x-tuist-throttle-reason:
+              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+      summary: List who changed the account's settings.
+      tags:
+        - Audit log
   /api/accounts/{account_handle}/runners/jobs:
     get:
       callbacks: {}
@@ -57730,6 +57937,7 @@ paths:
                               - ci
                               - mcp
                               - account:scim:write
+                              - account:audit_log:read
                               - account:cache:read
                               - account:cache:write
                               - account:members:read
@@ -57741,6 +57949,8 @@ paths:
                               - account:runners:read
                               - account:runners:write
                               - account:sandboxes:write
+                              - account:secrets:read
+                              - account:secrets:write
                               - project:previews:read
                               - project:previews:write
                               - project:admin:read
@@ -57850,6 +58060,7 @@ paths:
                     description: A scope string in format entity:object:access_level.
                     enum:
                       - ci
+                      - account:audit_log:read
                       - account:cache:read
                       - account:cache:write
                       - account:members:read
@@ -57861,6 +58072,8 @@ paths:
                       - account:runners:read
                       - account:runners:write
                       - account:sandboxes:write
+                      - account:secrets:read
+                      - account:secrets:write
                       - project:previews:read
                       - project:previews:write
                       - project:admin:read
@@ -81312,6 +81525,7 @@ paths:
                         - ci
                         - mcp
                         - account:scim:write
+                        - account:audit_log:read
                         - account:cache:read
                         - account:cache:write
                         - account:members:read
@@ -81323,6 +81537,8 @@ paths:
                         - account:runners:read
                         - account:runners:write
                         - account:sandboxes:write
+                        - account:secrets:read
+                        - account:secrets:write
                         - project:previews:read
                         - project:previews:write
                         - project:admin:read

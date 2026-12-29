@@ -10,6 +10,7 @@ public struct AccountCommand: ParsableCommand {
             subcommands: [
                 AccountTokensCommand.self,
                 AccountUpdateCommand.self,
+                AccountAuditLogCommand.self,
             ]
         )
     }
