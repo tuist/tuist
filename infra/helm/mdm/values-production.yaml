@@ -61,3 +61,5 @@ expiryCheck:
     # #notifications. The channel ID rather than the name, so a rename
     # cannot silently stop delivery.
     channel: "C074MCRL0RE"
+
+secretStoreName: onepassword-mdm

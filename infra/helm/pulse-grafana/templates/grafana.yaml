@@ -10,7 +10,7 @@ metadata:
 spec:
   refreshInterval: 1h
   secretStoreRef:
-    name: onepassword
+    name: onepassword-observability
     kind: ClusterSecretStore
   target:
     name: {{ .Release.Name }}

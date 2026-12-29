@@ -19,6 +19,9 @@ ingress:
 runtimeSecrets:
   externalSecret:
     enabled: true
+    storeRef:
+      kind: ClusterSecretStore
+      name: onepassword-typesense
 
 networkPolicy:
   enabled: true

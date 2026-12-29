@@ -7,7 +7,7 @@ storage:
   prefix: openobserve/
 
 credentials:
-  storeName: onepassword
+  storeName: onepassword-observability
   # Reuse the environment's bucket credentials through ESO, never by reading
   # or copying the existing Kubernetes Secret in an agent session.
   accessKey: PULSE_S3_CREDENTIALS/access_key_id

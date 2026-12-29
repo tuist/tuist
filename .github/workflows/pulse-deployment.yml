@@ -273,7 +273,7 @@ jobs:
           # namespace has a `default` ServiceAccount, which it can.
           kubectl -n observability get serviceaccount default > /dev/null
           kubectl get storageclass hcloud-volumes > /dev/null
-          kubectl wait --for=condition=Ready clustersecretstore/onepassword --timeout=60s
+          kubectl wait --for=condition=Ready clustersecretstore/onepassword-observability --timeout=60s
           # Collectors authenticate with the dashboard Secret's ingest identity.
           if [[ "$DASHBOARD_ENABLED" != true ]] &&
             kubectl -n observability get externalsecret pulse-dashboard-auth > /dev/null 2>&1; then

@@ -38,6 +38,11 @@ atlas:
 hostSSH:
   enabled: true
 
+externalSecret:
+  storeRef:
+    name: onepassword-tuist-ops
+    kind: ClusterSecretStore
+
 paging:
   enabled: true
   irm:

@@ -22,6 +22,9 @@ runtimeSecrets:
   externalSecret:
     enabled: true
     item: SLACK_INVITATION_APP
+    storeRef:
+      kind: ClusterSecretStore
+      name: onepassword-slack
 
 networkPolicy:
   enabled: true

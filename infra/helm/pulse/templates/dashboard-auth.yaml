@@ -8,7 +8,7 @@ metadata:
 spec:
   refreshInterval: 1h
   secretStoreRef:
-    name: onepassword
+    name: {{ .Values.secretStoreName }}
     kind: ClusterSecretStore
   target:
     name: pulse-dashboard-auth

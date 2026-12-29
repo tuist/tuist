@@ -133,6 +133,9 @@ expiryCheck:
     requests: { cpu: 10m, memory: 32Mi }
     limits: { cpu: 200m, memory: 128Mi }
 
+# All of this chart's ExternalSecrets use the same app-scoped store.
+secretStoreName: onepassword
+
 postgresql:
   clusterName: ""
   # Two instances, not one: CNPG's `<cluster>-primary` PDB makes a

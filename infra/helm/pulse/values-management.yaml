@@ -4,6 +4,7 @@
 # the chart's general-pool placement and volume claims.
 environment: management
 topology: standalone
+secretStoreName: onepassword
 dashboard:
   enabled: true
 # Production's bucket under management/, with a key whose IAM policy allows

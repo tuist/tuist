@@ -14,6 +14,15 @@ on:
       - '.github/workflows/mgmt-cluster-*.yml'
       - 'infra/k8s/mgmt/ci-deployers*.yaml'
       - 'infra/k8s/mgmt/bootstrap/*onepassword*.yaml'
+      - 'infra/k8s/mgmt/app-secret-stores*.yaml'
+      - 'infra/mise/tasks/k8s/*app-secret-stores.sh'
+      - 'infra/helm/mdm/**'
+      - 'infra/helm/slack/**'
+      - 'infra/helm/typesense/**'
+      - 'infra/helm/tuist-ops/**'
+      - 'infra/helm/pulse/**'
+      - 'infra/helm/pulse-grafana/**'
+      - 'infra/helm/openobserve/**'
       - 'infra/mise/tasks/k8s/test-ci-deployers.sh'
       - 'infra/mise/tasks/k8s/cluster-maintenance.sh'
       - 'infra/mise/tasks/k8s/internal-tls-cap.sh'
@@ -36,6 +45,15 @@ on:
       - '.github/workflows/mgmt-cluster-*.yml'
       - 'infra/k8s/mgmt/ci-deployers*.yaml'
       - 'infra/k8s/mgmt/bootstrap/*onepassword*.yaml'
+      - 'infra/k8s/mgmt/app-secret-stores*.yaml'
+      - 'infra/mise/tasks/k8s/*app-secret-stores.sh'
+      - 'infra/helm/mdm/**'
+      - 'infra/helm/slack/**'
+      - 'infra/helm/typesense/**'
+      - 'infra/helm/tuist-ops/**'
+      - 'infra/helm/pulse/**'
+      - 'infra/helm/pulse-grafana/**'
+      - 'infra/helm/openobserve/**'
       - 'infra/mise/tasks/k8s/test-ci-deployers.sh'
       - 'infra/mise/tasks/k8s/cluster-maintenance.sh'
       - 'infra/mise/tasks/k8s/internal-tls-cap.sh'
@@ -102,3 +120,40 @@ jobs:
       # The runner cache checks grow and remove a loop-mounted XFS.
       - run: sudo apt-get update -q && sudo apt-get install -y -q xfsprogs
       - run: infra/mise/tasks/k8s/test-ci-deployers.sh
+
+  app-secret-stores:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/mise
+        with:
+          install_args: "--locked helm yq"
+          cache: "false"
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: infra/certificate-trust/go.mod
+          cache: false
+      # Pin the controller and CRDs to the version deployed by platform.
+      # The fake provider replaces only 1Password, not ESO reconciliation.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: external-secrets/external-secrets
+          ref: 6a1373e338a03345e11e55951c41bd3049fde555 # v2.3.0
+          path: .test-eso-source
+          persist-credentials: false
+      - name: Build the pinned test controller and install envtest
+        working-directory: .test-eso-source
+        env:
+          GOWORK: 'off'
+        run: |
+          go build -p 2 -tags fake -o "$RUNNER_TEMP/external-secrets" ./main.go
+          go install sigs.k8s.io/controller-runtime/tools/setup-envtest@release-0.22
+          {
+            echo "KUBEBUILDER_ASSETS=$(setup-envtest use 1.36.0 --bin-dir /tmp/envtest -p path)"
+            echo "ESO_BINARY=$RUNNER_TEMP/external-secrets"
+            echo "ESO_CRDS=$PWD/deploy/crds/bundle.yaml"
+          } >> "$GITHUB_ENV"
+      - run: infra/mise/tasks/k8s/test-app-secret-stores.sh

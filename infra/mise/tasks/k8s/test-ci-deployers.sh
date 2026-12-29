@@ -81,13 +81,14 @@ admits() { if kc "$1" create --dry-run=server -f "$2" >"$work/out" 2>&1; then ec
 for ns in onepassword platform tuist-sandboxes tuist-runners kube-sensitive; do kc admin create namespace "$ns" >/dev/null; done
 # Schemaless stand-ins for the CRDs the checks name. Without one, `auth can-i`
 # answers "no" for an unknown type, so a deny check would pass vacuously.
-crd() { # crd <plural> <group> <Kind>
-  printf 'apiVersion: apiextensions.k8s.io/v1\nkind: CustomResourceDefinition\nmetadata: {name: %s.%s}\nspec:\n  group: %s\n  scope: Namespaced\n  names: {kind: %s, plural: %s}\n  versions: [{name: v1, served: true, storage: true, schema: {openAPIV3Schema: {type: object, x-kubernetes-preserve-unknown-fields: true}}}]\n---\n' \
-    "$1" "$2" "$2" "$3" "$1"
+crd() { # crd <plural> <group> <Kind> [scope]
+  printf 'apiVersion: apiextensions.k8s.io/v1\nkind: CustomResourceDefinition\nmetadata: {name: %s.%s}\nspec:\n  group: %s\n  scope: %s\n  names: {kind: %s, plural: %s}\n  versions: [{name: v1, served: true, storage: true, schema: {openAPIV3Schema: {type: object, x-kubernetes-preserve-unknown-fields: true}}}]\n---\n' \
+    "$1" "$2" "$2" "${4:-Namespaced}" "$3" "$1"
 }
 {
   crd externalsecrets external-secrets.io ExternalSecret
   crd secretstores external-secrets.io SecretStore
+  crd clustersecretstores external-secrets.io ClusterSecretStore Cluster
   crd pushsecrets external-secrets.io PushSecret
   crd certificates cert-manager.io Certificate
   crd certificaterequests cert-manager.io CertificateRequest
@@ -371,15 +372,21 @@ check "tuist-ci-namespace-secrets is never bound in observability" "" "$(jq -r '
 # A 1Password token opens a whole vault and outlives the job, so no scoped
 # deployer may reach the namespace a store keeps its token in: not by reading
 # the Secret, and not by mounting it in a pod.
-stores="$(yq -N 'select(.kind == "SecretStore" or .kind == "ClusterSecretStore") | . as $s
+# shellcheck disable=SC2016 # $s is a yq variable, not a shell variable.
+stores="$(yq -N '(select(.kind != "List"), .items[]?)
+  | select(.kind == "SecretStore" or .kind == "ClusterSecretStore") | . as $s
   | .spec.provider.onepasswordSDK.auth.serviceAccountSecretRef
-  | $s.metadata.name + " " + (.namespace // $s.metadata.namespace) + " " + .name' "$ROOT"/infra/k8s/mgmt/bootstrap/*onepassword*.yaml)"
-check "the 1Password stores" "onepassword onepassword-luft" "$(cut -d' ' -f1 <<<"$stores" | sort | paste -sd' ')"
+  | $s.metadata.name + " " + (.namespace // $s.metadata.namespace) + " " + .name' \
+  "$ROOT"/infra/k8s/mgmt/bootstrap/*onepassword*.yaml "$ROOT"/infra/k8s/mgmt/app-secret-stores*.yaml)"
+check "the 1Password stores" "onepassword onepassword-luft onepassword-mdm onepassword-observability onepassword-slack onepassword-tuist-ops onepassword-typesense" "$(cut -d' ' -f1 <<<"$stores" | sort | paste -sd' ')"
 while read -r store ns name; do
+  check "$store: token lives outside app namespaces" onepassword "$ns"
   kc admin create namespace "$ns" --dry-run=client -o yaml | kc admin apply -f - >/dev/null 2>&1
+  kc admin -n "$ns" create secret generic "$name" --from-literal=token=synthetic >/dev/null
   for wf in "${!scoped[@]}"; do
     check "$wf: read the token of store $store" no "$(can "$wf" get "secrets/$name" -n "$ns")"
     check "$wf: create pods next to the token of store $store" no "$(can "$wf" create pods -n "$ns")"
+    check "$wf: actual token GET for $store" denied "$(if kc "$wf" -n "$ns" get secret "$name" >"$work/out" 2>&1; then echo admitted; elif grep -q Forbidden "$work/out"; then echo denied; else echo error; fi)"
   done
 done <<<"$stores"
 pod() { # pod <file> <name> <pod-spec-json>
@@ -397,22 +404,20 @@ check "pulse-deployment: pod projecting another Secret" no "$(admits pulse-deplo
 check "pulse-metric-split: pod with another Secret in env" no "$(admits pulse-metric-split "$work/env.json")"
 check "pulse-metric-split: pod with another Secret in envFrom" no "$(admits pulse-metric-split "$work/envfrom.json")"
 
-# The per-app migration changes Pulse's preflight from ClusterSecretStore to
-# SecretStore. Exercise the actual wait, not only its authorization verb.
+# Exercise the workflow's actual wait on the app-scoped ClusterSecretStore.
 kc admin apply -f - >/dev/null <<'EOF'
 apiVersion: external-secrets.io/v1
-kind: SecretStore
-metadata: {name: onepassword, namespace: observability}
+kind: ClusterSecretStore
+metadata: {name: onepassword-observability}
 status:
   conditions: [{type: Ready, status: "True"}]
 EOF
-if kc pulse-deployment -n observability wait --for=condition=Ready secretstore/onepassword --timeout=1s >"$work/out" 2>&1; then
-  check "pulse-deployment: wait for its per-app SecretStore" yes yes
+if kc pulse-deployment wait --for=condition=Ready clustersecretstore/onepassword-observability --timeout=1s >"$work/out" 2>&1; then
+  check "pulse-deployment: wait for its per-app ClusterSecretStore" yes yes
 else
-  check "pulse-deployment: wait for its per-app SecretStore" yes no
+  check "pulse-deployment: wait for its per-app ClusterSecretStore" yes no
 fi
-check "pulse-deployment: read another namespace's store" no "$(can pulse-deployment get secretstores.external-secrets.io/onepassword -n slack)"
-check "pulse-deployment: read an unrelated store" no "$(can pulse-deployment get secretstores.external-secrets.io/another -n observability)"
+check "pulse-deployment: no obsolete namespaced store grant" no "$(can pulse-deployment get secretstores.external-secrets.io/onepassword -n observability)"
 
 # --- ExternalSecrets name only the namespace's own 1Password items --------------------
 es() { # es <file> <namespace> <name> <spec-json>
@@ -451,6 +456,17 @@ check "luft-git-deployment: ExternalSecret of its own item" yes "$(admits luft-g
 es luft-token.json luft luft-token '{"secretStoreRef":{"kind":"ClusterSecretStore","name":"onepassword-luft"},"data":[{"secretKey":"a","remoteRef":{"key":"ESO_SERVICE_ACCOUNT_TOKEN/credential"}}]}'
 check "luft-git-deployment: ExternalSecret of its store's token" no "$(admits luft-git-deployment "$work/luft-token.json")"
 check "luft-server-deployment: ExternalSecret of its store's token" no "$(admits luft-server-deployment "$work/luft-token.json")"
+for app in slack typesense mdm tuist-ops; do
+  for kind in data dataFrom; do
+    if [[ "$kind" == data ]]; then
+      spec='"data":[{"secretKey":"token","remoteRef":{"key":"ESO_SERVICE_ACCOUNT_TOKEN/credential"}}]'
+    else
+      spec='"dataFrom":[{"extract":{"key":"ESO_SERVICE_ACCOUNT_TOKEN"}}]'
+    fi
+    es app-token.json "$app" token "{\"secretStoreRef\":{\"kind\":\"ClusterSecretStore\",\"name\":\"onepassword-$app\"},$spec}"
+    check "$app-deployment: cannot sync its vault token via $kind" no "$(admits "$app-deployment" "$work/app-token.json")"
+  done
+done
 check "noora-storybook-deployment: any ExternalSecret" no "$(admits noora-storybook-deployment "$work/noora.json")"
 check "server-deployment: ExternalSecret is not limited" yes "$(admits server-deployment "$work/server.json")"
 
