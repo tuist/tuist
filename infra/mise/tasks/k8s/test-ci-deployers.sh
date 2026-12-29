@@ -91,6 +91,7 @@ crd() { # crd <plural> <group> <Kind>
   crd pushsecrets external-secrets.io PushSecret
   crd certificates cert-manager.io Certificate
   crd certificaterequests cert-manager.io CertificateRequest
+  crd issuers cert-manager.io Issuer
   crd clusters postgresql.cnpg.io Cluster
   crd objectstores barmancloud.cnpg.io ObjectStore
   crd ciliumnetworkpolicies cilium.io CiliumNetworkPolicy
@@ -417,6 +418,92 @@ check "symptoms-deployment: ExternalSecret of another app's item" no "$(admits s
 check "luft-git-deployment: ExternalSecret of its own item" yes "$(admits luft-git-deployment "$work/luft-git.json")"
 check "noora-storybook-deployment: any ExternalSecret" no "$(admits noora-storybook-deployment "$work/noora.json")"
 check "server-deployment: ExternalSecret is not limited" yes "$(admits server-deployment "$work/server.json")"
+
+# --- Certificates: no public certificate beyond the deployer's own hosts --------------
+# letsencrypt-cloudflare answers DNS-01 for every name its token covers, and
+# cert-manager writes into whatever Secret a Certificate names.
+obj() { # obj <file> <namespace> <kind> <name> <spec-json> [annotations-json]
+  local api=cert-manager.io/v1 ann="${6:-}"; [[ "$3" == Ingress ]] && api=networking.k8s.io/v1
+  printf '{"apiVersion":"%s","kind":"%s","metadata":{"name":"%s","namespace":"%s","annotations":%s},"spec":%s}' \
+    "$api" "$3" "$4" "$2" "${ann:-null}" "$5" >"$work/$1"
+}
+le='"issuerRef":{"kind":"ClusterIssuer","name":"letsencrypt-cloudflare"}'
+obj c1.json observability Certificate pulse-x "{\"secretName\":\"pulse-x\",\"dnsNames\":[\"tuist.dev\",\"*.tuist.dev\"],$le}"
+obj c2.json observability Certificate pulse-x "{\"secretName\":\"alloy-receiver-tls\",\"dnsNames\":[\"pulse\"],\"issuerRef\":{\"name\":\"pulse-ca\"}}"
+obj c3.json observability Certificate pulse-x "{\"secretName\":\"pulse-x\",\"dnsNames\":[\"pulse\"],\"issuerRef\":{\"name\":\"pulse-ca\"},\"keystores\":{\"pkcs12\":{\"create\":true,\"passwordSecretRef\":{\"name\":\"alloy-credentials\",\"key\":\"k\"}}}}"
+obj i1.json observability Issuer pulse-x '{"ca":{"secretName":"k8s-monitoring-ca"}}'
+obj i2.json observability Issuer pulse-x '{"acme":{"server":"https://acme-v02.api.letsencrypt.org/directory","privateKeySecretRef":{"name":"pulse-x"},"solvers":[{"http01":{"ingress":{}}}]}}'
+obj n1.json observability Ingress pulse-x '{"ingressClassName":"nginx","rules":[{"host":"tuist.dev","http":{"paths":[{"path":"/api/auth","pathType":"Prefix","backend":{"service":{"name":"pulse","port":{"number":80}}}}]}}]}'
+obj n2.json observability Ingress pulse-x '{"ingressClassName":"tailscale","tls":[{"hosts":["tuist.dev"],"secretName":"pulse-x"}],"defaultBackend":{"service":{"name":"pulse","port":{"number":80}}}}' \
+  '{"cert-manager.io/cluster-issuer":"letsencrypt-cloudflare"}'
+check "pulse-deployment: ClusterIssuer Certificate for tuist.dev" no "$(admits pulse-deployment "$work/c1.json")"
+check "pulse-deployment: Certificate writing a non-Pulse Secret" no "$(admits pulse-deployment "$work/c2.json")"
+check "pulse-deployment: Certificate keystore reading a non-Pulse Secret" no "$(admits pulse-deployment "$work/c3.json")"
+check "pulse-deployment: CA Issuer signing with a non-Pulse Secret" no "$(admits pulse-deployment "$work/i1.json")"
+check "pulse-metric-split: ACME Issuer" no "$(admits pulse-metric-split "$work/i2.json")"
+check "pulse-deployment: public Ingress for tuist.dev" no "$(admits pulse-deployment "$work/n1.json")"
+check "pulse-deployment: Tailscale Ingress with cert-manager annotations" no "$(admits pulse-deployment "$work/n2.json")"
+obj c4.json slack Certificate slack-x "{\"secretName\":\"slack-x\",\"dnsNames\":[\"slack.tuist.dev\"],$le}"
+obj c5.json slack Certificate slack-x "{\"secretName\":\"slack-x\",\"dnsNames\":[\"slack.tuist.dev\",\"tuist.dev\"],$le}"
+obj c6.json slack Certificate slack-x '{"secretName":"slack-x","dnsNames":["slack.tuist.dev"],"issuerRef":{"group":"awspca.cert-manager.io","kind":"AWSPCAClusterIssuer","name":"x"}}'
+obj c7.json slack Certificate slack-x '{"secretName":"slack-x","dnsNames":["tuist.dev"],"issuerRef":{"name":"slack-selfsigned"}}'
+obj n3.json slack Ingress slack-x '{"ingressClassName":"nginx","rules":[{"host":"tuist.dev","http":{"paths":[{"path":"/api","pathType":"Prefix","backend":{"service":{"name":"slack","port":{"number":80}}}}]}}]}'
+obj n4.json slack Ingress slack-x '{"ingressClassName":"nginx","defaultBackend":{"service":{"name":"slack","port":{"number":80}}}}'
+obj c8.json tuist-staging Certificate server "{\"secretName\":\"server\",\"dnsNames\":[\"*.tuist.dev\"],$le}"
+check "slack-deployment: ClusterIssuer Certificate for its own host" yes "$(admits slack-deployment "$work/c4.json")"
+check "slack-deployment: ClusterIssuer Certificate adding tuist.dev" no "$(admits slack-deployment "$work/c5.json")"
+check "slack-deployment: Certificate from an external issuer" no "$(admits slack-deployment "$work/c6.json")"
+check "slack-deployment: namespaced-Issuer Certificate for any name" yes "$(admits slack-deployment "$work/c7.json")"
+check "slack-deployment: Ingress routing tuist.dev" no "$(admits slack-deployment "$work/n3.json")"
+check "slack-deployment: Ingress with a default backend" no "$(admits slack-deployment "$work/n4.json")"
+check "server-deployment: Certificate is not limited" yes "$(admits server-deployment "$work/c8.json")"
+
+obj n5.json tuist-ops Ingress tuist-ops-x '{"ingressClassName":"nginx","rules":[{"host":"ops.tuist.dev","http":{"paths":[{"path":"/api/v1/policy","pathType":"Prefix","backend":{"service":{"name":"x","port":{"number":80}}}}]}}]}'
+obj c9.json tuist-ops Certificate tuist-ops-x "{\"secretName\":\"tuist-ops-x\",\"dnsNames\":[\"ops.tuist.dev\"],$le}"
+obj n6.json slack Ingress slack-x '{"ingressClassName":"nginx","rules":[{"host":"slack.tuist.dev","http":{"paths":[{"path":"/","pathType":"Prefix","backend":{"service":{"name":"slack","port":{"number":80}}}}]}}]}' \
+  '{"nginx.ingress.kubernetes.io/server-alias":"tuist.dev"}'
+obj c10.json observability Certificate pulse-x '{"secretName":"pulse-x","dnsNames":["pulse"],"issuerRef":{"name":"k8s-monitoring-ca"}}'
+check "tuist-ops-deployment: Ingress on Pomerium's ops.tuist.dev" no "$(admits tuist-ops-deployment "$work/n5.json")"
+check "tuist-ops-deployment: ClusterIssuer Certificate for ops.tuist.dev" no "$(admits tuist-ops-deployment "$work/c9.json")"
+check "slack-deployment: Ingress adding a host with server-alias" no "$(admits slack-deployment "$work/n6.json")"
+check "pulse-deployment: Certificate from a non-Pulse Issuer" no "$(admits pulse-deployment "$work/c10.json")"
+for wf in symptoms-deployment luft-git-deployment vm-registry-deployment; do
+  obj new.json "${scoped[$wf]}" Certificate x "{\"secretName\":\"x\",\"dnsNames\":[\"tuist.dev\"],$le}"
+  check "$wf: ClusterIssuer Certificate for tuist.dev" no "$(admits "$wf" "$work/new.json")"
+done
+
+# Every Certificate, Issuer and Ingress the charts render stays admitted, so
+# the host lists in the policies follow the charts' production values.
+chart_admits() { # chart_admits <workflow> <namespace> <helm-template-args...>
+  local wf="$1" ns="$2" f n=0; shift 2
+  rm -rf "$work/chart"; mkdir "$work/chart"
+  if ! helm template "$@" -n "$ns" >"$work/chart.yaml" 2>"$work/out"; then check "$wf: render $1" rendered failed; return; fi
+  awk -v d="$work/chart" '/^---/{n++; next} {print > (d "/" n ".yaml")}' "$work/chart.yaml"
+  for f in "$work"/chart/*.yaml; do
+    grep -qE '^kind: (Certificate|Issuer|Ingress)$' "$f" || continue
+    n=$((n + 1))
+    if kc "$wf" -n "$ns" create --dry-run=server -f "$f" >"$work/out" 2>&1; then r=yes; else r=no; fi
+    check "$wf: chart's $(grep -m1 '^kind:' "$f" | cut -d' ' -f2) $(grep -m1 '^  name:' "$f" | awk '{print $2}')" yes "$r"
+  done
+  (( n > 0 )) || check "$wf: chart renders a Certificate, Issuer or Ingress" yes no
+}
+command -v helm >/dev/null || { echo "FAIL: helm is required to render the charts"; exit 1; }
+chart_admits pulse-deployment observability pulse "$ROOT/infra/helm/pulse" --set environment=staging --show-only templates/tls.yaml
+chart_admits pulse-deployment observability pulse-grafana-staging "$ROOT/infra/helm/pulse-grafana"
+tags=(--set image.tag=t --set images.scep.tag=t --set images.nanomdm.tag=t --set images.nanodep.tag=t --set images.enroller.tag=t)
+# Each chart with the values file its workflow deploys with.
+declare -A charts=([slack-deployment]=slack/values-production.yaml
+  [noora-storybook-deployment]=noora-storybook/values-production.yaml [typesense-deployment]=typesense/values-production.yaml
+  [mdm-deployment]=mdm/values-production.yaml [luft-server-deployment]=luft-server/values-production.yaml)
+for wf in "${!charts[@]}"; do
+  c="$ROOT/infra/helm/${charts[$wf]%%/*}"
+  chart_admits "$wf" "${scoped[$wf]}" x "$c" -f "$ROOT/infra/helm/${charts[$wf]}" "${tags[@]}"
+done
+# Pomerium serves ops.tuist.dev, and tuist-ops' tailnet-only API sits behind
+# it, so the tuist-ops deployer gets no public host; its chart renders none.
+check "tuist-ops-deployment: production chart renders no Ingress or Certificate" 0 "$(helm template x "$ROOT/infra/helm/tuist-ops" \
+  -n tuist-ops -f "$ROOT/infra/helm/tuist-ops/values-managed-production.yaml" "${tags[@]}" 2>"$work/out" \
+  | grep -cE '^kind: (Certificate|Issuer|Ingress)$')"
 
 # --- The sandbox ownership repair stays metadata-only -----------------------------------
 patch_admitted() { # patch_admitted <kind/name> <json-patch>

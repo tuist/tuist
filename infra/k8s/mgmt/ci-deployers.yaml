@@ -602,6 +602,225 @@ spec:
   policyName: tuist-ci-externalsecret-items
   validationActions: ["Deny"]
 ---
+# cert-manager signs what a Certificate asks for, and the `letsencrypt-*`
+# ClusterIssuer answers DNS-01 for every name its Cloudflare token covers. So a
+# deployer that may create Certificates (or Ingresses carrying cert-manager's
+# annotations) could get a publicly trusted certificate for any tuist.dev
+# name, and cert-manager writes it into whichever Secret `secretName` names.
+# These deployers may ask a ClusterIssuer only for their own public hosts, and
+# may use namespaced Issuers (selfSigned or CA) for anything else. In
+# `observability`, which also holds k8s-monitoring's Secrets, every Secret a
+# Certificate or Issuer names must be pulse*. The host lists match the
+# values each workflow deploys with. Pulse, tuist-ops (Pomerium serves
+# ops.tuist.dev), Symptoms, Luft Git and the VM image registry have none.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: tuist-ci-certificates
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["cert-manager.io"]
+        apiVersions: ["*"]
+        resources: ["certificates"]
+        operations: ["CREATE", "UPDATE"]
+  matchConditions:
+    - name: namespace-scoped-deployers
+      expression: >-
+        request.userInfo.groups.exists(g, g in [
+          'github-actions:workflow:pulse-deployment.yml',
+          'github-actions:workflow:pulse-metric-split.yml',
+          'github-actions:workflow:slack-deployment.yml',
+          'github-actions:workflow:noora-storybook-deployment.yml',
+          'github-actions:workflow:typesense-deployment.yml',
+          'github-actions:workflow:mdm-deployment.yml',
+          'github-actions:workflow:tuist-ops-deployment.yml',
+          'github-actions:workflow:luft-server-deployment.yml',
+          'github-actions:workflow:luft-git-deployment.yml',
+          'github-actions:workflow:symptoms-deployment.yml',
+          'github-actions:workflow:vm-registry-deployment.yml'])
+  variables:
+    - name: allowed
+      expression: >-
+        {
+          'slack': ['slack.tuist.dev'],
+          'noora': ['storybook.noora.tuist.dev'],
+          'typesense': ['search.tuist.dev'],
+          'mdm': ['mdm.tuist.dev'],
+          'luft': ['luft.work']
+        }
+    - name: hosts
+      expression: >-
+        request.namespace in variables.allowed ? variables.allowed[request.namespace] : []
+    - name: names
+      expression: >-
+        (has(object.spec.dnsNames) ? object.spec.dnsNames : []) +
+        (has(object.spec.commonName) ? [object.spec.commonName] : [])
+    - name: pulseOnly
+      expression: "request.namespace == 'observability'"
+  validations:
+    - expression: >-
+        !has(object.spec.issuerRef.group) || object.spec.issuerRef.group == 'cert-manager.io'
+      message: CI Certificates may only use cert-manager's own issuer types.
+    - expression: >-
+        !has(object.spec.issuerRef.kind) || object.spec.issuerRef.kind == 'Issuer' ||
+        (size(variables.names) > 0 && variables.names.all(n, n in variables.hosts) &&
+         !has(object.spec.ipAddresses) && !has(object.spec.uris) &&
+         !has(object.spec.emailAddresses) && !has(object.spec.otherNames) &&
+         !has(object.spec.literalSubject))
+      messageExpression: >-
+        'CI may ask a ClusterIssuer only for these names in ' + request.namespace + ': [' +
+        variables.hosts.join(', ') + ']; use a namespaced Issuer for anything else'
+    - expression: >-
+        !variables.pulseOnly ||
+        (object.spec.secretName.matches('^pulse([-.]|$)') &&
+         (!has(object.spec.keystores) ||
+          ((!has(object.spec.keystores.jks) || !has(object.spec.keystores.jks.passwordSecretRef) ||
+            object.spec.keystores.jks.passwordSecretRef.name.matches('^pulse([-.]|$)')) &&
+           (!has(object.spec.keystores.pkcs12) || !has(object.spec.keystores.pkcs12.passwordSecretRef) ||
+            object.spec.keystores.pkcs12.passwordSecretRef.name.matches('^pulse([-.]|$)')))))
+      message: Pulse CI Certificates may only write and read Secrets named pulse* in observability.
+    - expression: >-
+        !variables.pulseOnly || object.spec.issuerRef.name.matches('^pulse([-.]|$)')
+      message: Pulse CI Certificates may only use Issuers named pulse* in observability.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: tuist-ci-certificates
+spec:
+  policyName: tuist-ci-certificates
+  validationActions: ["Deny"]
+---
+# A namespaced Issuer is self-signed or a CA from a Secret: no ACME (a
+# solver of its own would reach a public CA), Vault or Venafi (credentials
+# from another Secret). In `observability` the CA Secret must be pulse*.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: tuist-ci-issuers
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["cert-manager.io"]
+        apiVersions: ["*"]
+        resources: ["issuers"]
+        operations: ["CREATE", "UPDATE"]
+  matchConditions:
+    - name: namespace-scoped-deployers
+      expression: >-
+        request.userInfo.groups.exists(g, g in [
+          'github-actions:workflow:pulse-deployment.yml',
+          'github-actions:workflow:pulse-metric-split.yml',
+          'github-actions:workflow:slack-deployment.yml',
+          'github-actions:workflow:noora-storybook-deployment.yml',
+          'github-actions:workflow:typesense-deployment.yml',
+          'github-actions:workflow:mdm-deployment.yml',
+          'github-actions:workflow:tuist-ops-deployment.yml',
+          'github-actions:workflow:luft-server-deployment.yml',
+          'github-actions:workflow:luft-git-deployment.yml',
+          'github-actions:workflow:symptoms-deployment.yml',
+          'github-actions:workflow:vm-registry-deployment.yml'])
+  validations:
+    - expression: >-
+        !has(object.spec.acme) && !has(object.spec.vault) && !has(object.spec.venafi)
+      message: CI Issuers may only be selfSigned or ca.
+    - expression: >-
+        request.namespace != 'observability' || !has(object.spec.ca) ||
+        object.spec.ca.secretName.matches('^pulse([-.]|$)')
+      message: Pulse CI CA Issuers may only sign with a Secret named pulse* in observability.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: tuist-ci-issuers
+spec:
+  policyName: tuist-ci-issuers
+  validationActions: ["Deny"]
+---
+# cert-manager's ingress-shim turns an Ingress's cert-manager annotations into
+# a Certificate it creates itself, past the policy above, and ingress-nginx
+# merges every Ingress for one host into that host's routes. So a public
+# Ingress names only the deployer's own hosts, with no default backend, and
+# cert-manager annotations need the same. Tailscale Ingresses (Pulse's
+# Grafana) are tailnet-only and get their certificate from Tailscale.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: tuist-ci-ingresses
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["networking.k8s.io"]
+        apiVersions: ["*"]
+        resources: ["ingresses"]
+        operations: ["CREATE", "UPDATE"]
+  matchConditions:
+    - name: namespace-scoped-deployers
+      expression: >-
+        request.userInfo.groups.exists(g, g in [
+          'github-actions:workflow:pulse-deployment.yml',
+          'github-actions:workflow:pulse-metric-split.yml',
+          'github-actions:workflow:slack-deployment.yml',
+          'github-actions:workflow:noora-storybook-deployment.yml',
+          'github-actions:workflow:typesense-deployment.yml',
+          'github-actions:workflow:mdm-deployment.yml',
+          'github-actions:workflow:tuist-ops-deployment.yml',
+          'github-actions:workflow:luft-server-deployment.yml',
+          'github-actions:workflow:luft-git-deployment.yml',
+          'github-actions:workflow:symptoms-deployment.yml',
+          'github-actions:workflow:vm-registry-deployment.yml'])
+  variables:
+    - name: allowed
+      expression: >-
+        {
+          'slack': ['slack.tuist.dev'],
+          'noora': ['storybook.noora.tuist.dev'],
+          'typesense': ['search.tuist.dev'],
+          'mdm': ['mdm.tuist.dev'],
+          'luft': ['luft.work']
+        }
+    - name: hosts
+      expression: >-
+        request.namespace in variables.allowed ? variables.allowed[request.namespace] : []
+    - name: tlsHosts
+      expression: >-
+        (has(object.spec.tls) ? object.spec.tls : []).map(t, has(t.hosts) ? t.hosts : [])
+    - name: ownHosts
+      expression: >-
+        variables.tlsHosts.all(l, l.all(h, h in variables.hosts)) &&
+        (has(object.spec.rules) ? object.spec.rules : []).all(r, has(r.host) && r.host in variables.hosts) &&
+        !has(object.spec.defaultBackend)
+    - name: certManager
+      expression: >-
+        has(object.metadata.annotations) && object.metadata.annotations.exists(k,
+          k.startsWith('cert-manager.io/') || k.startsWith('acme.cert-manager.io/') || k == 'kubernetes.io/tls-acme')
+  validations:
+    - expression: >-
+        !has(object.metadata.annotations) ||
+        !('nginx.ingress.kubernetes.io/server-alias' in object.metadata.annotations)
+      message: CI Ingresses may not add hosts with nginx.ingress.kubernetes.io/server-alias.
+    - expression: "!variables.certManager || variables.ownHosts"
+      messageExpression: >-
+        'CI Ingresses with cert-manager annotations may only name these hosts in ' + request.namespace +
+        ': [' + variables.hosts.join(', ') + ']'
+    - expression: >-
+        (has(object.spec.ingressClassName) && object.spec.ingressClassName == 'tailscale') || variables.ownHosts
+      messageExpression: >-
+        'CI public Ingresses may only route these hosts in ' + request.namespace + ', without a default backend: [' +
+        variables.hosts.join(', ') + ']'
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: tuist-ci-ingresses
+spec:
+  policyName: tuist-ci-ingresses
+  validationActions: ["Deny"]
+---
 # staging-sandbox-ownership.yml (.github/scripts/staging-sandbox-ownership.sh)
 # reads five named objects in tuist-sandboxes and JSON-patches their Helm
 # ownership labels and annotations. The namespace runs the privileged sandboxd
