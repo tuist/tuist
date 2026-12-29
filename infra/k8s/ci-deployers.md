@@ -344,12 +344,12 @@ Only after staging rolled and authenticated a branch run.
 
 ### Before commit 4: per-app vaults
 
-Ship the prerequisite manifests and named SecretStore read access first.
-This leaves current workflows, chart store references, shared-store namespace
-conditions and Pulse's ClusterSecretStore read grant unchanged. Review the
-`CI deployers apply` plan and approve the RBAC through its existing reviewer
-gate. A person still needs to seed each namespace's token and apply the store
-manifests below; that workflow applies RBAC only.
+Follow [App vault stores](app-secret-stores.md) to bootstrap the protected
+ClusterSecretStores before shipping their chart switches. The earlier
+namespaced stores put long-lived vault tokens within app deployers' Secret
+read rights. Remove those copies after the consumers move, then rotate the
+four production app tokens. The RBAC apply workflow does not seed tokens or
+apply stores.
 
 Pushing commit 4 deploys Slack, Typesense, tuist-ops, MDM and Pulse
 with ExternalSecrets that read their app's own `ClusterSecretStore`, limited by
@@ -372,18 +372,11 @@ where the app's deployer can read it, directly or by mounting it in a pod.
    Bootstrap Luft separately using [Luft production vault](onboarding.md#luft-production-vault).
    Its token lives in the Luft vault and its store has its own manifest.
 
-2. For each vault, create a 1Password service account that can read only
-   that vault, and keep its token in `Founders`. Put the app tokens in
-   `onepassword`, named after their app, and apply the stores
-   ([Luft's](mgmt/bootstrap/luft-onepassword.yaml) is the model):
-
-   ```bash
-   kubectl -n onepassword create secret generic <app>-onepassword-sa-token \
-     --from-literal=token="$(op read 'op://Founders/<item>/credential')"
-   sed 's/__ENV__/<env>/g' infra/k8s/mgmt/app-secret-stores.yaml | kubectl apply -f -   # every env
-   kubectl apply -f infra/k8s/mgmt/app-secret-stores-production.yaml                       # production
-   kubectl get clustersecretstore   # every onepassword store Ready
-   ```
+2. For each vault, create a read-only service account limited to that vault.
+   Use the [bootstrap task](app-secret-stores.md#bootstrap-before-switching-consumers)
+   to seed `onepassword/<app>-onepassword-sa-token`, create the central stores
+   and establish self-sync from `ESO_SERVICE_ACCOUNT_TOKEN/credential` in the
+   app's own vault. Never put the vault token in the app namespace.
 
    Store the `atlas-inbox-worker` token as secret
    `ATLAS_INBOX_WORKER_OP_SERVICE_ACCOUNT_TOKEN` of the `production` GitHub
@@ -395,7 +388,8 @@ where the app's deployer can read it, directly or by mounting it in a pod.
 4. Re-apply the ClusterSecretStore from commit 4's tree ("Namespace
    conditions on the stores"), which drops `observability`, `slack`,
    `typesense`, `mdm` and `tuist-ops`, and re-apply
-   `ci-deployers.yaml`, which drops Pulse's ClusterSecretStore read. Then
+   the reviewed RBAC manifests. Keep Pulse's ClusterSecretStore read grant:
+   its preflight now waits for `onepassword-observability`. Then
    delete the copied items from `tuist-k8s-<env>` except those another
    namespace still reads (`kubectl get externalsecrets -A -o json` lists
    every key in use).
