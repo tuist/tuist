@@ -158,10 +158,10 @@ func (m *Manager) ChangeEgress(ctx context.Context, ns string, slot int, policy 
 	if parsed.Observe {
 		return nil
 	}
-	allowed := func(dst netip.Addr) bool {
+	keep := func(dst, _ netip.Addr) bool {
 		return dst == addrs.Pod || parsed.AllowsAddr(dst) || slices.Contains(kept, dst)
 	}
-	if err := m.dropConnections(ns, allowed); err != nil {
+	if err := m.dropConnections(ns, keep); err != nil {
 		m.Log.Warn("ending a sandbox's connections its new egress policy refuses failed", "ns", ns, "error", err)
 	}
 	return nil
@@ -206,6 +206,11 @@ func (m *Manager) openEgress(ctx context.Context, ns string, slot int) error {
 		if err := run("-t", "nat", op, EgressWebChain); err != nil {
 			return err
 		}
+	}
+	// Lookups the kernel still tracks would go on to the filter, which answers
+	// this guest no more, whenever it reuses their source port.
+	if err := m.dropConnections(ns, func(_, answering netip.Addr) bool { return answering != addrs.Pod }); err != nil {
+		m.Log.Warn("ending a sandbox's lookups through the DNS filter failed", "ns", ns, "error", err)
 	}
 	// Its proxied connections go on, now whatever they reach.
 	return m.WebProxy.Set(ns, nil)

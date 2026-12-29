@@ -11,6 +11,6 @@ func (m *Manager) watchEgress(string) {}
 
 func (m *Manager) unwatchEgress(string) {}
 
-func (m *Manager) dropConnections(string, func(netip.Addr) bool) error {
+func (m *Manager) dropConnections(string, func(dst, answering netip.Addr) bool) error {
 	return errors.New("ending connections requires Linux")
 }
