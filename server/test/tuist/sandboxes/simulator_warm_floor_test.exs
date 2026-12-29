@@ -6,13 +6,6 @@ defmodule Tuist.Sandboxes.SimulatorWarmFloorTest do
 
   @hour 3600
 
-  # One clock per test: reading it at each create would shrink the gaps between
-  # them by however long the previous insert took.
-  setup do
-    Process.put(:now, NaiveDateTime.utc_now())
-    :ok
-  end
-
   test "is the 90th percentile of how many creates needed a Mac within 3 minutes" do
     # Bursts of 3 a day apart: each one's creates count 1, 2 and 3.
     for day <- 0..3, offset <- [0, 80, 170], do: create(@hour + day * 24 * @hour - offset)
@@ -20,7 +13,10 @@ defmodule Tuist.Sandboxes.SimulatorWarmFloorTest do
   end
 
   test "leaves apart creates further apart than a Mac takes to replace" do
-    for n <- 0..5, do: create(@hour + n * 181)
+    # One clock for all: reading it at each create would shrink the 181 s gaps
+    # by however long the previous insert took.
+    now = NaiveDateTime.utc_now()
+    for n <- 0..5, do: create(0, inserted_at: NaiveDateTime.add(now, -(@hour + n * 181)))
     assert SimulatorWarmFloor.for_platform(:ios) == {:ok, 1}
   end
 
@@ -98,7 +94,7 @@ defmodule Tuist.Sandboxes.SimulatorWarmFloorTest do
           duration_ms: 30,
           host_simulators: 1,
           probe: false,
-          inserted_at: NaiveDateTime.add(Process.get(:now), -seconds_ago)
+          inserted_at: NaiveDateTime.add(NaiveDateTime.utc_now(), -seconds_ago)
         },
         Map.new(attrs)
       )
