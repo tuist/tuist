@@ -160,6 +160,13 @@ defmodule TuistWeb.DashboardNavigation do
         "environment variables credentials runners settings"
       ),
       page(
+        dgettext("dashboard", "Account Audit Log"),
+        settings <> "/audit-log",
+        dgettext("dashboard", "See who changed the account's settings"),
+        Authorization.authorize(:audit_log_read, user, account) == :ok,
+        "activity history events security settings"
+      ),
+      page(
         dgettext("dashboard", "Account Authentication"),
         settings <> "/authentication",
         dgettext("dashboard", "Manage SSO, SCIM and sign-in security"),

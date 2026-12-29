@@ -36,6 +36,7 @@ defmodule Tuist.Secrets do
   alias Tuist.AccountKeys
   alias Tuist.Accounts.Account
   alias Tuist.Accounts.AccountToken
+  alias Tuist.Accounts.Audit
   alias Tuist.Accounts.AuthenticatedAccount
   alias Tuist.Accounts.User
   alias Tuist.Authorization
@@ -113,15 +114,18 @@ defmodule Tuist.Secrets do
   Who a change is recorded for: the `subject` that asked for it, and the
   `source` it came through (`:dashboard`, `:cli`, `:api` or `:mcp`).
   """
-  def actor(%User{id: id}, source), do: %{user_id: id, source: to_string(source)}
+  def actor(subject, source),
+    do: Map.merge(identity(subject), %{source: to_string(source), audit: Audit.describe(subject)})
 
-  def actor(%AuthenticatedAccount{issued_by: %User{} = user, token_id: token_id}, source),
-    do: Map.put(actor(user, source), :token_id, token_id)
+  defp identity(%User{id: id}), do: %{user_id: id}
 
-  def actor(%AuthenticatedAccount{token_id: token_id}, source) do
+  defp identity(%AuthenticatedAccount{issued_by: %User{id: id}, token_id: token_id}),
+    do: %{user_id: id, token_id: token_id}
+
+  defp identity(%AuthenticatedAccount{token_id: token_id}) do
     # The name is kept, since the token can be deleted.
     name = token_id && Repo.one(from(t in AccountToken, where: t.id == ^token_id, select: t.name))
-    %{token_id: token_id, token_name: name, source: to_string(source)}
+    %{token_id: token_id, token_name: name}
   end
 
   # The rule a build's `receives_secrets` follows: a person's own session, not a
@@ -209,6 +213,19 @@ defmodule Tuist.Secrets do
       record(vault, "disconnected", Map.merge(actor, %{feature: feature, project: project}))
       vault
     end)
+  end
+
+  @doc "Logs that a project about to be deleted takes its connections with it. Call it in the deletion's transaction."
+  def project_deleted(%Project{} = project, actor) do
+    connections = Repo.all(from(c in Connection, where: c.project_id == ^project.id, preload: :vault))
+
+    for connection <- connections do
+      record(
+        connection.vault,
+        "disconnected",
+        Map.merge(actor || %{source: "system"}, %{feature: connection.feature, project: project.name})
+      )
+    end
   end
 
   defp target(_vault, feature, "*"), do: %{feature: feature, everywhere: true}
@@ -378,10 +395,33 @@ defmodule Tuist.Secrets do
   def connection_project(%Connection{everywhere: true}), do: "*"
   def connection_project(%Connection{project: %Project{name: name}}), do: name
 
+  # Every change is also in the account's audit log (`Tuist.Accounts.Audit`),
+  # next to its other settings.
   defp record(%Vault{} = vault, type, attrs) do
+    {audit_actor, attrs} = Map.pop(attrs, :audit)
     fields = %{account_id: vault.account_id, vault_id: vault.id, vault_name: vault.name, type: type}
-    Repo.insert!(struct!(Event, Map.merge(attrs, fields)))
+    event = Repo.insert!(struct!(Event, Map.merge(attrs, fields)))
+
+    {action, resource_type} = audited(type)
+
+    metadata =
+      event
+      |> Map.take([:vault_name, :project, :feature, :source])
+      |> Map.put(:name, event.secret_name || event.vault_name)
+      |> Map.reject(fn {_key, value} -> is_nil(value) end)
+      |> Map.new(fn {key, value} -> {to_string(key), value} end)
+
+    Audit.record!(event.account_id, action, resource_type, event.secret_id || event.vault_id, audit_actor, metadata)
+    event
   end
+
+  defp audited("vault_created"), do: {"created", "vault"}
+  defp audited("vault_deleted"), do: {"deleted", "vault"}
+  defp audited("connected"), do: {"connected", "vault"}
+  defp audited("disconnected"), do: {"disconnected", "vault"}
+  defp audited("secret_created"), do: {"created", "vault_secret"}
+  defp audited("value_changed"), do: {"updated", "vault_secret"}
+  defp audited("secret_deleted"), do: {"deleted", "vault_secret"}
 
   defp record(%Secret{} = secret, vault, type, attrs),
     do: record(vault, type, Map.merge(attrs, %{secret_id: secret.id, secret_name: secret.name}))

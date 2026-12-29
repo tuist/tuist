@@ -1,7 +1,7 @@
 defmodule Tuist.Accounts.Audit do
   @moduledoc """
-  Records who changed an account's trust policies, Amp connections, webhook endpoints and
-  account images (`account_audit_events`).
+  Records who changed an account's trust policies, Amp connections, webhook endpoints,
+  account images and vaults (`account_audit_events`), which Settings > Audit log shows.
 
   The actor is described, never authenticated, here: callers pass the subject
   they already authorized. Only identifiers are stored; never tokens, grants,
@@ -10,6 +10,7 @@ defmodule Tuist.Accounts.Audit do
   import Ecto.Query
 
   alias Tuist.Accounts.Account
+  alias Tuist.Accounts.AccountToken
   alias Tuist.Accounts.AuditEvent
   alias Tuist.Accounts.AuthenticatedAccount
   alias Tuist.Accounts.User
@@ -17,6 +18,8 @@ defmodule Tuist.Accounts.Audit do
   alias Tuist.Repo
 
   require Logger
+
+  @page_size 20
 
   @doc """
   Inserts an audit event, raising on failure so a change and its record commit
@@ -71,5 +74,50 @@ defmodule Tuist.Accounts.Audit do
 
   def list(%Account{id: account_id}) do
     Repo.all(from e in AuditEvent, where: e.account_id == ^account_id, order_by: [desc: e.id])
+  end
+
+  @doc """
+  A page of the account's log, newest first, as `{events, has_next_page?}`.
+  `conditions` are `{field, operator, value}`, where the field is `:action` or
+  `:resource_type` and the operator `:==` or `:!=`.
+  """
+  def list_page(%Account{id: account_id}, page, conditions \\ []) do
+    query =
+      from e in AuditEvent,
+        where: e.account_id == ^account_id,
+        order_by: [desc: e.id],
+        limit: ^(@page_size + 1),
+        offset: ^((page - 1) * @page_size)
+
+    {events, rest} =
+      conditions
+      |> Enum.reduce(query, fn
+        {name, :==, value}, query -> where(query, [e], field(e, ^name) == ^value)
+        {name, :!=, value}, query -> where(query, [e], field(e, ^name) != ^value)
+      end)
+      |> Repo.all()
+      |> Enum.split(@page_size)
+
+    {events, rest != []}
+  end
+
+  @doc """
+  What to call the people, tokens and projects behind the events, as a map of
+  `{type, id}` to name. Those deleted since are missing.
+  """
+  def actor_names(events) do
+    ids = fn key, type ->
+      for %{actor: actor} <- events, type in [nil, actor["type"]], id = actor[key], uniq: true, do: id
+    end
+
+    users =
+      from a in Account,
+        where: a.user_id in ^Enum.uniq(ids.("id", "user") ++ ids.("issued_by_user_id", nil)),
+        select: {{"user", a.user_id}, a.name}
+
+    tokens = from t in AccountToken, where: t.id in ^ids.("token_id", nil), select: {{"account_token", t.id}, t.name}
+    projects = from p in Project, where: p.id in ^ids.("id", "project"), select: {{"project", p.id}, p.name}
+
+    Map.new(Enum.flat_map([users, tokens, projects], &Repo.all/1))
   end
 end

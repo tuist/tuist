@@ -7,6 +7,7 @@ defmodule TuistWeb.ProjectSettingsLive do
   alias Tuist.FeatureFlags
   alias Tuist.Projects
   alias Tuist.Projects.Project
+  alias Tuist.Secrets
   alias TuistWeb.Errors.UnauthorizedError
   alias TuistWeb.Helpers.OpenGraph
 
@@ -94,7 +95,7 @@ defmodule TuistWeb.ProjectSettingsLive do
 
     socket =
       if name == project.name do
-        Projects.delete_project(project)
+        Projects.delete_project(project, Secrets.actor(current_user, :dashboard))
 
         socket
         |> push_event("close-modal", %{id: "delete-project-modal"})

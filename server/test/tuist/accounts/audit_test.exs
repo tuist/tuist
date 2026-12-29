@@ -6,7 +6,10 @@ defmodule Tuist.Accounts.AuditTest do
   alias Tuist.Accounts.Audit
   alias Tuist.Accounts.AuthenticatedAccount
   alias Tuist.Environment
+  alias Tuist.Projects
+  alias Tuist.Secrets
   alias TuistTestSupport.Fixtures.AccountsFixtures
+  alias TuistTestSupport.Fixtures.ProjectsFixtures
 
   @source "docker.io/library/ubuntu@sha256:#{String.duplicate("ab", 32)}"
   @builder "ghcr.io/tuist/tuist-sandbox-template@sha256:#{String.duplicate("b", 64)}"
@@ -150,5 +153,33 @@ defmodule Tuist.Accounts.AuditTest do
                {"account_image", "build_requested", actor},
                {"account_image", "deleted", actor}
              ])
+  end
+
+  test "vault changes record who made them and what they touched, never the value", %{user: user, account: account} do
+    project = ProjectsFixtures.project_fixture(account_id: account.id, name: "app")
+    actor = Secrets.actor(user, :dashboard)
+    {:ok, vault} = Secrets.create_vault(account, "ios", actor)
+    {:ok, vault} = Secrets.put_secret(vault, "NPM_TOKEN", "s3cret-value", actor)
+    {:ok, vault} = Secrets.put_secret(vault, "NPM_TOKEN", "0ther-value", actor)
+    {:ok, vault} = Secrets.connect(vault, "remote_builds", "app", actor)
+    {:error, _refused} = Secrets.put_secret(vault, "PATH", "s3cret-value", actor)
+    {:ok, _} = Projects.delete_project(project, actor)
+    {:ok, vault} = Secrets.delete_secret(vault, "NPM_TOKEN", actor)
+    {:ok, _vault} = Secrets.delete_vault(vault, actor)
+
+    events = Enum.reverse(Audit.list(account))
+
+    assert Enum.map(events, &{&1.resource_type, &1.action, &1.metadata["name"], &1.metadata["project"]}) == [
+             {"vault", "created", "ios", nil},
+             {"vault_secret", "created", "NPM_TOKEN", nil},
+             {"vault_secret", "updated", "NPM_TOKEN", nil},
+             {"vault", "connected", "ios", "app"},
+             {"vault", "disconnected", "ios", "app"},
+             {"vault_secret", "deleted", "NPM_TOKEN", nil},
+             {"vault", "deleted", "ios", nil}
+           ]
+
+    assert Enum.all?(events, &(&1.actor == %{"type" => "user", "id" => user.id}))
+    refute inspect(events) =~ "-value"
   end
 end

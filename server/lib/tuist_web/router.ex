@@ -2366,6 +2366,7 @@ defmodule TuistWeb.Router do
       live "/settings/tokens", AccountTokensLive
       live "/settings/tokens/:token_id", AccountTokenLive
       live "/settings/integrations", IntegrationsLive
+      live "/settings/audit-log", AuditLogLive
       live "/settings/vaults", VaultsLive
       live "/settings/vaults/:vault_id", VaultLive
       live "/settings/automations", ProjectAutomationsLive, :legacy_account

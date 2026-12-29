@@ -247,6 +247,7 @@ defmodule Tuist do
       Accounts.Organization,
       Accounts.AuthenticatedAccount,
       Accounts.AccountToken,
+      Accounts.Audit,
       Accounts.OrganizationAI,
       Accounts.OrganizationAI.Schemas,
       Accounts.ClaudeLinkedBilling,

@@ -6,6 +6,7 @@ defmodule TuistWeb.API.ProjectsController do
   alias Tuist.Accounts
   alias Tuist.Authorization
   alias Tuist.Projects
+  alias Tuist.Secrets
   alias TuistWeb.API.Responses
   alias TuistWeb.API.Schemas.Error
   alias TuistWeb.API.Schemas.Project
@@ -443,7 +444,7 @@ defmodule TuistWeb.API.ProjectsController do
         deny(conn, :forbidden, "You don't have permission to delete this project.")
 
       true ->
-        Projects.delete_project(project)
+        Projects.delete_project(project, Secrets.actor(subject, :api))
 
         send_resp(conn, :no_content, "")
     end

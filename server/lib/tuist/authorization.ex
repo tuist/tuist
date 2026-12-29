@@ -745,6 +745,14 @@ defmodule Tuist.Authorization do
     end
   end
 
+  # Entries name people and what they changed across the account's settings.
+  object :audit_log do
+    action :read do
+      desc("Allows members of an account to see who changed its settings.")
+      allow([:authenticated_as_user, permits: "account:audit_log:read"])
+    end
+  end
+
   object :sandboxes do
     action :read do
       desc("Allows members of an account to see its sandboxes and their project snapshots.")

@@ -605,6 +605,7 @@ defmodule TuistWeb.AppLayoutComponents do
       <% authentication_path = ~p"/#{@selected_account.name}/settings/authentication" %>
       <% sandboxes_path = ~p"/#{@selected_account.name}/settings/sandboxes" %>
       <% ai_path = ~p"/#{@selected_account.name}/settings/ai/routing" %>
+      <% audit_log_path = ~p"/#{@selected_account.name}/settings/audit-log" %>
       <.tab_menu_horizontal_item
         label={dgettext("dashboard", "General")}
         selected={@current_path == general_path}
@@ -659,6 +660,12 @@ defmodule TuistWeb.AppLayoutComponents do
         label={dgettext("dashboard", "AI")}
         selected={String.starts_with?(@current_path, ai_path)}
         navigate={ai_path}
+      />
+      <.tab_menu_horizontal_item
+        :if={Authorization.authorize(:audit_log_read, @current_user, @selected_account) == :ok}
+        label={dgettext("dashboard", "Audit log")}
+        selected={String.starts_with?(@current_path, audit_log_path)}
+        navigate={audit_log_path}
       />
     </.tab_menu_horizontal>
     """

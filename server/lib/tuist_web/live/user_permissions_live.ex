@@ -235,6 +235,16 @@ defmodule TuistWeb.UserPermissionsLive do
         requires: "secrets-view"
       ),
       sw(
+        "audit-log-view",
+        :access,
+        dgettext("dashboard_account", "View audit log"),
+        dgettext(
+          "dashboard_account",
+          "See who changed the account's vaults, webhooks, trust policies, images and connections."
+        ),
+        ["account:audit_log:read"]
+      ),
+      sw(
         "integrations-manage",
         :integrations,
         dgettext("dashboard_account", "Manage integrations"),

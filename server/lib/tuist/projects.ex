@@ -22,6 +22,7 @@ defmodule Tuist.Projects do
   alias Tuist.Projects.VCSConnection
   alias Tuist.Repo
   alias Tuist.Runners.RemoteBuilds
+  alias Tuist.Secrets
   alias Tuist.ThreatIndicators
   alias Tuist.VCS.GitHubAppInstallation
 
@@ -412,7 +413,8 @@ defmodule Tuist.Projects do
     end
   end
 
-  def delete_project(%Project{} = project) do
+  @doc "Deletes the project. `actor`, from `Tuist.Secrets.actor/2`, is who the account's logs name for what goes with it."
+  def delete_project(%Project{} = project, actor \\ nil) do
     {:ok, _} =
       Ecto.Multi.new()
       |> Ecto.Multi.run(:delete_command_events, fn _repo, _changes ->
@@ -421,6 +423,9 @@ defmodule Tuist.Projects do
       end)
       |> Ecto.Multi.run(:delete_remote_build_sources, fn _repo, _changes ->
         {:ok, RemoteBuilds.delete_project_sources(project.id)}
+      end)
+      |> Ecto.Multi.run(:log_disconnected_vaults, fn _repo, _changes ->
+        {:ok, Secrets.project_deleted(project, actor)}
       end)
       |> Ecto.Multi.delete(:delete_project, project)
       |> Oban.insert(:delete_once_details, DeleteDetailsWorker.new(%{project_ids: [project.id]}))
