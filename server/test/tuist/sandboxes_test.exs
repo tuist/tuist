@@ -881,6 +881,20 @@ defmodule Tuist.SandboxesTest do
       assert {:ok, %Sandbox{state: :running, paused_at: nil, last_active_at: %DateTime{}}} = Sandboxes.resume(sandbox)
     end
 
+    test "resume/1 refuses an android sandbox that is not an emulator host, paused or archived" do
+      node_visible()
+      reject(&Nodes.call/4)
+
+      # Rows from before `create_sandbox/3` refused the template.
+      paused = sandbox_fixture(state: :paused, node_name: "node-a", template: "android", simulator_host: false)
+      archived = sandbox_fixture(state: :archived, template: "android", simulator_host: false)
+
+      assert {:error, :template_reserved} = Sandboxes.resume(paused)
+      assert {:error, :template_reserved} = Sandboxes.ensure_running(archived)
+      assert %Sandbox{state: :paused} = Repo.reload!(paused)
+      assert %Sandbox{state: :archived} = Repo.reload!(archived)
+    end
+
     test "resume/1 keeps the sandbox paused when its node is away" do
       node_visible()
       sandbox = sandbox_fixture(state: :paused, node_name: "node-a")

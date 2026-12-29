@@ -2209,7 +2209,8 @@ socket, the poller and the caller share a replica:
   Preview takes its APK build. The `android` template boots the KVM guest
   kernel, so its guest has `/dev/kvm` on the shared runner hosts:
   `create_sandbox/3` boots it only for simulator hosts and refuses a plain
-  create naming it (`:template_reserved`, `invalid_parameters`).
+  create naming it (`:template_reserved`, `invalid_parameters`), and a resume
+  or archive restore refuses such a row made before that check.
   What the app did comes back through simulator-only actions (`logs`,
   `crashes`, `crash`, `record_start`, `record_stop`): logs are always one
   app's process (the whole device logs about 70 MB/s), crash reports are the

@@ -1119,6 +1119,7 @@ defmodule Tuist.Sandboxes do
   # The android template boots the KVM guest kernel, which gives the guest
   # /dev/kvm on the shared runner hosts: only the emulator hosts `Simulators`
   # creates, behind its flags, boot it.
+  # A resume or restore checks it too, for rows created before the create did.
   defp template_allowed(%Sandbox{template: template, simulator_host: false}) when is_binary(template) do
     if template == Devices.android_template(), do: {:error, :template_reserved}, else: :ok
   end
@@ -2640,6 +2641,7 @@ defmodule Tuist.Sandboxes do
     started = System.monotonic_time(:millisecond)
 
     with :ok <- egress_enforced(sandbox),
+         :ok <- template_allowed(sandbox),
          {:ok, sandbox} <- Capacity.admit(sandbox, opts) do
       admitted = System.monotonic_time(:millisecond)
 
@@ -2684,6 +2686,7 @@ defmodule Tuist.Sandboxes do
   # room and cold booted on the archived disks.
   defp restore(%Sandbox{state: :archived} = sandbox) do
     with :ok <- restore_not_held(sandbox),
+         :ok <- template_allowed(sandbox),
          {:ok, source} <- Archives.restore_source(sandbox),
          {:ok, creating} <-
            Concurrency.admit(sandbox.account_id, sandbox, fn ->
