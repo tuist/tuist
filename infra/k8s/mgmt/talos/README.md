@@ -241,7 +241,7 @@ scheduler/controller-manager startup retries during these reboots included local
 API TLS timeouts, but that does not establish the earlier join delay's cause.
 Keep the 90-second stability gate and collect its reset timestamps on future joins.
 
-### CVE-2026-98432: prepared 1.13.11 → 1.13.12 upgrade
+### Talos GHSA-xpx3-3xfj-p25w and others: prepared 1.13.11 → 1.13.14 upgrade
 
 **This procedure has not been executed. Merging it does not upgrade or reboot
 any node.** The management reconciler applies configuration with `--mode
@@ -249,19 +249,42 @@ no-reboot`; changing its `talosctl` image does not install a new OS. The
 Hetzner snapshot selector only affects new servers. Neither is a substitute
 for the explicit Talos upgrade below.
 
-[Talos 1.13.12](https://github.com/siderolabs/talos/releases/tag/v1.13.12)
-ships Linux **6.18.57**. The [upstream CVE advisory](https://git.kernel.org/pub/scm/linux/security/vulns.git/plain/cve/published/2026/CVE-2026-98432.mbox)
-identifies **6.18.56** as the first fixed release in that kernel series.
-This is a same-minor OS patch upgrade, not a Kubernetes upgrade. It also
-updates containerd and other OS components, so kernel version alone is not
-an availability check.
+[Talos 1.13.14](https://github.com/siderolabs/talos/releases/tag/v1.13.14)
+(2026-12-17) fixes four advisories, all `< 1.13.14`:
+
+- [GHSA-xpx3-3xfj-p25w](https://github.com/siderolabs/talos/security/advisories/GHSA-xpx3-3xfj-p25w)
+  (CVSS 6.5): a **modified Talos ServiceAccount Secret puts control-plane nodes
+  in a machined reboot loop**. This is the one that matters here:
+  `patches/10-talos-api-access.yaml` enables `kubernetesTalosAPIAccess` for the
+  `mgmt-talos` and `mgmt-system` namespaces, so anything that can write a
+  `TalosServiceAccount`'s generated Secret in either namespace can crash-loop
+  the mgmt control plane. Kubernetes RBAC gates who may create those
+  ServiceAccounts, but the blast radius of a Secret write there is a mgmt-wide
+  DoS until patched.
+- [GHSA-6m43-p5g3-crf3](https://github.com/siderolabs/talos/security/advisories/GHSA-6m43-p5g3-crf3)
+  (CVSS 5.3): `os:reader`/`os:operator` clients can read host files through
+  Kubernetes pod logs.
+- [GHSA-2mxh-c9mh-w786](https://github.com/siderolabs/talos/security/advisories/GHSA-2mxh-c9mh-w786)
+  (CVSS 4.1): TPM-sealed disk-encryption keys can be unsealed after boot if any
+  volume fails to become ready. (Not used here — these nodes do not seal disks
+  to a TPM — but closed by the same release.)
+- [GHSA-3hc9-2rgj-p25c](https://github.com/siderolabs/talos/security/advisories/GHSA-3hc9-2rgj-p25c)
+  (CVSS 3.5): image-verification rules can be bypassed by spelling out the
+  default registry port.
+
+1.13.14 ships Linux **6.18.68**, so it also supersedes the earlier prepared
+1.13.11 → 1.13.12 step for CVE-2026-98432 (first fixed in the kernel's
+**6.18.56**): go straight to 1.13.14, which carries both. This is a same-minor
+OS patch upgrade, not a Kubernetes upgrade. It also updates containerd and
+other OS components, so kernel version alone is not an availability check.
 
 The Image Factory's existing empty-extension hcloud schematic resolves to
-this immutable installer index (checked on 2026-11-02). Its linux/amd64
-manifest declares Talos `v1.13.12`:
+this immutable installer index (checked on 2026-12-21; the v1.13.12 index it
+replaced was `sha256:ff47c001…`, confirmed unchanged). Its linux/amd64 manifest
+declares Talos `v1.13.14`:
 
 ```text
-factory.talos.dev/hcloud-installer/376567988ad370138ad8b2698212367b8edcb69b5fd68c80be1f2ec7d603b4ba@sha256:ff47c001bf6299a29d1d666d7b41cfd2cfa28bea34e6b75f96a2e9dcafe8501a
+factory.talos.dev/hcloud-installer/376567988ad370138ad8b2698212367b8edcb69b5fd68c80be1f2ec7d603b4ba@sha256:b970f17e3d05275f124cb89cdb2bd501b2be1cf5647091efc9afb8fd74a510ca
 ```
 
 **Human operator only, using existing authorized management access.** Do not
@@ -299,7 +322,7 @@ through node 3 after confirming their live identities and the gates above:
 
 ```bash
 talosctl --endpoints 100.110.48.87 --nodes 10.0.1.12 upgrade \
-  --image factory.talos.dev/hcloud-installer/376567988ad370138ad8b2698212367b8edcb69b5fd68c80be1f2ec7d603b4ba@sha256:ff47c001bf6299a29d1d666d7b41cfd2cfa28bea34e6b75f96a2e9dcafe8501a \
+  --image factory.talos.dev/hcloud-installer/376567988ad370138ad8b2698212367b8edcb69b5fd68c80be1f2ec7d603b4ba@sha256:b970f17e3d05275f124cb89cdb2bd501b2be1cf5647091efc9afb8fd74a510ca \
   --legacy --preserve --drain --drain-timeout=10m --wait --timeout=30m
 ```
 
@@ -312,8 +335,8 @@ to multiple nodes. Staging an image without rebooting does not patch the
 running kernel.
 
 After the reboot, require the original node name, system UUID, private IP,
-hcloud platform and etcd member ID, Talos **1.13.12** and running Linux
-**6.18.57**, and unchanged Kubernetes versions. Inspect `talosctl version`,
+hcloud platform and etcd member ID, Talos **1.13.14** and running Linux
+**6.18.68**, and unchanged Kubernetes versions. Inspect `talosctl version`,
 `talosctl uname`, PlatformMetadata and HostnameStatus through the healthy
 sibling endpoint. Require all preflight health and network gates again,
 including a fresh 90-second stability window, normal API error/latency and
@@ -336,8 +359,8 @@ it is emergency recovery, not CVE closure. Never reset a member, bootstrap
 etcd, remove an etcd member or rebuild a joined node as routine rollback.
 
 After all three pass, separately publish and qualify a **clean**
-`talos-v1.13.12` hcloud snapshot using the provisioning procedure below
-(substitute `v1.13.12` in the URL, description and label). Only then change
+`talos-v1.13.14` hcloud snapshot using the provisioning procedure below
+(substitute `v1.13.14` in the URL, description and label). Only then change
 `hetzner.yaml`'s snapshot selector and align the reconciler/snapshot Job's
 `talosctl` images. Until that follow-up lands, new servers still boot the
 older image and require this upgrade; do not add or replace members from
