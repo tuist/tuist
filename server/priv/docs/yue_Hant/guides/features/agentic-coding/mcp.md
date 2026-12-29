@@ -22,7 +22,7 @@ Tuist 喺以下位置託管咗伺服器端 Model Context Protocol 端點 `https:
 - **持續整合執行器**: `create_runner_profile`, `update_runner_profile` （限制儲存快取磁區嘅作業會捨棄待處理嘅儲存）， `delete_runner_profile`, `register_account_image`, `build_account_image`, `update_account_image`, `delete_account_image`, `delete_runner_volume`（刪除磁區已儲存的內容），同埋 `run_runner_job_command`（喺已認領或運行中作業嘅 VM 入面執行指令，但接收帳戶機密嘅遠端建構除外）。
 - **保險庫同機密**: `create_vault`, `delete_vault`, `disconnect_vault`, `set_secret`（更改現有嘅機密值），同埋 `delete_secret`.
 - **沙盒**: `update_sandbox_settings`, `create_sandbox`, `pause_sandbox`, `resume_sandbox`, `extend_sandbox`, `archive_sandbox`, `delete_sandbox` (刪除其磁碟)、`update_sandbox_egress` (Linux sandbox 可存取嘅範圍)、`create_sandbox_egress_policy`, `update_sandbox_egress_policy` 同 `delete_sandbox_egress_policy`，以及喺 sandbox 嘅裝置上（目前係 macOS sandbox 嘅 iOS 模擬器），`create_sandbox_device`, `boot_sandbox_device`, `launch_sandbox_app`, `open_sandbox_url` 同 `delete_sandbox_device`；雲端模擬器，即係喺 Tuist 為帳戶模擬器共享嘅 Mac 上執行： `create_simulator`, `install_simulator_app`, `delete_simulator`, `start_simulator_recording`, `stop_simulator_recording`, `set_simulator_location`, `push_simulator_notification`, `update_simulator_settings`, `set_simulator_status_bar`, `set_simulator_clipboard` 同 `set_simulator_privacy`.
-- **反饋**: `report_feedback` （向 Tuist 團隊發送關於工具或提示詞的報告；僅在 tuist.dev 上提供）。
+- **反饋**: `report_feedback`（喺你批准下，向 tuist.dev 上嘅 Tuist 團隊發送錯誤報告或功能請求）。
 - **Organization AI**: `save_organization_ai_model`, `remove_organization_ai_model`, `set_organization_ai_default_model`, `save_organization_ai_task_route`, `remove_organization_ai_task_route`，同 `remove_organization_ai_provider` （刪除供應商的密鑰和模型，並解除與 Anthropic 上已連結的 Claude 機構的連結）。
 - **Agent 整合**: `connect_amp_workspace` （授予工作區的 orbs CI 存取帳戶的權限）， `disconnect_amp_workspace`, `connect_claude_environment`（讓 Claude Managed Agents 環境喺 Tuist sandbox 入面執行 session）、`set_agent_environment_image`（更改 Linux 環境新 session 啟動時使用嘅 image），同埋 `connect_devin`（讓 Devin 組織喺 Tuist sandbox 入面執行 session）。
 
@@ -306,6 +306,8 @@ Tuist 會記錄客戶端喺 `/mcp` 列出同呼叫工具嘅頻率、佢哋睇到
 - **網站同文件頁面** 會註冊文件同原始碼工具（`search_tuist`, `search_tuist_code`, `list_tuist_files` 同 `read_tuist_file`）。佢哋唔需要你登入。
 - **帳戶嘅儀表板頁面**, 喺你登入後，會為該帳戶註冊 Tuist 嘅唯讀工具。每個頁面只會註冊佢所顯示內容相關嘅工具，對應專案嘅建置系統：Gradle 專案嘅建置頁面會取得 Gradle 建置工具，測試頁面會取得測試同覆蓋率工具，runners 頁面會取得 runner 工具，sandboxes 頁面會取得沙盒工具。每個頁面亦會取得文件工具， `list_projects` 同 `get_project`。呢啲工具會以登入使用者嘅身份執行，所以佢哋只能存取你喺儀表板入面可以讀取嘅資料，而且僅限你正在檢視嘅帳戶。當你移至另一個頁面或帳戶時，工具會被替換為該頁面嘅工具。
 
+喺 tuist.dev 上，包括帳單同用量嘅機構頁面亦提供 `get_pricing` 同 `estimate_cost`。喺瀏覽器入面，你只可以為你正在檢視嘅機構請求預測，而且你需要有讀取其帳單資訊嘅權限。
+
 建立、修改或刪除資料嘅工具無法透過 WebMCP 使用，因為瀏覽器 agent 會喺你冇手動新增嘅情況下接收呢啲工具，並讀取建置同測試產生嘅內容。請將 MCP 用戶端連接至 `/mcp` 端點以使用呢啲工具。
 
 如果組織強制實施單一登入，請使用佢哋嘅提供者登入儀表板，以使用相關工具。
@@ -354,13 +356,36 @@ tuist auth login --url https://tuist.dev
 |------|-------------|---------------------|
 | `search_tuist` | 搜尋公開嘅 Tuist 文檔、應用程式編程介面參考、GitHub 發佈、社區討論同 GitHub issues。可選擇限制為一個 `source` (`docs`, `api_reference`, `releases`, `forum`, `issues`). | `query` |
 
+#### 定價同成本估算
+
+喺 `https://tuist.dev/mcp` 上，唯讀嘅 `get_pricing` 工具會返回計劃、以美分計嘅費率、每月配額，以及 `estimate_cost` 接受嘅計量名稱。省略 `feature` 以獲取完整目錄，或選擇 `cache`, `test_insights`, `runner_cache_volumes`, `runners`, `remote_execution`, `sandboxes` 或 `simulators`.
+
+要檢視機構目前嘅帳單週期，只需使用 `{"account_handle": "acme"}` 呼叫 `estimate_cost`。你需要有帳單讀取權限。回應會包括計劃、週期日期、迄今預估支出 (`total_cents`) 同全期預測 (`projected_cents`)，並按功能分類明細。沙盒包括模擬器同模擬環境。`null` 預測表示 Tuist 暫時未能預測費用。Air 無計量費用或預測。呢啲估算使用預付點數、協商折扣同稅項前嘅公佈費率，所以可能同你嘅帳單有差異。
+
+例如，要估算一個月有 150 GB 快取下載（40 GB 來自 Tuist Runners）同 600 萬次喺 Tuist Runners 外通過嘅測試，請使用以下參數呼叫 `estimate_cost`：
+
+```json
+{
+  "usage": [
+    {"meter": "cache_egress_megabytes", "quantity": 150000, "runner_quantity": 40000},
+    {"meter": "passing_test_cases", "quantity": 6000000}
+  ]
+}
+```
+
+每個計量器發送一個總數。來自 Tuist Runners 嘅快取流量按半數計算，所以例子中計量為 130 GB。快取流量使用十進制 MB，Runner 快取容量使用 MB-months。對於 Linux 沙盒，需同時包括計量嘅 vCPU-小時同 GiB-小時記憶體。封存估算假設整個月份儲存空間保持不變。未啟用嘅計量器會顯示其標準費率，但唔會計入費用。
+
+結果會顯示每個計量器嘅成本、按功能分類嘅小計，以及以美分計嘅每月總額。將所有運算包含喺一次呼叫中：Pro 會先將每個平台嘅免費基本分鐘數分配畀 Runner，然後先至係遠端執行、沙盒同裝置。機器大小會影響你使用呢啲分鐘數嘅速度。估算使用目前標準 Pro 費率，唔包括帳戶資料、稅項、試用、點數或協商折扣。佢唔會預測 Air 會否接受工作負載或報價 Enterprise 合約。
+
 #### 反饋
 
-Agent 可以喺 Tuist 工具或 prompt 冇如預期運作時（例如結果令人困惑、出現錯誤、遺失數據或缺失功能）通知 Tuist 團隊。系統會要求 Agent 建議一份報告，並喺你同意後先發送。每份報告都會開啟同 Tuist 支援團隊嘅對話，佢哋可能會透過電郵回覆你。報告會包含 Agent 嘅預期、實際發生嘅情況、可選嘅建議、你嘅 Tuist 用戶 ID、handle 同電郵，以及你所屬嘅組織。Agent 仲可以指出問題發生喺邊個帳戶同項目，等團隊知道要跟進邊個組織；只接受你所屬嘅帳戶。只有以 Tuist 用戶身份登入嘅 Agent 先可以發送報告，每個用戶每小時最多可以開啟 10 份報告。呢個工具僅可用於 Tuist 託管嘅伺服器 `https://tuist.dev/mcp`.
+Agent 可以報告關於 Tuist 任何部分嘅 `bug` 或 `feature_request`，包括 CLI、儀表板、API 同 MCP。現有嘅 MCP 類別仍然有效。該工具會要求 Agent 向你顯示報告，並喺發送前等待你批准。每份報告都會開啟同 Tuist 支援團隊嘅對話，佢哋可能會透過電郵回覆。
+
+報告包括你嘅 Tuist 用戶 ID、代號、電郵同機構會籍。如果你屬於該帳戶，Agent 可以指定受影響嘅帳戶同專案。請省略原始碼、密鑰同個人資料。只有以 Tuist 用戶身份登入 `https://tuist.dev/mcp` 嘅 Agent 先可以發送報告，每個用戶每小時最多 10 份。
 
 | 工具 | 描述 | 必填參數 |
 |------|-------------|---------------------|
-| `report_feedback` | 報告 Tuist 工具或 prompt 嘅問題。可選擇命名 `tool_name`， `account_handle` 同 `project_handle` 發生嘅位置，並加入 `suggestion`. | `category`, `expected`, `actual` |
+| `report_feedback` | 描述你想達成嘅目標（`intended_outcome`）同其影響（`why_it_matters`），兩者皆為選用，最多 450 個字元。你亦可以提供 `suggestion`, `tool_name`, `account_handle` 同 `project_handle`. | `category`, `expected`, `actual` |
 
 #### 源碼支援嘅解答
 

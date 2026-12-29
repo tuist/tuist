@@ -22,7 +22,7 @@ Tuist는 서버 측 Model Context Protocol 엔드포인트를 다음에서 호�
 - **지속적 통합 러너**: `create_runner_profile`, `update_runner_profile` (어떤 작업이 캐시 볼륨을 저장할지 제한하면 대기 중인 저장이 폐기됩니다), `delete_runner_profile`, `register_account_image`, `build_account_image`, `update_account_image`, `delete_account_image`, `delete_runner_volume`(볼륨에 저장된 콘텐츠 삭제) 및 `run_runner_job_command`(할당되었거나 실행 중인 작업의 VM에서 명령어 실행, 단 계정 시크릿을 수신하는 원격 빌드는 제외)
 - **볼트 및 시크릿**: `create_vault`, `delete_vault`, `disconnect_vault`, `set_secret`(기존 시크릿의 값 변경) 및 `delete_secret`.
 - **샌드박스**: `update_sandbox_settings`, `create_sandbox`, `pause_sandbox`, `resume_sandbox`, `extend_sandbox`, `archive_sandbox`, `delete_sandbox`(디스크 삭제), `update_sandbox_egress`(Linux 샌드박스가 접근할 수 있는 대상), `create_sandbox_egress_policy`, `update_sandbox_egress_policy` 및 `delete_sandbox_egress_policy`, 그리고 샌드박스의 디바이스(현재는 macOS 샌드박스의 iOS 시뮬레이터)에 대해 `create_sandbox_device`, `boot_sandbox_device`, `launch_sandbox_app`, `open_sandbox_url` 및 `delete_sandbox_device`; 계정의 시뮬레이터 간에 Tuist가 공유하는 Mac에서 실행되는 클라우드 시뮬레이터: `create_simulator`, `install_simulator_app`, `delete_simulator`, `start_simulator_recording`, `stop_simulator_recording`, `set_simulator_location`, `push_simulator_notification`, `update_simulator_settings`, `set_simulator_status_bar`, `set_simulator_clipboard` 및 `set_simulator_privacy`.
-- **피드백**: `report_feedback` (도구나 프롬프트에 대한 보고서를 Tuist 팀으로 전송합니다. tuist.dev에서만 사용 가능합니다).
+- **피드백**: `report_feedback`(승인을 받아 tuist.dev의 Tuist 팀에 버그 보고서나 기능 요청을 전송합니다).
 - **조직 AI**: `save_organization_ai_model`, `remove_organization_ai_model`, `set_organization_ai_default_model`, `save_organization_ai_task_route`, `remove_organization_ai_task_route`및 `remove_organization_ai_provider` (제공자의 키와 모델을 삭제하고, Anthropic에서 연결된 Claude 조직의 연결을 해제합니다).
 - **에이전트 통합**: `connect_amp_workspace` (워크스페이스의 orbs CI가 계정에 접근할 수 있도록 권한을 부여합니다). `disconnect_amp_workspace`, `connect_claude_environment`(Claude Managed Agents 환경이 Tuist 샌드박스에서 세션을 실행할 수 있도록 허용), `set_agent_environment_image`(Linux 환경의 새 세션이 부팅할 이미지 변경), `connect_devin`(Devin 조직이 Tuist 샌드박스에서 세션을 실행할 수 있도록 허용)
 
@@ -306,6 +306,8 @@ Tuist는 클라이언트가 `/mcp`에서 도구를 나열하고 호출하는 빈
 - **웹사이트 및 문서 페이지는** 문서 및 소스 도구(`search_tuist`, `search_tuist_code`, `list_tuist_files` 및 `read_tuist_file`)를 등록합니다. 로그인할 필요가 없습니다.
 - **계정의 대시보드 페이지는**, 로그인 시 해당 계정에 대한 Tuist의 읽기 전용 도구를 등록합니다. 각 페이지는 표시하는 내용과 프로젝트의 빌드 시스템에 맞는 도구만 등록합니다. 예를 들어, Gradle 프로젝트의 빌드 페이지는 Gradle 빌드 도구를, 테스트 페이지는 테스트 및 커버리지 도구를, 러너 페이지는 러너 도구를, 샌드박스 페이지는 샌드박스 도구를 받습니다. 모든 페이지는 문서 도구인 `list_projects` 및 `get_project`도 받습니다. 이 도구는 로그인한 사용자로 실행되므로, 대시보드에서 읽을 수 있는 데이터와 보고 있는 계정의 데이터에만 접근할 수 있습니다. 다른 페이지나 계정으로 이동하면 해당 페이지의 도구로 대체됩니다.
 
+tuist.dev의 요금제 및 사용량 등 조직 페이지에서는 `get_pricing`과 `estimate_cost`도 제공합니다. 브라우저에서는 현재 보고 있는 조직에 대한 예상 비용만 요청할 수 있으며, 해당 조직의 요금제 정보를 읽을 수 있는 권한이 필요합니다.
+
 데이터를 생성, 변경, 삭제하는 도구는 WebMCP를 통해 사용할 수 없습니다. 브라우저 에이전트는 사용자가 추가하지 않은 상태에서 도구를 수신하고 빌드 및 테스트에서 생성된 콘텐츠를 읽기 때문입니다. 이러한 도구를 사용하려면 MCP 클라이언트를 다음 `/mcp`  엔드포인트에 연결하세요.
 
 조직에서 단일 로그인을 강제하는 경우, 해당 제공업체를 통해 대시보드에 로그인하여 도구를 사용하세요.
@@ -354,13 +356,36 @@ Tuist Model Context Protocol 서버를 통해 다음 도구를 사용할 수 있
 |------|-------------|---------------------|
 | `search_tuist` | 공개 Tuist 문서, API 레퍼런스, GitHub 릴리스, 커뮤니티 토론 및 GitHub 이슈를 검색합니다. 선택적으로 하나로 제한 `source` (`docs`, `api_reference`, `releases`, `forum`, `issues`). | `query` |
 
+#### 요금제 및 비용 예상
+
+`https://tuist.dev/mcp`에서 읽기 전용 `get_pricing` 도구는 요금제, 미국 센트 단위의 요금, 월간 허용량, 그리고 `estimate_cost`가 허용하는 미터 이름을 반환합니다. 전체 카탈로그를 보려면 `feature`를 생략하거나 `cache`를 선택하세요., `test_insights`, `runner_cache_volumes`, `runners`, `remote_execution`, `sandboxes` 또는 `simulators`.
+
+조직의 현재 청구 주기를 확인하려면 `{"account_handle": "acme"}`만 사용하여 `estimate_cost`를 호출하세요. 요금제 읽기 권한이 필요합니다. 응답에는 요금제, 기간 날짜, 현재까지의 예상 지출(`total_cents`) 및 전체 기간에 대한 예상 비용(`projected_cents`)이 기능별 세부 정보와 함께 포함됩니다. 샌드박스에는 시뮬레이터와 에뮬레이터가 포함됩니다. 예상 비용이 `null`이면 Tuist가 아직 요금을 예상할 수 없다는 의미입니다. Air에는 측정 요금이나 예상 비용이 없습니다. 이 예상치는 선불 크레딧, 협상된 할인 및 세금이 적용되기 전의 공개 요금을 사용하므로 실제 청구서와 다를 수 있습니다.
+
+예를 들어, 150GB의 캐시 다운로드(Tuist Runners에서 40GB)와 Tuist Runners 외부에서 통과한 600만 개의 테스트가 있는 한 달을 예상하려면 다음을 사용하여 `estimate_cost`를 호출하세요.
+
+```json
+{
+  "usage": [
+    {"meter": "cache_egress_megabytes", "quantity": 150000, "runner_quantity": 40000},
+    {"meter": "passing_test_cases", "quantity": 6000000}
+  ]
+}
+```
+
+미터당 총합을 한 번씩 전송하세요. Tuist Runners의 캐시 트래픽은 절반으로 계산되므로 예시에서는 130GB를 측정합니다. 캐시 트래픽에는 소수점 MB를, 러너 캐시 볼륨에는 MB-month를 사용하세요. Linux 샌드박스의 경우 측정된 vCPU 시간과 GiB 시간의 메모리를 모두 포함하세요. 아카이브 예상은 한 달 내내 일정한 스토리지를 가정합니다. 비활성 미터는 표준 요금을 표시하지만 요금을 추가하지는 않습니다.
+
+결과는 미터당 비용, 기능별 소계 및 월간 총액을 미국 센트 단위로 제공합니다. 모든 컴퓨팅을 한 번의 호출에 포함하세요. Pro는 각 플랫폼의 무료 기본 시간을 러너에 먼저 적용한 다음 원격 실행, 샌드박스 및 디바이스에 적용합니다. 머신 크기는 해당 시간을 얼마나 빨리 소모하는지에 영향을 미칩니다. 이 예상치는 계정 데이터, 세금, 평가판, 크레딧 또는 협상된 할인 없이 현재 표준 Pro 요금을 사용합니다. Air가 워크로드를 수용할지 또는 Enterprise 계약을 인용할지는 예측하지 않습니다.
+
 #### 피드백
 
-에이전트는 혼란스러운 결과, 오류, 누락된 데이터 또는 누락된 기능과 같이 Tuist 도구 또는 프롬프트가 예상대로 작동하지 않을 때 Tuist 팀에 알릴 수 있습니다. 에이전트는 보고서를 제안하고 여러분의 동의가 있을 때만 전송하도록 요청받습니다. 각 보고서는 Tuist 지원팀과의 대화를 시작하며, 이메일로 회신받을 수 있습니다. 보고서에는 에이전트가 예상한 사항, 발생한 일, 선택적 제안, 여러분의 Tuist 사용자 ID, 핸들 및 이메일, 소속된 조직이 포함됩니다. 에이전트는 문제가 발생한 계정과 프로젝트를 지정할 수도 있어 팀이 어떤 조직에 후속 조치를 취해야 하는지 알 수 있습니다. 여러분이 속한 계정만 허용됩니다. Tuist 사용자로 로그인한 에이전트만 보고서를 보낼 수 있으며, 각 사용자는 시간당 최대 10개의 보고서를 작성할 수 있습니다. 이 도구는 다음 주소의 Tuist 호스팅 서버에서만 사용할 수 있습니다 `https://tuist.dev/mcp`.
+에이전트는 CLI, 대시보드, API 및 MCP를 포함한 Tuist의 모든 부분에 대해 `bug` 또는 `feature_request`를 보고할 수 있습니다. 기존 MCP 카테고리도 계속 작동합니다. 이 도구는 에이전트에게 보고서를 보여주고 전송 전에 승인을 기다리도록 요청합니다. 각 보고서는 Tuist 지원팀과의 대화를 시작하며, 지원팀이 이메일로 회신할 수 있습니다.
+
+보고서에는 Tuist 사용자 ID, 핸들, 이메일 및 조직 멤버십이 포함됩니다. 해당 계정에 속해 있는 경우 에이전트가 영향을 받은 계정과 프로젝트를 지정할 수 있습니다. 소스 코드, 비밀 및 개인 데이터는 제외하세요. `https://tuist.dev/mcp`에서 Tuist 사용자로 로그인한 에이전트만 보고서를 전송할 수 있으며, 사용자당 시간당 최대 10개까지 가능합니다.
 
 | 도구 | 설명 | 필수 매개변수 |
 |------|-------------|---------------------|
-| `report_feedback` | Tuist 도구 또는 프롬프트의 문제를 보고합니다. 선택적으로 다음을 지정합니다 `tool_name`,  `account_handle` 및 `project_handle` 문제가 발생한 곳, 그리고 다음을 추가합니다 `suggestion`. | `category`, `expected`, `actual` |
+| `report_feedback` | 원래 하려고 했던 작업(`intended_outcome`)과 그 영향(`why_it_matters`)을 설명하세요. 각 항목은 선택 사항이며 최대 450자까지 입력할 수 있습니다. `suggestion`을 제공할 수도 있습니다., `tool_name`, `account_handle` 및 `project_handle`. | `category`, `expected`, `actual` |
 
 #### 소스 기반 답변
 

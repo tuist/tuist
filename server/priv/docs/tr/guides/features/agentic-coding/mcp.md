@@ -22,7 +22,7 @@ Tuist, sunucu tarafında bir Model Context Protocol uç noktasını şu adreste 
 - **Sürekli entegrasyon runner'ları**: `create_runner_profile`, `update_runner_profile` (hangi işlerin önbellek birimlerini kaydedeceğini daraltmak, bekleyen kayıtları iptal eder), `delete_runner_profile`, `register_account_image`, `build_account_image`, `update_account_image`, `delete_account_image`, `delete_runner_volume` (birimin kayıtlı içeriğini siler) ve `run_runner_job_command` (hesabın sırlarını alan uzak derlemeler hariç, talep edilmiş veya çalışan bir işin VM'inde bir komut çalıştırır).
 - **Vault'lar ve sırlar**: `create_vault`, `delete_vault`, `disconnect_vault`, `set_secret` (mevcut bir sırrın değerini değiştirir) ve `delete_secret`.
 - **Sandbox'lar**: `update_sandbox_settings`, `create_sandbox`, `pause_sandbox`, `resume_sandbox`, `extend_sandbox`, `archive_sandbox`, `delete_sandbox` (disklerini siler), `update_sandbox_egress` (bir Linux sandbox'ın erişebileceği kaynaklar), `create_sandbox_egress_policy`, `update_sandbox_egress_policy` ve `delete_sandbox_egress_policy` ve bir sandbox'ın cihazlarında (bugün için bir macOS sandbox'ının iOS simülatörleri), `create_sandbox_device`, `boot_sandbox_device`, `launch_sandbox_app`, `open_sandbox_url` ve `delete_sandbox_device`; bir hesabın simülatörleri arasında Tuist'in paylaştığı Mac'lerde çalışan bulut simülatörleri: `create_simulator`, `install_simulator_app`, `delete_simulator`, `start_simulator_recording`, `stop_simulator_recording`, `set_simulator_location`, `push_simulator_notification`, `update_simulator_settings`, `set_simulator_status_bar`, `set_simulator_clipboard` ve `set_simulator_privacy`.
-- **Geri Bildirim**: `report_feedback` (Tuist ekibine bir araç veya prompt hakkında rapor gönderir; yalnızca tuist.dev'de).
+- **Geri Bildirim**: `report_feedback` (onayınızla tuist.dev üzerinden Tuist ekibine bir hata raporu veya özellik isteği gönderir).
 - **Kuruluş Yapay Zekası**: `save_organization_ai_model`, `remove_organization_ai_model`, `set_organization_ai_default_model`, `save_organization_ai_task_route`, `remove_organization_ai_task_route` ve `remove_organization_ai_provider` (sağlayıcının anahtarını ve modellerini siler ve Anthropic'te bağlı bir Claude kuruluşunun bağlantısını kaldırır).
 - **Ajan entegrasyonları**: `connect_amp_workspace` (çalışma alanının orbs CI'ının hesaba erişmesini sağlar), `disconnect_amp_workspace`, `connect_claude_environment` (bir Claude Managed Agents ortamının Tuist sandbox'larında oturum çalıştırmasına izin verir), `set_agent_environment_image` (bir Linux ortamının yeni oturumlarının başlattığı imajı değiştirir) ve `connect_devin` (bir Devin organizasyonunun Tuist sandbox'larında oturum çalıştırmasına izin verir).
 
@@ -306,6 +306,8 @@ Destekleyen tarayıcılarda [WebMCP](https://webmachinelearning.github.io/webmcp
 - **Web sitesi ve dokümantasyon sayfaları** dokümantasyon ve kaynak araçlarını kaydeder (`search_tuist`, `search_tuist_code`, `list_tuist_files` ve `read_tuist_file`). Oturum açmanıza gerek yoktur.
 - **Bir hesabın kontrol paneli sayfaları**, oturum açtığınızda, o hesabın Tuist salt okunur araçlarını kaydeder. Her sayfa, yalnızca gösterdiği şeyin, yani projenin derleme sisteminin araçlarını kaydeder: bir Gradle projesinin derlemeler sayfası Gradle derleme araçlarını, test sayfaları test ve kapsam araçlarını, çalıştırıcılar sayfası çalıştırıcı araçlarını ve korumalı alanlar sayfası korumalı alan araçlarını alır. Her sayfa ayrıca dokümantasyon araçlarını da alır, `list_projects` ve `get_project`. Araçlar oturum açmış kullanıcı olarak çalışır, bu nedenle yalnızca kontrol panelinde okuyabileceğiniz verilere ve yalnızca baktığınız hesaba erişebilirler. Başka bir sayfaya veya hesaba geçtiğinizde, araçlar o sayfanın araçlarıyla değiştirilir.
 
+tuist.dev üzerinde faturalandırma ve kullanım dahil olmak üzere organizasyon sayfaları ayrıca `get_pricing` ve `estimate_cost` araçlarını sunar. Tarayıcıda, yalnızca görüntülediğiniz organizasyon için bir tahmin isteyebilir ve faturalandırma bilgilerini okumak için gerekli izne sahip olmanız gerekir.
+
 Veri oluşturan, değiştiren veya silen araçlar WebMCP üzerinden kullanılamaz, çünkü bir tarayıcı aracı araçları siz eklemeden alır ve derlemelerin ve testlerin ürettiği içeriği okur. Bir MCP istemcisini `/mcp` uç noktasına bağlayarak bu araçları kullanın.
 
 Kuruluş tek oturum açmayı zorunlu kılıyorsa, araçlarını kullanmak için kontrol paneline sağlayıcısıyla oturum açın.
@@ -354,13 +356,36 @@ Bu salt okunur araç Tuist'ın dokümantasyonunu, [uygulama programlama arayüz�
 |------|-------------|---------------------|
 | `search_tuist` | Herkese açık Tuist dokümantasyonunu, uygulama programlama arayüzü başvurusunu, GitHub sürümlerini, topluluk tartışmalarını ve GitHub sorunlarını arayın. İsteğe bağlı olarak şununla sınırlayın: `source` (`docs`, `api_reference`, `releases`, `forum`, `issues`). | `query` |
 
+#### Fiyatlandırma ve maliyet tahminleri
+
+`https://tuist.dev/mcp` üzerinde, salt okunur `get_pricing` aracı planları, ABD senti cinsinden ücretleri, aylık kotaları ve `estimate_cost` aracının kabul ettiği ölçüm adlarını döndürür. Tam katalog için `feature` parametresini belirtmeyin veya `cache` seçeneğini seçin., `test_insights`, `runner_cache_volumes`, `runners`, `remote_execution`, `sandboxes` veya `simulators`.
+
+Bir organizasyonun mevcut faturalandırma dönemini görmek için yalnızca `{"account_handle": "acme"}` parametresiyle `estimate_cost` çağrısı yapın. Faturalandırma okuma erişimine ihtiyacınız var. Yanıt, plana, dönem tarihlerine, şu ana kadarki tahmini harcamaya (`total_cents`) ve tüm dönem için tahmine (`projected_cents`) özellik bazında bir dökümle birlikte dahil eder. Sandbox'lar simülatörleri ve emülatörleri içerir. `null` bir tahmin, Tuist'in henüz ücreti tahmin edemediği anlamına gelir. Air planında ölçümlü ücretlendirme veya tahmin bulunmaz. Bu tahminler, ön ödemeli krediler, müzakere edilmiş indirimler ve vergiler öncesi yayınlanmış ücretleri kullanır, bu nedenle faturanızdan farklılık gösterebilirler.
+
+Örneğin, 150 GB önbellek indirmesi (40 GB'ı Tuist Runners'tan) ve Tuist Runners dışında altı milyon başarılı test içeren bir ayı tahmin etmek için `estimate_cost` çağrısını şu şekilde yapın:
+
+```json
+{
+  "usage": [
+    {"meter": "cache_egress_megabytes", "quantity": 150000, "runner_quantity": 40000},
+    {"meter": "passing_test_cases", "quantity": 6000000}
+  ]
+}
+```
+
+Her ölçüm için bir toplam gönderin. Tuist Runners'tan gelen önbellek trafiği yarı fiyatla sayılır, bu nedenle örnekte 130 GB ölçülür. Önbellek trafiği için ondalık MB ve runner önbellek hacimleri için MB-ay kullanın. Linux sandbox'ları için hem ölçümlü vCPU-saatlerini hem de GiB-saat cinsinden belleği dahil edin. Arşiv tahminleri, ay boyunca sabit depolama varsayar. Etkin olmayan ölçümler standart ücretlerini gösterir ancak herhangi bir ücret eklemez.
+
+Sonuç, ölçüm başına maliyeti, özellik bazında ara toplamları ve ABD senti cinsinden aylık toplamı verir. Tüm hesaplamaları tek bir çağrıda dahil edin: Pro, her platformun ücretsiz temel dakikalarını önce runner'lara, ardından uzak yürütmeye, sandbox'lara ve cihazlara uygular. Makine boyutu, bu dakikaları ne kadar hızlı kullandığınızı etkiler. Tahmin, hesap verileri, vergiler, deneme sürümleri, krediler veya müzakere edilmiş indirimler olmadan mevcut standart Pro ücretlerini kullanır. Air'in bir iş yükünü kabul edip etmeyeceğini veya bir Enterprise sözleşmesi için fiyat teklifi verip vermeyeceğini tahmin etmez.
+
 #### Geri Bildirim
 
-Aracılar, bir Tuist aracının veya isteminin bekledikleri gibi çalışmadığını, örneğin kafa karıştırıcı bir sonuç, bir hata, eksik veri veya eksik bir özellik olduğunu Tuist ekibine bildirebilir. Aracılardan bir rapor önermeleri ve yalnızca siz onayladıktan sonra göndermeleri istenir. Her rapor Tuist desteğiyle bir konuşma başlatır ve destek size e-posta ile yanıt verebilir. Bir rapor; aracının ne beklediğini, ne olduğunu, isteğe bağlı bir öneriyi, Tuist kullanıcı kimliğinizi, kullanıcı adınızı ve e-posta adresinizi ve ait olduğunuz kuruluşları içerir. Aracılar ayrıca sorunun gerçekleştiği hesabı ve projeyi de adlandırabilir, böylece ekip hangi kuruluşla iletişime geçeceğini bilir; yalnızca ait olduğunuz hesaplar kabul edilir. Yalnızca Tuist kullanıcısı olarak oturum açmış aracılar rapor gönderebilir ve her kullanıcı saatte en fazla 10 rapor açabilir. Bu araç yalnızca Tuist tarafından barındırılan sunucuda kullanılabilir: `https://tuist.dev/mcp`.
+Agent'lar CLI, kontrol paneli, API ve MCP dahil olmak üzere Tuist'in herhangi bir bölümü hakkında bir `bug` veya `feature_request` bildirebilir. Mevcut MCP kategorileri hala çalışmaktadır. Araç, agent'tan raporu size göstermesini ve göndermeden önce onayınızı beklemesini ister. Her rapor, Tuist destek ekibiyle bir konuşma başlatır ve destek ekibi e-posta ile yanıt verebilir.
+
+Raporlar Tuist kullanıcı kimliğinizi, kullanıcı adınızı, e-postanızı ve organizasyon üyeliklerinizi içerir. Agent, eğer hesaba bağlıysanız etkilenen bir hesabı ve projeyi adlandırabilir. Kaynak kodu, gizli anahtarları ve kişisel verileri hariç tutun. Yalnızca `https://tuist.dev/mcp` üzerinde bir Tuist kullanıcısı olarak oturum açmış agent'lar, saat başına kullanıcı başına en fazla 10 rapor gönderebilir.
 
 | Araç | Açıklama | Gerekli parametreler |
 |------|-------------|---------------------|
-| `report_feedback` | Bir Tuist aracı veya istemiyle ilgili bir sorunu bildirin. İsteğe bağlı olarak şunu adlandırın: `tool_name`, şunu `account_handle` ve `project_handle` gerçekleştiği yeri belirtin ve bir `suggestion`. | `category`, `expected`, `actual` |
+| `report_feedback` | Yapmak istediğinizi (`intended_outcome`) ve bunun etkisini (`why_it_matters`) açıklayın; her biri isteğe bağlıdır ve en fazla 450 karakter olabilir. Ayrıca bir `suggestion` da sağlayabilirsiniz., `tool_name`, `account_handle` ve `project_handle`. | `category`, `expected`, `actual` |
 
 #### Kaynak destekli yanıtlar
 

@@ -1,8 +1,8 @@
 {
-  "hash": "72978ba9d98e387c7471634b24afb5f97e5dcb1fd2c99dcd2abe655134c6596e",
+  "hash": "30eeb02c5439b3a1447dd2777a457cd697e5e80aa006c5fcbe670b92de76e4f3",
   "source_path": "server/priv/docs/en/guides/features/agentic-coding/mcp.md",
   "output_path": "server/priv/docs/tr/guides/features/agentic-coding/mcp.md",
-  "output_hash": "6519aaee6d0280441ee280428e6350ee8e16e2f17c6f0a5b68207af8b1b18eb8",
+  "output_hash": "d48878ef8acfc3bb13e09252225fa058a6cf06fc9b33f74ac82f4cecab3aa144",
   "hash_tree": {
     "root": {
       "kind": "translation_input",
@@ -13,10 +13,10 @@
           "kind": "source",
           "label": "server/priv/docs/en/guides/features/agentic-coding/mcp.md",
           "metadata": {
-            "content_hash": "1e1a57846fa91f3a2ac309d9d4cf7dbee9882b945857d9cd0b1491cd4374280a"
+            "content_hash": "f631d8bb4c529683ebe4abee4b4c5ac93d54adf21cd8128fe7e074c92e4ff481"
           },
           "children": [],
-          "hash": "692a20eff4142e7bf55e95f741eff50c397f81543916fb9078d9dcd3d7c062ec"
+          "hash": "b4ffa74b506c08c6188627743682b4b799daf83dbdb702d22a16998b25ac9695"
         },
         {
           "kind": "translation_config",
@@ -48,7 +48,7 @@
           "hash": "d022cba771ea32606b3177f09564db45327c29cba4daef6c59982c29835c2f52"
         }
       ],
-      "hash": "72978ba9d98e387c7471634b24afb5f97e5dcb1fd2c99dcd2abe655134c6596e"
+      "hash": "30eeb02c5439b3a1447dd2777a457cd697e5e80aa006c5fcbe670b92de76e4f3"
     }
   },
   "baseline_schema_version": 1,
@@ -56,7 +56,7 @@
   "protection_state": "recorded",
   "provider": "openai-compatible",
   "server_context": null,
-  "source_commit_sha": "3897272f77f570f47cbef75a3868e9baefb2832f",
-  "translated_at": "2026-12-29T10:47:29Z",
+  "source_commit_sha": "2a024cc29ea36d5b50affcee813730f78079ca07",
+  "translated_at": "2026-12-29T18:21:58Z",
   "translation_session_id": null
 }

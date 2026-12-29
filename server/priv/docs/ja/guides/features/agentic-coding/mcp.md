@@ -22,7 +22,7 @@ Tuistは、サーバーサイドのModel Context Protocolエンドポイント�
 - **継続的インテグレーションランナー**: `create_runner_profile`, `update_runner_profile` （どのジョブがキャッシュボリュームを保存するかを絞り込むと、保留中の保存が破棄されます）、 `delete_runner_profile`, `register_account_image`, `build_account_image`, `update_account_image`, `delete_account_image`, `delete_runner_volume`（ボリュームの保存内容を削除）、および `run_runner_job_command`（アカウントのシークレットを受け取るリモートビルドを除き、確保済みまたは実行中のジョブのVM内でコマンドを実行）。
 - **ボールトとシークレット**: `create_vault`, `delete_vault`, `disconnect_vault`, `set_secret`（既存のシークレットの値を変更）、および `delete_secret`.
 - **サンドボックス**: `update_sandbox_settings`, `create_sandbox`, `pause_sandbox`, `resume_sandbox`, `extend_sandbox`, `archive_sandbox`, `delete_sandbox`（ディスクを削除）、`update_sandbox_egress`（Linuxサンドボックスが到達できる範囲）、`create_sandbox_egress_policy`, `update_sandbox_egress_policy`、`delete_sandbox_egress_policy`、およびサンドボックスのデバイス（現在はmacOSサンドボックスのiOSシミュレータ）に対する`create_sandbox_device`, `boot_sandbox_device`, `launch_sandbox_app`, `open_sandbox_url` および `delete_sandbox_device`。アカウントのシミュレータ間でTuistが共有するMac上で実行されるクラウドシミュレータ： `create_simulator`, `install_simulator_app`, `delete_simulator`, `start_simulator_recording`, `stop_simulator_recording`, `set_simulator_location`, `push_simulator_notification`, `update_simulator_settings`, `set_simulator_status_bar`, `set_simulator_clipboard` および `set_simulator_privacy`.
-- **フィードバック**: `report_feedback` （ツールまたはプロンプトに関するレポートをTuistチームに送信します。tuist.devでのみ利用可能）。
+- **フィードバック**: `report_feedback` (tuist.dev上のTuistチームにバグ報告や機能リクエストを送信します。送信にはあなたの承認が必要です。)
 - **Organization AI**: `save_organization_ai_model`, `remove_organization_ai_model`, `set_organization_ai_default_model`, `save_organization_ai_task_route`, `remove_organization_ai_task_route`および `remove_organization_ai_provider` （プロバイダーのキーとモデルを削除し、AnthropicでリンクされているClaude組織のリンクを解除します）。
 - **エージェント統合**: `connect_amp_workspace` （ワークスペースのorbs CIにアカウントへのアクセスを許可します）、 `disconnect_amp_workspace`, `connect_claude_environment`（Claude Managed Agents環境がTuistサンドボックスでセッションを実行できるようにする）、`set_agent_environment_image`（Linux環境の新規セッションが起動するイメージを変更する）、および`connect_devin`（Devin組織がTuistサンドボックスでセッションを実行できるようにする）。
 
@@ -306,6 +306,8 @@ WebMCPをサポートするブラウザでは、 [WebMCP](https://webmachinelear
 - **ウェブサイトとドキュメントページ** は、ドキュメントとソースツール（`search_tuist`, `search_tuist_code`, `list_tuist_files` および `read_tuist_file`）を登録します。これらはサインインを必要としません。
 - **アカウントのダッシュボードページ**, は、サインインすると、そのアカウント用のTuistの読み取り専用ツールを登録します。各ページは、表示内容とプロジェクトのビルドシステムに応じたツールのみを登録します。たとえば、GradleプロジェクトのビルドページにはGradleビルドツールが、テストページにはテストとカバレッジツールが、ランナーページにはランナーツールが、サンドボックスページにはサンドボックスツールが登録されます。すべてのページにはドキュメントツールも含まれ、 `list_projects` および `get_project`が含まれます。ツールはサインインユーザーとして実行されるため、ダッシュボードで読み取れるデータと、表示しているアカウントのデータにのみアクセスできます。別のページやアカウントに移動すると、ツールはそのページのツールに置き換えられます。
 
+tuist.devの請求や使用量などの組織ページでは、`get_pricing`と`estimate_cost`も利用できます。ブラウザでは表示中の組織の予測のみリクエスト可能で、その請求情報の読み取り権限が必要です。
+
 データを作成、変更、または削除するツールはWebMCPでは利用できません。これは、ブラウザエージェントがユーザーが追加することなくツールを受け取り、ビルドやテストが生成するコンテンツを読み取るためです。これらのツールを使用するには、MCPクライアントを `/mcp` エンドポイントに接続してください。
 
 組織でシングルサインオンが強制されている場合は、そのプロバイダーを使用してダッシュボードにサインインし、ツールを利用してください。
@@ -354,13 +356,36 @@ Tuist Model Context Protocolサーバーでは、以下のツールが利用で�
 |------|-------------|---------------------|
 | `search_tuist` | 公開されているTuistのドキュメント、APIリファレンス、GitHubリリース、コミュニティディスカッション、およびGitHubイシューを検索します。オプションで1つに絞り込むことができます `source` (`docs`, `api_reference`, `releases`, `forum`, `issues`). | `query` |
 
+#### 料金とコスト見積もり
+
+`https://tuist.dev/mcp`では、読み取り専用の`get_pricing`ツールがプラン、米セント単位の料金、月間の利用枠、および`estimate_cost`が受け付けるメーター名を返します。全カタログを取得するには`feature`を省略するか、`cache`を指定します。, `test_insights`, `runner_cache_volumes`, `runners`, `remote_execution`, `sandboxes` または `simulators`.
+
+組織の現在の請求期間を確認するには、`estimate_cost`を`{"account_handle": "acme"}`のみで呼び出します。請求情報の読み取りアクセスが必要です。レスポンスにはプラン、期間の日付、現時点での推定支出額（`total_cents`）および期間全体の予測（`projected_cents`）が含まれ、機能別の内訳も示されます。サンドボックスにはシミュレータとエミュレータが含まれます。予測が`null`の場合、Tuistがまだ料金を予測できないことを意味します。Airには従量課金や予測はありません。これらの見積もりは、プリペイドクレジット、交渉済み割引、税金が適用される前の公開料金を使用しているため、実際の請求書と異なる場合があります。
+
+例えば、150 GBのキャッシュダウンロード（Tuist Runnersからの40 GBを含む）と、Tuist Runners以外で600万件のテストに合格した場合の1ヶ月を見積もるには、次のように`estimate_cost`を呼び出します。
+
+```json
+{
+  "usage": [
+    {"meter": "cache_egress_megabytes", "quantity": 150000, "runner_quantity": 40000},
+    {"meter": "passing_test_cases", "quantity": 6000000}
+  ]
+}
+```
+
+各メーターごとに1つの合計値を送信します。Tuist Runnersからのキャッシュトラフィックは半分でカウントされるため、この例では130 GBのメーターとなります。キャッシュトラフィックには10進数MBを、ランナーのキャッシュ容量にはMB-monthsを使用します。Linuxサンドボックスの場合は、計測対象のvCPU時間とメモリGiB時間の両方を含めます。アーカイブの見積もりは、1ヶ月を通してストレージが一定であると仮定します。非アクティブなメーターは標準料金を表示しますが、課金は加算されません。
+
+結果には、メーターごとのコスト、機能別の小計、および月間合計が米セントで表示されます。すべてのコンピュートを1回の呼び出しに含めます。Proでは、各プラットフォームの無料基本時間をまずランナーに適用し、次にリモート実行、サンドボックス、デバイスに適用します。マシンサイズは、これらの時間を消費する速さに影響します。見積もりは、アカウントデータ、税金、トライアル、クレジット、または交渉済み割引を含まない、現在の標準Pro料金を使用します。Airがワークロードを受け入れるかどうか、またはEnterprise契約の見積もりを出すかどうかは予測しません。
+
 #### フィードバック
 
-エージェントは、Tuistのツールやプロンプトが期待通りに動作しなかった場合（混乱を招く結果、エラー、データの欠落、機能の欠如など）、Tuistチームに伝えることができます。エージェントはレポートの作成を求められ、あなたが同意した場合にのみ送信されます。各レポートはTuistサポートとの会話を開始し、サポートからメールで返信が届く場合があります。レポートには、エージェントが期待したこと、実際に起きたこと、オプションの提案、あなたのTuistユーザーID、ハンドル、メールアドレス、および所属する組織が含まれます。エージェントは、問題が発生したアカウントとプロジェクトを指定することもできるため、チームはどの組織にフォローアップすべきかを把握できます。あなたが所属するアカウントのみが受け付けられます。Tuistユーザーとしてサインインしたエージェントのみがレポートを送信でき、各ユーザーは1時間あたり最大10件のレポートを作成できます。このツールは、Tuistがホストするサーバーでのみ利用可能です。 `https://tuist.dev/mcp`.
+エージェントは、CLI、ダッシュボード、API、MCPを含むTuistのあらゆる部分について`bug`または`feature_request`を報告できます。既存のMCPカテゴリも引き続き機能します。このツールはエージェントにレポートを表示させ、送信前にあなたの承認を待つよう求めます。各レポートはTuistサポートとの会話を開始し、サポートからメールで返信される場合があります。
+
+レポートには、TuistのユーザーID、ハンドル、メールアドレス、組織メンバーシップが含まれます。エージェントは、あなたがそのアカウントに所属している場合、影響を受けたアカウントとプロジェクトを指定できます。ソースコード、シークレット、個人情報は含めないでください。`https://tuist.dev/mcp`でTuistユーザーとしてサインインしたエージェントのみがレポートを送信でき、1ユーザーあたり1時間に最大10件までです。
 
 | ツール | 説明 | 必須パラメータ |
 |------|-------------|---------------------|
-| `report_feedback` | Tuistのツールまたはプロンプトに関する問題を報告します。オプションで `tool_name`、 `account_handle` および `project_handle` および `suggestion`. | `category`, `expected`, `actual` |
+| `report_feedback` | 実現しようとしたこと（`intended_outcome`）とその影響（`why_it_matters`）を説明します。それぞれ任意で最大450文字までです。`suggestion`を指定することもできます, `tool_name`, `account_handle` および `project_handle`. | `category`, `expected`, `actual` |
 
 #### が発生したアカウントとプロジェクトを指定し、
 

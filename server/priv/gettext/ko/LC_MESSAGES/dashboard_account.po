@@ -52,7 +52,7 @@ msgstr "Air"
 msgid "All features, no credit card required"
 msgstr "모든 기능 제공, 신용카드 불필요"
 
-#: lib/tuist_web/live/members_live.ex:106 lib/tuist_web/live/user_permissions_live.ex:370
+#: lib/tuist_web/live/members_live.ex:106 lib/tuist_web/live/user_permissions_live.ex:368
 #, elixir-autogen, elixir-format
 msgid "All members"
 msgstr "모든 멤버"
@@ -72,7 +72,7 @@ msgstr "정말 삭제하시겠습니까?"
 msgid "Are you sure you want to remove %{name} from this organization?"
 msgstr "정말 %{name}님을 이 조직에서 제거하시겠습니까?"
 
-#: lib/tuist_web/live/billing_live.ex:83 lib/tuist_web/live/billing_live.html.heex:3 lib/tuist_web/live/user_permissions_live.ex:153
+#: lib/tuist_web/live/billing_live.ex:83 lib/tuist_web/live/billing_live.html.heex:3 lib/tuist_web/live/user_permissions_live.ex:143
 #, elixir-autogen, elixir-format
 msgid "Billing"
 msgstr "결제"
@@ -257,7 +257,7 @@ msgstr "OAuth2 애플리케이션의 클라이언트 ID입니다."
 msgid "The client secret from your OAuth2 application."
 msgstr "OAuth2 애플리케이션의 클라이언트 시크릿입니다."
 
-#: lib/tuist_web/live/account_settings_live.html.heex:187 lib/tuist_web/live/account_settings_live.html.heex:214 lib/tuist_web/live/user_permissions_live.ex:176
+#: lib/tuist_web/live/account_settings_live.html.heex:187 lib/tuist_web/live/account_settings_live.html.heex:214 lib/tuist_web/live/user_permissions_live.ex:166
 #, elixir-autogen, elixir-format
 msgid "Delete organization"
 msgstr "조직 삭제"
@@ -392,7 +392,7 @@ msgstr "초대를 찾을 수 없습니다"
 msgid "Invitation to %{organization_name}"
 msgstr "%{organization_name} 초대"
 
-#: lib/tuist_web/live/members_live.ex:115 lib/tuist_web/live/user_permissions_live.ex:377
+#: lib/tuist_web/live/members_live.ex:115 lib/tuist_web/live/user_permissions_live.ex:375
 #, elixir-autogen, elixir-format
 msgid "Invitations"
 msgstr "초대"
@@ -402,7 +402,7 @@ msgstr "초대"
 msgid "Invite member"
 msgstr "멤버 초대"
 
-#: lib/tuist_web/live/members_live.ex:442 lib/tuist_web/live/user_permissions_live.ex:183
+#: lib/tuist_web/live/members_live.ex:442 lib/tuist_web/live/user_permissions_live.ex:173
 #, elixir-autogen, elixir-format
 msgid "Invite members"
 msgstr "멤버 초대"
@@ -432,7 +432,7 @@ msgstr "역할 관리"
 msgid "Member"
 msgstr "멤버"
 
-#: lib/tuist_web/live/members_live.ex:27 lib/tuist_web/live/members_live.ex:70 lib/tuist_web/live/user_permissions_live.ex:152 lib/tuist_web/live/user_permissions_live.ex:364
+#: lib/tuist_web/live/members_live.ex:27 lib/tuist_web/live/members_live.ex:70 lib/tuist_web/live/user_permissions_live.ex:142 lib/tuist_web/live/user_permissions_live.ex:362
 #, elixir-autogen, elixir-format
 msgid "Members"
 msgstr "멤버"
@@ -622,7 +622,7 @@ msgstr "지역 선택"
 msgid "Self-host your instance of Tuist"
 msgstr "Tuist 인스턴스 자체 호스팅"
 
-#: lib/tuist_web/live/account_settings_live.ex:47 lib/tuist_web/live/account_settings_live.html.heex:3 lib/tuist_web/live/account_tokens_live.html.heex:3 lib/tuist_web/live/authentication_settings_live.html.heex:3 lib/tuist_web/live/integrations_live.html.heex:2 lib/tuist_web/live/organization_ai_settings_live.html.heex:2 lib/tuist_web/live/sandbox_settings_live.html.heex:3 lib/tuist_web/live/vaults_live.ex:95
+#: lib/tuist_web/live/account_settings_live.ex:47 lib/tuist_web/live/account_settings_live.html.heex:3 lib/tuist_web/live/account_tokens_live.html.heex:3 lib/tuist_web/live/audit_log_live.ex:147 lib/tuist_web/live/authentication_settings_live.html.heex:3 lib/tuist_web/live/integrations_live.html.heex:2 lib/tuist_web/live/organization_ai_settings_live.html.heex:2 lib/tuist_web/live/sandbox_settings_live.html.heex:3 lib/tuist_web/live/vaults_live.ex:95
 #, elixir-autogen, elixir-format
 msgid "Settings"
 msgstr "설정"
@@ -777,7 +777,7 @@ msgstr "사용량 기반 가격 정책: 기능별로 사용한 만큼만 지불"
 msgid "Use all Tuist features as long as you stay open source."
 msgstr "오픈 소스를 유지하는 한 모든 Tuist 기능을 사용할 수 있습니다."
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:1125 lib/tuist_web/live/members_live.ex:181 lib/tuist_web/live/members_live.ex:899
+#: lib/tuist_web/live/audit_log_live.ex:132 lib/tuist_web/live/authentication_settings_live.html.heex:1125 lib/tuist_web/live/members_live.ex:181 lib/tuist_web/live/members_live.ex:899
 #, elixir-autogen, elixir-format
 msgid "User"
 msgstr "사용자"
@@ -797,7 +797,7 @@ msgstr "Slack 및 이메일을 통해"
 msgid "Via shared Slack channel"
 msgstr "공유 Slack 채널을 통해"
 
-#: lib/tuist_web/components/workload_identities.ex:319 lib/tuist_web/live/account_settings_live.ex:21 lib/tuist_web/live/account_settings_live.ex:73 lib/tuist_web/live/account_settings_live.ex:267 lib/tuist_web/live/account_token_live.ex:19 lib/tuist_web/live/account_tokens_live.ex:28 lib/tuist_web/live/authentication_settings_live.ex:112 lib/tuist_web/live/billing_live.ex:20 lib/tuist_web/live/cache_live.ex:19 lib/tuist_web/live/images_live.ex:408 lib/tuist_web/live/members_live.ex:20 lib/tuist_web/live/sandbox_settings_live.ex:61 lib/tuist_web/live/user_permissions_live.ex:38 lib/tuist_web/live/vault_live.ex:120 lib/tuist_web/live/vaults_live.ex:20 lib/tuist_web/live/vaults_live.ex:70 lib/tuist_web/live/webhook_event_live.ex:22 lib/tuist_web/live/webhook_live.ex:26 lib/tuist_web/live/webhooks_live.ex:15
+#: lib/tuist_web/components/workload_identities.ex:319 lib/tuist_web/live/account_settings_live.ex:21 lib/tuist_web/live/account_settings_live.ex:73 lib/tuist_web/live/account_settings_live.ex:267 lib/tuist_web/live/account_token_live.ex:19 lib/tuist_web/live/account_tokens_live.ex:28 lib/tuist_web/live/audit_log_live.ex:26 lib/tuist_web/live/authentication_settings_live.ex:112 lib/tuist_web/live/billing_live.ex:20 lib/tuist_web/live/cache_live.ex:19 lib/tuist_web/live/images_live.ex:408 lib/tuist_web/live/members_live.ex:20 lib/tuist_web/live/sandbox_settings_live.ex:61 lib/tuist_web/live/user_permissions_live.ex:40 lib/tuist_web/live/vault_live.ex:120 lib/tuist_web/live/vaults_live.ex:20 lib/tuist_web/live/vaults_live.ex:70 lib/tuist_web/live/webhook_event_live.ex:22 lib/tuist_web/live/webhook_live.ex:26 lib/tuist_web/live/webhooks_live.ex:15
 #, elixir-autogen, elixir-format
 msgid "You are not authorized to perform this action."
 msgstr "이 작업을 수행할 권한이 없습니다."
@@ -967,7 +967,7 @@ msgstr "아래 필드를 구성하기 전에 Okta 관리 대시보드에서 OIDC
 msgid "SSO provider"
 msgstr "SSO 제공자"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:1175 lib/tuist_web/live/user_permissions_live.ex:452 lib/tuist_web/live/webhook_live.html.heex:346
+#: lib/tuist_web/live/authentication_settings_live.html.heex:1175 lib/tuist_web/live/webhook_live.html.heex:346
 #, elixir-autogen, elixir-format
 msgid "Save changes"
 msgstr "변경사항 저장"
@@ -1097,7 +1097,7 @@ msgstr "지금 복사하세요. 이 대화상자를 닫으면 다시 표시되�
 msgid "Copy token"
 msgstr "토큰 복사"
 
-#: lib/tuist_web/live/account_token_live.html.heex:92 lib/tuist_web/live/account_tokens_live.html.heex:286 lib/tuist_web/live/authentication_settings_live.html.heex:1336 lib/tuist_web/live/webhook_live.html.heex:89
+#: lib/tuist_web/live/account_token_live.html.heex:92 lib/tuist_web/live/account_tokens_live.html.heex:286 lib/tuist_web/live/audit_log_live.ex:78 lib/tuist_web/live/authentication_settings_live.html.heex:1336 lib/tuist_web/live/webhook_live.html.heex:89
 #, elixir-autogen, elixir-format
 msgid "Created"
 msgstr "생성됨"
@@ -1328,7 +1328,7 @@ msgstr "엔드포인트 수정"
 msgid "Endpoints"
 msgstr "엔드포인트"
 
-#: lib/tuist_web/components/vault_components.ex:70 lib/tuist_web/components/vault_components.ex:112 lib/tuist_web/live/webhook_live.ex:278 lib/tuist_web/live/webhook_live.html.heex:267
+#: lib/tuist_web/components/vault_components.ex:70 lib/tuist_web/components/vault_components.ex:112 lib/tuist_web/live/audit_log_live.ex:58 lib/tuist_web/live/audit_log_live.ex:182 lib/tuist_web/live/webhook_live.ex:278 lib/tuist_web/live/webhook_live.html.heex:267
 #, elixir-autogen, elixir-format
 msgid "Event"
 msgstr "이벤트"
@@ -1353,7 +1353,7 @@ msgstr "이벤트"
 msgid "Events to listen for"
 msgstr "수신할 이벤트"
 
-#: lib/tuist_web/components/vault_components.ex:94 lib/tuist_web/live/images_live.html.heex:582 lib/tuist_web/live/images_live.html.heex:862 lib/tuist_web/live/webhook_live.html.heex:242
+#: lib/tuist_web/components/vault_components.ex:94 lib/tuist_web/live/audit_log_live.ex:168 lib/tuist_web/live/images_live.html.heex:582 lib/tuist_web/live/images_live.html.heex:862 lib/tuist_web/live/webhook_live.html.heex:242
 #, elixir-autogen, elixir-format
 msgid "Filter"
 msgstr "필터"
@@ -1468,7 +1468,7 @@ msgstr "전송 시간"
 msgid "Signing secret"
 msgstr "서명 시크릿"
 
-#: lib/tuist_web/live/webhook_live.html.heex:369
+#: lib/tuist_web/live/audit_log_live.ex:84 lib/tuist_web/live/webhook_live.html.heex:369
 #, elixir-autogen, elixir-format
 msgid "Signing secret rotated"
 msgstr "서명 시크릿 갱신됨"
@@ -1558,7 +1558,7 @@ msgstr "%{organization_name} Tuist 조직에 추가되었습니다"
 msgid "No invitations found"
 msgstr "초대 없음"
 
-#: lib/tuist_web/live/cache_live.ex:29 lib/tuist_web/live/cache_live.html.heex:3 lib/tuist_web/live/user_permissions_live.ex:158
+#: lib/tuist_web/live/cache_live.ex:29 lib/tuist_web/live/cache_live.html.heex:3 lib/tuist_web/live/user_permissions_live.ex:148
 #, elixir-autogen, elixir-format
 msgid "Cache"
 msgstr "캐시"
@@ -1688,7 +1688,7 @@ msgstr "자격 증명 무효화"
 msgid "Run your own cache nodes. Generate a credential they authenticate with, and they register themselves so the CLI can reach them directly."
 msgstr "자체 캐시 노드를 실행하세요. 노드가 인증에 사용할 자격 증명을 생성하면, 노드가 스스로 등록되어 CLI에서 직접 연결할 수 있습니다."
 
-#: lib/tuist_web/components/vault_components.ex:122 lib/tuist_web/live/cache_live.ex:406
+#: lib/tuist_web/components/vault_components.ex:122 lib/tuist_web/live/audit_log_live.ex:92 lib/tuist_web/live/cache_live.ex:406
 #, elixir-autogen, elixir-format
 msgid "Secret"
 msgstr "비밀값"
@@ -2073,12 +2073,12 @@ msgstr "CI, 자동화 등을 위한 범위 지정 토큰을 생성합니다."
 msgid "Token"
 msgstr "토큰"
 
-#: lib/tuist_web/live/account_token_live.html.heex:14
+#: lib/tuist_web/live/account_token_live.html.heex:14 lib/tuist_web/live/audit_log_live.ex:140
 #, elixir-autogen, elixir-format
 msgid "Account token"
 msgstr "계정 토큰"
 
-#: lib/tuist_web/live/account_token_live.html.heex:107 lib/tuist_web/live/user_permissions_live.ex:433
+#: lib/tuist_web/live/account_token_live.html.heex:107 lib/tuist_web/live/user_permissions_live.ex:393
 #, elixir-autogen, elixir-format
 msgid "Permissions"
 msgstr "권한"
@@ -3466,7 +3466,7 @@ msgstr "Tuist는 멤버를 로그인시키기 위해 ID 제공자의 클라이�
 msgid "Until a sign-in with the key succeeds, Tuist keeps your client secret and uses it if your provider rejects the key. After that sign-in, Tuist deletes the secret."
 msgstr "키를 사용한 로그인이 성공할 때까지 Tuist는 클라이언트 시크릿을 보관하며, 제공자가 키를 거부할 경우 이를 사용합니다. 해당 로그인 이후에는 Tuist가 시크릿을 삭제합니다."
 
-#: lib/tuist_web/live/images_live.ex:746 lib/tuist_web/live/images_live.html.heex:497 lib/tuist_web/live/sandbox_settings_live.ex:19 lib/tuist_web/live/user_permissions_live.ex:160
+#: lib/tuist_web/live/images_live.ex:746 lib/tuist_web/live/images_live.html.heex:497 lib/tuist_web/live/sandbox_settings_live.ex:19 lib/tuist_web/live/user_permissions_live.ex:150
 #, elixir-autogen, elixir-format
 msgid "Sandboxes"
 msgstr "샌드박스"
@@ -3486,12 +3486,12 @@ msgstr "멤버당 실행 중인 샌드박스 수"
 msgid "Cap how many sandboxes each member can run at once. Paused sandboxes don't count."
 msgstr "각 멤버가 동시에 실행할 수 있는 샌드박스 수를 제한합니다. 일시 중지된 샌드박스는 포함되지 않습니다."
 
-#: lib/tuist_web/components/vault_components.ex:104 lib/tuist_web/live/images_live.html.heex:605 lib/tuist_web/live/images_live.html.heex:885 lib/tuist_web/live/webhook_live.html.heex:252
+#: lib/tuist_web/components/vault_components.ex:104 lib/tuist_web/live/audit_log_live.ex:178 lib/tuist_web/live/images_live.html.heex:605 lib/tuist_web/live/images_live.html.heex:885 lib/tuist_web/live/webhook_live.html.heex:252
 #, elixir-autogen, elixir-format
 msgid "Clear filters"
 msgstr "필터 초기화"
 
-#: lib/tuist_web/components/vault_components.ex:95 lib/tuist_web/live/images_live.html.heex:583 lib/tuist_web/live/images_live.html.heex:863 lib/tuist_web/live/webhook_live.html.heex:243
+#: lib/tuist_web/components/vault_components.ex:95 lib/tuist_web/live/audit_log_live.ex:169 lib/tuist_web/live/images_live.html.heex:583 lib/tuist_web/live/images_live.html.heex:863 lib/tuist_web/live/webhook_live.html.heex:243
 #, elixir-autogen, elixir-format
 msgid "All filters in use"
 msgstr "모든 필터 사용 중"
@@ -3706,7 +3706,7 @@ msgstr "샌드박스 및 러너에서 빌드할 수 있도록 공개 이미지�
 msgid "Register image"
 msgstr "이미지 등록"
 
-#: lib/tuist_web/live/images_live.html.heex:415
+#: lib/tuist_web/live/audit_log_live.ex:79 lib/tuist_web/live/images_live.html.heex:415
 #, elixir-autogen, elixir-format
 msgid "Registered"
 msgstr "등록됨"
@@ -3766,7 +3766,7 @@ msgstr "새 소스는 현재 소스와 나란히 빌드되며, 빌드가 성공�
 msgid "Update source"
 msgstr "소스 업데이트"
 
-#: lib/tuist_web/live/images_live.ex:606 lib/tuist_web/live/images_live.html.heex:914 lib/tuist_web/live/vault_live.ex:300
+#: lib/tuist_web/live/audit_log_live.ex:80 lib/tuist_web/live/images_live.ex:606 lib/tuist_web/live/images_live.html.heex:914 lib/tuist_web/live/vault_live.ex:300
 #, elixir-autogen, elixir-format
 msgid "Updated"
 msgstr "업데이트됨"
@@ -3973,7 +3973,7 @@ msgstr "실패 원인"
 msgid "%{kind} %{id}"
 msgstr "%{kind} %{id}"
 
-#: lib/tuist_web/live/images_live.html.heex:76
+#: lib/tuist_web/live/audit_log_live.ex:96 lib/tuist_web/live/images_live.html.heex:76
 #, elixir-autogen, elixir-format
 msgid "Image"
 msgstr "이미지"
@@ -4018,13 +4018,7 @@ msgstr "이미지 검색"
 msgid "Optional. Once verified, SCIM can change email addresses within this domain, and add existing users from it."
 msgstr "선택 사항입니다. 인증되면 SCIM은 이 도메인 내의 이메일 주소를 변경하고 기존 사용자를 추가할 수 있습니다."
 
-#: lib/tuist_web/live/user_permissions_live.ex:425
-#, elixir-autogen, elixir-format
-msgid "%{count} unsaved change. Saving affects every member with the User role."
-msgid_plural "%{count} unsaved changes. Saving affects every member with the User role."
-msgstr[0] "%{count}개의 저장되지 않은 변경 사항. User 역할의 모든 멤버에게 영향을 미칩니다."
-
-#: lib/tuist_web/live/user_permissions_live.ex:154
+#: lib/tuist_web/live/user_permissions_live.ex:144
 #, elixir-autogen, elixir-format
 msgid "Access and security"
 msgstr "접근 및 보안"
@@ -4034,7 +4028,7 @@ msgstr "접근 및 보안"
 msgid "Add new projects to the organization."
 msgstr "조직에 새 프로젝트를 추가합니다."
 
-#: lib/tuist_web/live/user_permissions_live.ex:475
+#: lib/tuist_web/live/user_permissions_live.ex:408
 #, elixir-autogen, elixir-format
 msgid "Allowed"
 msgstr "허용됨"
@@ -4044,7 +4038,7 @@ msgstr "허용됨"
 msgid "Cache settings"
 msgstr "캐시 설정"
 
-#: lib/tuist_web/live/user_permissions_live.ex:191
+#: lib/tuist_web/live/user_permissions_live.ex:181
 #, elixir-autogen, elixir-format
 msgid "Change members' roles and remove members."
 msgstr "멤버의 역할을 변경하고 멤버를 제거합니다."
@@ -4069,11 +4063,6 @@ msgstr "설정, 알림 및 저장소 연결을 변경합니다."
 msgid "Change the write policy and custom cache endpoints."
 msgstr "쓰기 정책 및 사용자 정의 캐시 엔드포인트를 변경합니다."
 
-#: lib/tuist_web/live/user_permissions_live.ex:396
-#, elixir-autogen, elixir-format
-msgid "Changes here don't affect members with the Admin or Viewer role."
-msgstr "이 변경 사항은 관리자 또는 뷰어 역할의 멤버에게 영향을 주지 않습니다."
-
 #: lib/tuist_web/live/user_permissions_live.ex:241
 #, elixir-autogen, elixir-format
 msgid "Connect GitHub and other services, and manage webhooks and AI settings."
@@ -4084,7 +4073,7 @@ msgstr "GitHub 및 기타 서비스를 연결하고, 웹훅 및 AI 설정을 관
 msgid "Create and change alert rules."
 msgstr "알림 규칙을 생성하고 변경합니다."
 
-#: lib/tuist_web/live/user_permissions_live.ex:212
+#: lib/tuist_web/live/user_permissions_live.ex:202
 #, elixir-autogen, elixir-format
 msgid "Create and revoke tokens that act for the whole account."
 msgstr "전체 계정에 대한 토큰을 생성하고 해지합니다."
@@ -4109,17 +4098,12 @@ msgstr "번들 및 프리뷰 삭제"
 msgid "Delete projects"
 msgstr "프로젝트 삭제"
 
-#: lib/tuist_web/live/user_permissions_live.ex:444
-#, elixir-autogen, elixir-format
-msgid "Discard"
-msgstr "폐기"
-
-#: lib/tuist_web/live/user_permissions_live.ex:157
+#: lib/tuist_web/live/user_permissions_live.ex:147
 #, elixir-autogen, elixir-format
 msgid "Insights"
 msgstr "인사이트"
 
-#: lib/tuist_web/live/user_permissions_live.ex:155
+#: lib/tuist_web/live/user_permissions_live.ex:145
 #, elixir-autogen, elixir-format
 msgid "Integrations"
 msgstr "통합"
@@ -4129,7 +4113,7 @@ msgstr "통합"
 msgid "Interactive access"
 msgstr "대화형 액세스"
 
-#: lib/tuist_web/live/user_permissions_live.ex:211
+#: lib/tuist_web/live/user_permissions_live.ex:201
 #, elixir-autogen, elixir-format
 msgid "Manage account tokens"
 msgstr "계정 토큰 관리"
@@ -4139,7 +4123,7 @@ msgstr "계정 토큰 관리"
 msgid "Manage alerts"
 msgstr "알림 관리"
 
-#: lib/tuist_web/live/user_permissions_live.ex:197
+#: lib/tuist_web/live/user_permissions_live.ex:187
 #, elixir-autogen, elixir-format
 msgid "Manage billing"
 msgstr "결제 관리"
@@ -4149,12 +4133,12 @@ msgstr "결제 관리"
 msgid "Manage integrations"
 msgstr "통합 관리"
 
-#: lib/tuist_web/live/user_permissions_live.ex:190
+#: lib/tuist_web/live/user_permissions_live.ex:180
 #, elixir-autogen, elixir-format
 msgid "Manage members"
 msgstr "멤버 관리"
 
-#: lib/tuist_web/live/user_permissions_live.ex:169
+#: lib/tuist_web/live/user_permissions_live.ex:159
 #, elixir-autogen, elixir-format
 msgid "Manage organization settings"
 msgstr "조직 설정 관리"
@@ -4174,7 +4158,7 @@ msgstr "러너 관리"
 msgid "Manage sandboxes"
 msgstr "샌드박스 관리"
 
-#: lib/tuist_web/live/user_permissions_live.ex:151
+#: lib/tuist_web/live/user_permissions_live.ex:141
 #, elixir-autogen, elixir-format
 msgid "Organization"
 msgstr "조직"
@@ -4189,12 +4173,12 @@ msgstr "샌드박스 일시 중지, 재개, 아카이브 및 삭제."
 msgid "Permanently delete a project and its data."
 msgstr "프로젝트와 해당 데이터를 영구적으로 삭제합니다."
 
-#: lib/tuist_web/live/user_permissions_live.ex:177
+#: lib/tuist_web/live/user_permissions_live.ex:167
 #, elixir-autogen, elixir-format
 msgid "Permanently delete the organization and everything in it."
 msgstr "조직과 그 안의 모든 것을 영구적으로 삭제합니다."
 
-#: lib/tuist_web/live/user_permissions_live.ex:156
+#: lib/tuist_web/live/user_permissions_live.ex:146
 #, elixir-autogen, elixir-format
 msgid "Projects"
 msgstr "프로젝트"
@@ -4204,17 +4188,17 @@ msgstr "프로젝트"
 msgid "Remove uploaded bundles and previews."
 msgstr "업로드된 번들 및 미리보기를 제거합니다."
 
-#: lib/tuist_web/live/user_permissions_live.ex:170
+#: lib/tuist_web/live/user_permissions_live.ex:160
 #, elixir-autogen, elixir-format
 msgid "Rename the organization and change its general settings."
 msgstr "조직 이름을 변경하고 일반 설정을 수정합니다."
 
-#: lib/tuist_web/live/user_permissions_live.ex:437
+#: lib/tuist_web/live/user_permissions_live.ex:428
 #, elixir-autogen, elixir-format
 msgid "Reset to defaults"
 msgstr "기본값으로 재설정"
 
-#: lib/tuist_web/live/user_permissions_live.ex:159
+#: lib/tuist_web/live/user_permissions_live.ex:149
 #, elixir-autogen, elixir-format
 msgid "Runners"
 msgstr "러너"
@@ -4224,12 +4208,12 @@ msgstr "러너"
 msgid "Sandbox settings"
 msgstr "샌드박스 설정"
 
-#: lib/tuist_web/live/user_permissions_live.ex:184
+#: lib/tuist_web/live/user_permissions_live.ex:174
 #, elixir-autogen, elixir-format
 msgid "See pending invitations, invite people and cancel invitations."
 msgstr "대기 중인 초대장을 확인하고, 사용자를 초대하고, 초대를 취소합니다."
 
-#: lib/tuist_web/live/user_permissions_live.ex:205
+#: lib/tuist_web/live/user_permissions_live.ex:195
 #, elixir-autogen, elixir-format
 msgid "See the account tokens and when they were last used."
 msgstr "계정 토큰과 마지막 사용 시기를 확인합니다."
@@ -4238,16 +4222,6 @@ msgstr "계정 토큰과 마지막 사용 시기를 확인합니다."
 #, elixir-autogen, elixir-format
 msgid "Start sandboxes and run commands in them."
 msgstr "샌드박스를 시작하고 그 안에서 명령을 실행합니다."
-
-#: lib/tuist_web/live/user_permissions_live.ex:393
-#, elixir-autogen, elixir-format
-msgid "These permissions apply only to the User role"
-msgstr "이 권한은 User 역할에만 적용됩니다."
-
-#: lib/tuist_web/live/user_permissions_live.ex:471
-#, elixir-autogen, elixir-format
-msgid "Unsaved"
-msgstr "저장되지 않음"
 
 #: lib/tuist_web/live/user_permissions_live.ex:294
 #, elixir-autogen, elixir-format
@@ -4264,17 +4238,12 @@ msgstr "빌드, 테스트, 실행, 번들, 프리뷰를 업로드하고, 테스�
 msgid "Upload results"
 msgstr "결과 업로드"
 
-#: lib/tuist_web/live/members_live.ex:125 lib/tuist_web/live/user_permissions_live.ex:46 lib/tuist_web/live/user_permissions_live.ex:381
+#: lib/tuist_web/live/members_live.ex:125 lib/tuist_web/live/user_permissions_live.ex:48 lib/tuist_web/live/user_permissions_live.ex:379
 #, elixir-autogen, elixir-format
 msgid "User permissions"
 msgstr "사용자 권한"
 
-#: lib/tuist_web/live/user_permissions_live.ex:100
-#, elixir-autogen, elixir-format
-msgid "User permissions saved. They apply from each member's next request."
-msgstr "사용자 권한이 저장되었습니다. 각 멤버의 다음 요청부터 적용됩니다."
-
-#: lib/tuist_web/live/user_permissions_live.ex:204
+#: lib/tuist_web/live/user_permissions_live.ex:194
 #, elixir-autogen, elixir-format
 msgid "View account tokens"
 msgstr "계정 토큰 보기"
@@ -4304,7 +4273,7 @@ msgstr "이 작업은 되돌릴 수 없습니다. 로그인 정보와 사용자 
 msgid "This organization is the member's own account, so they always administer it."
 msgstr "이 조직은 멤버 본인의 계정이므로 항상 직접 관리합니다."
 
-#: lib/tuist_web/live/user_permissions_live.ex:198
+#: lib/tuist_web/live/user_permissions_live.ex:188
 #, elixir-autogen, elixir-format
 msgid "See the plan and invoices, and change the plan and payment method."
 msgstr "요금제와 청구서를 확인하고, 요금제와 결제 수단을 변경할 수 있습니다."
@@ -4369,7 +4338,7 @@ msgstr "비밀 추가"
 msgid "All projects"
 msgstr "모든 프로젝트"
 
-#: lib/tuist_web/components/vault_components.ex:133
+#: lib/tuist_web/components/vault_components.ex:133 lib/tuist_web/live/audit_log_live.ex:195
 #, elixir-autogen, elixir-format
 msgid "By"
 msgstr "작성자"
@@ -4399,7 +4368,7 @@ msgstr "다시는 표시되지 않습니다."
 msgid "Jobs that are still queued receive it too."
 msgstr "대기열에 있는 작업도 이를 수신합니다."
 
-#: lib/tuist_web/live/user_permissions_live.ex:229
+#: lib/tuist_web/live/user_permissions_live.ex:219
 #, elixir-autogen, elixir-format
 msgid "Manage secrets"
 msgstr "비밀 관리"
@@ -4409,7 +4378,7 @@ msgstr "비밀 관리"
 msgid "New value"
 msgstr "새 값"
 
-#: lib/tuist_web/components/vault_components.ex:150
+#: lib/tuist_web/components/vault_components.ex:150 lib/tuist_web/live/audit_log_live.ex:210
 #, elixir-autogen, elixir-format
 msgid "No activity yet"
 msgstr "아직 활동 없음"
@@ -4469,7 +4438,7 @@ msgstr "프로젝트 선택"
 msgid "The environment variable jobs see."
 msgstr "작업이 참조하는 환경 변수입니다."
 
-#: lib/tuist_web/components/vault_components.ex:141
+#: lib/tuist_web/components/vault_components.ex:141 lib/tuist_web/live/audit_log_live.ex:201
 #, elixir-autogen, elixir-format
 msgid "Time"
 msgstr "시간"
@@ -4484,7 +4453,7 @@ msgstr "값"
 msgid "Value changed"
 msgstr "값 변경됨"
 
-#: lib/tuist_web/live/user_permissions_live.ex:219
+#: lib/tuist_web/live/user_permissions_live.ex:209
 #, elixir-autogen, elixir-format
 msgid "View secrets"
 msgstr "비밀 보기"
@@ -4499,7 +4468,7 @@ msgstr "레지스트리 토큰과 같이 빌드에 필요한 자격 증명을 �
 msgid "Change the value of %{name}"
 msgstr "%{name}의 값 변경"
 
-#: lib/tuist_web/live/user_permissions_live.ex:230
+#: lib/tuist_web/live/user_permissions_live.ex:220
 #, elixir-autogen, elixir-format
 msgid "Change vaults and their secrets, choose what receives them, and reach into jobs that did."
 msgstr "볼트와 비밀을 변경하고, 이를 전달할 대상을 선택하며, 이를 수신한 작업을 확인할 수 있습니다."
@@ -4529,7 +4498,7 @@ msgstr "원격 빌드에 시크릿이 필요한 프로젝트에 볼트를 연결
 msgid "Connect to remote builds"
 msgstr "원격 빌드에 연결"
 
-#: lib/tuist_web/components/vault_components.ex:185
+#: lib/tuist_web/components/vault_components.ex:185 lib/tuist_web/live/audit_log_live.ex:82
 #, elixir-autogen, elixir-format
 msgid "Connected"
 msgstr "연결됨"
@@ -4574,7 +4543,7 @@ msgstr "연결 해제"
 msgid "Disconnect? Jobs that need its secrets will fail."
 msgstr "연결을 해제하시겠습니까? 이 볼트의 시크릿이 필요한 작업은 실패합니다."
 
-#: lib/tuist_web/components/vault_components.ex:186
+#: lib/tuist_web/components/vault_components.ex:186 lib/tuist_web/live/audit_log_live.ex:83
 #, elixir-autogen, elixir-format
 msgid "Disconnected"
 msgstr "연결 해제됨"
@@ -4634,7 +4603,7 @@ msgstr "시크릿 추가됨"
 msgid "Secret deleted"
 msgstr "시크릿 삭제됨"
 
-#: lib/tuist_web/live/user_permissions_live.ex:220
+#: lib/tuist_web/live/user_permissions_live.ex:210
 #, elixir-autogen, elixir-format
 msgid "See the vaults, their secrets' names, what receives them and their activity, never the values."
 msgstr "볼트와 시크릿 이름, 수신 대상 및 활동을 확인할 수 있지만 값은 확인할 수 없습니다."
@@ -4644,7 +4613,7 @@ msgstr "볼트와 시크릿 이름, 수신 대상 및 활동을 확인할 수 �
 msgid "Started by someone who can manage secrets"
 msgstr "시크릿을 관리할 수 있는 사용자가 시작함"
 
-#: lib/tuist_web/components/vault_components.ex:119 lib/tuist_web/live/vault_live.ex:158
+#: lib/tuist_web/components/vault_components.ex:119 lib/tuist_web/live/audit_log_live.ex:91 lib/tuist_web/live/vault_live.ex:158
 #, elixir-autogen, elixir-format
 msgid "Vault"
 msgstr "볼트"
@@ -4674,12 +4643,12 @@ msgstr "볼트"
 msgid "Create, disconnect and delete vaults, and change or delete their secrets. Only someone signed in can add a secret or connect a vault."
 msgstr "볼트를 생성, 연결 해제, 삭제하고 시크릿을 변경하거나 삭제할 수 있습니다. 로그인한 사용자만 시크릿을 추가하거나 볼트를 연결할 수 있습니다."
 
-#: lib/tuist_web/components/vault_components.ex:160
+#: lib/tuist_web/components/vault_components.ex:160 lib/tuist_web/live/audit_log_live.ex:217
 #, elixir-autogen, elixir-format
 msgid "No events found"
 msgstr "이벤트를 찾을 수 없습니다"
 
-#: lib/tuist_web/components/vault_components.ex:161
+#: lib/tuist_web/components/vault_components.ex:161 lib/tuist_web/live/audit_log_live.ex:218
 #, elixir-autogen, elixir-format
 msgid "Try changing or clearing your filters."
 msgstr "필터를 변경하거나 초기화해 보세요."
@@ -4713,3 +4682,108 @@ msgstr "누군가 비밀번호와 잘못된 2단계 인증 코드로 Tuist 계�
 #, elixir-autogen, elixir-format
 msgid "unknown"
 msgstr "알 수 없음"
+
+#: lib/tuist_web/live/audit_log_live.ex:138 lib/tuist_web/live/audit_log_live.ex:139
+#, elixir-autogen, elixir-format
+msgid "Agent"
+msgstr "에이전트"
+
+#: lib/tuist_web/live/audit_log_live.ex:95
+#, elixir-autogen, elixir-format
+msgid "Amp workspace"
+msgstr "Amp 워크스페이스"
+
+#: lib/tuist_web/live/audit_log_live.ex:18 lib/tuist_web/live/audit_log_live.ex:156
+#, elixir-autogen, elixir-format
+msgid "Audit log"
+msgstr "감사 로그"
+
+#: lib/tuist_web/live/audit_log_live.ex:141
+#, elixir-autogen, elixir-format
+msgid "Automatic"
+msgstr "자동"
+
+#: lib/tuist_web/live/audit_log_live.ex:85
+#, elixir-autogen, elixir-format
+msgid "Build requested"
+msgstr "빌드 요청됨"
+
+#: lib/tuist_web/live/audit_log_live.ex:212
+#, elixir-autogen, elixir-format
+msgid "Changes to the account's settings show up here."
+msgstr "계정 설정 변경 사항이 여기에 표시됩니다."
+
+#: lib/tuist_web/live/audit_log_live.ex:136
+#, elixir-autogen, elixir-format
+msgid "Connected app"
+msgstr "연결된 앱"
+
+#: lib/tuist_web/live/audit_log_live.ex:81
+#, elixir-autogen, elixir-format
+msgid "Deleted"
+msgstr "삭제됨"
+
+#: lib/tuist_web/live/audit_log_live.ex:124
+#, elixir-autogen, elixir-format
+msgid "Deleted project"
+msgstr "삭제된 프로젝트"
+
+#: lib/tuist_web/live/audit_log_live.ex:121
+#, elixir-autogen, elixir-format
+msgid "Deleted user"
+msgstr "삭제된 사용자"
+
+#: lib/tuist_web/live/audit_log_live.ex:133
+#, elixir-autogen, elixir-format
+msgid "Project token"
+msgstr "프로젝트 토큰"
+
+#: lib/tuist_web/live/audit_log_live.ex:59 lib/tuist_web/live/audit_log_live.ex:189
+#, elixir-autogen, elixir-format
+msgid "Resource"
+msgstr "리소스"
+
+#: lib/tuist_web/live/audit_log_live.ex:110
+#, elixir-autogen, elixir-format
+msgid "Secret in %{vault}"
+msgstr "%{vault}의 시크릿"
+
+#: lib/tuist_web/live/user_permissions_live.ex:231
+#, elixir-autogen, elixir-format
+msgid "See who changed the account's vaults, webhooks, trust policies, images and connections."
+msgstr "계정의 볼트, 웹훅, 신뢰 정책, 이미지 및 연결 변경 내역을 확인합니다."
+
+#: lib/tuist_web/live/audit_log_live.ex:94
+#, elixir-autogen, elixir-format
+msgid "Trust policy"
+msgstr "신뢰 정책"
+
+#: lib/tuist_web/live/audit_log_live.ex:113
+#, elixir-autogen, elixir-format
+msgid "Vault, all projects"
+msgstr "볼트, 모든 프로젝트"
+
+#: lib/tuist_web/live/audit_log_live.ex:116
+#, elixir-autogen, elixir-format
+msgid "Vault, project %{project}"
+msgstr "볼트, %{project} 프로젝트"
+
+#: lib/tuist_web/live/user_permissions_live.ex:230
+#, elixir-autogen, elixir-format
+msgid "View audit log"
+msgstr "감사 로그 보기"
+
+#: lib/tuist_web/live/audit_log_live.ex:93
+#, elixir-autogen, elixir-format
+msgid "Webhook"
+msgstr "웹훅"
+
+#: lib/tuist_web/live/audit_log_live.ex:158
+#, elixir-autogen, elixir-format
+msgid "Who changed the account's vaults, webhooks, trust policies, images and Amp connections, newest first."
+msgstr "계정의 볼트, 웹훅, 신뢰 정책, 이미지 및 Amp 연결 변경 내역, 최신순."
+
+#: lib/tuist_web/live/user_permissions_live.ex:433
+#, elixir-autogen, elixir-format
+msgid "Reset the User role to its default permissions? This applies to every member with the User role."
+msgstr "사용자 역할을 기본 권한으로 재설정하시겠습니까? 이 변경은 사용자 역할을 가진 모든 멤버에게 적용됩니다."

@@ -22,7 +22,7 @@ La mayoría de las herramientas leen datos de Tuist que el usuario autenticado y
 - **Runners de integración continua**: `create_runner_profile`, `update_runner_profile` (restringir qué trabajos guardan volúmenes de caché descarta los guardados pendientes), `delete_runner_profile`, `register_account_image`, `build_account_image`, `update_account_image`, `delete_account_image`, `delete_runner_volume` (elimina el contenido guardado del volumen) y `run_runner_job_command` (ejecuta un comando en la VM de un trabajo reclamado o en ejecución, excepto en compilaciones remotas que reciben los secretos de la cuenta).
 - **Bóvedas y secretos**: `create_vault`, `delete_vault`, `disconnect_vault`, `set_secret` (cambia el valor de un secreto existente) y `delete_secret`.
 - **Sandboxes**: `update_sandbox_settings`, `create_sandbox`, `pause_sandbox`, `resume_sandbox`, `extend_sandbox`, `archive_sandbox`, `delete_sandbox` (elimina sus discos), `update_sandbox_egress` (a lo que puede acceder un sandbox de Linux), `create_sandbox_egress_policy`, `update_sandbox_egress_policy` y `delete_sandbox_egress_policy`, y, en los dispositivos de un sandbox (hoy en día, los simuladores de iOS de un sandbox de macOS), `create_sandbox_device`, `boot_sandbox_device`, `launch_sandbox_app`, `open_sandbox_url` y `delete_sandbox_device`; los simuladores en la nube, que se ejecutan en Macs que Tuist comparte entre los simuladores de una cuenta: `create_simulator`, `install_simulator_app`, `delete_simulator`, `start_simulator_recording`, `stop_simulator_recording`, `set_simulator_location`, `push_simulator_notification`, `update_simulator_settings`, `set_simulator_status_bar`, `set_simulator_clipboard` y `set_simulator_privacy`.
-- **Feedback**: `report_feedback` (envía un informe sobre una herramienta o un prompt al equipo de Tuist; solo en tuist.dev).
+- **Feedback**: `report_feedback` (envía un informe de error o una solicitud de funcionalidad al equipo de Tuist en tuist.dev con tu aprobación).
 - **IA de la organización**: `save_organization_ai_model`, `remove_organization_ai_model`, `set_organization_ai_default_model`, `save_organization_ai_task_route`, `remove_organization_ai_task_route`, y `remove_organization_ai_provider` (elimina la clave y los modelos del proveedor, y desvincula una organización de Claude vinculada en Anthropic).
 - **Integraciones de agentes**: `connect_amp_workspace` (otorga a los orbs de CI del workspace acceso a la cuenta), `disconnect_amp_workspace`, `connect_claude_environment` (permite que un entorno de Claude Managed Agents ejecute sesiones en sandboxes de Tuist), `set_agent_environment_image` (cambia la imagen con la que arrancan las nuevas sesiones de un entorno Linux) y `connect_devin` (permite que una organización de Devin ejecute sesiones en sandboxes de Tuist).
 
@@ -306,6 +306,8 @@ En los navegadores que admiten [WebMCP](https://webmachinelearning.github.io/web
 - **Las páginas del sitio web y de la documentación** registran las herramientas de documentación y de código fuente (`search_tuist`, `search_tuist_code`, `list_tuist_files` y `read_tuist_file`). No requieren que inicies sesión.
 - **Las páginas del dashboard de una cuenta**, , cuando has iniciado sesión, registran las herramientas de solo lectura de Tuist para esa cuenta. Cada página registra solo las herramientas para lo que muestra, según el sistema de compilación del proyecto: la página de compilaciones de un proyecto de Gradle obtiene las herramientas de compilación de Gradle, sus páginas de tests obtienen las herramientas de tests y cobertura, las páginas de runners obtienen las herramientas de runners y las páginas de sandboxes obtienen las herramientas de sandboxes. Cada página también obtiene las herramientas de documentación, `list_projects` y `get_project`. Las herramientas se ejecutan como el usuario que ha iniciado sesión, por lo que solo acceden a los datos que puedes leer en el dashboard y solo de la cuenta que estás viendo. Cuando pasas a otra página o cuenta, las herramientas se sustituyen por las de esa página.
 
+En tuist.dev, las páginas de organización, incluidas las de facturación y uso, también ofrecen `get_pricing` y `estimate_cost`. En el navegador, solo puedes solicitar una previsión para la organización que estás viendo y necesitas permiso para leer su información de facturación.
+
 Las herramientas que crean, modifican o eliminan datos no están disponibles a través de WebMCP, porque un agente de navegador recibe las herramientas sin que las añadas y lee el contenido que producen las compilaciones y los tests. Conecta un cliente MCP al `/mcp` endpoint para usar esas herramientas.
 
 Si la organización impone el inicio de sesión único, inicia sesión en el dashboard con su proveedor para usar sus herramientas.
@@ -354,13 +356,36 @@ Esta herramienta de solo lectura busca en la documentación de Tuist, [interfaz 
 |------|-------------|---------------------|
 | `search_tuist` | Busca en la documentación pública de Tuist, la referencia de la interfaz de programación de aplicaciones, los lanzamientos de GitHub, las discusiones de la comunidad y los issues de GitHub. Opcionalmente, restringe a un `source` (`docs`, `api_reference`, `releases`, `forum`, `issues`). | `query` |
 
+#### Precios y estimaciones de costos
+
+En `https://tuist.dev/mcp`, la herramienta de solo lectura `get_pricing` devuelve los planes, las tarifas en centavos de dólar, las asignaciones mensuales y los nombres de los medidores que `estimate_cost` acepta. Omite `feature` para obtener el catálogo completo o elige `cache`, `test_insights`, `runner_cache_volumes`, `runners`, `remote_execution`, `sandboxes` o `simulators`.
+
+Para ver el periodo de facturación actual de una organización, llama a `estimate_cost` solo con `{"account_handle": "acme"}`. Necesitas acceso de lectura a la facturación. La respuesta incluye el plan, las fechas del periodo, el gasto estimado hasta el momento (`total_cents`) y la previsión para el periodo completo (`projected_cents`), con un desglose por funcionalidad. Las sandboxes incluyen simuladores y emuladores. Una previsión `null` significa que Tuist aún no puede proyectar el cargo. Air no tiene cargos medidos ni previsiones. Estas estimaciones utilizan las tarifas publicadas antes de los créditos prepago, los descuentos negociados y los impuestos, por lo que pueden diferir de tu factura.
+
+Por ejemplo, para estimar un mes con 150 GB de descargas de caché (40 GB de Tuist Runners) y seis millones de tests superados fuera de Tuist Runners, llama a `estimate_cost` con:
+
+```json
+{
+  "usage": [
+    {"meter": "cache_egress_megabytes", "quantity": 150000, "runner_quantity": 40000},
+    {"meter": "passing_test_cases", "quantity": 6000000}
+  ]
+}
+```
+
+Envía un total por medidor. El tráfico de caché de Tuist Runners cuenta a la mitad, por lo que el ejemplo mide 130 GB. Usa MB decimales para el tráfico de caché y MB-meses para los volúmenes de caché del runner. Para las sandboxes de Linux, incluye tanto las horas de vCPU medidas como las horas de memoria en GiB. Las estimaciones de archivo asumen un almacenamiento constante durante todo el mes. Los medidores inactivos muestran sus tarifas estándar pero no añaden ningún cargo.
+
+El resultado muestra el costo por medidor, los subtotales por funcionalidad y el total mensual en centavos de dólar. Incluye todo el cómputo en una sola llamada: Pro aplica primero los minutos básicos gratuitos de cada plataforma a los runners, y luego a la ejecución remota, las sandboxes y los dispositivos. El tamaño de la máquina afecta la rapidez con la que consumes esos minutos. La estimación usa las tarifas estándar actuales de Pro sin datos de la cuenta, impuestos, pruebas, créditos ni descuentos negociados. No predice si Air admitirá una carga de trabajo ni cotizará un contrato Enterprise.
+
 #### Feedback
 
-Los agentes pueden informar al equipo de Tuist cuando una herramienta o prompt de Tuist no funcionó como esperaban, como un resultado confuso, un error, datos faltantes o una funcionalidad ausente. Se pide a los agentes que sugieran un informe y lo envíen solo una vez que tú estés de acuerdo. Cada informe abre una conversación con el soporte de Tuist, que puede responderte por correo electrónico. Un informe incluye lo que el agente esperaba, lo que sucedió, una sugerencia opcional, tu ID de usuario de Tuist, tu handle y correo electrónico, y las organizaciones a las que perteneces. Los agentes también pueden indicar la cuenta y el proyecto en los que ocurrió el problema, para que el equipo sepa con qué organización hacer seguimiento; solo se aceptan cuentas a las que perteneces. Solo los agentes que han iniciado sesión como usuario de Tuist pueden enviar informes, y cada usuario puede abrir hasta 10 informes por hora. La herramienta solo está disponible en el servidor alojado de Tuist en `https://tuist.dev/mcp`.
+Los agentes pueden reportar un `bug` o `feature_request` sobre cualquier parte de Tuist, incluyendo la CLI, el dashboard, la API y el MCP. Las categorías existentes de MCP siguen funcionando. La herramienta pide al agente que te muestre el informe y espere tu aprobación antes de enviarlo. Cada informe abre una conversación con el soporte de Tuist, que puede responder por correo electrónico.
+
+Los informes incluyen tu ID de usuario de Tuist, handle, correo electrónico y membresías en organizaciones. El agente puede nombrar una cuenta y un proyecto afectados si perteneces a la cuenta. Omite el código fuente, los secretos y los datos personales. Solo los agentes que hayan iniciado sesión como usuario de Tuist en `https://tuist.dev/mcp` pueden enviar informes, hasta 10 por usuario y hora.
 
 | Herramienta | Descripción | Parámetros obligatorios |
 |------|-------------|---------------------|
-| `report_feedback` | Informa de un problema con una herramienta o prompt de Tuist. Opcionalmente, indica el `tool_name`, el `account_handle` y `project_handle` en el que ocurrió, y añade un `suggestion`. | `category`, `expected`, `actual` |
+| `report_feedback` | Describe lo que querías hacer (`intended_outcome`) y su impacto (`why_it_matters`), cada uno opcional con un máximo de 450 caracteres. También puedes proporcionar `suggestion`, `tool_name`, `account_handle` y `project_handle`. | `category`, `expected`, `actual` |
 
 #### Respuestas basadas en el código fuente
 

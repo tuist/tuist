@@ -22,7 +22,7 @@ Tuist 在以下地址托管了一个服务端模型上下文协议端点： `htt
 - **持续集成运行器**: `create_runner_profile`, `update_runner_profile` （缩小保存缓存卷的作业范围会丢弃待保存的内容）， `delete_runner_profile`, `register_account_image`, `build_account_image`, `update_account_image`, `delete_account_image`, `delete_runner_volume`（删除卷的已保存内容），以及 `run_runner_job_command`（在已认领或正在运行的作业的虚拟机中运行命令，接收账户密钥的远程构建除外）。
 - **密钥库与密钥**: `create_vault`, `delete_vault`, `disconnect_vault`, `set_secret`（更改现有密钥的值），以及 `delete_secret`.
 - **沙盒**: `update_sandbox_settings`, `create_sandbox`, `pause_sandbox`, `resume_sandbox`, `extend_sandbox`, `archive_sandbox`, `delete_sandbox`（删除其磁盘）、`update_sandbox_egress`（Linux 沙箱可访问的范围）、`create_sandbox_egress_policy`, `update_sandbox_egress_policy` 和 `delete_sandbox_egress_policy`，以及在沙箱设备上（目前为 macOS 沙箱的 iOS 模拟器），`create_sandbox_device`, `boot_sandbox_device`, `launch_sandbox_app`, `open_sandbox_url` 和 `delete_sandbox_device`；云模拟器，这些模拟器运行在 Tuist 为账户模拟器共享的 Mac 上： `create_simulator`, `install_simulator_app`, `delete_simulator`, `start_simulator_recording`, `stop_simulator_recording`, `set_simulator_location`, `push_simulator_notification`, `update_simulator_settings`, `set_simulator_status_bar`, `set_simulator_clipboard` 和 `set_simulator_privacy`.
-- **反馈**: `report_feedback` （向 Tuist 团队发送有关工具或提示词的报告；仅在 tuist.dev 上可用）
+- **反馈**: `report_feedback`（经你批准后，向 tuist.dev 上的 Tuist 团队发送缺陷报告或功能建议）。
 - **组织 AI**: `save_organization_ai_model`, `remove_organization_ai_model`, `set_organization_ai_default_model`, `save_organization_ai_task_route`, `remove_organization_ai_task_route`，以及 `remove_organization_ai_provider` （删除提供商的密钥和模型，并取消关联 Anthropic 上已链接的 Claude 组织）
 - **智能体集成**: `connect_amp_workspace` （授予工作区的 orbs CI 账户访问权限）， `disconnect_amp_workspace`, `connect_claude_environment`（允许 Claude Managed Agents 环境在 Tuist 沙盒中运行会话）、`set_agent_environment_image`（更改 Linux 环境新会话启动时使用的镜像）以及 `connect_devin`（允许 Devin 组织在 Tuist 沙盒中运行会话）。
 
@@ -306,6 +306,8 @@ Tuist 会衡量客户端在 `/mcp` 上列出和调用工具的频率、查看和
 - **网站和文档页面** 会注册文档和源码工具（`search_tuist`, `search_tuist_code`, `list_tuist_files` 和 `read_tuist_file`）。它们无需你登录。
 - **账户的控制台页面**, 在你登录后，会为该账户注册 Tuist 的只读工具。每个页面仅注册与其显示内容相关的工具，以及项目构建系统的工具：Gradle 项目的构建页面会获取 Gradle 构建工具，测试页面会获取测试和覆盖率工具，运行器页面会获取运行器工具，沙盒页面会获取沙盒工具。每个页面还会获取文档工具， `list_projects` 和 `get_project`。这些工具以登录用户的身份运行，因此它们只能访问你在控制台中可读的数据，且仅限于你正在查看的账户。当你切换到其他页面或账户时，工具会被替换为该页面对应的工具。
 
+在 tuist.dev 上，包含账单和用量的组织页面还提供 `get_pricing` 和 `estimate_cost` 工具。在浏览器中，你只能请求查看当前所在组织的预测数据，且需要具备读取该组织账单信息的权限。
+
 创建、修改或删除数据的工具无法通过 WebMCP 使用，因为浏览器代理会在你未手动添加的情况下接收这些工具，并读取构建和测试生成的内容。请将 MCP 客户端连接到 `/mcp` 端点以使用这些工具。
 
 如果组织强制实施单点登录，请使用其提供商登录控制台以使用其工具。
@@ -354,13 +356,36 @@ tuist auth login --url https://tuist.dev
 |------|-------------|---------------------|
 | `search_tuist` | 搜索公开的 Tuist 文档、API 参考、GitHub 发布版本、社区讨论和 GitHub 议题。可选择限制为单个 `source` (`docs`, `api_reference`, `releases`, `forum`, `issues`). | `query` |
 
+#### 定价与成本估算
+
+在 `https://tuist.dev/mcp` 上，只读工具 `get_pricing` 可返回套餐、以美分计价的费率、月度额度以及 `estimate_cost` 接受的计量项名称。省略 `feature` 参数可获取完整目录，或指定 `cache`, `test_insights`, `runner_cache_volumes`, `runners`, `remote_execution`, `sandboxes` 或 `simulators`.
+
+要查看组织的当前账单周期，请仅使用 `{"account_handle": "acme"}` 调用 `estimate_cost`。你需要具备账单读取权限。响应包含套餐、周期日期、迄今为止的预估花费（`total_cents`）和整个周期的预测（`projected_cents`），并按功能细分。沙盒包括模拟器和仿真器。`null` 预测表示 Tuist 暂时无法预测费用。Air 没有计量费用或预测。这些估算使用的是预付费额度、协商折扣和税费之前的公布费率，因此可能与你的实际账单有所不同。
+
+例如，若要估算某个月的成本，该月包含 150 GB 缓存下载（其中 40 GB 来自 Tuist Runners）以及 Tuist Runners 之外的 600 万次测试通过，请使用以下参数调用 `estimate_cost`：
+
+```json
+{
+  "usage": [
+    {"meter": "cache_egress_megabytes", "quantity": 150000, "runner_quantity": 40000},
+    {"meter": "passing_test_cases", "quantity": 6000000}
+  ]
+}
+```
+
+每个计量项只需发送一个总计值。来自 Tuist Runners 的缓存流量按 50% 计算，因此示例中的计量值为 130 GB。缓存流量请使用十进制 MB，Runner 缓存容量请使用 MB-月。对于 Linux 沙盒，需同时包含计量的 vCPU 小时数和 GiB 小时的内存。归档估算假设整个月的存储量保持不变。未使用的计量项会显示其标准费率，但不会产生额外费用。
+
+结果会给出每个计量项的成本、按功能分类的小计以及以美分计价的月度总计。在一次调用中包含所有计算资源：Pro 会首先将每个平台的免费基准分钟数应用于 Runner，然后是远程执行、沙盒和设备。机器大小会影响你消耗这些分钟数的速度。该估算使用当前的标准 Pro 费率，不包含账户数据、税费、试用、额度或协商折扣。它不会预测 Air 是否会接受工作负载，也不会提供 Enterprise 合同的报价。
+
 #### 反馈
 
-当 Tuist 工具或提示未按预期工作时，例如结果令人困惑、出现错误、数据缺失或功能缺失，代理可以向 Tuist 团队反馈。系统会要求代理建议生成报告，并在你同意后发送。每份报告都会开启与 Tuist 支持团队的对话，他们可能会通过电子邮件回复你。报告内容包括代理的预期、实际发生的情况、可选的建议、你的 Tuist 用户 ID、用户名和电子邮件，以及你所属的组织。代理还可以指明问题发生的账户和项目，以便团队知道该跟进哪个组织；仅接受你所属的账户。只有以 Tuist 用户身份登录的代理才能发送报告，每个用户每小时最多可提交 10 份报告。该工具仅在 Tuist 托管的服务器上可用，地址为 `https://tuist.dev/mcp`.
+代理可以报告有关 Tuist 任何部分的 `bug` 或 `feature_request`，涵盖 CLI、仪表板、API 和 MCP。现有的 MCP 类别依然适用。该工具会要求代理向你展示报告内容，并在发送前等待你的批准。每份报告都会开启一个与 Tuist 支持团队的会话，团队可能会通过电子邮件进行回复。
+
+报告将包含你的 Tuist 用户 ID、用户名、邮箱和组织成员信息。如果你属于该账户，代理可以指定受影响的账户和项目。请勿在报告中包含源代码、密钥和个人数据。只有在 `https://tuist.dev/mcp` 上以 Tuist 用户身份登录的代理才能发送报告，每位用户每小时最多可发送 10 份。
 
 | 工具 | 描述 | 必填参数 |
 |------|-------------|---------------------|
-| `report_feedback` | 报告 Tuist 工具或提示的问题。可选择命名 `tool_name`，该 `account_handle` 和 `project_handle` 和 `suggestion`. | `category`, `expected`, `actual` |
+| `report_feedback` | 描述你想要实现的目标（`intended_outcome`）及其影响（`why_it_matters`），两者均为可选，最多 450 个字符。你还可以提供 `suggestion`, `tool_name`, `account_handle` 和 `project_handle`. | `category`, `expected`, `actual` |
 
 #### 发生的位置，并添加
 

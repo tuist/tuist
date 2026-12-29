@@ -53,7 +53,7 @@ msgstr "Air"
 msgid "All features, no credit card required"
 msgstr "すべての機能、クレジットカード不要"
 
-#: lib/tuist_web/live/members_live.ex:106 lib/tuist_web/live/user_permissions_live.ex:370
+#: lib/tuist_web/live/members_live.ex:106 lib/tuist_web/live/user_permissions_live.ex:368
 #, elixir-autogen, elixir-format
 msgid "All members"
 msgstr "すべてのメンバー"
@@ -73,7 +73,7 @@ msgstr "本当に削除しますか？"
 msgid "Are you sure you want to remove %{name} from this organization?"
 msgstr "本当に %{name} をこの組織から削除しますか？"
 
-#: lib/tuist_web/live/billing_live.ex:83 lib/tuist_web/live/billing_live.html.heex:3 lib/tuist_web/live/user_permissions_live.ex:153
+#: lib/tuist_web/live/billing_live.ex:83 lib/tuist_web/live/billing_live.html.heex:3 lib/tuist_web/live/user_permissions_live.ex:143
 #, elixir-autogen, elixir-format
 msgid "Billing"
 msgstr "請求"
@@ -258,7 +258,7 @@ msgstr "OAuth2アプリケーションのクライアントID。"
 msgid "The client secret from your OAuth2 application."
 msgstr "OAuth2アプリケーションのクライアントシークレット。"
 
-#: lib/tuist_web/live/account_settings_live.html.heex:187 lib/tuist_web/live/account_settings_live.html.heex:214 lib/tuist_web/live/user_permissions_live.ex:176
+#: lib/tuist_web/live/account_settings_live.html.heex:187 lib/tuist_web/live/account_settings_live.html.heex:214 lib/tuist_web/live/user_permissions_live.ex:166
 #, elixir-autogen, elixir-format
 msgid "Delete organization"
 msgstr "組織を削除"
@@ -393,7 +393,7 @@ msgstr "招待が見つかりません"
 msgid "Invitation to %{organization_name}"
 msgstr "%{organization_name}への招待"
 
-#: lib/tuist_web/live/members_live.ex:115 lib/tuist_web/live/user_permissions_live.ex:377
+#: lib/tuist_web/live/members_live.ex:115 lib/tuist_web/live/user_permissions_live.ex:375
 #, elixir-autogen, elixir-format
 msgid "Invitations"
 msgstr "招待"
@@ -403,7 +403,7 @@ msgstr "招待"
 msgid "Invite member"
 msgstr "メンバーを招待"
 
-#: lib/tuist_web/live/members_live.ex:442 lib/tuist_web/live/user_permissions_live.ex:183
+#: lib/tuist_web/live/members_live.ex:442 lib/tuist_web/live/user_permissions_live.ex:173
 #, elixir-autogen, elixir-format
 msgid "Invite members"
 msgstr "メンバーを招待"
@@ -433,7 +433,7 @@ msgstr "ロールを管理"
 msgid "Member"
 msgstr "メンバー"
 
-#: lib/tuist_web/live/members_live.ex:27 lib/tuist_web/live/members_live.ex:70 lib/tuist_web/live/user_permissions_live.ex:152 lib/tuist_web/live/user_permissions_live.ex:364
+#: lib/tuist_web/live/members_live.ex:27 lib/tuist_web/live/members_live.ex:70 lib/tuist_web/live/user_permissions_live.ex:142 lib/tuist_web/live/user_permissions_live.ex:362
 #, elixir-autogen, elixir-format
 msgid "Members"
 msgstr "メンバー"
@@ -623,7 +623,7 @@ msgstr "リージョンを選択"
 msgid "Self-host your instance of Tuist"
 msgstr "Tuistインスタンスをセルフホストする"
 
-#: lib/tuist_web/live/account_settings_live.ex:47 lib/tuist_web/live/account_settings_live.html.heex:3 lib/tuist_web/live/account_tokens_live.html.heex:3 lib/tuist_web/live/authentication_settings_live.html.heex:3 lib/tuist_web/live/integrations_live.html.heex:2 lib/tuist_web/live/organization_ai_settings_live.html.heex:2 lib/tuist_web/live/sandbox_settings_live.html.heex:3 lib/tuist_web/live/vaults_live.ex:95
+#: lib/tuist_web/live/account_settings_live.ex:47 lib/tuist_web/live/account_settings_live.html.heex:3 lib/tuist_web/live/account_tokens_live.html.heex:3 lib/tuist_web/live/audit_log_live.ex:147 lib/tuist_web/live/authentication_settings_live.html.heex:3 lib/tuist_web/live/integrations_live.html.heex:2 lib/tuist_web/live/organization_ai_settings_live.html.heex:2 lib/tuist_web/live/sandbox_settings_live.html.heex:3 lib/tuist_web/live/vaults_live.ex:95
 #, elixir-autogen, elixir-format
 msgid "Settings"
 msgstr "設定"
@@ -778,7 +778,7 @@ msgstr "従量課金: 機能ごとに利用した分だけ課金"
 msgid "Use all Tuist features as long as you stay open source."
 msgstr "オープンソースである限り、Tuistの全機能を利用できます。"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:1125 lib/tuist_web/live/members_live.ex:181 lib/tuist_web/live/members_live.ex:899
+#: lib/tuist_web/live/audit_log_live.ex:132 lib/tuist_web/live/authentication_settings_live.html.heex:1125 lib/tuist_web/live/members_live.ex:181 lib/tuist_web/live/members_live.ex:899
 #, elixir-autogen, elixir-format
 msgid "User"
 msgstr "ユーザー"
@@ -798,7 +798,7 @@ msgstr "Slackとメール経由"
 msgid "Via shared Slack channel"
 msgstr "共有Slackチャンネル経由"
 
-#: lib/tuist_web/components/workload_identities.ex:319 lib/tuist_web/live/account_settings_live.ex:21 lib/tuist_web/live/account_settings_live.ex:73 lib/tuist_web/live/account_settings_live.ex:267 lib/tuist_web/live/account_token_live.ex:19 lib/tuist_web/live/account_tokens_live.ex:28 lib/tuist_web/live/authentication_settings_live.ex:112 lib/tuist_web/live/billing_live.ex:20 lib/tuist_web/live/cache_live.ex:19 lib/tuist_web/live/images_live.ex:408 lib/tuist_web/live/members_live.ex:20 lib/tuist_web/live/sandbox_settings_live.ex:61 lib/tuist_web/live/user_permissions_live.ex:38 lib/tuist_web/live/vault_live.ex:120 lib/tuist_web/live/vaults_live.ex:20 lib/tuist_web/live/vaults_live.ex:70 lib/tuist_web/live/webhook_event_live.ex:22 lib/tuist_web/live/webhook_live.ex:26 lib/tuist_web/live/webhooks_live.ex:15
+#: lib/tuist_web/components/workload_identities.ex:319 lib/tuist_web/live/account_settings_live.ex:21 lib/tuist_web/live/account_settings_live.ex:73 lib/tuist_web/live/account_settings_live.ex:267 lib/tuist_web/live/account_token_live.ex:19 lib/tuist_web/live/account_tokens_live.ex:28 lib/tuist_web/live/audit_log_live.ex:26 lib/tuist_web/live/authentication_settings_live.ex:112 lib/tuist_web/live/billing_live.ex:20 lib/tuist_web/live/cache_live.ex:19 lib/tuist_web/live/images_live.ex:408 lib/tuist_web/live/members_live.ex:20 lib/tuist_web/live/sandbox_settings_live.ex:61 lib/tuist_web/live/user_permissions_live.ex:40 lib/tuist_web/live/vault_live.ex:120 lib/tuist_web/live/vaults_live.ex:20 lib/tuist_web/live/vaults_live.ex:70 lib/tuist_web/live/webhook_event_live.ex:22 lib/tuist_web/live/webhook_live.ex:26 lib/tuist_web/live/webhooks_live.ex:15
 #, elixir-autogen, elixir-format
 msgid "You are not authorized to perform this action."
 msgstr "このアクションを実行する権限がありません。"
@@ -968,7 +968,7 @@ msgstr "以下のフィールドを設定する前に、Okta管理ダッシュ�
 msgid "SSO provider"
 msgstr "SSOプロバイダー"
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:1175 lib/tuist_web/live/user_permissions_live.ex:452 lib/tuist_web/live/webhook_live.html.heex:346
+#: lib/tuist_web/live/authentication_settings_live.html.heex:1175 lib/tuist_web/live/webhook_live.html.heex:346
 #, elixir-autogen, elixir-format
 msgid "Save changes"
 msgstr "変更を保存"
@@ -1098,7 +1098,7 @@ msgstr "今すぐコピーしてください。このダイアログを閉じる
 msgid "Copy token"
 msgstr "トークンをコピー"
 
-#: lib/tuist_web/live/account_token_live.html.heex:92 lib/tuist_web/live/account_tokens_live.html.heex:286 lib/tuist_web/live/authentication_settings_live.html.heex:1336 lib/tuist_web/live/webhook_live.html.heex:89
+#: lib/tuist_web/live/account_token_live.html.heex:92 lib/tuist_web/live/account_tokens_live.html.heex:286 lib/tuist_web/live/audit_log_live.ex:78 lib/tuist_web/live/authentication_settings_live.html.heex:1336 lib/tuist_web/live/webhook_live.html.heex:89
 #, elixir-autogen, elixir-format
 msgid "Created"
 msgstr "作成"
@@ -1329,7 +1329,7 @@ msgstr "エンドポイントを編集"
 msgid "Endpoints"
 msgstr "エンドポイント"
 
-#: lib/tuist_web/components/vault_components.ex:70 lib/tuist_web/components/vault_components.ex:112 lib/tuist_web/live/webhook_live.ex:278 lib/tuist_web/live/webhook_live.html.heex:267
+#: lib/tuist_web/components/vault_components.ex:70 lib/tuist_web/components/vault_components.ex:112 lib/tuist_web/live/audit_log_live.ex:58 lib/tuist_web/live/audit_log_live.ex:182 lib/tuist_web/live/webhook_live.ex:278 lib/tuist_web/live/webhook_live.html.heex:267
 #, elixir-autogen, elixir-format
 msgid "Event"
 msgstr "イベント"
@@ -1354,7 +1354,7 @@ msgstr "イベント"
 msgid "Events to listen for"
 msgstr "リッスンするイベント"
 
-#: lib/tuist_web/components/vault_components.ex:94 lib/tuist_web/live/images_live.html.heex:582 lib/tuist_web/live/images_live.html.heex:862 lib/tuist_web/live/webhook_live.html.heex:242
+#: lib/tuist_web/components/vault_components.ex:94 lib/tuist_web/live/audit_log_live.ex:168 lib/tuist_web/live/images_live.html.heex:582 lib/tuist_web/live/images_live.html.heex:862 lib/tuist_web/live/webhook_live.html.heex:242
 #, elixir-autogen, elixir-format
 msgid "Filter"
 msgstr "フィルター"
@@ -1469,7 +1469,7 @@ msgstr "送信日時"
 msgid "Signing secret"
 msgstr "署名シークレット"
 
-#: lib/tuist_web/live/webhook_live.html.heex:369
+#: lib/tuist_web/live/audit_log_live.ex:84 lib/tuist_web/live/webhook_live.html.heex:369
 #, elixir-autogen, elixir-format
 msgid "Signing secret rotated"
 msgstr "署名シークレットがローテーションされました"
@@ -1559,7 +1559,7 @@ msgstr "%{organization_name} Tuist組織に追加されました"
 msgid "No invitations found"
 msgstr "招待が見つかりません"
 
-#: lib/tuist_web/live/cache_live.ex:29 lib/tuist_web/live/cache_live.html.heex:3 lib/tuist_web/live/user_permissions_live.ex:158
+#: lib/tuist_web/live/cache_live.ex:29 lib/tuist_web/live/cache_live.html.heex:3 lib/tuist_web/live/user_permissions_live.ex:148
 #, elixir-autogen, elixir-format
 msgid "Cache"
 msgstr "キャッシュ"
@@ -1689,7 +1689,7 @@ msgstr "認証情報を無効にする"
 msgid "Run your own cache nodes. Generate a credential they authenticate with, and they register themselves so the CLI can reach them directly."
 msgstr "独自のキャッシュノードを運用できます。ノードが認証に使用する認証情報を生成すると、ノードが自動的に登録され、CLIから直接接続できるようになります。"
 
-#: lib/tuist_web/components/vault_components.ex:122 lib/tuist_web/live/cache_live.ex:406
+#: lib/tuist_web/components/vault_components.ex:122 lib/tuist_web/live/audit_log_live.ex:92 lib/tuist_web/live/cache_live.ex:406
 #, elixir-autogen, elixir-format
 msgid "Secret"
 msgstr "シークレット"
@@ -2074,12 +2074,12 @@ msgstr "CI、自動化などのためのスコープ付きトークンを作成�
 msgid "Token"
 msgstr "トークン"
 
-#: lib/tuist_web/live/account_token_live.html.heex:14
+#: lib/tuist_web/live/account_token_live.html.heex:14 lib/tuist_web/live/audit_log_live.ex:140
 #, elixir-autogen, elixir-format
 msgid "Account token"
 msgstr "アカウントトークン"
 
-#: lib/tuist_web/live/account_token_live.html.heex:107 lib/tuist_web/live/user_permissions_live.ex:433
+#: lib/tuist_web/live/account_token_live.html.heex:107 lib/tuist_web/live/user_permissions_live.ex:393
 #, elixir-autogen, elixir-format
 msgid "Permissions"
 msgstr "権限"
@@ -3467,7 +3467,7 @@ msgstr "Tuist はメンバーのサインインに使用する ID プロバイ�
 msgid "Until a sign-in with the key succeeds, Tuist keeps your client secret and uses it if your provider rejects the key. After that sign-in, Tuist deletes the secret."
 msgstr "鍵によるサインインが成功するまで、Tuist はクライアントシークレットを保持し、プロバイダーが鍵を拒否した場合はそれを使用します。サインインが成功した後、Tuist はシークレットを削除します。"
 
-#: lib/tuist_web/live/images_live.ex:746 lib/tuist_web/live/images_live.html.heex:497 lib/tuist_web/live/sandbox_settings_live.ex:19 lib/tuist_web/live/user_permissions_live.ex:160
+#: lib/tuist_web/live/images_live.ex:746 lib/tuist_web/live/images_live.html.heex:497 lib/tuist_web/live/sandbox_settings_live.ex:19 lib/tuist_web/live/user_permissions_live.ex:150
 #, elixir-autogen, elixir-format
 msgid "Sandboxes"
 msgstr "サンドボックス"
@@ -3487,12 +3487,12 @@ msgstr "メンバーごとの実行中サンドボックス数"
 msgid "Cap how many sandboxes each member can run at once. Paused sandboxes don't count."
 msgstr "各メンバーが同時に実行できるサンドボックス数の上限を設定します。一時停止中のサンドボックスはカウントされません。"
 
-#: lib/tuist_web/components/vault_components.ex:104 lib/tuist_web/live/images_live.html.heex:605 lib/tuist_web/live/images_live.html.heex:885 lib/tuist_web/live/webhook_live.html.heex:252
+#: lib/tuist_web/components/vault_components.ex:104 lib/tuist_web/live/audit_log_live.ex:178 lib/tuist_web/live/images_live.html.heex:605 lib/tuist_web/live/images_live.html.heex:885 lib/tuist_web/live/webhook_live.html.heex:252
 #, elixir-autogen, elixir-format
 msgid "Clear filters"
 msgstr "フィルターをクリア"
 
-#: lib/tuist_web/components/vault_components.ex:95 lib/tuist_web/live/images_live.html.heex:583 lib/tuist_web/live/images_live.html.heex:863 lib/tuist_web/live/webhook_live.html.heex:243
+#: lib/tuist_web/components/vault_components.ex:95 lib/tuist_web/live/audit_log_live.ex:169 lib/tuist_web/live/images_live.html.heex:583 lib/tuist_web/live/images_live.html.heex:863 lib/tuist_web/live/webhook_live.html.heex:243
 #, elixir-autogen, elixir-format
 msgid "All filters in use"
 msgstr "すべてのフィルターが適用中"
@@ -3707,7 +3707,7 @@ msgstr "サンドボックスやランナー向けにパブリックイメージ
 msgid "Register image"
 msgstr "イメージを登録"
 
-#: lib/tuist_web/live/images_live.html.heex:415
+#: lib/tuist_web/live/audit_log_live.ex:79 lib/tuist_web/live/images_live.html.heex:415
 #, elixir-autogen, elixir-format
 msgid "Registered"
 msgstr "登録済み"
@@ -3767,7 +3767,7 @@ msgstr "新しいソースは現在のソースと並行してビルドされ、
 msgid "Update source"
 msgstr "ソースを更新"
 
-#: lib/tuist_web/live/images_live.ex:606 lib/tuist_web/live/images_live.html.heex:914 lib/tuist_web/live/vault_live.ex:300
+#: lib/tuist_web/live/audit_log_live.ex:80 lib/tuist_web/live/images_live.ex:606 lib/tuist_web/live/images_live.html.heex:914 lib/tuist_web/live/vault_live.ex:300
 #, elixir-autogen, elixir-format
 msgid "Updated"
 msgstr "更新済み"
@@ -3974,7 +3974,7 @@ msgstr "失敗した理由"
 msgid "%{kind} %{id}"
 msgstr "%{kind} %{id}"
 
-#: lib/tuist_web/live/images_live.html.heex:76
+#: lib/tuist_web/live/audit_log_live.ex:96 lib/tuist_web/live/images_live.html.heex:76
 #, elixir-autogen, elixir-format
 msgid "Image"
 msgstr "イメージ"
@@ -4019,13 +4019,7 @@ msgstr "画像を検索"
 msgid "Optional. Once verified, SCIM can change email addresses within this domain, and add existing users from it."
 msgstr "任意です。確認後、SCIMはこのドメイン内のメールアドレスを変更し、既存のユーザーを追加できます。"
 
-#: lib/tuist_web/live/user_permissions_live.ex:425
-#, elixir-autogen, elixir-format
-msgid "%{count} unsaved change. Saving affects every member with the User role."
-msgid_plural "%{count} unsaved changes. Saving affects every member with the User role."
-msgstr[0] "%{count}件の未保存の変更があります。保存すると、Userロールのすべてのメンバーに反映されます。"
-
-#: lib/tuist_web/live/user_permissions_live.ex:154
+#: lib/tuist_web/live/user_permissions_live.ex:144
 #, elixir-autogen, elixir-format
 msgid "Access and security"
 msgstr "アクセスとセキュリティ"
@@ -4035,7 +4029,7 @@ msgstr "アクセスとセキュリティ"
 msgid "Add new projects to the organization."
 msgstr "組織に新しいプロジェクトを追加します。"
 
-#: lib/tuist_web/live/user_permissions_live.ex:475
+#: lib/tuist_web/live/user_permissions_live.ex:408
 #, elixir-autogen, elixir-format
 msgid "Allowed"
 msgstr "許可"
@@ -4045,7 +4039,7 @@ msgstr "許可"
 msgid "Cache settings"
 msgstr "キャッシュ設定"
 
-#: lib/tuist_web/live/user_permissions_live.ex:191
+#: lib/tuist_web/live/user_permissions_live.ex:181
 #, elixir-autogen, elixir-format
 msgid "Change members' roles and remove members."
 msgstr "メンバーのロールを変更し、メンバーを削除します。"
@@ -4070,11 +4064,6 @@ msgstr "設定、通知、リポジトリ接続を変更します。"
 msgid "Change the write policy and custom cache endpoints."
 msgstr "書き込みポリシーとカスタムキャッシュエンドポイントを変更します。"
 
-#: lib/tuist_web/live/user_permissions_live.ex:396
-#, elixir-autogen, elixir-format
-msgid "Changes here don't affect members with the Admin or Viewer role."
-msgstr "ここへの変更は、管理者または閲覧者ロールのメンバーには影響しません。"
-
 #: lib/tuist_web/live/user_permissions_live.ex:241
 #, elixir-autogen, elixir-format
 msgid "Connect GitHub and other services, and manage webhooks and AI settings."
@@ -4085,7 +4074,7 @@ msgstr "GitHubやその他のサービスを接続し、WebhookとAI設定を管
 msgid "Create and change alert rules."
 msgstr "アラートルールを作成・変更します。"
 
-#: lib/tuist_web/live/user_permissions_live.ex:212
+#: lib/tuist_web/live/user_permissions_live.ex:202
 #, elixir-autogen, elixir-format
 msgid "Create and revoke tokens that act for the whole account."
 msgstr "アカウント全体で有効なトークンを作成・失効します。"
@@ -4110,17 +4099,12 @@ msgstr "バンドルとプレビューの削除"
 msgid "Delete projects"
 msgstr "プロジェクトの削除"
 
-#: lib/tuist_web/live/user_permissions_live.ex:444
-#, elixir-autogen, elixir-format
-msgid "Discard"
-msgstr "破棄"
-
-#: lib/tuist_web/live/user_permissions_live.ex:157
+#: lib/tuist_web/live/user_permissions_live.ex:147
 #, elixir-autogen, elixir-format
 msgid "Insights"
 msgstr "インサイト"
 
-#: lib/tuist_web/live/user_permissions_live.ex:155
+#: lib/tuist_web/live/user_permissions_live.ex:145
 #, elixir-autogen, elixir-format
 msgid "Integrations"
 msgstr "インテグレーション"
@@ -4130,7 +4114,7 @@ msgstr "インテグレーション"
 msgid "Interactive access"
 msgstr "インタラクティブアクセス"
 
-#: lib/tuist_web/live/user_permissions_live.ex:211
+#: lib/tuist_web/live/user_permissions_live.ex:201
 #, elixir-autogen, elixir-format
 msgid "Manage account tokens"
 msgstr "アカウントトークンの管理"
@@ -4140,7 +4124,7 @@ msgstr "アカウントトークンの管理"
 msgid "Manage alerts"
 msgstr "アラートの管理"
 
-#: lib/tuist_web/live/user_permissions_live.ex:197
+#: lib/tuist_web/live/user_permissions_live.ex:187
 #, elixir-autogen, elixir-format
 msgid "Manage billing"
 msgstr "請求の管理"
@@ -4150,12 +4134,12 @@ msgstr "請求の管理"
 msgid "Manage integrations"
 msgstr "連携の管理"
 
-#: lib/tuist_web/live/user_permissions_live.ex:190
+#: lib/tuist_web/live/user_permissions_live.ex:180
 #, elixir-autogen, elixir-format
 msgid "Manage members"
 msgstr "メンバーの管理"
 
-#: lib/tuist_web/live/user_permissions_live.ex:169
+#: lib/tuist_web/live/user_permissions_live.ex:159
 #, elixir-autogen, elixir-format
 msgid "Manage organization settings"
 msgstr "組織設定の管理"
@@ -4175,7 +4159,7 @@ msgstr "ランナーの管理"
 msgid "Manage sandboxes"
 msgstr "サンドボックスの管理"
 
-#: lib/tuist_web/live/user_permissions_live.ex:151
+#: lib/tuist_web/live/user_permissions_live.ex:141
 #, elixir-autogen, elixir-format
 msgid "Organization"
 msgstr "組織"
@@ -4190,12 +4174,12 @@ msgstr "サンドボックスの一時停止、再開、アーカイブ、削除
 msgid "Permanently delete a project and its data."
 msgstr "プロジェクトとそのデータを完全に削除します。"
 
-#: lib/tuist_web/live/user_permissions_live.ex:177
+#: lib/tuist_web/live/user_permissions_live.ex:167
 #, elixir-autogen, elixir-format
 msgid "Permanently delete the organization and everything in it."
 msgstr "組織とその中のすべてを完全に削除します。"
 
-#: lib/tuist_web/live/user_permissions_live.ex:156
+#: lib/tuist_web/live/user_permissions_live.ex:146
 #, elixir-autogen, elixir-format
 msgid "Projects"
 msgstr "プロジェクト"
@@ -4205,17 +4189,17 @@ msgstr "プロジェクト"
 msgid "Remove uploaded bundles and previews."
 msgstr "アップロードされたバンドルとプレビューを削除します。"
 
-#: lib/tuist_web/live/user_permissions_live.ex:170
+#: lib/tuist_web/live/user_permissions_live.ex:160
 #, elixir-autogen, elixir-format
 msgid "Rename the organization and change its general settings."
 msgstr "組織名を変更し、一般設定を変更します。"
 
-#: lib/tuist_web/live/user_permissions_live.ex:437
+#: lib/tuist_web/live/user_permissions_live.ex:428
 #, elixir-autogen, elixir-format
 msgid "Reset to defaults"
 msgstr "デフォルトにリセット"
 
-#: lib/tuist_web/live/user_permissions_live.ex:159
+#: lib/tuist_web/live/user_permissions_live.ex:149
 #, elixir-autogen, elixir-format
 msgid "Runners"
 msgstr "ランナー"
@@ -4225,12 +4209,12 @@ msgstr "ランナー"
 msgid "Sandbox settings"
 msgstr "サンドボックス設定"
 
-#: lib/tuist_web/live/user_permissions_live.ex:184
+#: lib/tuist_web/live/user_permissions_live.ex:174
 #, elixir-autogen, elixir-format
 msgid "See pending invitations, invite people and cancel invitations."
 msgstr "保留中の招待を確認し、ユーザーを招待し、招待をキャンセルします。"
 
-#: lib/tuist_web/live/user_permissions_live.ex:205
+#: lib/tuist_web/live/user_permissions_live.ex:195
 #, elixir-autogen, elixir-format
 msgid "See the account tokens and when they were last used."
 msgstr "アカウントトークンとその最終使用日を確認します。"
@@ -4239,16 +4223,6 @@ msgstr "アカウントトークンとその最終使用日を確認します。
 #, elixir-autogen, elixir-format
 msgid "Start sandboxes and run commands in them."
 msgstr "サンドボックスを起動し、コマンドを実行します。"
-
-#: lib/tuist_web/live/user_permissions_live.ex:393
-#, elixir-autogen, elixir-format
-msgid "These permissions apply only to the User role"
-msgstr "これらの権限はユーザーロールにのみ適用されます"
-
-#: lib/tuist_web/live/user_permissions_live.ex:471
-#, elixir-autogen, elixir-format
-msgid "Unsaved"
-msgstr "未保存"
 
 #: lib/tuist_web/live/user_permissions_live.ex:294
 #, elixir-autogen, elixir-format
@@ -4265,17 +4239,12 @@ msgstr "ビルド、テスト、実行、バンドル、プレビューのアッ
 msgid "Upload results"
 msgstr "結果のアップロード"
 
-#: lib/tuist_web/live/members_live.ex:125 lib/tuist_web/live/user_permissions_live.ex:46 lib/tuist_web/live/user_permissions_live.ex:381
+#: lib/tuist_web/live/members_live.ex:125 lib/tuist_web/live/user_permissions_live.ex:48 lib/tuist_web/live/user_permissions_live.ex:379
 #, elixir-autogen, elixir-format
 msgid "User permissions"
 msgstr "ユーザー権限"
 
-#: lib/tuist_web/live/user_permissions_live.ex:100
-#, elixir-autogen, elixir-format
-msgid "User permissions saved. They apply from each member's next request."
-msgstr "ユーザー権限を保存しました。各メンバーの次のリクエストから適用されます。"
-
-#: lib/tuist_web/live/user_permissions_live.ex:204
+#: lib/tuist_web/live/user_permissions_live.ex:194
 #, elixir-autogen, elixir-format
 msgid "View account tokens"
 msgstr "アカウントトークンの表示"
@@ -4305,7 +4274,7 @@ msgstr "この操作は取り消せません。サインイン情報とユーザ
 msgid "This organization is the member's own account, so they always administer it."
 msgstr "この組織はメンバー自身のアカウントであるため、常にそのメンバーが管理します。"
 
-#: lib/tuist_web/live/user_permissions_live.ex:198
+#: lib/tuist_web/live/user_permissions_live.ex:188
 #, elixir-autogen, elixir-format
 msgid "See the plan and invoices, and change the plan and payment method."
 msgstr "プランと請求書を確認し、プランおよび支払い方法を変更します。"
@@ -4370,7 +4339,7 @@ msgstr "シークレットを追加"
 msgid "All projects"
 msgstr "すべてのプロジェクト"
 
-#: lib/tuist_web/components/vault_components.ex:133
+#: lib/tuist_web/components/vault_components.ex:133 lib/tuist_web/live/audit_log_live.ex:195
 #, elixir-autogen, elixir-format
 msgid "By"
 msgstr "作成者"
@@ -4400,7 +4369,7 @@ msgstr "これは再度表示されません。"
 msgid "Jobs that are still queued receive it too."
 msgstr "キューに待機中のジョブもこれを受け取ります。"
 
-#: lib/tuist_web/live/user_permissions_live.ex:229
+#: lib/tuist_web/live/user_permissions_live.ex:219
 #, elixir-autogen, elixir-format
 msgid "Manage secrets"
 msgstr "シークレットの管理"
@@ -4410,7 +4379,7 @@ msgstr "シークレットの管理"
 msgid "New value"
 msgstr "新しい値"
 
-#: lib/tuist_web/components/vault_components.ex:150
+#: lib/tuist_web/components/vault_components.ex:150 lib/tuist_web/live/audit_log_live.ex:210
 #, elixir-autogen, elixir-format
 msgid "No activity yet"
 msgstr "アクティビティはまだありません"
@@ -4470,7 +4439,7 @@ msgstr "プロジェクトを選択"
 msgid "The environment variable jobs see."
 msgstr "ジョブから参照される環境変数。"
 
-#: lib/tuist_web/components/vault_components.ex:141
+#: lib/tuist_web/components/vault_components.ex:141 lib/tuist_web/live/audit_log_live.ex:201
 #, elixir-autogen, elixir-format
 msgid "Time"
 msgstr "時刻"
@@ -4485,7 +4454,7 @@ msgstr "値"
 msgid "Value changed"
 msgstr "値が変更されました"
 
-#: lib/tuist_web/live/user_permissions_live.ex:219
+#: lib/tuist_web/live/user_permissions_live.ex:209
 #, elixir-autogen, elixir-format
 msgid "View secrets"
 msgstr "シークレットを表示"
@@ -4500,7 +4469,7 @@ msgstr "レジストリトークンなど、ビルドに必要な認証情報を
 msgid "Change the value of %{name}"
 msgstr "%{name}の値を変更"
 
-#: lib/tuist_web/live/user_permissions_live.ex:230
+#: lib/tuist_web/live/user_permissions_live.ex:220
 #, elixir-autogen, elixir-format
 msgid "Change vaults and their secrets, choose what receives them, and reach into jobs that did."
 msgstr "Vaultとそのシークレットを変更し、受け取り先を選択し、それらを受け取ったジョブを確認します。"
@@ -4530,7 +4499,7 @@ msgstr "リモートビルドでシークレットを必要とするプロジェ
 msgid "Connect to remote builds"
 msgstr "リモートビルドに接続"
 
-#: lib/tuist_web/components/vault_components.ex:185
+#: lib/tuist_web/components/vault_components.ex:185 lib/tuist_web/live/audit_log_live.ex:82
 #, elixir-autogen, elixir-format
 msgid "Connected"
 msgstr "接続済み"
@@ -4575,7 +4544,7 @@ msgstr "接続を解除"
 msgid "Disconnect? Jobs that need its secrets will fail."
 msgstr "接続を解除しますか？解除すると、そのシークレットを必要とするジョブは失敗します。"
 
-#: lib/tuist_web/components/vault_components.ex:186
+#: lib/tuist_web/components/vault_components.ex:186 lib/tuist_web/live/audit_log_live.ex:83
 #, elixir-autogen, elixir-format
 msgid "Disconnected"
 msgstr "接続解除済み"
@@ -4635,7 +4604,7 @@ msgstr "シークレットが追加されました"
 msgid "Secret deleted"
 msgstr "シークレットが削除されました"
 
-#: lib/tuist_web/live/user_permissions_live.ex:220
+#: lib/tuist_web/live/user_permissions_live.ex:210
 #, elixir-autogen, elixir-format
 msgid "See the vaults, their secrets' names, what receives them and their activity, never the values."
 msgstr "Vault、そのシークレット名、それらを受け取るもの、およびそのアクティビティを確認できますが、値そのものを見ることはできません。"
@@ -4645,7 +4614,7 @@ msgstr "Vault、そのシークレット名、それらを受け取るもの、�
 msgid "Started by someone who can manage secrets"
 msgstr "シークレットを管理できるユーザーによって開始されました"
 
-#: lib/tuist_web/components/vault_components.ex:119 lib/tuist_web/live/vault_live.ex:158
+#: lib/tuist_web/components/vault_components.ex:119 lib/tuist_web/live/audit_log_live.ex:91 lib/tuist_web/live/vault_live.ex:158
 #, elixir-autogen, elixir-format
 msgid "Vault"
 msgstr "Vault"
@@ -4675,12 +4644,12 @@ msgstr "Vaults"
 msgid "Create, disconnect and delete vaults, and change or delete their secrets. Only someone signed in can add a secret or connect a vault."
 msgstr "Vaultの作成、接続解除、削除、およびシークレットの変更や削除ができます。シークレットの追加やVaultの接続は、サインインしたユーザーのみが行えます。"
 
-#: lib/tuist_web/components/vault_components.ex:160
+#: lib/tuist_web/components/vault_components.ex:160 lib/tuist_web/live/audit_log_live.ex:217
 #, elixir-autogen, elixir-format
 msgid "No events found"
 msgstr "イベントが見つかりません"
 
-#: lib/tuist_web/components/vault_components.ex:161
+#: lib/tuist_web/components/vault_components.ex:161 lib/tuist_web/live/audit_log_live.ex:218
 #, elixir-autogen, elixir-format
 msgid "Try changing or clearing your filters."
 msgstr "フィルターを変更またはクリアしてみてください。"
@@ -4714,3 +4683,108 @@ msgstr "誰かがあなたのパスワードと誤った2要素認証コード�
 #, elixir-autogen, elixir-format
 msgid "unknown"
 msgstr "不明"
+
+#: lib/tuist_web/live/audit_log_live.ex:138 lib/tuist_web/live/audit_log_live.ex:139
+#, elixir-autogen, elixir-format
+msgid "Agent"
+msgstr "エージェント"
+
+#: lib/tuist_web/live/audit_log_live.ex:95
+#, elixir-autogen, elixir-format
+msgid "Amp workspace"
+msgstr "Ampワークスペース"
+
+#: lib/tuist_web/live/audit_log_live.ex:18 lib/tuist_web/live/audit_log_live.ex:156
+#, elixir-autogen, elixir-format
+msgid "Audit log"
+msgstr "監査ログ"
+
+#: lib/tuist_web/live/audit_log_live.ex:141
+#, elixir-autogen, elixir-format
+msgid "Automatic"
+msgstr "自動"
+
+#: lib/tuist_web/live/audit_log_live.ex:85
+#, elixir-autogen, elixir-format
+msgid "Build requested"
+msgstr "ビルドがリクエストされました"
+
+#: lib/tuist_web/live/audit_log_live.ex:212
+#, elixir-autogen, elixir-format
+msgid "Changes to the account's settings show up here."
+msgstr "アカウント設定への変更がここに表示されます。"
+
+#: lib/tuist_web/live/audit_log_live.ex:136
+#, elixir-autogen, elixir-format
+msgid "Connected app"
+msgstr "接続済みアプリ"
+
+#: lib/tuist_web/live/audit_log_live.ex:81
+#, elixir-autogen, elixir-format
+msgid "Deleted"
+msgstr "削除"
+
+#: lib/tuist_web/live/audit_log_live.ex:124
+#, elixir-autogen, elixir-format
+msgid "Deleted project"
+msgstr "削除されたプロジェクト"
+
+#: lib/tuist_web/live/audit_log_live.ex:121
+#, elixir-autogen, elixir-format
+msgid "Deleted user"
+msgstr "削除されたユーザー"
+
+#: lib/tuist_web/live/audit_log_live.ex:133
+#, elixir-autogen, elixir-format
+msgid "Project token"
+msgstr "プロジェクトトークン"
+
+#: lib/tuist_web/live/audit_log_live.ex:59 lib/tuist_web/live/audit_log_live.ex:189
+#, elixir-autogen, elixir-format
+msgid "Resource"
+msgstr "リソース"
+
+#: lib/tuist_web/live/audit_log_live.ex:110
+#, elixir-autogen, elixir-format
+msgid "Secret in %{vault}"
+msgstr "%{vault} のシークレット"
+
+#: lib/tuist_web/live/user_permissions_live.ex:231
+#, elixir-autogen, elixir-format
+msgid "See who changed the account's vaults, webhooks, trust policies, images and connections."
+msgstr "アカウントのボールト、Webhook、トラストポリシー、イメージ、接続の変更者を確認します。"
+
+#: lib/tuist_web/live/audit_log_live.ex:94
+#, elixir-autogen, elixir-format
+msgid "Trust policy"
+msgstr "トラストポリシー"
+
+#: lib/tuist_web/live/audit_log_live.ex:113
+#, elixir-autogen, elixir-format
+msgid "Vault, all projects"
+msgstr "ボールト、全プロジェクト"
+
+#: lib/tuist_web/live/audit_log_live.ex:116
+#, elixir-autogen, elixir-format
+msgid "Vault, project %{project}"
+msgstr "ボールト、プロジェクト %{project}"
+
+#: lib/tuist_web/live/user_permissions_live.ex:230
+#, elixir-autogen, elixir-format
+msgid "View audit log"
+msgstr "監査ログを表示"
+
+#: lib/tuist_web/live/audit_log_live.ex:93
+#, elixir-autogen, elixir-format
+msgid "Webhook"
+msgstr "Webhook"
+
+#: lib/tuist_web/live/audit_log_live.ex:158
+#, elixir-autogen, elixir-format
+msgid "Who changed the account's vaults, webhooks, trust policies, images and Amp connections, newest first."
+msgstr "アカウントのボールト、Webhook、トラストポリシー、イメージ、Amp接続の変更者（新しい順）。"
+
+#: lib/tuist_web/live/user_permissions_live.ex:433
+#, elixir-autogen, elixir-format
+msgid "Reset the User role to its default permissions? This applies to every member with the User role."
+msgstr "Userロールの権限をデフォルトにリセットしますか？Userロールを持つすべてのメンバーに適用されます。"

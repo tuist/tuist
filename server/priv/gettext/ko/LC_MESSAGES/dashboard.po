@@ -62,17 +62,17 @@ msgstr "잘못된 요청"
 msgid "Billing"
 msgstr "결제"
 
-#: lib/tuist_web/components/app_layout_components.ex:73 lib/tuist_web/components/app_layout_components.ex:341 lib/tuist_web/components/dashboard_navigation.ex:203 lib/tuist_web/components/dashboard_search.ex:74
+#: lib/tuist_web/components/app_layout_components.ex:73 lib/tuist_web/components/app_layout_components.ex:341 lib/tuist_web/components/dashboard_navigation.ex:217 lib/tuist_web/components/dashboard_search.ex:74
 #, elixir-autogen, elixir-format
 msgid "Build Runs"
 msgstr "빌드 실행"
 
-#: lib/tuist_web/components/app_layout_components.ex:62 lib/tuist_web/components/app_layout_components.ex:328 lib/tuist_web/components/dashboard_navigation.ex:201 lib/tuist_web/components/dashboard_navigation.ex:369
+#: lib/tuist_web/components/app_layout_components.ex:62 lib/tuist_web/components/app_layout_components.ex:328 lib/tuist_web/components/dashboard_navigation.ex:215 lib/tuist_web/components/dashboard_navigation.ex:383
 #, elixir-autogen, elixir-format
 msgid "Builds"
 msgstr "빌드"
 
-#: lib/tuist_web/components/app_layout_components.ex:500 lib/tuist_web/components/dashboard_navigation.ex:277 lib/tuist_web/components/dashboard_navigation.ex:316
+#: lib/tuist_web/components/app_layout_components.ex:500 lib/tuist_web/components/dashboard_navigation.ex:291 lib/tuist_web/components/dashboard_navigation.ex:330
 #, elixir-autogen, elixir-format
 msgid "Bundles"
 msgstr "번들"
@@ -82,7 +82,7 @@ msgstr "번들"
 msgid "CI"
 msgstr "CI"
 
-#: lib/tuist_web/components/app_layout_components.ex:279 lib/tuist_web/components/dashboard_navigation.ex:259
+#: lib/tuist_web/components/app_layout_components.ex:279 lib/tuist_web/components/dashboard_navigation.ex:273
 #, elixir-autogen, elixir-format
 msgid "Cache Runs"
 msgstr "캐시 실행"
@@ -97,7 +97,7 @@ msgstr "조직 만들기"
 msgid "Download macOS app"
 msgstr "macOS 앱 다운로드"
 
-#: lib/tuist_web/components/app_layout_components.ex:723
+#: lib/tuist_web/components/app_layout_components.ex:734
 #, elixir-autogen, elixir-format
 msgid "Emails"
 msgstr "이메일"
@@ -107,12 +107,12 @@ msgstr "이메일"
 msgid "Error"
 msgstr "오류"
 
-#: lib/tuist_web/components/app_layout_components.ex:738 lib/tuist_web/components/dashboard_navigation.ex:91
+#: lib/tuist_web/components/app_layout_components.ex:749 lib/tuist_web/components/dashboard_navigation.ex:91
 #, elixir-autogen, elixir-format
 msgid "Errors"
 msgstr "오류"
 
-#: lib/tuist_web/components/app_layout_components.ex:716
+#: lib/tuist_web/components/app_layout_components.ex:727
 #, elixir-autogen, elixir-format
 msgid "Flags"
 msgstr "플래그"
@@ -127,12 +127,12 @@ msgstr "시작하기"
 msgid "Go to dashboard"
 msgstr "대시보드로 이동"
 
-#: lib/tuist_web/components/app_layout_components.ex:746 lib/tuist_web/live/ops_account_kura_deployment_live.html.heex:52
+#: lib/tuist_web/components/app_layout_components.ex:757 lib/tuist_web/live/ops_account_kura_deployment_live.html.heex:52
 #, elixir-autogen, elixir-format
 msgid "Grafana"
 msgstr "Grafana"
 
-#: lib/tuist_web/components/app_layout_components.ex:624 lib/tuist_web/components/dashboard_navigation.ex:314
+#: lib/tuist_web/components/app_layout_components.ex:629 lib/tuist_web/components/dashboard_navigation.ex:328
 #, elixir-autogen, elixir-format
 msgid "Integrations"
 msgstr "연동"
@@ -147,7 +147,7 @@ msgstr "잘못된 GitHub 앱 설치입니다. 다시 시도해 주세요."
 msgid "Invalid installation request. Please try again."
 msgstr "잘못된 설치 요청입니다. 다시 시도해 주세요."
 
-#: lib/tuist_web/components/app_layout_components.ex:710 lib/tuist_web/components/dashboard_navigation.ex:40
+#: lib/tuist_web/components/app_layout_components.ex:721 lib/tuist_web/components/dashboard_navigation.ex:40
 #, elixir-autogen, elixir-format
 msgid "Jobs"
 msgstr "작업"
@@ -157,7 +157,7 @@ msgstr "작업"
 msgid "Learn more"
 msgstr "자세히 알아보기"
 
-#: lib/tuist_web/components/app_layout_components.ex:704
+#: lib/tuist_web/components/app_layout_components.ex:715
 #, elixir-autogen, elixir-format
 msgid "LiveDashboard"
 msgstr "LiveDashboard"
@@ -172,7 +172,7 @@ msgstr "로그아웃"
 msgid "Members"
 msgstr "멤버"
 
-#: lib/tuist_web/components/app_layout_components.ex:262 lib/tuist_web/components/dashboard_navigation.ex:257 lib/tuist_web/components/dashboard_navigation.ex:370
+#: lib/tuist_web/components/app_layout_components.ex:262 lib/tuist_web/components/dashboard_navigation.ex:271 lib/tuist_web/components/dashboard_navigation.ex:384
 #, elixir-autogen, elixir-format
 msgid "Module Cache"
 msgstr "모듈 캐시"
@@ -217,7 +217,7 @@ msgstr "이런, 해당 페이지를 찾을 수 없습니다"
 msgid "Operations"
 msgstr "운영"
 
-#: lib/tuist_web/components/app_layout_components.ex:32 lib/tuist_web/components/dashboard_navigation.ex:200 lib/tuist_web/live/ops_database_live.html.heex:8 lib/tuist_web/live/pulse_error_live.ex:151 lib/tuist_web/live/pulse_error_live.ex:167
+#: lib/tuist_web/components/app_layout_components.ex:32 lib/tuist_web/components/dashboard_navigation.ex:214 lib/tuist_web/live/ops_database_live.html.heex:8 lib/tuist_web/live/pulse_error_live.ex:151 lib/tuist_web/live/pulse_error_live.ex:167
 #, elixir-autogen, elixir-format
 msgid "Overview"
 msgstr "개요"
@@ -232,7 +232,7 @@ msgstr "올바른 리소스에 접근하고 있으며 해당 리소스에 대한
 msgid "Prev"
 msgstr "이전"
 
-#: lib/tuist_web/components/app_layout_components.ex:488 lib/tuist_web/components/dashboard_navigation.ex:276 lib/tuist_web/components/dashboard_search.ex:76 lib/tuist_web/controllers/dashboard_search_controller.ex:141
+#: lib/tuist_web/components/app_layout_components.ex:488 lib/tuist_web/components/dashboard_navigation.ex:290 lib/tuist_web/components/dashboard_search.ex:76 lib/tuist_web/controllers/dashboard_search_controller.ex:141
 #, elixir-autogen, elixir-format
 msgid "Previews"
 msgstr "Previews"
@@ -252,12 +252,12 @@ msgstr "프로젝트"
 msgid "Server error"
 msgstr "서버 오류"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:19 lib/tuist_web/components/dashboard_navigation.ex:119 lib/tuist_web/components/dashboard_navigation.ex:306 lib/tuist_web/components/dashboard_navigation.ex:313
+#: lib/tuist_web/components/dashboard_navigation.ex:19 lib/tuist_web/components/dashboard_navigation.ex:121 lib/tuist_web/components/dashboard_navigation.ex:124 lib/tuist_web/components/dashboard_navigation.ex:320 lib/tuist_web/components/dashboard_navigation.ex:327
 #, elixir-autogen, elixir-format
 msgid "Settings"
 msgstr "설정"
 
-#: lib/tuist_web/components/app_layout_components.ex:512 lib/tuist_web/components/dashboard_navigation.ex:382
+#: lib/tuist_web/components/app_layout_components.ex:512 lib/tuist_web/components/dashboard_navigation.ex:396
 #, elixir-autogen, elixir-format
 msgid "Project Settings"
 msgstr "프로젝트 설정"
@@ -277,7 +277,7 @@ msgstr "죄송합니다. 찾으시는 페이지가 존재하지 않거나 이동
 msgid "Sorry, you made too many requests. Please try again later."
 msgstr "죄송합니다. 요청 횟수를 초과했습니다. 나중에 다시 시도해 주세요."
 
-#: lib/tuist_web/components/app_layout_components.ex:730
+#: lib/tuist_web/components/app_layout_components.ex:741
 #, elixir-autogen, elixir-format
 msgid "Storage"
 msgstr "저장소"
@@ -287,17 +287,17 @@ msgstr "저장소"
 msgid "Switch to your preferred theme"
 msgstr "선호 테마로 전환"
 
-#: lib/tuist_web/components/app_layout_components.ex:127 lib/tuist_web/components/app_layout_components.ex:398 lib/tuist_web/components/dashboard_navigation.ex:213 lib/tuist_web/components/dashboard_search.ex:73
+#: lib/tuist_web/components/app_layout_components.ex:127 lib/tuist_web/components/app_layout_components.ex:398 lib/tuist_web/components/dashboard_navigation.ex:227 lib/tuist_web/components/dashboard_search.ex:73
 #, elixir-autogen, elixir-format
 msgid "Test Cases"
 msgstr "테스트 케이스"
 
-#: lib/tuist_web/components/app_layout_components.ex:115 lib/tuist_web/components/app_layout_components.ex:383 lib/tuist_web/components/dashboard_navigation.ex:209 lib/tuist_web/components/dashboard_search.ex:75
+#: lib/tuist_web/components/app_layout_components.ex:115 lib/tuist_web/components/app_layout_components.ex:383 lib/tuist_web/components/dashboard_navigation.ex:223 lib/tuist_web/components/dashboard_search.ex:75
 #, elixir-autogen, elixir-format
 msgid "Test Runs"
 msgstr "테스트 실행"
 
-#: lib/tuist_web/components/app_layout_components.ex:104 lib/tuist_web/components/app_layout_components.ex:370 lib/tuist_web/components/dashboard_navigation.ex:207 lib/tuist_web/components/dashboard_navigation.ex:368
+#: lib/tuist_web/components/app_layout_components.ex:104 lib/tuist_web/components/app_layout_components.ex:370 lib/tuist_web/components/dashboard_navigation.ex:221 lib/tuist_web/components/dashboard_navigation.ex:382
 #, elixir-autogen, elixir-format
 msgid "Tests"
 msgstr "테스트"
@@ -357,7 +357,7 @@ msgstr "요청이 너무 많습니다"
 msgid "Too many requests."
 msgstr "요청이 너무 많습니다."
 
-#: lib/tuist_web/components/app_layout_components.ex:785 lib/tuist_web/components/app_layout_components.ex:823
+#: lib/tuist_web/components/app_layout_components.ex:796 lib/tuist_web/components/app_layout_components.ex:834
 #, elixir-autogen, elixir-format
 msgid "Tuist Icon"
 msgstr "Tuist 아이콘"
@@ -372,7 +372,7 @@ msgstr "권한 없음"
 msgid "Unknown"
 msgstr "알 수 없음"
 
-#: lib/tuist_web/components/app_layout_components.ex:318 lib/tuist_web/components/dashboard_navigation.ex:250
+#: lib/tuist_web/components/app_layout_components.ex:318 lib/tuist_web/components/dashboard_navigation.ex:264
 #, elixir-autogen, elixir-format
 msgid "Xcode Cache"
 msgstr "Xcode 캐시"
@@ -387,7 +387,7 @@ msgstr "이 페이지를 볼 권한이 없습니다"
 msgid "You need to be authenticated to access this page."
 msgstr "이 페이지에 접근하려면 인증이 필요합니다."
 
-#: lib/tuist_web/controllers/user_reauthentication_controller.ex:122 lib/tuist_web/controllers/user_session_controller.ex:47
+#: lib/tuist_web/controllers/user_reauthentication_controller.ex:131 lib/tuist_web/controllers/user_session_controller.ex:47
 #, elixir-autogen, elixir-format
 msgid "You've exceeded the rate limit. Try again later."
 msgstr "요청 한도를 초과했습니다. 나중에 다시 시도하세요."
@@ -412,7 +412,7 @@ msgstr "p90"
 msgid "p99"
 msgstr "p99"
 
-#: lib/tuist_web/components/app_layout_components.ex:166 lib/tuist_web/components/app_layout_components.ex:437 lib/tuist_web/components/dashboard_navigation.ex:214
+#: lib/tuist_web/components/app_layout_components.ex:166 lib/tuist_web/components/app_layout_components.ex:437 lib/tuist_web/components/dashboard_navigation.ex:228
 #, elixir-autogen, elixir-format
 msgid "Flaky Tests"
 msgstr "불안정한 테스트"
@@ -432,17 +432,17 @@ msgstr "문의하기"
 msgid "This is a public dashboard for the %{account_name}/%{project_name} project."
 msgstr "이것은 %{account_name}/%{project_name} 프로젝트의 공개 대시보드입니다."
 
-#: lib/tuist_web/components/app_layout_components.ex:177 lib/tuist_web/components/app_layout_components.ex:448 lib/tuist_web/components/dashboard_navigation.ex:215
+#: lib/tuist_web/components/app_layout_components.ex:177 lib/tuist_web/components/app_layout_components.ex:448 lib/tuist_web/components/dashboard_navigation.ex:229
 #, elixir-autogen, elixir-format
 msgid "Quarantined Tests"
 msgstr "격리된 테스트"
 
-#: lib/tuist_web/components/app_layout_components.ex:291 lib/tuist_web/components/dashboard_navigation.ex:265
+#: lib/tuist_web/components/app_layout_components.ex:291 lib/tuist_web/components/dashboard_navigation.ex:279
 #, elixir-autogen, elixir-format
 msgid "Generations"
 msgstr "생성"
 
-#: lib/tuist_web/components/app_layout_components.ex:479 lib/tuist_web/components/dashboard_navigation.ex:252
+#: lib/tuist_web/components/app_layout_components.ex:479 lib/tuist_web/components/dashboard_navigation.ex:266
 #, elixir-autogen, elixir-format
 msgid "Gradle Cache"
 msgstr "Gradle 캐시"
@@ -452,7 +452,7 @@ msgstr "Gradle 캐시"
 msgid "Create project"
 msgstr "프로젝트 생성"
 
-#: lib/tuist_web/components/app_layout_components.ex:673 lib/tuist_web/components/dashboard_navigation.ex:106 lib/tuist_web/live/bazel_cache_live.ex:24 lib/tuist_web/live/ops_cache_live.html.heex:3
+#: lib/tuist_web/components/app_layout_components.ex:684 lib/tuist_web/components/dashboard_navigation.ex:106 lib/tuist_web/live/bazel_cache_live.ex:24 lib/tuist_web/live/ops_cache_live.html.heex:3
 #, elixir-autogen, elixir-format
 msgid "Cache"
 msgstr "캐시"
@@ -477,7 +477,7 @@ msgstr "인증 실패"
 msgid "Your identity provider denied access. Please ask your organization admin to assign you to the Tuist application."
 msgstr "ID 공급자에서 액세스가 거부되었습니다. 조직 관리자에게 Tuist 애플리케이션 할당을 요청하세요."
 
-#: lib/tuist_web/components/app_layout_components.ex:192 lib/tuist_web/components/app_layout_components.ex:459 lib/tuist_web/components/dashboard_navigation.ex:217
+#: lib/tuist_web/components/app_layout_components.ex:192 lib/tuist_web/components/app_layout_components.ex:459 lib/tuist_web/components/dashboard_navigation.ex:231
 #, elixir-autogen, elixir-format
 msgid "Shards"
 msgstr "샤드"
@@ -582,12 +582,12 @@ msgstr "ID 공급자에서 인증 오류가 반환되었습니다. 다시 시도
 msgid "Dashboard"
 msgstr "대시보드"
 
-#: lib/tuist_web/components/app_layout_components.ex:686 lib/tuist_web/live/ops_accounts_live.ex:19 lib/tuist_web/live/ops_accounts_live.html.heex:3 lib/tuist_web/live/ops_accounts_live.html.heex:5
+#: lib/tuist_web/components/app_layout_components.ex:697 lib/tuist_web/live/ops_accounts_live.ex:19 lib/tuist_web/live/ops_accounts_live.html.heex:3 lib/tuist_web/live/ops_accounts_live.html.heex:5
 #, elixir-autogen, elixir-format
 msgid "Accounts"
 msgstr "계정"
 
-#: lib/tuist_web/components/app_layout_components.ex:643
+#: lib/tuist_web/components/app_layout_components.ex:648
 #, elixir-autogen, elixir-format
 msgid "Authentication"
 msgstr "인증"
@@ -852,7 +852,7 @@ msgstr "이탈리아"
 msgid "Japan"
 msgstr "일본"
 
-#: lib/tuist_web/components/app_layout_components.ex:679 lib/tuist_web/live/ops_account_live.html.heex:25
+#: lib/tuist_web/components/app_layout_components.ex:690 lib/tuist_web/live/ops_account_live.html.heex:25
 #, elixir-autogen, elixir-format
 msgid "Kura"
 msgstr "Kura"
@@ -1222,7 +1222,7 @@ msgstr "GitHub Enterprise Server가 매니페스트를 변환하는 동안 404�
 msgid "GitHub Enterprise Server returned HTTP %{status} when converting the manifest. Check the server logs for the request body and retry."
 msgstr "GitHub Enterprise Server가 매니페스트를 변환하는 동안 HTTP %{status}을(를) 반환했습니다. 서버 로그에서 요청 본문을 확인하고 다시 시도하세요."
 
-#: lib/tuist_web/components/app_layout_components.ex:609
+#: lib/tuist_web/components/app_layout_components.ex:614
 #, elixir-autogen, elixir-format
 msgid "General"
 msgstr "일반"
@@ -1327,7 +1327,7 @@ msgstr "Markdown으로 복사"
 msgid "Could not read the cluster's Backup resources from the Kubernetes API — check the server ServiceAccount's RBAC on postgresql.cnpg.io."
 msgstr "Kubernetes API에서 클러스터의 Backup 리소스를 읽을 수 없습니다 - postgresql.cnpg.io에서 서버 ServiceAccount의 RBAC를 확인하세요."
 
-#: lib/tuist_web/components/app_layout_components.ex:698 lib/tuist_web/live/ops_database_live.html.heex:3 lib/tuist_web/live/ops_database_live.html.heex:58
+#: lib/tuist_web/components/app_layout_components.ex:709 lib/tuist_web/live/ops_database_live.html.heex:3 lib/tuist_web/live/ops_database_live.html.heex:58
 #, elixir-autogen, elixir-format
 msgid "Database"
 msgstr "데이터베이스"
@@ -1702,12 +1702,12 @@ msgstr "쓰기 지연(바이트)"
 msgid "Usage"
 msgstr "사용량"
 
-#: lib/tuist_web/components/app_layout_components.ex:806 lib/tuist_web/components/dashboard_search.ex:93
+#: lib/tuist_web/components/app_layout_components.ex:817 lib/tuist_web/components/dashboard_search.ex:93
 #, elixir-autogen, elixir-format
 msgid "Documentation"
 msgstr "문서"
 
-#: lib/tuist_web/components/app_layout_components.ex:615
+#: lib/tuist_web/components/app_layout_components.ex:620
 #, elixir-autogen, elixir-format
 msgid "Tokens"
 msgstr "토큰"
@@ -2431,12 +2431,12 @@ msgstr "일시적으로 사용 불가"
 msgid "Temporarily unavailable."
 msgstr "일시적으로 사용할 수 없습니다."
 
-#: lib/tuist_web/components/app_layout_components.ex:305 lib/tuist_web/components/dashboard_navigation.ex:271
+#: lib/tuist_web/components/app_layout_components.ex:305 lib/tuist_web/components/dashboard_navigation.ex:285
 #, elixir-autogen, elixir-format
 msgid "Modules"
 msgstr "모듈"
 
-#: lib/tuist_web/components/app_layout_components.ex:352 lib/tuist_web/components/dashboard_navigation.ex:235
+#: lib/tuist_web/components/app_layout_components.ex:352 lib/tuist_web/components/dashboard_navigation.ex:249
 #, elixir-autogen, elixir-format
 msgid "Tasks"
 msgstr "작업"
@@ -2467,7 +2467,7 @@ msgstr[0] "측정 %{count}일 동안 확인됨 (%{bytes} 폐기)."
 msgid "Placement proposes moving this account off its first region, %{from}, to %{to}."
 msgstr "배치는 이 계정을 첫 번째 리전인 %{from}에서 %{to}(으)로 이동할 것을 제안합니다."
 
-#: lib/tuist_web/components/app_layout_components.ex:212 lib/tuist_web/components/dashboard_navigation.ex:240
+#: lib/tuist_web/components/app_layout_components.ex:212 lib/tuist_web/components/dashboard_navigation.ex:254
 #, elixir-autogen, elixir-format
 msgid "Bazel Cache"
 msgstr "Bazel 캐시"
@@ -2569,7 +2569,7 @@ msgstr "PR #%{number}"
 msgid "Your organization hasn't verified a login email domain that matches your email, so single sign-on can't create a Tuist account for you. If you were invited, sign up with the invited email address, accept the invitation, and then sign in with single sign-on to link your account."
 msgstr "조직에서 이메일과 일치하는 로그인 이메일 도메인을 확인하지 않아 싱글 사인온으로 Tuist 계정을 생성할 수 없습니다. 초대를 받은 경우, 초대받은 이메일 주소로 가입한 후 초대를 수락하고, 싱글 사인온으로 로그인하여 계정을 연동하세요."
 
-#: lib/tuist_web/components/app_layout_components.ex:143 lib/tuist_web/components/app_layout_components.ex:414 lib/tuist_web/components/dashboard_navigation.ex:223
+#: lib/tuist_web/components/app_layout_components.ex:143 lib/tuist_web/components/app_layout_components.ex:414 lib/tuist_web/components/dashboard_navigation.ex:237
 #, elixir-autogen, elixir-format
 msgid "Code Coverage"
 msgstr "코드 커버리지"
@@ -2789,7 +2789,7 @@ msgstr "지난 7일"
 msgid "Local"
 msgstr "로컬"
 
-#: lib/tuist_web/components/app_layout_components.ex:254 lib/tuist_web/components/dashboard_navigation.ex:249 lib/tuist_web/live/toolchain_cache_live.ex:189
+#: lib/tuist_web/components/app_layout_components.ex:254 lib/tuist_web/components/dashboard_navigation.ex:263 lib/tuist_web/live/toolchain_cache_live.ex:189
 #, elixir-autogen, elixir-format
 msgid "Mix Cache"
 msgstr "Mix 캐시"
@@ -2869,7 +2869,7 @@ msgstr "성공적인 클라이언트 CAS 업로드 바이트 및 로컬 스냅�
 msgid "This account already has a GitHub App registered for a different GitHub host."
 msgstr "이 계정에는 이미 다른 GitHub 호스트에 등록된 GitHub App이 있습니다."
 
-#: lib/tuist_web/components/app_layout_components.ex:245 lib/tuist_web/components/dashboard_navigation.ex:248 lib/tuist_web/live/toolchain_cache_live.ex:181
+#: lib/tuist_web/components/app_layout_components.ex:245 lib/tuist_web/components/dashboard_navigation.ex:262 lib/tuist_web/live/toolchain_cache_live.ex:181
 #, elixir-autogen, elixir-format
 msgid "Cargo Cache"
 msgstr "Cargo 캐시"
@@ -2924,7 +2924,7 @@ msgstr "풀은 최대 1년 계약 기간에 대해 선불로 지불하는 러너
 msgid "Credit granted per dollar paid: the on-demand price per minute divided by the deal's prepaid price per minute."
 msgstr "지불된 1달러당 부여되는 크레딧: 온디맨드 분당 가격을 계약의 선불 분당 가격으로 나눈 값입니다."
 
-#: lib/tuist_web/components/app_layout_components.ex:659 lib/tuist_web/live/organization_ai_settings_live.ex:15
+#: lib/tuist_web/components/app_layout_components.ex:664 lib/tuist_web/live/organization_ai_settings_live.ex:15
 #, elixir-autogen, elixir-format
 msgid "AI"
 msgstr "AI"
@@ -2959,7 +2959,7 @@ msgstr "로그인 제공업체에서 이메일 주소를 인증한 후 다시 �
 msgid "Your account changed while you were signing in. Please try again."
 msgstr "로그인 중에 계정 정보가 변경되었습니다. 다시 시도해 주세요."
 
-#: lib/tuist_web/components/app_layout_components.ex:155 lib/tuist_web/components/app_layout_components.ex:426 lib/tuist_web/components/dashboard_navigation.ex:229
+#: lib/tuist_web/components/app_layout_components.ex:155 lib/tuist_web/components/app_layout_components.ex:426 lib/tuist_web/components/dashboard_navigation.ex:243
 #, elixir-autogen, elixir-format
 msgid "Test Selection"
 msgstr "테스트 선택"
@@ -2974,42 +2974,42 @@ msgstr "로그"
 msgid "Traces"
 msgstr "트레이스"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:170
+#: lib/tuist_web/components/dashboard_navigation.ex:184
 #, elixir-autogen, elixir-format
 msgid "Account AI"
 msgstr "계정 AI"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:163
+#: lib/tuist_web/components/dashboard_navigation.ex:177
 #, elixir-autogen, elixir-format
 msgid "Account Authentication"
 msgstr "계정 인증"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:149
+#: lib/tuist_web/components/dashboard_navigation.ex:156
 #, elixir-autogen, elixir-format
 msgid "Account Integrations"
 msgstr "계정 통합"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:138
+#: lib/tuist_web/components/dashboard_navigation.ex:145
 #, elixir-autogen, elixir-format
 msgid "Account Settings"
 msgstr "계정 설정"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:143
+#: lib/tuist_web/components/dashboard_navigation.ex:150
 #, elixir-autogen, elixir-format
 msgid "Account Tokens"
 msgstr "계정 토큰"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:136
+#: lib/tuist_web/components/dashboard_navigation.ex:141
 #, elixir-autogen, elixir-format
 msgid "Account: %{name}"
 msgstr "계정: %{name}"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:371 lib/tuist_web/controllers/dashboard_search_controller.ex:143
+#: lib/tuist_web/components/dashboard_navigation.ex:385 lib/tuist_web/controllers/dashboard_search_controller.ex:143
 #, elixir-autogen, elixir-format
 msgid "App previews"
 msgstr "앱 미리보기"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:372
+#: lib/tuist_web/components/dashboard_navigation.ex:386
 #, elixir-autogen, elixir-format
 msgid "App size analysis"
 msgstr "앱 크기 분석"
@@ -3024,7 +3024,7 @@ msgstr "자동화"
 msgid "Back to search"
 msgstr "검색으로 돌아가기"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:362
+#: lib/tuist_web/components/dashboard_navigation.ex:376
 #, elixir-autogen, elixir-format
 msgid "Build and test insights"
 msgstr "빌드 및 테스트 인사이트"
@@ -3034,7 +3034,7 @@ msgstr "빌드 및 테스트 인사이트"
 msgid "Builds and test runs appear when you search by ID or link, or with a filter like is:test-run."
 msgstr "ID나 링크로 검색하거나 is:test-run과 같은 필터를 사용하면 빌드 및 테스트 실행이 표시됩니다."
 
-#: lib/tuist_web/components/dashboard_navigation.ex:391
+#: lib/tuist_web/components/dashboard_navigation.ex:405
 #, elixir-autogen, elixir-format
 msgid "Bundle Settings"
 msgstr "번들 설정"
@@ -3049,32 +3049,32 @@ msgstr "검색 닫기"
 msgid "Commit SHA or prefix"
 msgstr "커밋 SHA 또는 접두사"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:373
+#: lib/tuist_web/components/dashboard_navigation.ex:387
 #, elixir-autogen, elixir-format
 msgid "Compilation cache"
 msgstr "컴파일 캐시"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:366
+#: lib/tuist_web/components/dashboard_navigation.ex:380
 #, elixir-autogen, elixir-format
 msgid "Configure app bundle analysis"
 msgstr "앱 번들 분석 구성"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:365
+#: lib/tuist_web/components/dashboard_navigation.ex:379
 #, elixir-autogen, elixir-format
 msgid "Configure automated project workflows"
 msgstr "자동화된 프로젝트 워크플로 구성"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:364
+#: lib/tuist_web/components/dashboard_navigation.ex:378
 #, elixir-autogen, elixir-format
 msgid "Configure project notifications"
 msgstr "프로젝트 알림 구성"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:151
+#: lib/tuist_web/components/dashboard_navigation.ex:158
 #, elixir-autogen, elixir-format
 msgid "Connect repositories and CI providers"
 msgstr "저장소 및 CI 제공자 연결"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:363
+#: lib/tuist_web/components/dashboard_navigation.ex:377
 #, elixir-autogen, elixir-format
 msgid "Connect this project to a repository"
 msgstr "이 프로젝트를 저장소에 연결"
@@ -3099,17 +3099,17 @@ msgstr "Git 브랜치"
 msgid "Help"
 msgstr "도움말"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:172
+#: lib/tuist_web/components/dashboard_navigation.ex:186
 #, elixir-autogen, elixir-format
 msgid "Manage AI subscriptions and routing"
 msgstr "AI 구독 및 라우팅 관리"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:165
+#: lib/tuist_web/components/dashboard_navigation.ex:179
 #, elixir-autogen, elixir-format
 msgid "Manage SSO, SCIM and sign-in security"
 msgstr "SSO, SCIM 및 로그인 보안 관리"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:145
+#: lib/tuist_web/components/dashboard_navigation.ex:152
 #, elixir-autogen, elixir-format
 msgid "Manage account API keys"
 msgstr "계정 API 키 관리"
@@ -3134,7 +3134,7 @@ msgstr "‘%{query}’에 대한 결과 없음"
 msgid "No results."
 msgstr "결과가 없습니다."
 
-#: lib/tuist_web/components/dashboard_navigation.ex:315
+#: lib/tuist_web/components/dashboard_navigation.ex:329
 #, elixir-autogen, elixir-format
 msgid "Notifications"
 msgstr "알림"
@@ -3149,12 +3149,12 @@ msgstr "%{page}에서 열기…"
 msgid "Pages"
 msgstr "페이지"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:383
+#: lib/tuist_web/components/dashboard_navigation.ex:397
 #, elixir-autogen, elixir-format
 msgid "Project Integrations"
 msgstr "프로젝트 통합"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:385
+#: lib/tuist_web/components/dashboard_navigation.ex:399
 #, elixir-autogen, elixir-format
 msgid "Project Notifications"
 msgstr "프로젝트 알림"
@@ -3164,7 +3164,7 @@ msgstr "프로젝트 알림"
 msgid "Project name"
 msgstr "프로젝트 이름"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:367
+#: lib/tuist_web/components/dashboard_navigation.ex:381
 #, elixir-autogen, elixir-format
 msgid "Project settings"
 msgstr "프로젝트 설정"
@@ -3199,7 +3199,7 @@ msgstr "실행 결과"
 msgid "Search"
 msgstr "검색"
 
-#: lib/tuist_web/components/app_layout_components.ex:833 lib/tuist_web/components/dashboard_search.ex:12 lib/tuist_web/components/dashboard_search.ex:134 lib/tuist_web/components/dashboard_search.ex:150
+#: lib/tuist_web/components/app_layout_components.ex:844 lib/tuist_web/components/dashboard_search.ex:12 lib/tuist_web/components/dashboard_search.ex:134 lib/tuist_web/components/dashboard_search.ex:150
 #, elixir-autogen, elixir-format
 msgid "Search Tuist"
 msgstr "Tuist 검색"
@@ -3249,7 +3249,7 @@ msgstr "결과 유형"
 msgid "to close"
 msgstr "닫기"
 
-#: lib/tuist_web/components/app_layout_components.ex:236 lib/tuist_web/components/dashboard_navigation.ex:243 lib/tuist_web/live/remote_execution_live.ex:39
+#: lib/tuist_web/components/app_layout_components.ex:236 lib/tuist_web/components/dashboard_navigation.ex:257 lib/tuist_web/live/remote_execution_live.ex:39
 #, elixir-autogen, elixir-format
 msgid "Remote execution"
 msgstr "원격 실행"
@@ -3264,7 +3264,7 @@ msgstr "이 계정에는 유료 플랜이 없습니다. 체험판을 취소하�
 msgid "Snapshots"
 msgstr "스냅샷"
 
-#: lib/tuist_web/components/app_layout_components.ex:224 lib/tuist_web/components/dashboard_navigation.ex:241 lib/tuist_web/live/once_cache_live.ex:28
+#: lib/tuist_web/components/app_layout_components.ex:224 lib/tuist_web/components/dashboard_navigation.ex:255 lib/tuist_web/live/once_cache_live.ex:28
 #, elixir-autogen, elixir-format
 msgid "Struo Cache"
 msgstr "Struo 캐시"
@@ -3314,7 +3314,7 @@ msgstr "Linux vCPU 제한"
 msgid "macOS vCPU limit"
 msgstr "macOS vCPU 제한"
 
-#: lib/tuist_web/components/app_layout_components.ex:649
+#: lib/tuist_web/components/app_layout_components.ex:654
 #, elixir-autogen, elixir-format
 msgid "Sandboxes"
 msgstr "샌드박스"
@@ -3349,7 +3349,7 @@ msgstr "이미지"
 msgid "Copy command"
 msgstr "명령어 복사"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:317
+#: lib/tuist_web/components/dashboard_navigation.ex:331
 #, elixir-autogen, elixir-format
 msgid "Test selection"
 msgstr "테스트 선택"
@@ -3364,22 +3364,37 @@ msgstr "샌드박스 한도는 CI와 독립적으로 적용됩니다. Linux 샌�
 msgid "iOS simulator limit"
 msgstr "iOS 시뮬레이터 한도"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:318
+#: lib/tuist_web/components/dashboard_navigation.ex:332
 #, elixir-autogen, elixir-format
 msgid "Code coverage"
 msgstr "코드 커버리지"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:156
+#: lib/tuist_web/components/dashboard_navigation.ex:163
 #, elixir-autogen, elixir-format
 msgid "Account Vaults"
 msgstr "계정 볼트"
 
-#: lib/tuist_web/components/dashboard_navigation.ex:158
+#: lib/tuist_web/components/dashboard_navigation.ex:165
 #, elixir-autogen, elixir-format
 msgid "Manage the vaults that give remote builds their secrets"
 msgstr "원격 빌드에 시크릿을 제공하는 볼트 관리"
 
-#: lib/tuist_web/components/app_layout_components.ex:630
+#: lib/tuist_web/components/app_layout_components.ex:635
 #, elixir-autogen, elixir-format
 msgid "Vaults"
 msgstr "볼트"
+
+#: lib/tuist_web/components/dashboard_navigation.ex:170
+#, elixir-autogen, elixir-format
+msgid "Account Audit Log"
+msgstr "계정 감사 로그"
+
+#: lib/tuist_web/components/app_layout_components.ex:670
+#, elixir-autogen, elixir-format
+msgid "Audit log"
+msgstr "감사 로그"
+
+#: lib/tuist_web/components/dashboard_navigation.ex:172
+#, elixir-autogen, elixir-format
+msgid "See who changed the account's settings"
+msgstr "계정 설정을 변경한 사용자 확인"
