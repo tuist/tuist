@@ -41,6 +41,12 @@ on:
       - .github/scripts/external-secrets-presync*
       - .github/scripts/helm-move-release-objects*
       - .github/scripts/helm-release-size*
+      - .github/scripts/helm-recovery*
+      - .github/scripts/cascade-paths*
+      - .github/scripts/cascade-model.test.mjs
+      - .github/workflows/server-production-stage.yml
+      - .github/workflows/server-canary-stage.yml
+      - infra/mise/tasks/k8s/install-platform.sh
       - .github/scripts/tart-kubelet-rollout-gate*
       - .github/scripts/production-source-guard*
       - .github/scripts/trusted-proxies-preflight*
@@ -72,6 +78,12 @@ on:
       - .github/scripts/external-secrets-presync*
       - .github/scripts/helm-move-release-objects*
       - .github/scripts/helm-release-size*
+      - .github/scripts/helm-recovery*
+      - .github/scripts/cascade-paths*
+      - .github/scripts/cascade-model.test.mjs
+      - .github/workflows/server-production-stage.yml
+      - .github/workflows/server-canary-stage.yml
+      - infra/mise/tasks/k8s/install-platform.sh
       - .github/scripts/tart-kubelet-rollout-gate*
       - .github/scripts/production-source-guard*
       - .github/scripts/trusted-proxies-preflight*
@@ -408,6 +420,14 @@ jobs:
           bash .github/scripts/linux-runner-image-prepare.test.sh
           bash infra/mise/tasks/helm/linux-image-staging.sh
           bash .github/scripts/ghcr-manifest-digest.test.sh
+      - name: Chart selection and interrupted release recovery
+        run: |
+          bash .github/scripts/cascade-paths.test.sh
+          bash .github/scripts/helm-recovery.test.sh
+      - name: Check deployment transitions
+        run: |
+          npm ci --ignore-scripts
+          node --test .github/scripts/cascade-model.test.mjs
       - name: Deploys adopt objects already annotated for their release
         run: bash .github/scripts/helm-adopt-release-objects.test.sh
       - name: Deploys sync their ExternalSecrets before the upgrade
@@ -533,7 +553,7 @@ jobs:
   k3s:
     name: K3s Smoke Install
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
     if: github.repository == 'tuist/tuist' && (github.event.pull_request.draft == false || github.event_name != 'pull_request')
     steps:
       - uses: actions/checkout@v4
@@ -541,6 +561,13 @@ jobs:
         with:
           install: "false"
       - name: Install smoke test tools
-        run: mise -C infra install helm kubectl k3d
-      - name: Smoke test Tuist chart on K3s
-        run: mise -C infra run helm:k3s-smoke
+        run: |
+          mise -C infra install helm kubectl k3d yq jq
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o chainsaw.tar.gz https://github.com/kyverno/chainsaw/releases/download/v0.2.15/chainsaw_linux_amd64.tar.gz
+          echo '295d226c89f126c0a97775d364be149f47a810c8a3f9829ee410583d0c1abe3c  chainsaw.tar.gz' | sha256sum -c -
+          mkdir chainsaw-bin
+          tar -xzf chainsaw.tar.gz -C chainsaw-bin chainsaw
+          echo "$RUNNER_TEMP/chainsaw-bin" >> "$GITHUB_PATH"
+      - name: Smoke install and Chainsaw rollout tests on K3s
+        run: mise -C infra run helm:k3s-smoke --chainsaw

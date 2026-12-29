@@ -221,57 +221,19 @@ KUBECONFIG="$WL_KUBECONFIG" kubectl -n platform delete job \
   -l app.kubernetes.io/name=ingress-nginx,app.kubernetes.io/component=admission-webhook \
   --ignore-not-found --cascade=foreground --timeout=2m || true
 
-HELM_EXTRA_ARGS=()
+admission_ready() {
+  local name=platform-ingress-nginx-admission ca
+  helm status platform --namespace platform >/dev/null 2>&1 || return 1
+  ca=$(kubectl -n platform get secret "$name" -o jsonpath='{.data.ca}') || return 1
+  # Keep missing bundles visible, including an empty last entry.
+  [[ -n $ca ]] && kubectl get validatingwebhookconfiguration "$name" -o json |
+    jq -e --arg ca "$ca" '.webhooks | length > 0 and all(.[]; .clientConfig.caBundle == $ca)' >/dev/null
+}
 
-ADMISSION_SECRETS=(platform-ingress-nginx-admission)
-
-if KUBECONFIG="$WL_KUBECONFIG" helm status platform --namespace platform >/dev/null 2>&1; then
-  HAVE_ALL_ADMISSION_SECRETS=true
-
-  admission_webhook_matches_secret() {
-    local secret="$1"
-    local secret_ca
-    local webhook_cas
-    local ca
-
-    secret_ca="$(
-      KUBECONFIG="$WL_KUBECONFIG" kubectl -n platform get secret "$secret" \
-        -o jsonpath='{.data.ca}' 2>/dev/null || true
-    )"
-    if [ -z "$secret_ca" ]; then
-      return 1
-    fi
-
-    webhook_cas="$(
-      KUBECONFIG="$WL_KUBECONFIG" kubectl get validatingwebhookconfiguration "$secret" \
-        -o jsonpath='{range .webhooks[*]}{.clientConfig.caBundle}{"\n"}{end}' 2>/dev/null || true
-    )"
-    if [ -z "$webhook_cas" ]; then
-      return 1
-    fi
-
-    while IFS= read -r ca; do
-      if [ -z "$ca" ] || [ "$ca" != "$secret_ca" ]; then
-        return 1
-      fi
-    done <<< "$webhook_cas"
-  }
-
-  for secret in "${ADMISSION_SECRETS[@]}"; do
-    if ! KUBECONFIG="$WL_KUBECONFIG" kubectl -n platform get secret "$secret" >/dev/null 2>&1; then
-      HAVE_ALL_ADMISSION_SECRETS=false
-      break
-    fi
-    if ! admission_webhook_matches_secret "$secret"; then
-      log "Admission webhook $secret is missing or has a stale CA bundle; running Helm hooks"
-      HAVE_ALL_ADMISSION_SECRETS=false
-      break
-    fi
-  done
-
-  if [ "$HAVE_ALL_ADMISSION_SECRETS" = true ]; then
-    HELM_EXTRA_ARGS+=(--no-hooks)
-  fi
+if KUBECONFIG="$WL_KUBECONFIG" admission_ready; then
+  HELM_SET_ARGS+=(--no-hooks)
+else
+  log "Admission webhook needs reconciliation; running Helm hooks"
 fi
 
 # Dump platform-namespace state when helm exits non-zero. The caller's
@@ -322,23 +284,9 @@ dump_diagnostics() {
 trap dump_diagnostics EXIT
 
 upgrade_platform() {
-  local cmd=(
-    helm upgrade --install platform "$CHART_PATH"
-    --namespace platform
-    "${HELM_VALUES_ARGS[@]}"
-    "${HELM_SET_ARGS[@]}"
-  )
-  if [ "${#PROXY_SET_ARGS[@]}" -gt 0 ]; then
-    cmd+=("${PROXY_SET_ARGS[@]}")
-  fi
-  if [ "${#HELM_EXTRA_ARGS[@]}" -gt 0 ]; then
-    cmd+=("${HELM_EXTRA_ARGS[@]}")
-  fi
-  cmd+=(
-    --wait
-    --timeout "$HELM_TIMEOUT"
-  )
-  KUBECONFIG="$WL_KUBECONFIG" "${cmd[@]}"
+  KUBECONFIG="$WL_KUBECONFIG" helm upgrade --install platform "$CHART_PATH" \
+    --namespace platform "${HELM_VALUES_ARGS[@]}" "${HELM_SET_ARGS[@]}" \
+    "${PROXY_SET_ARGS[@]}" --wait --timeout "$HELM_TIMEOUT"
 }
 
 upgrade_platform

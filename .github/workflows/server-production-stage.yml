@@ -40,6 +40,9 @@ on:
         required: true
         type: boolean
     outputs:
+      deployed:
+        description: Whether this run deployed production rather than yielding to a newer commit
+        value: ${{ jobs.production.outputs.deployed }}
       macos_line_probes:
         description: JSON array of the macOS catalog lines the deploy moved, for runner-image-line-probes.yml
         value: ${{ jobs.production.outputs.macos_line_probes }}

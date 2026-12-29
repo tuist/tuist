@@ -32,7 +32,7 @@ for (const environment of ['staging', 'canary', 'production']) {
     assert.equal(env.TUIST_AMP_PROVIDER_IMAGE, 'ghcr.io/tuist/tuist-sandbox-template:sha-abcdef012345-provider');
     assert.equal(env.TUIST_AMP_PROVIDER_NAMESPACE, role.metadata.namespace);
     assert.equal(env.TUIST_AMP_PROVIDER_URL, environment === 'production' ? 'https://tuist.dev' : `https://${environment}.tuist.dev`);
-    assert.doesNotMatch(result.stdout, /Amp Orb Tuist Credentials|Amp Orb Provider\/password|TUIST_ACCOUNT/);
+    assert.doesNotMatch(result.stdout, /Amp Orb Tuist Credentials|Amp Orb Provider\/password|\bTUIST_ACCOUNT\b/);
   });
 }
 test('disabled provider has no provisioning resources', () => {

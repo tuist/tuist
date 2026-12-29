@@ -1,0 +1,22 @@
+restartPolicy: Never
+containers:
+  - name: migrate
+    image: tuist-helm-smoke-storage:local
+    imagePullPolicy: Never
+    # The interrupt step must observe a failed dependency check, not just a running Pod.
+    readinessProbe:
+      exec:
+        command: [test, -f, /tmp/waiting]
+      periodSeconds: 1
+    command:
+      - sh
+      - -ec
+      - |
+        until wget -q -T 3 -O - http://clickhouse:8123/ping; do
+          touch /tmp/waiting
+          sleep 2
+        done
+        if [ '{{ .Values.version }}' = fail ]; then
+          echo 'migration failed'
+          exit 42
+        fi

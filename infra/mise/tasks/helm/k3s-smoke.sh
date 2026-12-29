@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 #MISE description="Smoke test the Tuist Helm chart on a disposable K3s cluster"
 #USAGE flag "--render-only" help="Only lint and render the chart without creating a cluster"
+#USAGE flag "--chainsaw" help="Exercise managed rollout and recovery on a new disposable cluster"
 set -euo pipefail
 
 ROOT="$(git rev-parse --show-toplevel)"
@@ -13,6 +14,7 @@ KEEP_CLUSTER="${TUIST_HELM_K3S_KEEP_CLUSTER:-0}"
 USE_CURRENT_CONTEXT="${TUIST_HELM_K3S_USE_CURRENT_CONTEXT:-0}"
 KUBECTL_BIN="${KUBECTL:-kubectl}"
 RENDER_ONLY="${usage_render_only:-false}"
+CHAINSAW="${usage_chainsaw:-false}"
 
 rendered="$(mktemp)"
 cleanup_rendered() {
@@ -30,6 +32,11 @@ echo "Rendered $(wc -l <"$rendered") lines of manifests."
 
 if [[ "$RENDER_ONLY" == "true" ]]; then
     exit 0
+fi
+
+if [[ $CHAINSAW == true && $USE_CURRENT_CONTEXT == 1 ]]; then
+    echo 'Chainsaw requires a fresh disposable k3d cluster.' >&2
+    exit 1
 fi
 
 created_cluster=0
@@ -56,7 +63,7 @@ collect_diagnostics() {
     local exit_code=$?
     rm -f "$rendered"
 
-    if [[ "$exit_code" -ne 0 ]]; then
+    if [[ "$exit_code" -ne 0 && ( $CHAINSAW != true || $created_cluster == 1 ) ]]; then
         if apiserver_ready; then
             "$KUBECTL_BIN" -n "$NAMESPACE" get all,pvc || true
             "$KUBECTL_BIN" -n "$NAMESPACE" get events --sort-by=.lastTimestamp || true
@@ -80,7 +87,8 @@ if [[ "$USE_CURRENT_CONTEXT" != "1" ]]; then
         exit 1
     fi
 
-    if ! k3d cluster list "$CLUSTER" >/dev/null 2>&1; then
+    # Never reuse an existing cluster for the interrupted-upgrade tests.
+    if [[ $CHAINSAW == true ]] || ! k3d cluster list "$CLUSTER" >/dev/null 2>&1; then
         k3d cluster create "$CLUSTER" \
             --servers 1 \
             --agents 0 \
@@ -128,3 +136,8 @@ helm upgrade --install "$RELEASE" "$CHART" \
 "$KUBECTL_BIN" -n "$NAMESPACE" wait --for=condition=complete "job/${RELEASE}-tuist-clickhouse-init" --timeout=240s
 "$KUBECTL_BIN" -n "$NAMESPACE" wait --for=condition=complete "job/${RELEASE}-tuist-object-storage-init" --timeout=240s
 "$KUBECTL_BIN" -n "$NAMESPACE" get pods,jobs,pvc
+
+if [[ $CHAINSAW == true ]]; then
+    export CLICKHOUSE_HOST="${RELEASE}-tuist-clickhouse.${NAMESPACE}.svc.cluster.local"
+    chainsaw test --test-dir "$ROOT/infra/helm/chainsaw" --exec-timeout 150s --assert-timeout 90s
+fi

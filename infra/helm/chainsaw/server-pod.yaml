@@ -1,0 +1,12 @@
+terminationGracePeriodSeconds: 1
+containers:
+  - name: server
+    image: tuist-helm-smoke-storage:local
+    imagePullPolicy: Never
+    command: [sleep, '3600']
+    ports:
+      - {name: https-internal, containerPort: 8443}
+    readinessProbe:
+      exec:
+        command: [sh, -ec, 'test "{{ .Values.version }}" != stalled']
+      periodSeconds: 1

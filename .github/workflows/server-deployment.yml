@@ -135,8 +135,8 @@ on:
         description: JSON array of the macOS catalog lines this deploy moved to an image a host holds, for runner-image-line-probes.yml
         value: ${{ jobs.deploy.outputs.macos_line_probes }}
       deployed:
-        description: Whether this call deployed; false when order_guard found a newer deploy already there
-        value: ${{ jobs.guard_production_source.outputs.proceed }}
+        description: True only when the chart upgrade ran and succeeded
+        value: ${{ jobs.deploy.outputs.deployed || 'false' }}
     inputs:
       build_only:
         description: Build and publish only the server image, without deployment or cluster credentials
@@ -1082,6 +1082,7 @@ jobs:
 
   deploy:
     outputs:
+      deployed: ${{ steps.deploy-chart.outcome == 'success' }}
       linux_runner_image: ${{ steps.deploy-chart.outputs.linux_runner_image }}
       macos_runner_images: ${{ steps.macos-images.outputs.macos_runner_images }}
       macos_line_probes: ${{ steps.line-probes.outputs.macos_line_probes }}
@@ -1727,67 +1728,33 @@ jobs:
           kubectl apply -f "$HELM_CHART_PATH/crds/"
           rm -r "$HELM_CHART_PATH/crds" "$HELM_CHART_PATH/README.md"
       - name: Recover interrupted Helm releases
-        # The xcresult processor release too: its preflight runs on every
-        # deploy, so a processor release left pending would refuse ("another
-        # operation is in progress") every server deploy after it.
         run: |
           set -euo pipefail
-
-          recover_release() {
-            release="$1"
-            status="$(
-              helm status "$release" -n "$NAMESPACE" 2>/dev/null |
-                awk '/^STATUS:/ { print $2 }' ||
-                true
-            )"
+          pending=$(helm list -n "$NAMESPACE" --pending -q \
+            --filter "^${HELM_RELEASE_NAME}(-(xcresult-processor|runner-nodes|rack-nodes|cnpg-cluster))?$")
+          while read -r release; do
+            [[ -n "$release" ]] || continue
+            history=$(helm history "$release" -n "$NAMESPACE" --max 20 -o json)
+            status=$(jq -er 'max_by(.revision).status' <<< "$history")
             case "$status" in
-              pending-install|pending-upgrade|pending-rollback)
-                echo "Release $release is $status; recovering it before upgrading."
-                helm history "$release" -n "$NAMESPACE" --max 20
-
-                deployed_revision="$(
-                  helm history "$release" -n "$NAMESPACE" --max 20 |
-                    awk '$0 ~ /[[:space:]]deployed[[:space:]]/ { revision = $1 } END { print revision }'
-                )"
-
-                if [ -z "$deployed_revision" ]; then
-                  if [ "$release" = "$HELM_RELEASE_NAME" ]; then
-                    echo "No deployed revision found for $release in $NAMESPACE."
-                    exit 1
-                  fi
-                  # An interrupted first install of the processor release.
-                  # Dropping its release records leaves the objects running
-                  # and still annotated for this release, so the upgrade
-                  # below installs it again and adopts them. `helm uninstall`
-                  # would delete them.
-                  echo "No deployed revision found for $release; deleting its release records so the upgrade below installs it again."
-                  kubectl -n "$NAMESPACE" delete secret -l "owner=helm,name=$release"
-                  return
+              pending-install)
+                # Only a satellite's interrupted first install may be retried
+                # from scratch. Keep its objects for adoption, not uninstall.
+                if [[ $release == "$HELM_RELEASE_NAME" ]] || ! jq -e 'length == 1 and .[0].revision == 1' <<< "$history" >/dev/null; then
+                  echo "::error::Cannot safely reset $release in $NAMESPACE"
+                  exit 1
                 fi
-
-                # This is a metadata recovery path, not the real health gate.
-                # An interrupted atomic rollback can leave the latest Helm
-                # revision in pending-rollback even when the last deployed
-                # revision is the only viable base for the next deploy. Waiting
-                # here replays the old manifest's readiness problems and can
-                # strand this recovery step before the current chart gets a
-                # chance to fix them. The following helm upgrade owns the full
-                # --wait/--atomic rollout with richer diagnostics.
-                helm rollback "$release" "$deployed_revision" \
-                  --namespace "$NAMESPACE" --timeout 5m
-
-                helm status "$release" -n "$NAMESPACE"
+                kubectl -n "$NAMESPACE" delete secret -l "owner=helm,name=$release,version=1,status=pending-install"
                 ;;
-              *)
-                echo "Release $release status is ${status:-not-installed}; no recovery needed."
+              pending-upgrade|pending-rollback)
+                # Missing or truncated history is not evidence of a first install.
+                revision=$(jq -er --arg release "$release" \
+                  '[.[] | select(.status == "deployed").revision] | max // error("no deployed revision for \($release)")' <<< "$history")
+                # The following upgrade owns readiness, not the old manifest.
+                helm rollback "$release" "$revision" --namespace "$NAMESPACE" --timeout 5m
                 ;;
             esac
-          }
-
-          recover_release "$HELM_RELEASE_NAME"
-          recover_release "$HELM_RELEASE_NAME-xcresult-processor"
-          recover_release "$HELM_RELEASE_NAME-runner-nodes"
-          recover_release "$HELM_RELEASE_NAME-cnpg-cluster"
+          done <<< "$pending"
       - name: Clean up stale migration Jobs
         # The chart's pre-upgrade migration hook is named
         # `tuist-tuist-server-migrate` (stable across revisions). Any

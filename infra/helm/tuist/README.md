@@ -170,6 +170,16 @@ because booting the production server image requires a Tuist license. It
 validates that K3s accepts the chart resources and can run the embedded
 PostgreSQL, ClickHouse, and MinIO dependencies with its default storage class.
 
+With Chainsaw 0.2.15 on `PATH`, run `mise -C infra run helm:k3s-smoke --chainsaw`
+to include the Helm CI rollout checks. They require a fresh disposable cluster.
+In a separate namespace, Chainsaw uses the managed production server's rollout
+strategy, maximum replica count, Service selectors and migration hook ordering.
+Lightweight Pods replace the licensed server and migration binaries. The test
+withholds access to the smoke ClickHouse service, interrupts Helm, runs the
+deployment workflow's recovery step, then exercises a failed migration, a
+stalled rollout and a healthy replacement. It checks Kubernetes readiness and
+Service endpoints, not application traffic or database schema compatibility.
+
 To validate only the Helm render without creating a cluster:
 
 ```bash

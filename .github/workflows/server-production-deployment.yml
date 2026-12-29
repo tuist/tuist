@@ -130,25 +130,18 @@ jobs:
       # release-train schedule. This pipeline calls kura-release.yml when
       # kura/ changed, and its deploy tail resolves the Kura runtime tag to
       # the newest `kura@` canary in the deployed commit (server-deployment.yml).
-      helm-should-release: ${{ steps.check.outputs.helm-should-release }}
-      helm-next-version: ${{ steps.check.outputs.helm-next-version }}
-      helm-next-version-number: ${{ steps.check.outputs.helm-next-version-number }}
+      # Every image in the cascade must be built or reused together.
+      build-required: >-
+        ${{ steps.deployable.outputs.deployable-changed == 'true' ||
+            steps.check.outputs.runners-controller-should-release == 'true' ||
+            steps.check.outputs.stable-egress-controller-should-release == 'true' ||
+            steps.check.outputs.egress-tree-agent-should-release == 'true' ||
+            steps.check.outputs.capi-scaleway-should-release == 'true' ||
+            steps.check.outputs.xcresult-processor-image-should-release == 'true' ||
+            steps.kura.outputs.kura-changed == 'true' }}
       capi-scaleway-should-release: ${{ steps.check.outputs.capi-scaleway-should-release }}
-      capi-scaleway-next-version: ${{ steps.check.outputs.capi-scaleway-next-version }}
-      capi-scaleway-next-version-number: ${{ steps.check.outputs.capi-scaleway-next-version-number }}
       xcresult-processor-image-should-release: ${{ steps.check.outputs.xcresult-processor-image-should-release }}
-      xcresult-processor-image-next-version: ${{ steps.check.outputs.xcresult-processor-image-next-version }}
       xcresult-processor-image-next-version-number: ${{ steps.check.outputs.xcresult-processor-image-next-version-number }}
-      runners-controller-should-release: ${{ steps.check.outputs.runners-controller-should-release }}
-      runners-controller-next-version: ${{ steps.check.outputs.runners-controller-next-version }}
-      runners-controller-next-version-number: ${{ steps.check.outputs.runners-controller-next-version-number }}
-      stable-egress-controller-should-release: ${{ steps.check.outputs.stable-egress-controller-should-release }}
-      stable-egress-controller-next-version: ${{ steps.check.outputs.stable-egress-controller-next-version }}
-      stable-egress-controller-next-version-number: ${{ steps.check.outputs.stable-egress-controller-next-version-number }}
-      egress-tree-agent-should-release: ${{ steps.check.outputs.egress-tree-agent-should-release }}
-      egress-tree-agent-next-version: ${{ steps.check.outputs.egress-tree-agent-next-version }}
-      egress-tree-agent-next-version-number: ${{ steps.check.outputs.egress-tree-agent-next-version-number }}
-      deployable-changed: ${{ steps.deployable.outputs.deployable-changed }}
       platform-changed: ${{ steps.deployable.outputs.platform-changed }}
       observability-changed: ${{ steps.deployable.outputs.observability-changed }}
       tailscale-operator-changed: ${{ steps.deployable.outputs.tailscale-operator-changed }}
@@ -336,7 +329,8 @@ jobs:
           fi
           # Captured rather than piped into `grep -q`: an early grep exit
           # would SIGPIPE `git diff` and fail the pipeline under pipefail.
-          changed="$(git diff --name-only "$base" "$HEAD_SHA")"
+          # A move out of a chart is also a deletion from that chart.
+          changed="$(git diff --no-renames --name-only "$base" "$HEAD_SHA")"
           # The job that installs a chart in server-deployment.yml, as of a
           # commit. Only that job's own definition counts as an input, so an
           # edit elsewhere in the file does not reinstall every chart.
@@ -356,7 +350,7 @@ jobs:
           }
           # A new stable-egress-controller release changes the image the
           # platform chart pins, and infra/mise.* the Helm the task runs.
-          platform="$(chart_changed 'infra/helm/platform/|infra/helm/rack-cache-gateways/|infra/mise/tasks/k8s/install-platform\.sh$|infra/mise\.(toml|lock)$|infra/stable-egress-controller/' platform-install)"
+          platform="$(chart_changed 'infra/helm/(platform|rack-cache-gateways)/|infra/mise/tasks/k8s/(install-platform|origin-certificate-keys)\.sh$|infra/mise\.(toml|lock)$|infra/stable-egress-controller/' platform-install)"
           observability="$(chart_changed 'infra/helm/k8s-monitoring/(Chart\.|values[^/]*\.yaml$|templates/)' observability-install)"
           tailscale_operator="$(chart_changed 'infra/helm/tailscale-operator/' tailscale-operator-install)"
           charts_changed "$platform" "$observability" "$tailscale_operator"
@@ -367,11 +361,12 @@ jobs:
           echo "docker-cache-changed=$docker_cache" >> "$GITHUB_OUTPUT"
           echo "Docker cache paths changed since $base: $docker_cache"
           echo "Cluster charts changed since $base: platform=$platform observability=$observability tailscale-operator=$tailscale_operator"
-          # Files beside the k8s-monitoring chart (its .helmignore) are in
-          # paths-ignore and never deploy.
+          # A chart cannot install if its change doesn't also start the cascade.
+          if [[ $platform == true || $observability == true || $tailscale_operator == true ]]; then
+            deployable true
+          fi
           deployable_paths="$(printf '%s\n' "$changed" \
-            | grep -vE '^infra/helm/k8s-monitoring/(.*\.md|[^/]*\.(json|sh|py))$' \
-            | grep -E '^(server/|codebase-search/|registry/|tuist_common/|noora/|condukt/|infra/marketing-cache/(worker|routes)\.mjs$|infra/flux/cloudflare-config/marketing-worker\.mjs$|infra/certificate-trust/(policy\.json|pem-store\.sh)$|infra/kura-controller/|infra/sandbox-ports/|infra/sandbox-ssh/|infra/sandbox-image/|infra/amp-orbs/|infra/claude-code-runners/|infra/sandboxd/|infra/runner-cache/(sparse/|go\.mod$)|\.github/scripts/sandbox-(image-version|image-exists|live-image-tag)\.sh$|\.github/scripts/sandboxd-image-version\.sh$|infra/helm/tuist/|infra/helm/(shard-storage|shard-storage-rustfs|cnpg-cluster|xcresult-processor|runner-nodes|rack-nodes)/|infra/helm/platform/|infra/helm/k8s-monitoring/|\.github/workflows/(server-deployment|server-production-deployment|server-production-stage|sandbox-image|sandboxd-image)\.yml)' \
+            | grep -E '^(server/|codebase-search/|registry/|tuist_common/|noora/|condukt/|infra/marketing-cache/(worker|routes)\.mjs$|infra/flux/cloudflare-config/marketing-worker\.mjs$|infra/certificate-trust/(policy\.json|pem-store\.sh)$|infra/kura-controller/|infra/sandbox-ports/|infra/sandbox-ssh/|infra/sandbox-image/|infra/amp-orbs/|infra/claude-code-runners/|infra/sandboxd/|infra/runner-cache/(sparse/|go\.mod$)|\.github/scripts/sandbox-(image-version|image-exists|live-image-tag)\.sh$|\.github/scripts/sandboxd-image-version\.sh$|infra/helm/tuist/|infra/helm/(shard-storage|shard-storage-rustfs|cnpg-cluster|xcresult-processor|runner-nodes|rack-nodes)/|\.github/workflows/(server-deployment|server-production-deployment|server-production-stage|sandbox-image|sandboxd-image)\.yml)' \
             || true)"
           if [ -n "$deployable_paths" ]; then
             echo "Deployable paths changed since $base:"
@@ -488,18 +483,7 @@ jobs:
   build-sandbox-template:
     name: Publish sandbox template
     needs: [check-releases]
-    if: >-
-      always() &&
-      needs.check-releases.result == 'success' &&
-      (
-        needs.check-releases.outputs.deployable-changed == 'true' ||
-        needs.check-releases.outputs.runners-controller-should-release == 'true' ||
-        needs.check-releases.outputs.stable-egress-controller-should-release == 'true' ||
-        needs.check-releases.outputs.egress-tree-agent-should-release == 'true' ||
-        needs.check-releases.outputs.capi-scaleway-should-release == 'true' ||
-        needs.check-releases.outputs.xcresult-processor-image-should-release == 'true' ||
-        needs.check-releases.outputs.kura-changed == 'true'
-      )
+    if: needs.check-releases.outputs.build-required == 'true'
     permissions:
       contents: read
       packages: write
@@ -512,18 +496,7 @@ jobs:
   build-sandboxd:
     name: Publish sandboxd
     needs: [check-releases]
-    if: >-
-      always() &&
-      needs.check-releases.result == 'success' &&
-      (
-        needs.check-releases.outputs.deployable-changed == 'true' ||
-        needs.check-releases.outputs.runners-controller-should-release == 'true' ||
-        needs.check-releases.outputs.stable-egress-controller-should-release == 'true' ||
-        needs.check-releases.outputs.egress-tree-agent-should-release == 'true' ||
-        needs.check-releases.outputs.capi-scaleway-should-release == 'true' ||
-        needs.check-releases.outputs.xcresult-processor-image-should-release == 'true' ||
-        needs.check-releases.outputs.kura-changed == 'true'
-      )
+    if: needs.check-releases.outputs.build-required == 'true'
     permissions:
       contents: read
       packages: write
@@ -536,18 +509,7 @@ jobs:
   build:
     name: Build server image
     needs: [check-releases]
-    if: >-
-      always() &&
-      needs.check-releases.result == 'success' &&
-      (
-        needs.check-releases.outputs.deployable-changed == 'true' ||
-        needs.check-releases.outputs.runners-controller-should-release == 'true' ||
-        needs.check-releases.outputs.stable-egress-controller-should-release == 'true' ||
-        needs.check-releases.outputs.egress-tree-agent-should-release == 'true' ||
-        needs.check-releases.outputs.capi-scaleway-should-release == 'true' ||
-        needs.check-releases.outputs.xcresult-processor-image-should-release == 'true' ||
-        needs.check-releases.outputs.kura-changed == 'true'
-      )
+    if: needs.check-releases.outputs.build-required == 'true'
     # Bigger shape: the server image build (Elixir release compile inside
     # the dind sidecar) OOMs the 2 vCPU / 8 GB default microVM, killing the
     # runner mid-build ("lost communication"). Mirrors server.yml's
@@ -653,19 +615,7 @@ jobs:
   build-images:
     name: Build ${{ matrix.name }} image
     needs: [check-releases]
-    # Same gate as `build`: these images are deployed alongside the server image.
-    if: >-
-      always() &&
-      needs.check-releases.result == 'success' &&
-      (
-        needs.check-releases.outputs.deployable-changed == 'true' ||
-        needs.check-releases.outputs.runners-controller-should-release == 'true' ||
-        needs.check-releases.outputs.stable-egress-controller-should-release == 'true' ||
-        needs.check-releases.outputs.egress-tree-agent-should-release == 'true' ||
-        needs.check-releases.outputs.capi-scaleway-should-release == 'true' ||
-        needs.check-releases.outputs.xcresult-processor-image-should-release == 'true' ||
-        needs.check-releases.outputs.kura-changed == 'true'
-      )
+    if: needs.check-releases.outputs.build-required == 'true'
     runs-on: tuist-linux-publish-large
     timeout-minutes: 45
     strategy:
@@ -889,18 +839,7 @@ jobs:
   xcresult-processor-release-key:
     name: Look up xcresult processor release
     needs: [check-releases]
-    if: >-
-      always() &&
-      needs.check-releases.result == 'success' &&
-      (
-        needs.check-releases.outputs.deployable-changed == 'true' ||
-        needs.check-releases.outputs.runners-controller-should-release == 'true' ||
-        needs.check-releases.outputs.stable-egress-controller-should-release == 'true' ||
-        needs.check-releases.outputs.egress-tree-agent-should-release == 'true' ||
-        needs.check-releases.outputs.capi-scaleway-should-release == 'true' ||
-        needs.check-releases.outputs.xcresult-processor-image-should-release == 'true' ||
-        needs.check-releases.outputs.kura-changed == 'true'
-      )
+    if: needs.check-releases.outputs.build-required == 'true'
     runs-on: tuist-linux
     permissions:
       actions: read
@@ -1036,10 +975,8 @@ jobs:
   # lock: no newer run deploys canary until this run's gates finish. Skipped
   # on a hotfix: the fast-path ships straight to production.
   #
-  # `build` runs under `if: always()` so it survives the many skipped sibling
-  # jobs. A plain-`if` dependent of an `always()`-guarded job gets caught by
-  # skip-propagation and is itself skipped even when `build` succeeded, so the
-  # whole deploy tail must re-assert success explicitly. The legs wait for the
+  # Optional dependencies can be skipped, so the deploy legs explicitly
+  # require success from each mandatory build. The legs wait for the
   # release stage's tags, not its result: a failed component release leaves
   # that component on its previous version.
   # --------------------------------------------------------------------------
@@ -1072,8 +1009,16 @@ jobs:
 
   canary:
     name: Canary
-    needs: [check-releases, build, build-images, build-sandbox-template, build-sandboxd, xcresult-processor-release, release, xcresult-processor-mirror, kura-release, canary-queue]
-    if: ${{ always() && needs.build.result == 'success' && needs.build-images.result == 'success' && needs.build-sandbox-template.result == 'success' && needs.build-sandboxd.result == 'success' && needs.xcresult-processor-release.result == 'success' && needs.release.outputs.infra-tagged == 'true' && contains(fromJSON('["success", "skipped"]'), needs.xcresult-processor-mirror.result) && needs.check-releases.outputs.is-hotfix != 'true' && needs.canary-queue.outputs.proceed == 'true' }}
+    needs: [check-releases, build, build-images, build-sandbox-template, build-sandboxd, xcresult-processor-release, canary-queue]
+    if: >-
+      always() &&
+      needs.canary-queue.result == 'success' &&
+      needs.canary-queue.outputs.proceed == 'true' &&
+      needs.build.result == 'success' &&
+      needs.build-images.result == 'success' &&
+      needs.build-sandbox-template.result == 'success' &&
+      needs.build-sandboxd.result == 'success' &&
+      needs.xcresult-processor-release.result == 'success'
     concurrency:
       group: release-workflow-main-canary
       cancel-in-progress: false
@@ -1181,7 +1126,11 @@ jobs:
   simulators-probe:
     name: Start the cloud simulators probe
     needs: [production, production-hotfix]
-    if: ${{ always() && (needs.production.result == 'success' || needs.production-hotfix.result == 'success') }}
+    if: >-
+      always() && (
+        (needs.production.result == 'success' && needs.production.outputs.deployed == 'true') ||
+        (needs.production-hotfix.result == 'success' && needs.production-hotfix.outputs.deployed == 'true')
+      )
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
