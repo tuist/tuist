@@ -1084,14 +1084,25 @@ defmodule Tuist.EnvironmentTest do
     assert Environment.oidc_signing_key(%{}) == nil
   end
 
-  test "cache webhooks accept the legacy cache service's key and each of Kura's own" do
-    cache_key = "cache"
-
-    assert Environment.cache_webhook_secrets(%{"cache_api_key" => "cache"}) == [cache_key]
+  test "cache webhooks accept each of Kura's own keys and refuse the retired cache API key" do
+    assert Environment.cache_webhook_secrets(%{"cache_api_key" => "cache"}) == []
 
     assert Environment.cache_webhook_secrets(%{
              "cache_api_key" => "cache",
              "kura_analytics" => %{"signing_keys" => "kura-new, kura-old,"}
-           }) == [cache_key, "kura-new", "kura-old"]
+           }) == ["kura-new", "kura-old"]
+
+    # Kura's list starts with the retired key during the split, and either
+    # stored value can carry stray whitespace.
+    log =
+      ExUnit.CaptureLog.capture_log(fn ->
+        assert Environment.cache_webhook_secrets(%{
+                 "cache_api_key" => "cache\n",
+                 "kura_analytics" => %{"signing_keys" => " cache ,kura-new"}
+               }) == ["kura-new"]
+      end)
+
+    assert log =~ "holds the retired CACHE_API_KEY"
+    refute log =~ "cache,"
   end
 end

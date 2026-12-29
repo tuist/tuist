@@ -92,11 +92,10 @@ server:
 Managed environments enable `kuraController.analytics.enabled`. The chart
 syncs Kura's webhook signing key into `kura-shared-secrets` as
 `KURA_ANALYTICS_SIGNING_KEY`: the first entry of the `keys` field of the
-`kuraController.analytics.signingKeyItem` 1Password item, which the server
-accepts alongside the shared `CACHE_API_KEY` (as
-`TUIST_KURA_ANALYTICS_SIGNING_KEYS`), or `CACHE_API_KEY/password` itself
-while that value is unset. It is synced alongside
-`KURA_ANALYTICS_SERVER_URL` pointing to the server's internal Service in
+`kuraController.analytics.signingKeyItem` 1Password item, which is required.
+The server accepts every key in it (as `TUIST_KURA_ANALYTICS_SIGNING_KEYS`)
+and nothing else; it refuses one equal to the retired `CACHE_API_KEY`. It is
+synced alongside `KURA_ANALYTICS_SERVER_URL` pointing to the server's internal Service in
 absolute form, so a Kura node outside the control plane's region does not
 spend a WAN round trip per search domain resolving it. Both
 values are needed: Kura otherwise accepts Bazel build events while leaving
