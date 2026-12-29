@@ -25,6 +25,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -487,14 +488,21 @@ type jobLog struct {
 }
 
 func newJobLog(secrets map[string]string) *jobLog {
-	var pairs []string
+	var parts []string
 	for _, value := range secrets {
 		for _, part := range strings.Split(value, "\n") {
 			part = strings.TrimSpace(part)
 			if len(part) >= 3 {
-				pairs = append(pairs, part, masked)
+				parts = append(parts, part)
 			}
 		}
+	}
+	// The replacer takes the first match in this order. Longest first keeps a
+	// secret that starts with another one from being masked only in part.
+	sort.Slice(parts, func(a, b int) bool { return len(parts[a]) > len(parts[b]) })
+	var pairs []string
+	for _, part := range parts {
+		pairs = append(pairs, part, masked)
 	}
 	return &jobLog{replacer: strings.NewReplacer(pairs...), now: time.Now}
 }

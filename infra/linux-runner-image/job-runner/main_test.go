@@ -168,6 +168,18 @@ func countLinesInBatch(f *fakeServer, i int) int {
 	return len(f.lines) - f.firsts[i] + 1
 }
 
+func TestMasksASecretThatStartsWithAnother(t *testing.T) {
+	// Go visits a map in random order, so one try could pass by luck.
+	for range 50 {
+		log := newJobLog(map[string]string{"SHORT": "token", "LONG": "token-and-more"})
+		log.Write([]byte("a token-and-more b token\n"))
+		lines, _ := log.take()
+		if !strings.HasSuffix(lines[0], "a [MASKED] b [MASKED]") {
+			t.Fatalf("log shows part of a secret: %q", lines[0])
+		}
+	}
+}
+
 func TestReportsTheScriptsExitStatus(t *testing.T) {
 	repo, _, head := repository(t)
 	f := &fakeServer{}
