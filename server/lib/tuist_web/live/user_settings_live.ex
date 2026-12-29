@@ -18,17 +18,15 @@ defmodule TuistWeb.UserSettingsLive do
     ssh_host = Environment.sandbox_ssh_host()
 
     sections = [
-      %{id: "general", label: dgettext("dashboard", "General"), icon: "settings", path: ~p"/users/settings"},
+      %{id: "general", label: dgettext("dashboard", "General"), path: ~p"/users/settings"},
       %{
         id: "security",
         label: dgettext("dashboard", "Security"),
-        icon: "lock",
         path: ~p"/users/settings?section=security"
       },
       %{
         id: "ssh-keys",
         label: dgettext("dashboard_account", "SSH keys"),
-        icon: "devices_code",
         path: ~p"/users/settings?section=ssh-keys"
       }
     ]

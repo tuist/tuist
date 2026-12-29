@@ -1,7 +1,6 @@
 <main class="layout">
   <.headerbar
     current_user={@current_user}
-    title={dgettext("dashboard_account", "Personal settings")}
     breadcrumbs={[]}
     latest_app_release={@latest_app_release}
     webmcp={false}
@@ -9,35 +8,23 @@
   <section class="layout__main">
     <.sidebar id="personal-settings-sidebar">
       <.sidebar_item
-        label={dgettext("dashboard", "Back to dashboard")}
-        icon="arrow_left"
-        href={~p"/dashboard"}
-      />
-      <.sidebar_group
-        id="personal-settings-navigation"
-        label={dgettext("dashboard_account", "Personal settings")}
+        label={dgettext("dashboard", "Settings")}
         icon="settings"
-        collapsible={false}
-      >
-        <.sidebar_item
-          :for={item <- @sections}
-          label={item.label}
-          icon={item.icon}
-          navigate={item.path}
-          selected={item.id == @section.id}
-          aria-current={item.id == @section.id && "page"}
-        />
-      </.sidebar_group>
+        navigate={~p"/users/settings"}
+        selected={true}
+      />
     </.sidebar>
     <div class="layout__content layout__content--account">
-      <div id="user-settings" data-layout="compact">
-        <h1 data-part="title">{@section.label}</h1>
+      <div id="user-settings">
+        <h1 data-part="title">{dgettext("dashboard_account", "Personal settings")}</h1>
         <.tab_menu_horizontal>
           <.tab_menu_horizontal_item
             :for={item <- @sections}
             label={item.label}
             navigate={item.path}
+            replace={false}
             selected={item.id == @section.id}
+            aria-current={item.id == @section.id && "page"}
           />
         </.tab_menu_horizontal>
         <.alert

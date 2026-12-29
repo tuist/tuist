@@ -76,8 +76,9 @@ defmodule TuistWeb.AccountSettingsLiveTest do
     refute has_element?(view, "#delete-organization-form")
     refute has_element?(view, "#region-selection")
 
-    assert has_element?(view, "#personal-settings-sidebar a[href='/dashboard']", "Back to dashboard")
-    assert has_element?(view, "#personal-settings-navigation a[aria-current='page']", "General")
+    assert has_element?(view, "#personal-settings-sidebar a[href='/users/settings']", "Settings")
+    assert has_element?(view, "#user-settings h1", "Personal settings")
+    assert has_element?(view, ".noora-tab-menu-horizontal a[aria-current='page']", "General")
     refute has_element?(view, "#two-factor-settings")
     refute has_element?(view, "#sso-form")
     refute has_element?(view, "#oidc-trust-policies")
@@ -99,7 +100,7 @@ defmodule TuistWeb.AccountSettingsLiveTest do
   } do
     user.account |> Ecto.Changeset.change(user_id: nil) |> Tuist.Repo.update!()
     {:ok, view, _} = live(conn, ~p"/users/settings?section=security")
-    assert has_element?(view, "#personal-settings-navigation a[aria-current='page']", "Security")
+    assert has_element?(view, ".noora-tab-menu-horizontal a[aria-current='page']", "Security")
     assert has_element?(view, "#two-factor-settings")
     refute has_element?(view, "#delete-user-modal")
     {:ok, view, _} = live(conn, ~p"/users/settings")

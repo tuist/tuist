@@ -292,7 +292,7 @@ defmodule TuistWeb.AuthenticationSettingsLiveTest do
 
     stub(Environment, :sandbox_ssh_host, fn -> "staging.tuist.run" end)
     {:ok, view, _} = live(conn, ~p"/users/settings?section=ssh-keys")
-    assert has_element?(view, "#personal-settings-navigation a[aria-current='page']", "SSH keys")
+    assert has_element?(view, ".noora-tab-menu-horizontal a[aria-current='page']", "SSH keys")
     assert has_element?(view, "#ssh-keys-settings", "ssh staging.tuist.run")
   end
 

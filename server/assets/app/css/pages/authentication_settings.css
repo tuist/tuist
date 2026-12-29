@@ -1,12 +1,5 @@
 @media (max-width: 1024px) {
-  #personal-settings-sidebar,
-  #user-settings > [data-part="title"] {
-    display: none;
-  }
-}
-
-@media (width > 1024px) {
-  #user-settings > .noora-tab-menu-horizontal {
+  #personal-settings-sidebar {
     display: none;
   }
 }

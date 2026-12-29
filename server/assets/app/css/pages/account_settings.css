@@ -155,7 +155,8 @@
   }
 
   & > [data-part="rename-card-section"],
-  & > [data-part="delete-organization-card-section"] {
+  & > [data-part="delete-organization-card-section"],
+  & > [data-part="delete-user-card-section"] {
     & {
       box-shadow: var(--noora-border-small-error);
     }

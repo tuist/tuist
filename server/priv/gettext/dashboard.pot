@@ -303,6 +303,7 @@ msgstr ""
 #: lib/tuist_web/components/dashboard_navigation.ex:119
 #: lib/tuist_web/components/dashboard_navigation.ex:306
 #: lib/tuist_web/components/dashboard_navigation.ex:313
+#: lib/tuist_web/live/user_settings_live.html.heex:11
 #, elixir-autogen, elixir-format
 msgid "Settings"
 msgstr ""
@@ -3623,11 +3624,6 @@ msgstr ""
 #: lib/tuist_web/components/dashboard_navigation.ex:143
 #, elixir-autogen, elixir-format
 msgid "Personal settings"
-msgstr ""
-
-#: lib/tuist_web/live/user_settings_live.html.heex:12
-#, elixir-autogen, elixir-format
-msgid "Back to dashboard"
 msgstr ""
 
 #: lib/tuist_web/live/user_settings_live.ex:24
