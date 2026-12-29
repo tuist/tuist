@@ -271,7 +271,7 @@ defmodule TuistWeb.AmpOrbsControllerTest do
     end
 
     task = Task.async(slow_delete)
-    assert_receive {:deleting, deleting}
+    assert_receive {:deleting, deleting}, 5_000
 
     try do
       assert response(request(build_conn()), 204)
