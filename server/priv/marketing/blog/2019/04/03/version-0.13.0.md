@@ -1,4 +1,5 @@
 ---
+archived: true
 title: Workspace improvements with Tuist 0.13.0
 category: "product"
 tags: [tuist, release, swift]

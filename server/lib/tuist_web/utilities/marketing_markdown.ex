@@ -249,7 +249,7 @@ defmodule TuistWeb.Utilities.MarketingMarkdown do
     entries =
       case path do
         "/blog" ->
-          Blog.get_posts()
+          Blog.current_posts()
           |> Enum.sort_by(& &1.date, {:desc, DateTime})
           |> Enum.take(@catalog_limit)
           |> Enum.map(&{&1.title, &1.slug})

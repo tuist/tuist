@@ -1,4 +1,5 @@
 ---
+archived: true
 title: Tuist 0.11.0 has been released
 category: "product"
 tags: [tuist, release, swift]

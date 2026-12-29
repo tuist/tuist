@@ -1,4 +1,5 @@
 ---
+archived: true
 title: Dynamically generated Info.plist files with Tuist 0.15.0
 category: "product"
 tags: [tuist, release, swift]

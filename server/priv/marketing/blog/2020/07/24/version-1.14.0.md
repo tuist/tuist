@@ -1,4 +1,5 @@
 ---
+archived: true
 title: 1.14.0 Spezi, a release packed with improvements
 category: "product"
 tags: [Tuist, release, swift, project generation, xcode, apple, '1.14.0', 'cache']

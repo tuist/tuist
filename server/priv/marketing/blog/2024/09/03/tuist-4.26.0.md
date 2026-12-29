@@ -1,4 +1,5 @@
 ---
+archived: true
 title: "Tuist 4.26.0: GitHub integration and a new command to find implicit dependencies"
 category: "product"
 tags: ["Releases"]

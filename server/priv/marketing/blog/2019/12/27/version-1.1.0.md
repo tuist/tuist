@@ -1,4 +1,5 @@
 ---
+archived: true
 title: API for excluding files with Tuist 1.1.0
 category: "product"
 tags: [tuist, release, swift, 1.1.0, project generation, xcode, swift]

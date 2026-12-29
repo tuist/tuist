@@ -1,4 +1,5 @@
 ---
+archived: true
 title: Next for Tuist
 category: "product"
 tags: ['Tuist', '2021', 'vision']

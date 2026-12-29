@@ -1,4 +1,5 @@
 ---
+archived: true
 title: Tuist 1.5.0 - Scaffold command, performance, Mint
 category: "product"
 tags: [Tuist, release, swift, project generation, xcode, apple, '1.5.0']

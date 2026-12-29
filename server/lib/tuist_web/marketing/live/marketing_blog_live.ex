@@ -27,7 +27,7 @@ defmodule TuistWeb.Marketing.MarketingBlogLive do
 
   def mount(_params, session, socket) do
     all_entries = Content.get_entries(current_locale())
-    structured_posts = Blog.get_posts()
+    structured_posts = Blog.current_posts()
 
     socket =
       socket
@@ -53,6 +53,22 @@ defmodule TuistWeb.Marketing.MarketingBlogLive do
       end)
 
     {:ok, socket}
+  end
+
+  def handle_params(_params, _url, %{assigns: %{live_action: :archive}} = socket) do
+    posts = Enum.filter(Blog.get_posts(), & &1.archived)
+
+    {:noreply,
+     socket
+     |> assign(:view_mode, "list")
+     |> assign(:filtered_posts, Enum.map(posts, &{:post, &1}))
+     |> assign(:head_title, dgettext("marketing", "Tuist blog archive"))
+     |> assign(
+       :head_description,
+       dgettext("marketing", "Past releases, announcements and milestones from the Tuist blog.")
+     )
+     |> assign(:head_image, SocialCards.image_url("blog"))
+     |> put_structured_data(get_blog_structured_markup_data(posts))}
   end
 
   # credo:disable-for-next-line Credo.Check.Refactor.CyclomaticComplexity

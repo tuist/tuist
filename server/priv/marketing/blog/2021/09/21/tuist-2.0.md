@@ -1,4 +1,5 @@
 ---
+archived: true
 title: Releasing Tuist 2.0
 category: "product"
 tags: ['Tuist', '2.0', 'Xcode', 'Swift', "Project generation"]

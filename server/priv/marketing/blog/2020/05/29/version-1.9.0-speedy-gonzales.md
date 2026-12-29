@@ -1,4 +1,5 @@
 ---
+archived: true
 title: Tuist 1.9.0 - Speedy Gonzales
 category: "product"
 tags: [Tuist, release, swift, project generation, xcode, apple, '1.9.0']

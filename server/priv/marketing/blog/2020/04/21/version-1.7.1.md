@@ -1,4 +1,5 @@
 ---
+archived: true
 title: Tuist 1.7.1 - Edit all manifests, safer build settings API and SwiftUI projects
 category: "product"
 tags: [Tuist, release, swift, project generation, xcode, apple, '1.7.1']

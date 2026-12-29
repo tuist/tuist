@@ -8,7 +8,7 @@ The [blog index](/blog) lists dated articles. They explain tradeoffs, architectu
 
 ## How to read with an agent
 
-1. Pick an article from **Current entries** at the end of this guide (up to 20 recent posts). For older posts, use the [sitemap](/sitemap.xml) or the [RSS](/blog/rss.xml) and [Atom](/blog/atom.xml) feeds.
+1. Pick an article from **Current entries** at the end of this guide (up to 20 recent posts). The [RSS](/blog/rss.xml) and [Atom](/blog/atom.xml) feeds exclude archived posts. The [blog archive](/blog/archive) links to historical articles at their original URLs, which remain in the [sitemap](/sitemap.xml).
 2. Request the article URL with `Accept: text/markdown` to get its full content without page chrome. This guide only lists articles; it does not summarize them.
 3. Note the publication date, and separate measured results, illustrative models, and proposed future work.
 4. Confirm current support in the matching product guide before recommending a setup.

@@ -1,4 +1,5 @@
 ---
+archived: true
 title: "Momentum"
 category: "product"
 tags: ["productivity", "creativity"]

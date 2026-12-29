@@ -1,4 +1,5 @@
 ---
+archived: true
 title: "Revamping our documentation"
 category: "product"
 tags: ["tuist", "documentation", "guidelines"]

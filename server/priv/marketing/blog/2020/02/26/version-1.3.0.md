@@ -1,4 +1,5 @@
 ---
+archived: true
 title: Tuist 1.3.0 - Performance improvements and generation of projects while editing
 category: "product"
 tags: [tuist, release, swift, xcode, project generation, xcodeproj]

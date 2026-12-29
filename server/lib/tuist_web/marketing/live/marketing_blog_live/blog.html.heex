@@ -1,9 +1,20 @@
 <TuistWeb.Marketing.Layouts.marketing {assigns}>
   <main id="marketing-blog" phx-hook="ScrollToTop" data-scroll-target='[data-part="filters-bar"]'>
     <header data-part="header">
-      <h1 data-part="title">{dgettext("marketing", "Blog")}</h1>
+      <div data-part="heading">
+        <%= if @live_action == :archive do %>
+          <h1 data-part="title">{dgettext("marketing", "Blog archive")}</h1>
+          <.button
+            variant="secondary"
+            href={Localization.localized_href(~p"/blog")}
+            label={dgettext("marketing", "Back to blog")}
+          />
+        <% else %>
+          <h1 data-part="title">{dgettext("marketing", "Blog")}</h1>
+        <% end %>
+      </div>
 
-      <div data-part="filters-bar" data-search-open={@search_open}>
+      <div :if={@live_action != :archive} data-part="filters-bar" data-search-open={@search_open}>
         <div data-part="categories">
           <.link
             patch={blog_href(nil, @search_query, 1, @view_mode)}
@@ -206,12 +217,16 @@
       </li>
     </ul>
 
-    <section :if={@total_pages > 1} data-part="pagination-control">
+    <section :if={@live_action != :archive} data-part="pagination-control">
       <.pagination_group
+        :if={@total_pages > 1}
         page_patch={&blog_href(@selected_category, @search_query, &1, @view_mode)}
         current_page={@current_page}
         number_of_pages={@total_pages}
       />
+      <a href={Localization.localized_href(~p"/blog/archive")}>
+        {dgettext("marketing", "Archive")}
+      </a>
     </section>
   </main>
 </TuistWeb.Marketing.Layouts.marketing>

@@ -87,6 +87,19 @@
         text-wrap: balance;
       }
 
+      & > [data-part="archive-notice"] {
+        margin-top: var(--noora-spacing-6);
+        color: var(--noora-surface-label-secondary);
+        font: var(--noora-font-weight-regular) var(--noora-font-body-medium);
+        text-align: center;
+        text-wrap: balance;
+
+        & > a {
+          color: var(--noora-surface-label-primary);
+          text-decoration: underline;
+        }
+      }
+
       & > [data-part="metadata"] {
         display: flex;
         align-items: center;

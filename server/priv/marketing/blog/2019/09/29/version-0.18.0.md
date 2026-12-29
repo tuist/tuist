@@ -1,4 +1,5 @@
 ---
+archived: true
 title: Welcome Swift Packages to the dependencies family in Tuist 0.18.0
 category: "product"
 tags: [tuist, release, swift]

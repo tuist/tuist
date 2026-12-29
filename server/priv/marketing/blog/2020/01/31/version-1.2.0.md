@@ -1,4 +1,5 @@
 ---
+archived: true
 title: Tuist 1.2.0 - Bugfixes, improvements and future direction
 category: "product"
 tags: [tuist, release, swift, 1.2.0, project generation, xcode, swift]

@@ -1,4 +1,5 @@
 ---
+archived: true
 title: 1.18.0 Himalaya - Documentation generation, Swift interface for accessing resources, and code linting.
 category: "product"
 tags:

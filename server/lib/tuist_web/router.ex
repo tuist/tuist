@@ -14,6 +14,7 @@ defmodule TuistWeb.Router do
   alias TuistWeb.LiveHooks.PublicPageChallenge
   alias TuistWeb.Marketing.Layouts
   alias TuistWeb.Marketing.Localization
+  alias TuistWeb.Marketing.MarketingBlogLive
   alias TuistWeb.Marketing.MarketingController
   alias TuistWeb.Noora.NooraLive
   alias TuistWeb.Plugs.AtlasRateLimitPlug
@@ -680,7 +681,11 @@ defmodule TuistWeb.Router do
 
       live_session String.to_atom("marketing_#{locale}"),
         on_mount: Localization do
-        live Path.join(locale_path_prefix, "/blog"), TuistWeb.Marketing.MarketingBlogLive,
+        live Path.join(locale_path_prefix, "/blog"), MarketingBlogLive,
+          metadata: @marketing_route_metadata,
+          private: private
+
+        live Path.join(locale_path_prefix, "/blog/archive"), MarketingBlogLive, :archive,
           metadata: @marketing_route_metadata,
           private: private
 

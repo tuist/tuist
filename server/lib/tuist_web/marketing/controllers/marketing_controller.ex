@@ -894,6 +894,7 @@ defmodule TuistWeb.Marketing.MarketingController do
     "/",
     "/pricing",
     "/blog",
+    "/blog/archive",
     "/changelog",
     "/customers",
     "/cache",
@@ -938,7 +939,7 @@ defmodule TuistWeb.Marketing.MarketingController do
     # trustworthy modification signal, and Google discards a sitemap's lastmod
     # entirely once it catches one that is wrong, so we leave those out.
     section_last_modified = %{
-      "/blog" => latest_date(Blog.get_posts(), & &1.date),
+      "/blog" => latest_date(Blog.current_posts(), & &1.date),
       "/changelog" => latest_date(Changelog.get_entries(), & &1.date),
       "/customers" => latest_date(Customers.get_case_studies(), & &1.date)
     }

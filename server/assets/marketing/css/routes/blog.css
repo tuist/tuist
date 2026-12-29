@@ -60,7 +60,15 @@
       padding: var(--noora-spacing-13);
     }
 
-    & > [data-part="title"] {
+    & > [data-part="heading"] {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--noora-spacing-4);
+    }
+
+    & > [data-part="heading"] > [data-part="title"] {
       color: var(--noora-surface-label-primary);
       font: var(--noora-font-weight-regular) var(--noora-font-display-large);
       letter-spacing: -0.035em;
@@ -451,7 +459,7 @@
       /* Fixed tag/date columns: rows are independent grids, so auto-sized
          columns would leave every row's tag at its own offset instead of a
          shared left edge. */
-      grid-template-columns: minmax(0, 1fr) 9rem 10.5rem;
+      grid-template-columns: minmax(0, 1fr) 9rem 12rem;
       align-items: center;
       transition: background 0.2s ease;
       text-decoration: none;
@@ -517,11 +525,24 @@
      cells draw that seam's top edge, so this one keeps all four borders. */
   & > [data-part="pagination-control"] {
     display: flex;
+    flex-direction: column;
+    gap: var(--noora-spacing-5);
     justify-content: center;
     align-items: center;
     padding: var(--noora-spacing-9) var(--noora-spacing-8);
     /* 32px above/below the group, in a 96px-tall box per the comp (a min, so
        it grows instead of clipping if the group ever wraps). */
     min-height: var(--noora-spacing-16);
+
+    & > a {
+      color: var(--noora-surface-label-secondary);
+      font: var(--noora-font-weight-regular) var(--noora-font-body-medium);
+      text-decoration: underline;
+      text-underline-offset: 0.2em;
+
+      &:hover {
+        color: var(--noora-surface-label-primary);
+      }
+    }
   }
 }

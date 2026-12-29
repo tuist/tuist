@@ -1,4 +1,5 @@
 ---
+archived: true
 title: Tuist 1.8.0 - Adding support for localized sources
 category: "product"
 tags: [Tuist, release, swift, project generation, xcode, apple, '1.8.0']

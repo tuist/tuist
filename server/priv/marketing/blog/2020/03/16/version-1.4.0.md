@@ -1,4 +1,5 @@
 ---
+archived: true
 title: Tuist 1.4.0 - Lint command, more verbose logs, and configuration of the project organization
 category: "product"
 tags: [tuist, release, swift, project generation, xcode, apple, '1.4.0']

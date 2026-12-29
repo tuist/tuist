@@ -1,4 +1,5 @@
 ---
+archived: true
 title: Easily setup signing for your project with Tuist 1.11.0 Volare
 category: "product"
 tags:

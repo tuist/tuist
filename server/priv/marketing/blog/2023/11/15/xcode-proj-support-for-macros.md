@@ -1,4 +1,5 @@
 ---
+archived: true
 title: "Tuist 3.33.0 and XcodeProj-native support for Swift Macros"
 category: "product"
 tags: ["Swift", "XcodeProj", "Xcode"]

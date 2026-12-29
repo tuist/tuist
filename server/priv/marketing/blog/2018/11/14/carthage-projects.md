@@ -1,4 +1,5 @@
 ---
+archived: true
 title: "Generate Carthage-compatible Xcode projects for your open source libraries"
 category: "learn"
 tags: [tuist, carthage, cocoapods, swift]

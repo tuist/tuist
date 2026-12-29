@@ -1,4 +1,5 @@
 ---
+archived: true
 title: "2024 Wrapped"
 category: "product"
 tags: ["product", "business", "roadmap"]

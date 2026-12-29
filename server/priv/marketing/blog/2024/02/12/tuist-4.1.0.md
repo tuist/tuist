@@ -1,4 +1,5 @@
 ---
+archived: true
 title: "Tuist 4.1.0"
 category: "product"
 tags: ["tuist", "release", "cloud"]

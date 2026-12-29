@@ -1,4 +1,5 @@
 ---
+archived: true
 title: Issue and feature bounties
 category: "product"
 tags: ['Tuist', 'Xcode', 'Swift', 'Project generation']

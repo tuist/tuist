@@ -22,6 +22,7 @@ defmodule Tuist.Marketing.Blog.Post do
     :image_url,
     :tags,
     :category,
+    :archived,
     :highlighted,
     :og_image_path,
     :cta_title
@@ -48,6 +49,7 @@ defmodule Tuist.Marketing.Blog.Post do
       image_url: attrs["image_url"],
       category: attrs["category"],
       tags: attrs["tags"] || [],
+      archived: attrs["archived"] == true,
       highlighted: attrs["highlighted"] || false,
       og_image_path: attrs["og_image_path"],
       cta_title: attrs["cta_title"]

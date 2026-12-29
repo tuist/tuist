@@ -17,6 +17,9 @@ defmodule Tuist.Marketing.Blog do
     Enum.reverse(content_entries())
   end
 
+  # Article lookup and the sitemap use the full collection, including the archive.
+  def current_posts, do: Enum.reject(get_posts(), & &1.archived)
+
   # Blog sources are English-only. Do not advertise translated article URLs
   # merely because the surrounding marketing UI supports those locales.
   def available_locales(%Tuist.Marketing.Blog.Post{}), do: ["en"]

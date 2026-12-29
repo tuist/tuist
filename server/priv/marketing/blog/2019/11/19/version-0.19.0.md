@@ -1,4 +1,5 @@
 ---
+archived: true
 title: Define your watchOS apps and extensions easily with Tuist 0.19.0
 category: "product"
 tags: [tuist, release, swift, 0.19.0]

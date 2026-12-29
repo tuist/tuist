@@ -1,4 +1,5 @@
 ---
+archived: true
 title: Visualize your projects graph from Tuist 0.17.0
 category: "product"
 tags: [tuist, release, swift]

@@ -1,4 +1,5 @@
 ---
+archived: true
 title: Building your projects with Tuist 1.10.0
 category: "product"
 tags:

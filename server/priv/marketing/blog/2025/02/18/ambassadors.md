@@ -1,4 +1,5 @@
 ---
+archived: true
 title: "Announcing our first Tuist ambassadors"
 category: "community"
 tags: ["ambassadors"]

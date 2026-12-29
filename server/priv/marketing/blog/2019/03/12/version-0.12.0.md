@@ -1,4 +1,5 @@
 ---
+archived: true
 title: Tuist 0.12.0 supports defining multiple sources and resources
 category: "product"
 tags: [tuist, release, swift]

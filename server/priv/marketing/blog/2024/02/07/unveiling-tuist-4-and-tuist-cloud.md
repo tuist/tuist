@@ -1,4 +1,5 @@
 ---
+archived: true
 title: "Unveiling Tuist 4"
 category: "product"
 tags: ["tuist", "release", "cloud"]
@@ -6,8 +7,6 @@ excerpt: "In this blog post, we unveil Tuist 4 and paid features offered through
 author: pepicrft
 og_image: /marketing/images/blog/2024/02/07/tuist-4-og.jpg
 ---
-
-import Calculator from "../../../../../components/Calculator";
 
 On [April 21st, 2017](https://github.com/tuist/XcodeProj/commit/d3f5fdb2783219d001173bf92074e2dc8853b9a4), we created the first commit in [XcodeProj](https://github.com/tuist/xcodeproj), motivated by **the itch of overcoming the challenges of collaboration on a modular Xcode project**. XcodeProj would later become the foundation of Tuist. We drew inspiration from the Swift Package Manager DSL, but we oriented its design towards maintaining and evolving Xcode projects, abstracting their intricacies.
 
@@ -58,13 +57,8 @@ We offer a selective testing solution that works seamlessly across different env
 ### Return of investment
 
 Supporting Tuist is a cost-effective investment, as it will likely save your team more than it costs. Your contributions support Tuist's development and other vital open-source projects in need of sustainability. We're committed to fostering a sustainable open-source ecosystem where developers can earn a living from their work.
-If you want to get rough estimates of the potential savings, you can use our calculator below.
 
-<section class="flex flex-col p-[0.060rem] shadow-2xl rounded-3xl bg-gradient-to-b from-indigo-500 to-cyan-500 col-span-5">
-    <div class="bg-vulcan-900 px-6 sm:px-8 pt-8 pb-10 rounded-3xl h-full">
-        <Calculator showTitle={false} showDescription={false} client:visible/>
-    </div>
-</section>
+See [current Tuist pricing](/pricing) for today’s plans and rates.
 
 ### Next steps
 
@@ -149,7 +143,7 @@ In this new logo, Matthew skillfully preserved Tuist's identity through the choi
 
 Since the early days of Tuist, [Codemagic](https://codemagic.io), a CI/CD platform designed for mobile teams, has been a staunch supporter of Tuist through sponsorships and valuable resources for the community. With the release of Tuist 4 and the paid features, they are taking their support to the next level by offering us an exceptional CI/CD service and environments. As a result, we will be transitioning all our CI pipelines to run on Codemagic. We are incredibly grateful for this support.
 
-If your company is in search of an excellent CI/CD solution for your mobile projects, we wholeheartedly recommend Codemagic. They are currently offering Tuist users **a discounted annual price of $2990, down from $4788**. To take advantage of this offer, simply use the code `TUIST2024` when purchasing Codemagic fixed price annual plan.
+As part of the Tuist 4 launch in 2024, Codemagic offered Tuist users a discount on its annual plan.
 
 ## Closing words
 

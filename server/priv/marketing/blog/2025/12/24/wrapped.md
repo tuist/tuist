@@ -1,4 +1,5 @@
 ---
+archived: true
 title: "Tuist in 2025: Building for the Long Game"
 category: "product"
 tags: ["product"]

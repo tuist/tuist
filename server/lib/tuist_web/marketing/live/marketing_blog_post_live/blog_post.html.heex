@@ -5,7 +5,10 @@
         <div data-part="breadcrumb">
           <a href={~p"/blog"}>{dgettext("marketing", "Blog")}</a>
           <.slash aria-hidden="true" />
-          <span>{@post.category |> to_string() |> String.capitalize()}</span>
+          <a :if={@post.archived} href={Localization.localized_href(~p"/blog/archive")}>
+            {dgettext("marketing", "Archive")}
+          </a>
+          <span :if={!@post.archived}>{@post.category |> to_string() |> String.capitalize()}</span>
         </div>
 
         <%!-- Posts are written in English only; mark them so right-to-left
@@ -19,6 +22,13 @@
             {Timex.format!(@post.date, "{Mfull} {D}, {YYYY}")}
           </time>
         </div>
+        <p :if={@post.archived} data-part="archive-notice">
+          {dgettext("marketing", "This archived post reflects Tuist at the time of publication.")}
+          <a href="/en/docs/guides/get-started">{dgettext(
+            "marketing",
+            "Read the current documentation"
+          )}</a>
+        </p>
       </header>
 
       <%= if TuistWeb.Marketing.MarketingBlogCovers.cover?(@post) do %>

@@ -1,4 +1,5 @@
 ---
+archived: true
 title: Tuist 0.16.0 allows users to link system libraries and frameworks
 category: "product"
 tags: [tuist, release, swift]

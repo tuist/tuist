@@ -1,4 +1,5 @@
 ---
+archived: true
 title: Tuist turns 1.0
 category: "product"
 tags: [tuist, release, swift, 1.0.0]

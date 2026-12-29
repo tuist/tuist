@@ -1,4 +1,5 @@
 ---
+archived: true
 title: Dynamically generating Xcode projects
 category: "learn"
 tags: [tuist, xcode projects, dynamism, xcode, apple]

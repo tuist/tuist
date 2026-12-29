@@ -1,4 +1,5 @@
 ---
+archived: true
 title: 'Version 0.9.0 published'
 category: "product"
 tags: [tuist, release, swift]

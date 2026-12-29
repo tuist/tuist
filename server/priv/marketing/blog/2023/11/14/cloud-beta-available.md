@@ -1,4 +1,5 @@
 ---
+archived: true
 title: "Tuist Cloud public beta is here"
 category: "product"
 tags: ["Swift", "Tuist Cloud", "Xcode"]

@@ -1,4 +1,5 @@
 ---
+archived: true
 title: "Vibe Xcoding your apps"
 category: "learn"
 tags: ["llms", "ai", "coding"]

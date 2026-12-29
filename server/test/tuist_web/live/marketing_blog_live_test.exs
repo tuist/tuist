@@ -8,6 +8,33 @@ defmodule TuistWeb.Marketing.MarketingBlogLiveTest do
   alias Tuist.Marketing.Content
 
   describe "GET /blog" do
+    test "archived posts remain crawlable at their original URLs outside the current feeds", %{conn: conn} do
+      stub(Tuist.Environment, :prod?, fn -> true end)
+      stub(Tuist.Environment, :tuist_hosted?, fn -> true end)
+
+      path = "/blog/2024/02/07/unveiling-tuist-4-and-tuist-cloud"
+      index = conn |> get("/blog?search=Codemagic") |> html_response(200)
+      assert index |> find(~s(a[href="/blog/archive"])) |> Floki.text() |> String.trim() == "Archive"
+      refute index =~ path
+
+      refute conn |> get("/blog/rss.xml") |> response(200) =~ "#{path}</guid>"
+      refute conn |> get("/blog/atom.xml") |> response(200) =~ "#{path}</id>"
+
+      archive_conn = get(conn, "/blog/archive")
+      assert get_resp_header(archive_conn, "x-robots-tag") == ["index, follow"]
+      archive = html_response(archive_conn, 200)
+      assert archive =~ ~s(href="#{path}")
+      refute archive =~ "/blog/2025/11/26/opening-registry"
+
+      article = get(conn, path)
+      assert get_resp_header(article, "x-robots-tag") == ["index, follow"]
+      document = article |> html_response(200) |> Floki.parse_document!()
+      assert [_] = Floki.find(document, ~s([data-part="archive-notice"]))
+      assert Floki.attribute(document, ~s(link[rel="canonical"]), "href") == [Tuist.Environment.app_url(path: path)]
+      assert [] == Floki.find(document, ~s(meta[name="robots"][content*="noindex"]))
+      assert conn |> get("/sitemap.xml") |> response(200) =~ "<loc>#{Tuist.Environment.app_url(path: path)}</loc>"
+    end
+
     test "renders the blog with the marketing stylesheet", %{conn: conn} do
       {:ok, _lv, html} = live(conn, ~p"/blog")
 

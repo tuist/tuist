@@ -1,4 +1,5 @@
 ---
+archived: true
 title: "Shaping a one-stop shop for app developers"
 category: "product"
 tags: ["vision"]

@@ -1,4 +1,5 @@
 ---
+archived: true
 title: "Developer experience wins from WWDC25"
 category: "learn"
 tags: ["wwdc", "developers", "devx"]

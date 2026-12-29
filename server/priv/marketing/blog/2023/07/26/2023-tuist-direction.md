@@ -1,4 +1,5 @@
 ---
+archived: true
 title: "Charting Our Course: A Bold New Direction for Tuist in the Second Half of 2023"
 category: "product"
 tags: ['Developer tools', 'Sustainabiility', 'Open Source', "Roadmap", 'DevOps']

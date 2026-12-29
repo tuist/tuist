@@ -1,4 +1,5 @@
 ---
+archived: true
 title: Releasing Tuist 3.0
 category: "product"
 tags: ['Tuist', '3.0', 'Xcode', 'Swift', "Project generation", 'Cloud']

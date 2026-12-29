@@ -61,7 +61,7 @@ defmodule TuistWeb.Marketing.MarketingBlogPostLive do
     # The redesigned page closes with the three most recent other posts;
     # get_posts/0 is already newest-first.
     read_next_posts =
-      Blog.get_posts()
+      Blog.current_posts()
       |> Enum.reject(&(&1.slug == post.slug))
       |> Enum.take(3)
 

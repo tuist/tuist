@@ -1,4 +1,5 @@
 ---
+archived: true
 title: "Introducing Tuist Ambassadors"
 category: "product"
 tags: ["Ambassadors"]

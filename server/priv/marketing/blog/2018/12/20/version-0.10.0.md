@@ -1,4 +1,5 @@
 ---
+archived: true
 title: "Announcing Tuist 0.10 and its new 'up' command"
 category: "product"
 tags: [tuist, release, swift]
