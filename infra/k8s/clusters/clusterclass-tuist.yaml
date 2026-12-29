@@ -925,7 +925,8 @@ spec:
     # secret value or a minted token. It answers, after a compromise, who read
     # a Secret or minted a ServiceAccount token, who changed RBAC or admission
     # policy, who exec'd or attached into a pod, and everything a GitHub
-    # Actions deployer did (with its run, actor and ref from the OIDC extras).
+    # Actions deployer did (with its run, actor and ref from the OIDC extras),
+    # and, with their bodies, writes to the operator-owned override ConfigMaps.
     # Events name an impersonated identity in `impersonatedUser`. Everything
     # else is not logged, to keep the volume Loki can carry.
     - name: ApiServerAuditPolicy
@@ -949,6 +950,38 @@ spec:
                   omitStages:
                     - RequestReceived
                   rules:
+                    # Operator-owned runtime switches, which no chart renders
+                    # and the write tier can edit: each one downgrades TLS or
+                    # changes what a workload trusts until someone removes it,
+                    # and deploys keep it. Request level records the value
+                    # written, so a planted one can be traced to who wrote it
+                    # and what it said. None holds a secret. Name a new
+                    # override object here when it is added.
+                    - level: Request
+                      verbs: ["create", "update", "patch", "delete", "deletecollection"]
+                      resources:
+                        - group: ""
+                          resources: ["configmaps"]
+                          resourceNames:
+                            - tuist-tuist-server-overrides
+                            - tuist-ops-overrides
+                            - tuist-tuist-clickhouse-tls-revert
+                            - tuist-tuist-xcresult-processor-clickhouse-tls
+                            - kura-overrides
+                            - mdm-scep-overrides
+                            - symptoms-overrides
+                            - pulse-tls-override
+                            - pulse-grafana-staging-overrides
+                            - k8s-monitoring-pulse-client
+                    # A create names its object only in the body, so the rule
+                    # above never matches one. Record every ConfigMap create
+                    # (who, namespace, name) without the body: Helm keeps some
+                    # release history in ConfigMaps, too large to log.
+                    - level: Metadata
+                      verbs: ["create"]
+                      resources:
+                        - group: ""
+                          resources: ["configmaps"]
                     - level: Metadata
                       userGroups:
                         - github-actions

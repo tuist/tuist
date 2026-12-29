@@ -918,7 +918,13 @@ container to a pod, who changed RBAC or admission policy, and every request a
 GitHub Actions deployer made (its user extras name the run, commit, actor,
 event, ref and calling workflow), at Metadata level: user, groups,
 impersonated user, source IP, verb, object name and response code, never the
-object body. Nothing else is recorded. Both halves default off:
+object body. One exception records the body: writes to the operator-owned
+override ConfigMaps (`tuist-tuist-server-overrides`, `kura-overrides`,
+`mdm-scep-overrides`, `<release>-clickhouse-tls-revert` and the others named
+in the policy) are logged at Request level, so a planted switch shows who
+wrote it and what it said; they hold no secrets. Every ConfigMap create is
+logged at Metadata, because a create names its object only in the body.
+Nothing else is recorded. Both halves default off:
 
 1. **Policy (ClusterClass).** Set the `apiServerAuditLog` variable to `true` on
    one Cluster CR (`infra/k8s/clusters/workloads/<cluster>/cluster.yaml`,
