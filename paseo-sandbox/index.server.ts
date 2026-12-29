@@ -3,13 +3,33 @@ import { readFileSync, writeFileSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { PluginServerContext } from '@getpaseo/plugin/server';
-import { list, manage, simulator, type Platform, type Slot } from './shared/sandboxes.ts';
-import { account, origin, request, exec, environment, install, pair, serve } from './server/tuist.ts';
+import type { RpcInput } from '@getpaseo/plugin';
+import { accounts, list, manage, simulator, type Platform, type Slot } from './shared/sandboxes.ts';
+import { accounts as discover, origin, sandboxes, environment, install, pair, serve } from './server/tuist.ts';
 
 type Machine = { id: string; registrationId?: string; workspaceId?: string; commandId?: string };
 const seconds = 6 * 3600;
 
 export default function contribute(server: PluginServerContext) {
+  const controllers = new Map<string, ReturnType<typeof controller>>();
+  let available: string[] = [];
+  server.handle(accounts, async () => {
+    available = await discover();
+    return available;
+  });
+  function forAccount(account: string) {
+    if (!available.includes(account)) throw new Error('Refresh the account list.');
+    if (!controllers.has(account)) controllers.set(account, controller(server, account));
+    return controllers.get(account)!;
+  }
+  server.handle(list, ({ account }) => forAccount(account).load());
+  server.handle(manage, (input) => forAccount(input.account).run(input));
+  server.handle(simulator, ({ account, id }) => forAccount(account).preview(id));
+  return () => {};
+}
+
+function controller(server: PluginServerContext, account: string) {
+  const { request, exec } = sandboxes(account);
   const { hosts } = server.paseo;
   const scope = createHash('sha256').update(`${origin}/${account}`).digest('hex');
   const file = join(server.dataDir, `${scope}.json`);
@@ -27,8 +47,7 @@ export default function contribute(server: PluginServerContext) {
   const errors: Partial<Record<Platform, string>> = {};
   let preview: string | undefined;
 
-  server.handle(list, async () => {
-    if (!account) throw new Error('Set TUIST_ACCOUNT_HANDLE on the Paseo daemon and restart it.');
+  async function load() {
     const { hosts: all } = await hosts.list();
     const slots = await Promise.all(
       (['linux', 'macos'] as const).map(async (platform): Promise<Slot> => {
@@ -52,7 +71,7 @@ export default function contribute(server: PluginServerContext) {
       }),
     );
     return { account, slots };
-  });
+  }
 
   async function connect(platform: Platform, machine: Machine) {
     const { id } = machine;
@@ -151,7 +170,7 @@ printf %s "$SERVE_SIM_AUTH_TOKEN"`,
   }
 
   // Provisioning can outlast a client RPC. Keep progress available across screen changes.
-  server.handle(manage, async ({ platform, action, id }) => {
+  async function run({ platform, action, id }: RpcInput<typeof manage>) {
     if (busy[platform]) throw new Error('Another action is in progress.');
     if (machines[platform]?.id !== id || (action === 'create') !== !id) throw new Error('Refresh the sandbox list.');
     if (action === 'simulator' && platform !== 'macos') throw new Error('Choose macOS for Simulator.');
@@ -171,10 +190,10 @@ printf %s "$SERVE_SIM_AUTH_TOKEN"`,
         delete busy[platform];
       });
     return {};
-  });
-  server.handle(simulator, async ({ id }) => {
+  }
+  async function getPreview(id: string) {
     if (id !== machines.macos?.id || !preview) throw new Error('Start the simulator first.');
     return { url: preview };
-  });
-  return () => {};
+  }
+  return { load, run, preview: getPreview };
 }

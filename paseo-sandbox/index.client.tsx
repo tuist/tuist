@@ -4,6 +4,7 @@ import type { RpcInput, RpcOutput } from '@getpaseo/plugin';
 import {
   openExternalUrl,
   useRpc,
+  useSettings,
   type PluginClientContext,
   type PluginSidebarItemProps,
   type PluginSurfaceProps,
@@ -17,12 +18,18 @@ import {
   SettingsCard,
   SettingsRow,
   SettingsSection,
+  SettingsSelect,
   SidebarRow,
 } from '@getpaseo/plugin/client/ui';
-import { list, manage, simulator, type Slot } from './shared/sandboxes';
+import { accounts, selection, list, manage, simulator, type Slot } from './shared/sandboxes';
 
 function Sandboxes({ theme: { colors }, navigation }: PluginSurfaceProps) {
   const load = useRpc(list);
+  const discover = useRpc(accounts);
+  const settings = useSettings(selection);
+  const [handles, setHandles] = useState<string[]>();
+  const saved = settings.status === 'ready' ? settings.values.account : undefined;
+  const account = handles?.length === 1 ? handles[0] : saved && handles?.includes(saved) ? saved : undefined;
   const send = useRpc(manage);
   const getPreview = useRpc(simulator);
   const [data, setData] = useState<RpcOutput<typeof list>>();
@@ -33,16 +40,34 @@ function Sandboxes({ theme: { colors }, navigation }: PluginSurfaceProps) {
 
   useEffect(() => {
     let cancelled = false;
+    if (!handles)
+      discover({}).then(
+        (names) => {
+          if (!cancelled) setHandles(names);
+        },
+        (e) => {
+          if (!cancelled) setError(String(e));
+        },
+      );
+    return () => {
+      cancelled = true;
+    };
+  }, [discover, handles, refresh]);
+
+  useEffect(() => {
+    if (!account) return;
+    const current = account;
+    let cancelled = false;
     let timer: ReturnType<typeof setTimeout>;
     async function poll() {
       try {
-        const next = await load({});
+        const next = await load({ account: current });
         if (cancelled) return;
         setData(next);
         const mac = next.slots.find((s) => s.platform === 'macos');
         if (waiting && !mac?.busy) {
           if (mac?.id === waiting && !mac.error) {
-            const { url } = await getPreview({ id: waiting });
+            const { url } = await getPreview({ account: current, id: waiting });
             if (cancelled) return;
             if (navigation?.openBrowser && mac.workspaceId && mac.serverId) {
               navigation.openBrowser({ url, workspaceId: mac.workspaceId, serverId: mac.serverId });
@@ -60,13 +85,14 @@ function Sandboxes({ theme: { colors }, navigation }: PluginSurfaceProps) {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [load, refresh, getPreview, navigation, waiting]);
+  }, [account, load, refresh, getPreview, navigation, waiting]);
 
   async function run({ platform, id }: Slot, action: RpcInput<typeof manage>['action']) {
+    if (!account || account !== data?.account) return;
     setConfirm(undefined);
     setError(undefined);
     try {
-      await send({ platform, action, ...(id ? { id } : {}) });
+      await send({ account, platform, action, ...(id ? { id } : {}) });
       if (action === 'simulator') setWaiting(id);
       setRefresh((n) => n + 1);
     } catch (e) {
@@ -74,7 +100,8 @@ function Sandboxes({ theme: { colors }, navigation }: PluginSurfaceProps) {
     }
   }
 
-  if (!data && !error) return <Loading />;
+  if ((!handles || settings.status === 'loading') && !error) return <Loading />;
+  const issue = error || settings.saveError || ('error' in settings && settings.error);
   const deleting = confirm && data?.slots.find((slot) => slot.id === confirm);
   return (
     <ScrollView
@@ -82,24 +109,46 @@ function Sandboxes({ theme: { colors }, navigation }: PluginSurfaceProps) {
       contentContainerStyle={{ padding: 24, maxWidth: 720, width: '100%', alignSelf: 'center' }}
     >
       <SettingsSection
-        title={data ? `Billed to ${data.account}` : 'Sandboxes'}
+        title={handles?.length === 1 ? `Billed to ${account}` : 'Sandboxes'}
         trailing={
           <Action
             icon="RefreshCw"
             title="Refresh"
             onPress={() => {
               setError(undefined);
+              setHandles(undefined);
               setRefresh((n) => n + 1);
             }}
           />
         }
       >
-        {error && (
+        {handles && handles.length > 1 && settings.status === 'ready' && (
+          <SettingsCard>
+            <SettingsSelect
+              label="Billing organization"
+              value={account ?? ''}
+              options={[
+                ...(!account ? [{ label: 'Choose an organization', value: '' }] : []),
+                ...handles.map((value) => ({ label: value, value })),
+              ]}
+              disabled={settings.saving}
+              onValueChange={(value) => {
+                if (!value || value === account) return;
+                setConfirm(undefined);
+                setWaiting(undefined);
+                setError(undefined);
+                void settings.save({ account: value }, settings.revision);
+              }}
+            />
+          </SettingsCard>
+        )}
+        {issue && (
           <Text accessibilityRole="alert" style={{ color: colors.statusDanger }}>
-            {error}
+            {issue}
           </Text>
         )}
-        {data && (
+        {account && data?.account !== account && !issue && <Loading />}
+        {data && data.account === account && (
           <SettingsCard>
             {data.slots.map((slot) => {
               const { platform, state, id, workspaceId, serverId, busy } = slot;
@@ -148,7 +197,7 @@ function Sandboxes({ theme: { colors }, navigation }: PluginSurfaceProps) {
             })}
           </SettingsCard>
         )}
-        {data && (
+        {data && data.account === account && (
           <Text style={{ color: colors.foregroundMuted, fontSize: 13, lineHeight: 18 }}>
             Sessions run for up to 6 hours, even after you close Paseo. Pause a sandbox to stop compute charges.
           </Text>

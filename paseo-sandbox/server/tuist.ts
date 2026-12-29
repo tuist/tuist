@@ -2,18 +2,39 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 
 export const origin = (process.env.TUIST_URL || 'https://tuist.dev').replace(/\/+$/, '');
-export const account = process.env.TUIST_ACCOUNT_HANDLE?.trim();
+const pinned = process.env.TUIST_ACCOUNT_HANDLE?.trim();
 
-export async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
-  if (!account) throw new Error('Set TUIST_ACCOUNT_HANDLE on the Paseo daemon.');
-  const token =
-    process.env.TUIST_TOKEN?.trim() ||
-    (
-      await promisify(execFile)('tuist', ['auth', 'token', '--url', origin], { timeout: 30000 }).catch(() => {
-        throw new Error(`Run tuist auth login --url ${origin} on the Paseo host or set TUIST_TOKEN.`);
-      })
-    ).stdout.trim();
-  const response = await fetch(`${origin}/api/accounts/${encodeURIComponent(account)}/sandboxes${path}`, {
+async function token() {
+  if (process.env.TUIST_TOKEN?.trim()) return process.env.TUIST_TOKEN.trim();
+  const result = await promisify(execFile)('tuist', ['auth', 'token', '--url', origin], { timeout: 30000 }).catch(
+    () => {
+      throw new Error(`Run tuist auth login --url ${origin} on the Paseo host or set TUIST_TOKEN.`);
+    },
+  );
+  return result.stdout.trim();
+}
+
+export async function accounts() {
+  if (pinned) return [pinned];
+  const credential = await token();
+  const { organizations } = await api<{ organizations: { name: string }[] }>(credential, 'GET', '/organizations');
+  const handles = new Set(organizations.map((org) => org.name));
+  // Like `tuist auth whoami`, use the session's handle for the personal account.
+  const payload = credential.match(/^[\w-]+\.([\w-]+)\.[\w-]+$/)?.[1];
+  if (payload) {
+    try {
+      const { preferred_username } = JSON.parse(Buffer.from(payload, 'base64url').toString());
+      if (typeof preferred_username === 'string' && preferred_username) handles.add(preferred_username);
+    } catch {
+      // Opaque credentials have no personal handle. Never expose token fragments in parse errors.
+    }
+  }
+  if (!handles.size) throw new Error('No accounts found. For a scoped token, set TUIST_ACCOUNT_HANDLE on the daemon.');
+  return [...handles].sort();
+}
+
+async function api<T>(token: string, method: string, path: string, body?: unknown): Promise<T> {
+  const response = await fetch(`${origin}/api${path}`, {
     method,
     redirect: 'error',
     signal: AbortSignal.timeout(300000),
@@ -29,13 +50,19 @@ export async function request<T>(method: string, path: string, body?: unknown): 
   return (response.status === 204 ? undefined : await response.json()) as T;
 }
 
-export async function exec(id: string, command: string) {
-  const result = await request<{ exit_code: number; stdout: string; stderr: string }>('POST', `/${id}/exec`, {
-    command,
-    timeout_ms: 240000,
-  });
-  if (result.exit_code !== 0) throw new Error(`Sandbox command failed: ${result.stderr.slice(-500)}`);
-  return result.stdout.trim();
+export function sandboxes(account: string) {
+  async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+    return api<T>(await token(), method, `/accounts/${encodeURIComponent(account)}/sandboxes${path}`, body);
+  }
+  async function exec(id: string, command: string) {
+    const result = await request<{ exit_code: number; stdout: string; stderr: string }>('POST', `/${id}/exec`, {
+      command,
+      timeout_ms: 240000,
+    });
+    if (result.exit_code !== 0) throw new Error(`Sandbox command failed: ${result.stderr.slice(-500)}`);
+    return result.stdout.trim();
+  }
+  return { request, exec };
 }
 
 // Keep the controller's credentials out of the remote process. Only the relay is reachable.

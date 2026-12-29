@@ -5,8 +5,8 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 
-process.env.TUIST_ACCOUNT_HANDLE = 'example';
-process.env.TUIST_TOKEN = 'controller-only';
+delete process.env.TUIST_ACCOUNT_HANDLE;
+process.env.TUIST_TOKEN = `controller-only.${Buffer.from(JSON.stringify({ preferred_username: 'personal' })).toString('base64url')}.test`;
 process.env.TUIST_URL = 'https://example.invalid';
 const { default: contribute } = await import('../index.server.ts');
 
@@ -18,6 +18,8 @@ test('failed pairing survives reload, retries the same machine and only deletes 
     paired = false;
   t.mock.method(globalThis, 'fetch', async (url, { method, body }) => {
     assert.ok(!body?.includes('controller-only'));
+    if (url.endsWith('/api/organizations')) return Response.json({ organizations: [{ name: 'example' }] });
+    assert.ok(url.startsWith('https://example.invalid/api/accounts/example/sandboxes'));
     const path = url.split('/sandboxes')[1];
     if (method === 'POST' && !path) {
       assert.equal(JSON.parse(body).platform, 'darwin');
@@ -59,19 +61,24 @@ test('failed pairing survives reload, retries the same machine and only deletes 
         },
       },
     });
-  const mac = async () => (await handlers.list()).slots[1];
+  const account = 'example';
+  const mac = async () => (await handlers.list({ account })).slots[1];
   load();
-  await handlers.manage({ platform: 'macos', action: 'create' });
+  assert.deepEqual(await handlers.accounts(), ['example', 'personal']);
+  assert.throws(() => handlers.manage({ account: 'unknown', platform: 'macos', action: 'create' }), /Refresh/);
+  await handlers.manage({ account, platform: 'macos', action: 'create' });
   await setImmediate();
   assert.match((await mac()).error, /relay unavailable/);
+  assert.equal((await handlers.list({ account: 'personal' })).slots[1].state, 'empty');
   paired = true;
   load();
-  const target = { platform: 'macos', id: (await mac()).id };
+  await handlers.accounts();
+  const target = { account, platform: 'macos', id: (await mac()).id };
   await handlers.manage({ ...target, action: 'resume' });
   await setImmediate();
   assert.equal(created, 1);
   assert.equal((await mac()).workspaceId, '/home/workspace');
-  assert.ok(!JSON.stringify(await handlers.list()).includes('secret'));
+  assert.ok(!JSON.stringify(await handlers.list({ account })).includes('secret'));
   await assert.rejects(handlers.manage({ ...target, action: 'delete', id: 'stale' }), /Refresh/);
   assert.equal(deleted, false);
   await handlers.manage({ ...target, action: 'delete' });
