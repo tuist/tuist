@@ -2873,6 +2873,12 @@ defmodule TuistWeb.AuthControllerTest do
                Tuist.Marketing.Attribution.held(["oauth_signup", "google", "google-campaign-uid"])
     end
 
+    test "returns 404 for a callback that no provider handles", %{conn: conn} do
+      assert_error_sent 404, fn ->
+        post(conn, "/users/auth/saml/callback", %{"RelayState" => "undefined", "SAMLResponse" => ""})
+      end
+    end
+
     test "rejects the GitHub callback when GitHub auth is disabled", %{conn: conn} do
       stub(Environment, :github_auth_enabled?, fn -> false end)
 

@@ -44,7 +44,9 @@ defmodule TuistWeb.AuthController do
     end
   end
 
-  def request(_conn, _params) do
+  def request(_conn, _params), do: raise_unsupported_auth_url()
+
+  defp raise_unsupported_auth_url do
     raise NotFoundError,
           dgettext("dashboard", "The authentication URL is not supported")
   end
@@ -288,10 +290,11 @@ defmodule TuistWeb.AuthController do
     if provider_auth_enabled?(auth.provider) do
       conn |> OAuthReturnToPlug.restore(params) |> complete_oauth_callback(auth)
     else
-      raise NotFoundError,
-            dgettext("dashboard", "The authentication URL is not supported")
+      raise_unsupported_auth_url()
     end
   end
+
+  def callback(_conn, _params), do: raise_unsupported_auth_url()
 
   # A new identity is linked to, or creates, the account with the provider's
   # email, so that email has to be one the provider verified. Google reports
