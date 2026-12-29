@@ -266,9 +266,9 @@ func trimNUL(b []byte) []byte {
 }
 
 // dropConnections deletes the conntrack entries of the guest's connections
-// in ns to destinations allowed refuses, so their next packet meets the
-// new chains as a new connection and is refused there.
-func (m *Manager) dropConnections(ns string, allowed func(netip.Addr) bool) error {
+// in ns that keep refuses, by where the guest sent them and who answers, so
+// their next packet meets the rules as a new connection.
+func (m *Manager) dropConnections(ns string, keep func(dst, answering netip.Addr) bool) error {
 	target, err := netns.GetFromName(ns)
 	if err != nil {
 		return err
@@ -281,13 +281,13 @@ func (m *Manager) dropConnections(ns string, allowed func(netip.Addr) bool) erro
 	defer handle.Close()
 	_ = handle.SetSocketTimeout(5 * time.Second)
 	guest := net.ParseIP(GuestAddr)
-	_, err = handle.ConntrackDeleteFilters(netlink.ConntrackTable, unix.AF_INET, refusedFlows{guest: guest, allowed: allowed})
+	_, err = handle.ConntrackDeleteFilters(netlink.ConntrackTable, unix.AF_INET, refusedFlows{guest: guest, keep: keep})
 	return err
 }
 
 type refusedFlows struct {
-	guest   net.IP
-	allowed func(netip.Addr) bool
+	guest net.IP
+	keep  func(dst, answering netip.Addr) bool
 }
 
 func (f refusedFlows) MatchConntrackFlow(flow *netlink.ConntrackFlow) bool {
@@ -299,5 +299,6 @@ func (f refusedFlows) MatchConntrackFlow(flow *netlink.ConntrackFlow) bool {
 		return false
 	}
 	dst, ok := netip.AddrFromSlice(flow.Forward.DstIP.To4())
-	return ok && !f.allowed(dst)
+	answering, answered := netip.AddrFromSlice(flow.Reverse.SrcIP.To4())
+	return ok && answered && !f.keep(dst, answering)
 }

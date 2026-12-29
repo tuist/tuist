@@ -510,7 +510,7 @@ func TestEgressEndToEnd(t *testing.T) {
 	if err := e.m.ChangeEgress(ctx, e.ns, 5, &protocol.Egress{}); err != nil {
 		t.Fatal(err)
 	}
-	if errors.Is(e.m.dropConnections(e.ns, func(netip.Addr) bool { return true }), unix.EPROTONOSUPPORT) {
+	if errors.Is(e.m.dropConnections(e.ns, func(_, _ netip.Addr) bool { return true }), unix.EPROTONOSUPPORT) {
 		t.Skip("this kernel cannot end tracked connections (NF_CT_NETLINK)")
 	}
 	refused("a connection from before the sandbox went offline", expectEcho(held, "hello"))
