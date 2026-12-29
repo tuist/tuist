@@ -185,8 +185,8 @@ for batch_file in "${SPLIT_DIR}"/batch_*; do
     -H "X-TYPESENSE-API-KEY: ${TYPESENSE_API_KEY}" \
     -H "Content-Type: text/plain" \
     --data-binary @"$batch_file")
-  successes=$(echo "$result" | jq -r 'select(.success == true)' | wc -l | tr -d ' ')
-  failures=$(echo "$result" | jq -r 'select(.success == false)' | wc -l | tr -d ' ')
+  successes=$(echo "$result" | jq -r 'select(.success == true) | 1' | wc -l | tr -d ' ')
+  failures=$(echo "$result" | jq -r 'select(.success == false) | 1' | wc -l | tr -d ' ')
   total_success=$((total_success + successes))
   if [ "$failures" -gt 0 ]; then
     echo "  ${failures} documents failed to import in this batch; first error:" >&2

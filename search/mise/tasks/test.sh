@@ -39,6 +39,67 @@ for broken in STUB_CURL_FAILS=1 GITHUB_APP_ID=; do
 done
 rm -rf "$app_dir"
 
+echo "Verifying the indexers count each imported document once..."
+index_dir=$(mktemp -d)
+cat > "$index_dir/curl" <<'CURL'
+#!/usr/bin/env bash
+# Serves 10 issues and 2 DocC pages; Typesense accepts the first $STUB_IMPORTED documents.
+set -euo pipefail
+method=GET url="" body=/dev/stdout documents=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -X) method="$2"; shift ;;
+    -o) body="$2"; shift ;;
+    -D) : > "$2"; shift ;;
+    --data-binary) documents="${2#@}"; shift ;;
+    -H | -w | -d) shift ;;
+    http*) url="$1" ;;
+  esac
+  shift
+done
+echo "$method $url" >> "$STUB_DIR/requests"
+case "$method $url" in
+  "GET https://api.github.com/"*)
+    jq -n '[range(10) | {title: "Issue \(.)", html_url: "https://example.com/\(.)", number: ., state: "open"}]' > "$body"
+    printf 200 ;;
+  "GET https://projectdescription.tuist.dev/data/documentation/projectdescription.json")
+    echo '{"metadata":{"title":"Root"},"references":{"a":{"type":"topic","url":"/documentation/projectdescription/child"}}}' ;;
+  "GET https://projectdescription.tuist.dev/"*)
+    echo '{"metadata":{"title":"Child"},"references":{"a":{"type":"topic","url":"/documentation/projectdescription"}}}' ;;
+  "POST "*/documents/import*)
+    jq -c --argjson imported "$STUB_IMPORTED" 'if input_line_number <= $imported then {success: true}
+      else {code: 400, document: tojson, error: "Bad document", success: false} end' "$documents" ;;
+  *" "*/aliases/*) echo '{"collection_name":"github-issues-1"}' ;;
+  "GET "*/collections) echo '[]' ;;
+  *) echo '{}' ;;
+esac
+CURL
+chmod +x "$index_dir/curl"
+run_indexer() {
+  : > "$index_dir/requests"
+  env -u GITHUB_APP_ID PATH="$index_dir:$PATH" STUB_DIR="$index_dir" STUB_IMPORTED="$2" \
+    TYPESENSE_API_KEY=test TYPESENSE_HOST=http://typesense "./bin/$1" > "$index_dir/output" 2>&1
+}
+# At least 9 of the 10 issues must import before the new index goes live.
+for imported in 3 8; do
+  if run_indexer index-github "$imported" || grep -q "^PUT .*/aliases/" "$index_dir/requests"; then
+    echo "index-github replaced the live index after importing $imported of 10 issues"
+    cat "$index_dir/output"
+    exit 1
+  fi
+  grep -Fq "Only $imported/10 documents imported" "$index_dir/output"
+  grep -Fq "  $((10 - imported)) documents failed to import" "$index_dir/output"
+done
+run_indexer index-github 9
+grep -q "^PUT .*/aliases/github-issues" "$index_dir/requests"
+run_indexer index-docc 1
+if ! grep -Fq "Indexed 1/2 documents" "$index_dir/output"; then
+  echo "index-docc miscounted 1 imported document of 2"
+  cat "$index_dir/output"
+  exit 1
+fi
+rm -rf "$index_dir"
+
 cleanup() { docker rm -f "$CONTAINER_NAME" 2>/dev/null || true; }
 trap cleanup EXIT
 

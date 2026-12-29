@@ -124,5 +124,5 @@ result=$(curl -sf -X POST "${TYPESENSE_HOST}/collections/${COLLECTION}/documents
   -H "Content-Type: text/plain" \
   --data-binary @"$DOCUMENTS_FILE")
 
-successes=$(echo "$result" | jq -r 'select(.success == true)' | wc -l | tr -d ' ')
+successes=$(echo "$result" | jq -r 'select(.success == true) | 1' | wc -l | tr -d ' ')
 echo "Indexed ${successes}/${doc_count} documents into '${COLLECTION}'"
