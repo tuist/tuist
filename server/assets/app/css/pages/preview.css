@@ -40,6 +40,7 @@
     align-self: stretch;
     gap: var(--noora-spacing-4);
     padding-top: var(--noora-spacing-7);
+    overflow-x: clip;
 
     & > [data-part="icon-with-dots"] {
       position: relative;

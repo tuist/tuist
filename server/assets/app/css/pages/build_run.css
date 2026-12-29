@@ -33,6 +33,7 @@
   & > [data-part="header"] {
     display: flex;
     flex-direction: row;
+    flex-wrap: wrap;
     justify-content: space-between;
     align-items: center;
     gap: var(--noora-spacing-4);
@@ -46,8 +47,10 @@
       & > [data-part="title"] {
         display: flex;
         flex-direction: row;
+        flex-wrap: wrap;
         align-items: center;
         gap: var(--noora-spacing-4);
+        overflow-wrap: anywhere;
 
         & > [data-part="badge-success"] {
           background: var(--noora-icon-success-background);
@@ -112,6 +115,7 @@
     & > [data-part="actions"] {
       display: flex;
       flex-direction: row;
+      flex-wrap: wrap;
       gap: var(--noora-spacing-4);
     }
   }
@@ -522,8 +526,12 @@
     gap: var(--noora-spacing-6);
 
     & > [data-part="image"] {
+      max-width: 100%;
+
       & > img {
         border-radius: 10px;
+        max-width: 100%;
+        height: auto;
       }
 
       & > img[data-theme="light"] {

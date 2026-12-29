@@ -277,6 +277,10 @@
     flex-direction: row;
     gap: var(--noora-spacing-3);
 
+    @media (max-width: 768px) {
+      flex-direction: column;
+    }
+
     & > * {
       flex: 1;
       min-width: 0;

@@ -12,8 +12,14 @@
 
   & [data-part="row"] {
     display: flex;
+    flex-wrap: wrap;
     justify-content: space-between;
     align-items: center;
+    gap: var(--noora-spacing-4);
+
+    & > form {
+      max-width: 100%;
+    }
   }
 
   & .noora-modal {
@@ -61,8 +67,16 @@
 
   & [data-part="grid"] {
     display: grid;
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: var(--noora-spacing-6);
+
+    @media (max-width: 1024px) {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    @media (max-width: 600px) {
+      grid-template-columns: minmax(0, 1fr);
+    }
 
     & [data-part="project"],
     & [data-part="empty-state"] {
@@ -91,10 +105,12 @@
 
       & > [data-part="title"] {
         display: flex;
+        flex-wrap: wrap;
         align-items: center;
         gap: var(--noora-spacing-4);
         color: var(--noora-surface-label-primary);
         font: var(--noora-font-weight-medium) var(--noora-font-body-large);
+        overflow-wrap: anywhere;
       }
 
       & > [data-part="platforms"] {
@@ -112,6 +128,7 @@
 
         & > [data-part="tags"] {
           display: flex;
+          flex-wrap: wrap;
           gap: var(--noora-spacing-4);
         }
       }
@@ -128,7 +145,7 @@
       align-items: center;
       border: 1px dashed var(--noora-surface-border-primary);
       background: var(--noora-surface-background-tertiary);
-      width: 350px;
+      width: min(350px, 100%);
       height: 196px;
 
       & form {

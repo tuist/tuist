@@ -625,6 +625,15 @@
   }
 }
 
+@media (max-width: 768px) {
+  #integrations > [data-part$="card-section"] [data-part="header-row"],
+  #integrations > [data-part="slack-card-section"] {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--noora-spacing-5);
+  }
+}
+
 /* One Amp card: workspace sign-in, then the Orb provider when sandboxes are available. */
 #integrations > [data-part="amp-card-section"] {
   gap: var(--noora-spacing-6);

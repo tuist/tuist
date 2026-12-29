@@ -67,6 +67,8 @@
       flex-direction: column;
       align-items: center;
       font: var(--noora-font-weight-medium) var(--noora-font-heading-xlarge);
+      text-align: center;
+      text-wrap: balance;
 
       & > span {
         display: flex;

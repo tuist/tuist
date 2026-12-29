@@ -64,4 +64,66 @@
   /* scrollbar-width doesn't inherit, so the thin rule on `html` doesn't reach
      this scroll container — restate it here to match the rest of the app. */
   scrollbar-width: thin;
+
+  & .noora-tab-menu-horizontal {
+    min-width: 0;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+
+    & > .noora-tab-menu-horizontal-item {
+      flex-shrink: 0;
+      white-space: nowrap;
+    }
+  }
+
+  @media (max-width: 768px) {
+    --layout-page-padding-inline: var(--noora-spacing-6);
+    --layout-page-padding-block: var(--noora-spacing-7);
+
+    & .noora-tab-menu-horizontal {
+      gap: var(--noora-spacing-6);
+      padding-inline: 0;
+    }
+
+    & .noora-pagination-group {
+      flex-wrap: wrap;
+      gap: var(--noora-spacing-2);
+    }
+
+    /* Keep the message within the visible part of a horizontally scrolling table. */
+    & .noora-table > [data-part="scroll-container"]:has(.noora-table-empty-state) {
+      container-type: inline-size;
+
+      & .noora-table-empty-state {
+        position: sticky;
+        box-sizing: border-box;
+        inset-inline-start: 0;
+        padding-inline: var(--noora-spacing-5);
+        max-width: 100cqi;
+        text-align: center;
+      }
+    }
+
+    & [data-part="page-filter-bar"],
+    & [data-part="date-picker-bar"],
+    & [data-part="filters"],
+    & [data-part="active-filters"],
+    & [data-part="table-toolbar"] {
+      flex-wrap: wrap;
+
+      & > form {
+        max-width: 100%;
+      }
+    }
+
+    & .noora-text-input {
+      min-width: 0;
+      max-width: 100%;
+
+      & input {
+        min-width: 0;
+      }
+    }
+  }
 }

@@ -9,6 +9,16 @@
     padding: var(--noora-spacing-0);
   }
 
+  @media (max-width: 600px) {
+    & .noora-alert {
+      flex-wrap: wrap;
+
+      & > [data-part="actions"] {
+        flex-basis: 100%;
+      }
+    }
+  }
+
   & > [data-part="title"] {
     margin: 0;
     color: var(--noora-surface-label-primary);

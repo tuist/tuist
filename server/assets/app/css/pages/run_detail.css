@@ -78,6 +78,11 @@
         flex-direction: row;
         gap: var(--noora-spacing-7);
 
+        @media (max-width: 768px) {
+          flex-direction: column;
+          overflow-wrap: anywhere;
+        }
+
         & > [data-part="metadata"] {
           display: flex;
           flex: 1;

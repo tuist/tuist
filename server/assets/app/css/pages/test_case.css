@@ -11,6 +11,7 @@
   & > [data-part="header"] {
     display: flex;
     flex-direction: row;
+    flex-wrap: wrap;
     justify-content: space-between;
     align-items: flex-start;
     gap: var(--noora-spacing-4);
@@ -81,14 +82,15 @@
       & > [data-part="badges"] {
         display: flex;
         flex-direction: row;
+        flex-wrap: wrap;
         gap: var(--noora-spacing-3);
       }
     }
 
     & > [data-part="actions"] {
       display: flex;
-      flex-shrink: 0;
       flex-direction: row;
+      flex-wrap: wrap;
       gap: var(--noora-spacing-4);
     }
   }

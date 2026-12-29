@@ -167,6 +167,17 @@ window.addEventListener("phx:page-loading-stop", (info) => {
   if (info.detail?.kind === "redirect") {
     document.querySelector(".layout__content")?.scrollTo(0, 0);
   }
+
+  // Reveal the active tab without scrolling the page to tab bars below the fold.
+  for (const bar of document.querySelectorAll(".layout__content .noora-tab-menu-horizontal")) {
+    const selected = bar.querySelector(":scope > [data-selected]");
+    if (!selected || bar.scrollWidth <= bar.clientWidth) continue;
+    const tab = selected.getBoundingClientRect();
+    const bounds = bar.getBoundingClientRect();
+    if (tab.left < bounds.left || tab.right > bounds.right) {
+      bar.scrollBy(tab.left - bounds.left + (tab.width - bounds.width) / 2, 0);
+    }
+  }
 });
 
 // connect if there are any LiveViews on the page

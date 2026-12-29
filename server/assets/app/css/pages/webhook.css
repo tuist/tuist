@@ -71,6 +71,11 @@
             font-family: "Geist Mono", monospace;
             direction: ltr;
             unicode-bidi: isolate;
+
+            @media (max-width: 768px) {
+              white-space: normal;
+              overflow-wrap: anywhere;
+            }
           }
 
           & > [data-part="event-tags"] {
@@ -118,7 +123,7 @@
 
       & > form {
         flex-grow: 1;
-        max-width: 320px;
+        max-width: min(320px, 100%);
       }
     }
 

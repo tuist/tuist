@@ -42,6 +42,20 @@
         flex-direction: column;
         gap: var(--noora-spacing-8);
 
+        @media (max-width: 480px) {
+          & .noora-progress-bar > [data-part="header"] {
+            flex-wrap: wrap;
+
+            & > [data-part="title"] {
+              flex-basis: 100%;
+            }
+          }
+
+          & [data-part="description"] {
+            flex-wrap: wrap;
+          }
+        }
+
         & > [data-part="current-bill"] {
           display: flex;
           flex-direction: row;
