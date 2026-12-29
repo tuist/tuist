@@ -132,7 +132,9 @@ defmodule TuistWeb.UserSettingsLive do
             |> put_flash(:error, dgettext("dashboard_account", "Remove the other members before deleting your account."))
         end
       else
-        assign(socket, delete_user_form: to_form(%{"email" => ""}, id: "delete-user"))
+        error = dgettext("dashboard_account", "This email address doesn’t match your account.")
+        email = if is_binary(email), do: email, else: ""
+        assign(socket, delete_user_form: to_form(%{"email" => email}, id: "delete-user", errors: [email: {error, []}]))
       end
 
     {:noreply, socket}

@@ -69,7 +69,6 @@ msgid "All regions"
 msgstr ""
 
 #: lib/tuist_web/live/account_settings_live.html.heex:132
-#: lib/tuist_web/live/user_settings_live.html.heex:330
 #, elixir-autogen, elixir-format
 msgid "Are you sure you want to delete this?"
 msgstr ""
@@ -112,7 +111,7 @@ msgstr ""
 #: lib/tuist_web/live/organization_ai_settings_live.html.heex:563
 #: lib/tuist_web/live/organization_ai_settings_live.html.heex:677
 #: lib/tuist_web/live/organization_ai_settings_live.html.heex:782
-#: lib/tuist_web/live/user_settings_live.html.heex:366
+#: lib/tuist_web/live/user_settings_live.html.heex:358
 #: lib/tuist_web/live/webhook_live.html.heex:339
 #: lib/tuist_web/live/webhooks_live.html.heex:111
 #, elixir-autogen, elixir-format
@@ -223,13 +222,13 @@ msgstr ""
 #: lib/tuist_web/live/account_settings_live.ex:416
 #: lib/tuist_web/live/account_settings_live.ex:428
 #: lib/tuist_web/live/account_settings_live.html.heex:178
-#: lib/tuist_web/live/user_settings_live.html.heex:374
 #, elixir-autogen, elixir-format
 msgid "Delete"
 msgstr ""
 
 #: lib/tuist_web/live/user_settings_live.html.heex:315
-#: lib/tuist_web/live/user_settings_live.html.heex:336
+#: lib/tuist_web/live/user_settings_live.html.heex:335
+#: lib/tuist_web/live/user_settings_live.html.heex:365
 #, elixir-autogen, elixir-format
 msgid "Delete account"
 msgstr ""
@@ -1165,23 +1164,23 @@ msgstr ""
 msgid "What's the name of your company or team? You can change this later in the settings"
 msgstr ""
 
-#: lib/tuist_web/live/user_settings_live.ex:161
+#: lib/tuist_web/live/user_settings_live.ex:163
 #, elixir-autogen, elixir-format
 msgid "Browser default"
 msgstr ""
 
-#: lib/tuist_web/live/user_settings_live.ex:171
+#: lib/tuist_web/live/user_settings_live.ex:173
 #, elixir-autogen, elixir-format
 msgid "Choose your preferred dashboard language."
 msgstr ""
 
-#: lib/tuist_web/live/user_settings_live.ex:168
+#: lib/tuist_web/live/user_settings_live.ex:170
 #, elixir-autogen, elixir-format
 msgid "Dashboard language"
 msgstr ""
 
-#: lib/tuist_web/live/user_settings_live.ex:176
-#: lib/tuist_web/live/user_settings_live.ex:181
+#: lib/tuist_web/live/user_settings_live.ex:178
+#: lib/tuist_web/live/user_settings_live.ex:183
 #, elixir-autogen, elixir-format
 msgid "Language"
 msgstr ""
@@ -4636,11 +4635,6 @@ msgstr ""
 msgid "See the plan and invoices, and change the plan and payment method."
 msgstr ""
 
-#: lib/tuist_web/live/user_settings_live.html.heex:348
-#, elixir-autogen, elixir-format
-msgid "Deleting your sign-in also deletes any projects in your personal account."
-msgstr ""
-
 #: lib/tuist_web/live/create_organization_live.ex:79
 #: lib/tuist_web/live/user_settings_live.ex:21
 #: lib/tuist_web/live/user_settings_live.html.heex:11
@@ -4648,7 +4642,7 @@ msgstr ""
 msgid "Personal settings"
 msgstr ""
 
-#: lib/tuist_web/live/user_settings_live.html.heex:355
+#: lib/tuist_web/live/user_settings_live.html.heex:343
 #, elixir-autogen, elixir-format
 msgid "Enter your email address to confirm"
 msgstr ""
@@ -4656,4 +4650,19 @@ msgstr ""
 #: lib/tuist_web/live/account_settings_live.html.heex:116
 #, elixir-autogen, elixir-format
 msgid "This action cannot be undone. You keep your sign-in."
+msgstr ""
+
+#: lib/tuist_web/live/user_settings_live.html.heex:324
+#, elixir-autogen, elixir-format
+msgid "Delete account?"
+msgstr ""
+
+#: lib/tuist_web/live/user_settings_live.ex:135
+#, elixir-autogen, elixir-format
+msgid "This email address doesn’t match your account."
+msgstr ""
+
+#: lib/tuist_web/live/user_settings_live.html.heex:326
+#, elixir-autogen, elixir-format
+msgid "You’ll permanently lose access to Tuist with this sign-in. All projects in your personal account will be deleted."
 msgstr ""

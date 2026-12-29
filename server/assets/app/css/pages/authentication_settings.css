@@ -167,6 +167,10 @@
     padding: var(--noora-spacing-7);
   }
 
+  & #ssh-key-form {
+    padding: 0;
+  }
+
   & [data-part="security-modal-body"] {
     display: flex;
     flex-direction: column;

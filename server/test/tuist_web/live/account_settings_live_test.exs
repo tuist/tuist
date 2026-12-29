@@ -67,10 +67,12 @@ defmodule TuistWeb.AccountSettingsLiveTest do
     view |> form("#delete-organization-form", %{"name" => account.name}) |> render_submit()
     assert Accounts.organization_deleted?(Accounts.get_account_from_user(user))
 
-    {:ok, view, _html} = live(conn, ~p"/users/settings")
+    {:ok, view, html} = live(conn, ~p"/users/settings")
     assert has_element?(view, "#dashboard-language-selection")
     refute has_element?(view, "#rename-account")
-    assert has_element?(view, "#delete-user-form")
+    document = Floki.parse_document!(html)
+    assert Floki.find(document, "#delete-user-form[phx-submit='delete_user'] input[name='email']") != []
+    assert Floki.find(document, "button[type='submit'][form='delete-user-form']") != []
     refute has_element?(view, "#delete-organization-form")
     refute has_element?(view, "#region-selection")
 
@@ -97,9 +99,13 @@ defmodule TuistWeb.AccountSettingsLiveTest do
     assert Accounts.get_user_by_id(user.id).preferred_locale == "en"
 
     {:ok, view, _} = live(conn, ~p"/users/settings")
-    view |> form("#delete-user-form", %{"email" => user.account.name}) |> render_submit()
+    html = render_submit(view, "delete_user", %{"email" => user.account.name})
+
+    assert html |> Floki.parse_document!() |> Floki.find("#delete-user-form") |> Floki.text() =~
+             "This email address doesn’t match your account."
+
     assert Accounts.get_user_by_id(user.id)
-    view |> form("#delete-user-form", %{"email" => user.email}) |> render_submit()
+    render_submit(view, "delete_user", %{"email" => user.email})
     refute Accounts.get_user_by_id(user.id)
     assert {:ok, _} = Accounts.get_organization_by_id(user.account.organization_id)
     assert Tuist.Repo.reload(user.account)
