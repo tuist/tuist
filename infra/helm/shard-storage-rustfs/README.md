@@ -260,9 +260,10 @@ store, including customer runner jobs that follow presigned URLs.
 4. Callers move by themselves. From step 2 the target publishes
    `private_tls_endpoint`, and every server pod probes it every 30 seconds
    (`Tuist.Shards.PrivateTLS`). In-cluster targets and presigned URLs switch
-   to `https://<host>:19443` after two passing probes, and back to 9000 after
-   one failure. `TUIST_SHARD_STORAGE_PRIVATE_TLS=off` in the server overrides
-   pins everyone to 9000. To undo the listener, unset `tls.host` and restart
+   to `https://<host>:19443` after two passing probes, or at once when the
+   certificate is refused, and a pod never moves them back: later failures
+   fail on TLS rather than fall back. `TUIST_SHARD_STORAGE_PRIVATE_TLS=off` in
+   the server overrides, plus a restart, pins everyone to 9000. To undo the listener, unset `tls.host` and restart
    the pod again.
 5. `tls.mode: use` moves this chart's own callers to 19443: the gateway's
    upstream (verifying the certificate against `tls.host`), the setup Job and

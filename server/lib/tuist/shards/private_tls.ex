@@ -5,13 +5,15 @@ defmodule Tuist.Shards.PrivateTLS do
   does and stay on the plaintext endpoint otherwise.
 
   Every web pod probes each target with a signed HEAD on its bucket every 30
-  seconds. A target turns healthy after two passing probes in a row and
-  unhealthy after one failure, except a failure of TLS itself (a certificate
-  or host name the client refused): that is what an interceptor causes, so it
-  never moves callers to plaintext; a healthy target stays on TLS and its
-  callers fail until the endpoint verifies again. Every change of state is
-  logged and published as `tuist_shards_private_tls_healthy`, which the
-  **TLS runtime override** alerts read.
+  seconds. A target turns healthy after two passing probes in a row, or at
+  once when the client refuses its certificate or host name, which is what an
+  interceptor causes. Healthy is final for the pod's life: a later failure,
+  a refused certificate or a dropped connection alike, leaves callers on TLS
+  to fail until the endpoint answers again, so neither an interceptor nor an
+  on-path attacker who drops TLS moves them to plaintext. Every change of
+  state and every failure while healthy is logged; the state is published as
+  `tuist_shards_private_tls_healthy`, which the **TLS runtime override**
+  alerts read.
 
   `TUIST_SHARD_STORAGE_PRIVATE_TLS=off` keeps every caller on plaintext without
   a deploy (set it in the server overrides and restart the server); it is
@@ -69,11 +71,11 @@ defmodule Tuist.Shards.PrivateTLS do
                 "shard storage #{id}: TLS endpoint #{endpoint} failed verification, keeping callers off plaintext: #{inspect(reason)}"
               )
 
-              {0, was_healthy?}
+              {0, true}
 
             {:error, reason} ->
-              if was_healthy?, do: log_lost(id, endpoint, reason)
-              {0, false}
+              if was_healthy?, do: log_failing(id, endpoint, reason)
+              {0, was_healthy?}
           end
 
         publish(id, endpoint, was_healthy?, healthy?)
@@ -104,9 +106,9 @@ defmodule Tuist.Shards.PrivateTLS do
   defp tls_refused?(list) when is_list(list), do: Enum.any?(list, &tls_refused?/1)
   defp tls_refused?(_), do: false
 
-  defp log_lost(id, endpoint, reason) do
+  defp log_failing(id, endpoint, reason) do
     Logger.warning(
-      "shard storage #{id}: TLS endpoint #{endpoint} stopped answering, in-cluster callers and presigned URLs move to plaintext: #{inspect(reason)}"
+      "shard storage #{id}: TLS endpoint #{endpoint} stopped answering, keeping callers off plaintext: #{inspect(reason)}"
     )
   end
 

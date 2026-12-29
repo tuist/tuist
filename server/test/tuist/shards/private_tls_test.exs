@@ -7,6 +7,7 @@ defmodule Tuist.Shards.PrivateTLSTest do
 
   alias Tuist.Environment
   alias Tuist.Shards.PrivateTLS
+  alias Tuist.Shards.Storage, as: ShardStorage
   alias Tuist.Storage
   alias Tuist.Storage.S3Target
 
@@ -46,17 +47,18 @@ defmodule Tuist.Shards.PrivateTLSTest do
     state
   end
 
-  test "turns healthy after two passing probes and back after one failure", %{id: id} do
-    {:ok, answers} = Agent.start_link(fn -> [:ok, :ok, {:error, %{reason: :econnrefused}}, :ok] end)
+  test "turns healthy after two passing probes in a row", %{id: id} do
+    {:ok, answers} = Agent.start_link(fn -> [:ok, {:error, %{reason: :econnrefused}}, :ok, :ok] end)
 
     state = probe(%{}, answers)
     refute PrivateTLS.healthy?(id)
+    # A failure before the target turned healthy restarts the count.
     state = probe(state, answers)
-    assert PrivateTLS.healthy?(id)
+    refute PrivateTLS.healthy?(id)
     state = probe(state, answers)
     refute PrivateTLS.healthy?(id)
     probe(state, answers)
-    refute PrivateTLS.healthy?(id)
+    assert PrivateTLS.healthy?(id)
 
     # Targets without a TLS endpoint are never probed or healthy.
     refute PrivateTLS.healthy?("plain-v1")
@@ -90,23 +92,27 @@ defmodule Tuist.Shards.PrivateTLSTest do
     assert PrivateTLS.healthy?(id)
   end
 
-  test "a refused certificate never moves a target onto TLS", %{id: id} do
+  test "a certificate refused from boot keeps callers off plaintext", %{id: id} do
+    # An interceptor already in place when the pod starts.
     refused = {:error, %{reason: %Req.TransportError{reason: {:tls_alert, {:unknown_ca, ~c"unknown ca"}}}}}
-    {:ok, answers} = Agent.start_link(fn -> [refused, refused] end)
+    {:ok, answers} = Agent.start_link(fn -> [refused] end)
 
-    probe(probe(%{}, answers), answers)
-    refute PrivateTLS.healthy?(id)
+    capture_log(fn -> probe(%{}, answers) end)
+
+    assert {:ok, %S3Target{config: %{scheme: "https://", port: 19_443}}} =
+             ShardStorage.in_cluster_target(id, Environment.shard_storage_targets()[id])
   end
 
-  test "logs when callers move to plaintext", %{id: id} do
-    {:ok, answers} = Agent.start_link(fn -> [:ok, :ok, {:error, %{reason: :timeout}}] end)
+  test "a TLS connection dropped after it verified keeps callers off plaintext", %{id: id} do
+    # An on-path attacker resetting or blackholing 19443 once callers use it.
+    {:ok, answers} =
+      Agent.start_link(fn -> [:ok, :ok, {:error, %{reason: :timeout}}, {:error, %{reason: :econnreset}}] end)
 
-    log =
-      capture_log(fn ->
-        then(answers, &probe(probe(probe(%{}, &1), &1), &1))
-      end)
+    log = capture_log(fn -> then(answers, &probe(probe(probe(probe(%{}, &1), &1), &1), &1)) end)
 
     assert log =~ "shard storage #{id}: TLS endpoint https://s3-gra-cluster.example.com:19443 stopped answering"
-    refute PrivateTLS.healthy?(id)
+
+    assert {:ok, %S3Target{config: %{scheme: "https://", port: 19_443}}} =
+             ShardStorage.in_cluster_target(id, Environment.shard_storage_targets()[id])
   end
 end
