@@ -14696,6 +14696,8 @@ components:
               - account:runners:read
               - account:runners:write
               - account:sandboxes:write
+              - account:secrets:read
+              - account:secrets:write
               - project:previews:read
               - project:previews:write
               - project:admin:read
@@ -24356,6 +24358,8 @@ components:
                     - account:runners:read
                     - account:runners:write
                     - account:sandboxes:write
+                    - account:secrets:read
+                    - account:secrets:write
                     - project:previews:read
                     - project:previews:write
                     - project:admin:read
@@ -27656,6 +27660,8 @@ components:
               - account:runners:read
               - account:runners:write
               - account:sandboxes:write
+              - account:secrets:read
+              - account:secrets:write
               - project:previews:read
               - project:previews:write
               - project:admin:read
@@ -57741,6 +57747,8 @@ paths:
                               - account:runners:read
                               - account:runners:write
                               - account:sandboxes:write
+                              - account:secrets:read
+                              - account:secrets:write
                               - project:previews:read
                               - project:previews:write
                               - project:admin:read
@@ -57861,6 +57869,8 @@ paths:
                       - account:runners:read
                       - account:runners:write
                       - account:sandboxes:write
+                      - account:secrets:read
+                      - account:secrets:write
                       - project:previews:read
                       - project:previews:write
                       - project:admin:read
@@ -81323,6 +81333,8 @@ paths:
                         - account:runners:read
                         - account:runners:write
                         - account:sandboxes:write
+                        - account:secrets:read
+                        - account:secrets:write
                         - project:previews:read
                         - project:previews:write
                         - project:admin:read
