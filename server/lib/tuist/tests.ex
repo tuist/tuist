@@ -2136,6 +2136,65 @@ defmodule Tuist.Tests do
     {results, meta}
   end
 
+  # Keep each Array(UUID) below ClickHouse's 128 KiB HTTP field limit.
+  @uuid_lookup_batch_size 2_000
+
+  defp list_project_mv_page(%Flop{} = flop) do
+    final_query = from(mv in TestCaseRunByProject, hints: ["FINAL"])
+
+    if is_integer(flop.page) and is_integer(flop.page_size) and
+         {flop.order_by, flop.order_directions} in [{[:inserted_at], [:desc]}, {[:ran_at, :id], [:desc, :asc]}] and
+         Enum.any?(flop.filters, &match?(%{field: :is_flaky, op: :==, value: true}, &1)) do
+      # Use the same tie-breaker for the candidate prefix, the page and deep-page fallback.
+      ordered = %{flop | order_by: [hd(flop.order_by), :id], order_directions: [:desc, :asc]}
+      page_end = flop.page * flop.page_size
+
+      limits =
+        if page_end <= @uuid_lookup_batch_size do
+          Enum.uniq([page_end, min(page_end * 10, @uuid_lookup_batch_size)])
+        else
+          []
+        end
+
+      list_flaky_project_page(final_query, ordered, limits)
+    else
+      list_project_mv_page(final_query, flop)
+    end
+  end
+
+  # A handful of flaky executions can span months. Read only the sorting keys
+  # first, then merge all versions of those keys before reapplying the filters.
+  # ran_at is immutable and inserted_at is the replacing version, so a surviving
+  # candidate can never move down in either descending order. A full page is
+  # therefore complete. Widen a short prefix only if we haven't exhausted it.
+  defp list_flaky_project_page(final_query, flop, []), do: list_project_mv_page(final_query, flop)
+
+  defp list_flaky_project_page(final_query, flop, [limit | limits]) do
+    keys =
+      Tuist.ClickHouseFlop.all(
+        from(mv in TestCaseRunByProject, select: {mv.ran_at, mv.id}),
+        %{flop | page: nil, page_size: nil, offset: nil, limit: limit},
+        for: TestCaseRunByProject
+      )
+
+    if keys == [] do
+      []
+    else
+      {times, ids} = Enum.unzip(keys)
+
+      results =
+        final_query
+        |> where([mv], fragment("(?, ?) IN arrayZip(?, ?)", mv.ran_at, mv.id, ^times, type(^ids, {:array, Ecto.UUID})))
+        |> Tuist.ClickHouseFlop.all(flop, for: TestCaseRunByProject)
+
+      if length(keys) < limit or length(results) == flop.page_size do
+        results
+      else
+        list_flaky_project_page(final_query, flop, limits)
+      end
+    end
+  end
+
   # FINAL merges row versions in ascending key order, so ClickHouse cannot stop
   # a `ran_at DESC` read at the LIMIT: it reads every row of the project, which
   # exceeds the 15s query limit on projects with hundreds of millions of runs.
@@ -2151,9 +2210,7 @@ defmodule Tuist.Tests do
   # page; the window then widens, and falls back to the unbounded query.
   @project_mv_cutoff_multipliers [1, 10]
 
-  defp list_project_mv_page(%Flop{} = flop) do
-    final_query = from(mv in TestCaseRunByProject, hints: ["FINAL"])
-
+  defp list_project_mv_page(final_query, flop) do
     case project_mv_page_end(flop) do
       nil ->
         Tuist.ClickHouseFlop.all(final_query, flop, for: TestCaseRunByProject)
@@ -2224,10 +2281,6 @@ defmodule Tuist.Tests do
     end)
   end
 
-  # A list of ids binds as a single `Array(UUID)` parameter (see
-  # `Tuist.ClickHouse.ArrayInParams`), which must stay below ClickHouse's
-  # `http_max_field_value_size` (128 KiB). `query_fun` receives each chunk.
-  @uuid_lookup_batch_size 2_000
   # Commit SHAs bound as one `Array(String)` parameter, kept under ClickHouse's
   # 128 KiB per-parameter cap even for SHA-256 object names.
   @landed_sha_batch_size 1_000

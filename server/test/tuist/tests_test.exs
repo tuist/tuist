@@ -932,31 +932,41 @@ defmodule Tuist.TestsTest do
         project_id: project.id,
         name: "testFlaky",
         is_flaky: true,
-        ran_at: ~N[2026-07-21 09:02:00.000000]
+        ran_at: ~N[2026-07-21 09:02:00.123456],
+        inserted_at: ~N[2026-07-21 09:04:00.000000]
       )
 
-      RunsFixtures.test_case_run_fixture(
-        project_id: project.id,
-        name: "testOlderFlaky",
-        is_flaky: true,
-        ran_at: ~N[2026-07-21 09:01:00.000000]
-      )
+      older =
+        RunsFixtures.test_case_run_fixture(
+          project_id: project.id,
+          name: "testOlderFlaky",
+          is_flaky: true,
+          ran_at: ~N[2026-07-21 09:01:00.000000],
+          inserted_at: ~N[2026-07-21 09:05:00.000000]
+        )
 
-      # When
-      {runs, _meta} =
-        Tests.list_test_case_runs(%{
-          filters: [
-            %{field: :project_id, op: :==, value: project.id},
-            %{field: :is_flaky, op: :==, value: true}
-          ],
-          order_by: [:ran_at, :id],
-          order_directions: [:desc, :asc],
-          page: 1,
-          page_size: 1
-        })
+      IngestRepo.insert_all(TestCaseRun, [%{older | inserted_at: ~N[2026-07-21 09:06:00.000000]}])
 
-      # Then
-      assert Enum.map(runs, & &1.name) == ["testFlaky"]
+      params = %{
+        filters: [
+          %{field: :project_id, op: :==, value: project.id},
+          %{field: :is_flaky, op: :==, value: true}
+        ],
+        order_by: [:ran_at, :id],
+        order_directions: [:desc, :asc],
+        page: 1,
+        page_size: 1
+      }
+
+      assert {[%{name: "testFlaky"}], _} = Tests.list_test_case_runs(params)
+
+      mcp = %{params | order_by: [:inserted_at], order_directions: [:desc]}
+
+      assert {[%{name: "testOlderFlaky", inserted_at: ~N[2026-07-21 09:06:00.000000]}], _} =
+               Tests.list_test_case_runs(mcp)
+
+      assert {[%{name: "testFlaky"}], _} = Tests.list_test_case_runs(%{mcp | page: 2})
+      assert {[], _} = Tests.list_test_case_runs(%{mcp | page: 3})
     end
 
     test "hydrates the replacement version selected by the test-run materialized view" do
