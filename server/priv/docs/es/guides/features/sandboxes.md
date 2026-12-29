@@ -566,7 +566,7 @@ Los sandboxes comparten con los runners los minutos gratuitos mensuales de <.loc
 
 Cuando una cuenta gratuita agota su asignación, Tuist cancela los comandos en ejecución y pausa sus sandboxes en la siguiente comprobación de uso. Los sandboxes en pausa conservan sus archivos durante el periodo habitual [retención](#security-retention). Puedes crear y reanudar sandboxes el próximo mes o después de actualizar tu plan.
 
-En tuist.dev, cada creador de Amp verificado puede ejecutar Orbs gratis en una cuenta nueva de Tuist por mes natural UTC. Esta restricción se aplica durante los primeros 30 días de la cuenta. Las cuentas de pago y las pruebas de runner activas están exentas. Si necesitas usar otra cuenta nueva, actualízala o contacta con soporte para una revisión de facturación.
+En tuist.dev, la asignación gratuita es de una por persona: cada creador de Amp verificado puede ejecutar Orbs gratis en una sola cuenta de Tuist al mes (según el calendario UTC), concretamente en la primera cuenta donde ejecute un Orb durante ese mes. Los Orbs que se ejecuten en cualquier otra cuenta gratuita durante ese mes se pausarán y no podrán crearse ni reanudarse. Las cuentas de pago y las pruebas activas de runners están exentas. Si necesitas usar otra cuenta, actualízala o ponte en contacto con el equipo de soporte para solicitar una revisión de facturación.
 
 Cada cuenta puede crear hasta 10 sandboxes por minuto. [Contáctanos](mailto:contact@tuist.dev) cuando necesites límites más altos.
 

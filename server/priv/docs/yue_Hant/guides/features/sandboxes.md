@@ -566,7 +566,7 @@ Sandbox 會共用你帳戶每月免費嘅 <.localized_link href="/guides/feature
 
 當免費帳戶用完額度後，Tuist 會喺下一次用量檢查時取消執行中嘅指令，並暫停佢嘅 sandbox。暫停嘅 sandbox 會如常保留 [保留期](#security-retention)。你可以喺下個月或升級後重新建立同恢復 sandbox。
 
-喺 tuist.dev 上，每位已驗證嘅 Amp 創作者每個 UTC 曆月可以喺一個新 Tuist 帳戶免費執行 Orbs。呢項限制適用於帳戶嘅首 30 日。付費帳戶同有效嘅 runner 試用則不受此限。如果你需要使用另一個新帳戶，請將其升級或聯絡支援團隊進行計費審查。
+喺 tuist.dev，免費額度為每人一個：每位已驗證嘅 Amp 創作者每個 UTC 曆月可喺一個 Tuist 帳戶免費執行 Orb，即係當月首次執行 Orb 嘅帳戶。佢哋喺當月任何其他免費帳戶上執行嘅 Orb 都會被暫停，且無法建立或恢復。付費帳戶及生效中嘅 runner 試用不受此限。如需使用其他帳戶，請將其升級或聯絡支援團隊進行計費審查。
 
 每個帳戶每分鐘最多可以建立 10 個 sandbox。 [聯絡](mailto:contact@tuist.dev) 當你需要更高嘅限額時。
 

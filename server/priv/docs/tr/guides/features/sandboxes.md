@@ -566,7 +566,7 @@ Sandbox'lar, hesabınızın aylık ücretsiz <.localized_link href="/guides/feat
 
 Ücretsiz bir hesap kotasını tükettiğinde, Tuist çalışan komutları iptal eder ve bir sonraki kullanım kontrolünde sandbox'larını duraklatır. Duraklatılan sandbox'lar dosyalarını olağan [saklama süresi](#security-retention). Gelecek ay veya yükseltme yaptıktan sonra sandbox'ları yeniden oluşturabilir ve devam ettirebilirsiniz.
 
-tuist.dev üzerinde, her doğrulanmış Amp oluşturucusu, UTC takvim ayı başına yeni bir Tuist hesabında ücretsiz olarak Orbs çalıştırabilir. Bu kısıtlama, bir hesabın ilk 30 günü boyunca geçerlidir. Ücretli hesaplar ve aktif runner denemeleri bu kısıtlamadan muaftır. Başka bir yeni hesap kullanmanız gerekiyorsa, hesabı yükseltin veya fatura incelemesi için destek ekibiyle iletişime geçin.
+tuist.dev'de ücretsiz kullanım hakkı kişi başı bir tanedir: doğrulanmış her Amp oluşturucusu, UTC takvim ayı içinde bir Tuist hesabında, o ay içinde Orb çalıştırdığı ilk hesap olmak üzere ücretsiz olarak Orb çalıştırabilir. Aynı ay içinde başka bir ücretsiz hesapta çalıştırdıkları Orb'lar duraklatılır ve oluşturulamaz veya devam ettirilemez. Ücretli hesaplar ve aktif runner denemeleri bu kısıtlamadan muaftır. Başka bir hesap kullanmanız gerekirse, o hesabı yükseltin veya faturalandırma incelemesi için destek ekibiyle iletişime geçin.
 
 Her hesap dakikada en fazla 10 sandbox oluşturabilir. [İletişime geçin](mailto:contact@tuist.dev) daha yüksek sınırlara ihtiyacınız olduğunda.
 
