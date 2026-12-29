@@ -3071,6 +3071,26 @@ nor the converge restarts sshd, because both run over the session sshd serves.
 A host whose `:22` is already dead cannot receive them. Recover it out of band
 with `systemctl reset-failed ssh.service ssh.socket && systemctl start ssh.socket`.
 
+## No password login on Linux hosts
+
+The fleet logs in with keys and tuist-diag with a certificate, but the OVH and
+Vultr installs leave the stock global `sshd_config`, and the OVH bootstrap user
+may hold a password (the fleet sudo password the self-join uses once). `sshNoPasswordsDropIn`
+(`controllers/linux/linux_cloudinit.go`) writes
+`/etc/ssh/sshd_config.d/001-tuist-no-passwords.conf` (`PasswordAuthentication
+no`, `KbdInteractiveAuthentication no`) in the self-join and the kubelet config
+re-push. sshd keeps the first value it reads and Ubuntu includes
+`sshd_config.d` first, so 001 wins over cloud-init's `50-cloud-init.conf`; a
+`Match` block can still override it. The script then requires `sshd -t` to
+accept the config (otherwise it removes the drop-in and fails) and `sshd -T` to
+show both settings for root and an ordinary user, and only then reloads
+ssh.service, which keeps established sessions, including its own. A failure
+fails the push, so the node is not stamped. The content is in
+`desiredKubeletConfigHash`, so it reached every Ready node through one
+re-push. Rack hosts get the same from their install (`allow-pw: false`).
+`TestSSHNoPasswordsDropInTurnsPasswordLoginOff` runs it against a real sshd when
+`TUIST_TEST_SSHD` names one.
+
 ## Host OpenSSH: post-quantum key exchange
 
 The operator's SSH client (`golang.org/x/crypto/ssh`) offers

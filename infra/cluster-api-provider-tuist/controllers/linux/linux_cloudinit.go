@@ -159,6 +159,19 @@ RebootWatchdogSec=5min
 	sshSocketDropInPath     = sshd.SocketDropInPath
 	sshSocketDropInContent  = sshd.SocketDropInContent
 
+	// sshNoPasswordsDropInPath turns password and keyboard-interactive login
+	// off for every user. The fleet logs in with keys and tuist-diag with a
+	// certificate, but the OVH and Vultr installs leave the stock global
+	// config, and the OVH bootstrap user may hold a password (the fleet sudo
+	// password). sshd takes the first value it reads and Ubuntu includes
+	// sshd_config.d before the rest of sshd_config, so 001 wins over
+	// cloud-init's 50-cloud-init.conf.
+	sshNoPasswordsDropInPath    = "/etc/ssh/sshd_config.d/001-tuist-no-passwords.conf"
+	sshNoPasswordsDropInContent = `# Managed by cluster-api-provider-tuist (linux_cloudinit.go).
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+`
+
 	// dockerHubMirrorHostsContent is the containerd registry-host config that
 	// routes docker.io pulls through mirror.gcr.io, sidestepping Docker Hub's
 	// anonymous pull rate limit. Written to
@@ -647,7 +660,7 @@ apt_retry %[2]sapt-mark hold kubelet
 %[12]s%[2]ssystemctl daemon-reload
 %[2]ssystemctl enable --now kubelet`,
 		k8sMinor, sudo, sudoE, containerdConfig, aptSource, mirrorHosts, hardeningSysctl, watchdogDropIn,
-		containerdQuota, kataSetup, sshStartLimitDropIns(sudo, writeFile), kubeletCPUs, aptRetry)
+		containerdQuota, kataSetup, sshStartLimitDropIns(sudo, writeFile)+sshNoPasswordsDropIn(sudo, writeFile), kubeletCPUs, aptRetry)
 }
 
 // aptRetry defines apt_retry, which every apt call in the bootstrap and the Kata
@@ -669,6 +682,34 @@ func sshStartLimitDropIns(sudo string, writeFile func(producer, path string) str
 		writeFile("printf '%s' "+shellSingleQuote(sshServiceDropInContent), sshServiceDropInPath),
 		writeFile("printf '%s' "+shellSingleQuote(sshSocketDropInContent), sshSocketDropInPath),
 	)
+}
+
+// sshNoPasswordsDropIn writes the drop-in that turns password login off
+// host-wide, checks sshd accepts it and applies it to root and to an
+// ordinary user, then reloads sshd. Shared by the self-join and the kubelet
+// config re-push, which is how nodes joined before it receive it. A reload
+// keeps established sessions, including the one running this, and
+// ssh.service runs `sshd -t` again before it signals sshd. If sshd rejects
+// the config, the drop-in is removed and the script fails, so the node is
+// not stamped and a later push retries.
+func sshNoPasswordsDropIn(sudo string, writeFile func(producer, path string) string) string {
+	return fmt.Sprintf(`%[1]smkdir -p %[2]s
+%[3]s
+if ! %[1]s/usr/sbin/sshd -t; then
+  %[1]srm -f %[4]s
+  echo "tuist: sshd rejects its config with %[4]s; removed it" >&2
+  exit 1
+fi
+for tuist_ssh_user in root nobody; do
+  tuist_sshd_config="$(%[1]s/usr/sbin/sshd -T -C "user=$tuist_ssh_user,host=localhost,addr=127.0.0.1")"
+  for tuist_want in "passwordauthentication no" "kbdinteractiveauthentication no"; do
+    grep -qxF "$tuist_want" <<<"$tuist_sshd_config" || { echo "tuist: sshd does not apply \"$tuist_want\" to $tuist_ssh_user" >&2; exit 1; }
+  done
+done
+if systemctl is-active --quiet ssh.service; then %[1]ssystemctl reload ssh.service; fi
+`, sudo, path.Dir(sshNoPasswordsDropInPath),
+		writeFile("printf '%s' "+shellSingleQuote(sshNoPasswordsDropInContent), sshNoPasswordsDropInPath),
+		sshNoPasswordsDropInPath)
 }
 
 // escalation returns the (sudo, sudoE) prefixes for the bootstrap commands.
