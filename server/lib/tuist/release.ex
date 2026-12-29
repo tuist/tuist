@@ -63,7 +63,7 @@ defmodule Tuist.Release do
   # none. ClickHouse accepts a grant on a table that does not exist, so
   # `Tuist.ReleaseXcresultClickHouseTest` checks every name against the schema.
   @xcresult_clickhouse_insert_tables ~w(
-    coverage_file_layouts coverage_files coverage_run_files coverage_runs
+    coverage_file_layouts coverage_files coverage_run_files
     shard_runs shard_test_reports test_case_events test_case_failures
     test_case_run_arguments test_case_run_attachments
     test_case_run_crash_reports test_case_run_repetitions test_case_runs
@@ -71,7 +71,7 @@ defmodule Tuist.Release do
     test_run_stress_candidates test_runs test_suite_runs
   )
   @xcresult_clickhouse_select_tables ~w(
-    coverage_file_layouts coverage_files coverage_run_files coverage_runs
+    coverage_file_layouts coverage_files coverage_run_files
     shard_plans shard_runs test_case_branch_presence test_case_current_states
     test_case_events test_case_runs test_case_runs_by_commit test_cases
     test_run_destinations test_runs
