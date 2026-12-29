@@ -373,6 +373,14 @@
       "cliff_config": "opencode-sandbox/cliff.toml",
       "initial_version": "0.1.0",
       "include_paths": ["opencode-sandbox/**/*"]
+    },
+    {
+      "name": "paseo-sandbox",
+      "tag_prefix": "paseo-sandbox@",
+      "tag_regex": "^paseo-sandbox@[0-9]+\\.[0-9]+\\.[0-9]+$",
+      "cliff_config": "paseo-sandbox/cliff.toml",
+      "initial_version": "0.1.0",
+      "include_paths": ["paseo-sandbox/**/*"]
     }
   ]
 }

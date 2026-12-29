@@ -1,0 +1,30 @@
+{
+  "name": "@tuist/paseo-sandbox",
+  "type": "module",
+  "description": "Run Paseo workspaces in Tuist sandboxes on Linux or macOS with Xcode and iOS Simulator",
+  "license": "MIT",
+  "homepage": "https://tuist.dev/en/docs/guides/features/sandboxes/paseo",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tuist/tuist.git",
+    "directory": "paseo-sandbox"
+  },
+  "bugs": { "url": "https://github.com/tuist/tuist/issues" },
+  "files": ["paseo-plugin.json", "index.client.tsx", "index.server.ts", "server", "shared", "README.md", "LICENSE"],
+  "publishConfig": { "access": "public", "provenance": true },
+  "version": "0.0.0",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node --test test/*.test.mjs"
+  },
+  "devDependencies": {
+    "@getpaseo/plugin": "0.23.0",
+    "@types/node": "^20.9.0",
+    "@types/react": "~19.2.0",
+    "react": "19.1.0",
+    "react-native": "0.81.5",
+    "typescript": "^5.9.3",
+    "zod": "4.6.7"
+  }
+}

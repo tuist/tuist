@@ -1,0 +1,5 @@
+{
+  "id": "tuist-sandbox",
+  "name": "Tuist Sandboxes",
+  "requirements": { "paseo": ">=0.23.0" }
+}
