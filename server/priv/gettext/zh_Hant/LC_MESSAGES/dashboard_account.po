@@ -28,7 +28,7 @@ msgstr "%{inviter} 已邀請你加入 %{organization} 組織"
 msgid "%{month}/%{year}"
 msgstr "%{month}/%{year}"
 
-#: lib/tuist/accounts/user_notifier.ex:506 lib/tuist_web/live/accept_invitation_live.ex:159
+#: lib/tuist/accounts/user_notifier.ex:548 lib/tuist_web/live/accept_invitation_live.ex:159
 #, elixir-autogen, elixir-format
 msgid "Accept invitation"
 msgstr "接受邀請"
@@ -368,7 +368,7 @@ msgstr "無需信用卡即可開始使用"
 msgid "Get started with no credit card required—try with no commitment."
 msgstr "無需信用卡即可開始，無需承諾即可試用。"
 
-#: lib/tuist/accounts/user_notifier.ex:500
+#: lib/tuist/accounts/user_notifier.ex:542
 #, elixir-autogen, elixir-format
 msgid "Hola %{invitee_email}, you can join the organization by clicking the button below:"
 msgstr "你好 %{invitee_email}，你可以點擊下方按鈕加入組織："
@@ -388,7 +388,7 @@ msgstr "若你未提出此請求，請忽略此電子郵件。"
 msgid "Invitation not found"
 msgstr "找不到邀請"
 
-#: lib/tuist/accounts/user_notifier.ex:490
+#: lib/tuist/accounts/user_notifier.ex:532
 #, elixir-autogen, elixir-format
 msgid "Invitation to %{organization_name}"
 msgstr "加入 %{organization_name} 的邀請"
@@ -818,7 +818,7 @@ msgstr "您收到此電子郵件，是因為您最近註冊了 Tuist 帳號。"
 msgid "You received this email because you requested a password reset for your Tuist account."
 msgstr "您收到此電子郵件，是因為您要求重設 Tuist 帳號的密碼。"
 
-#: lib/tuist/accounts/user_notifier.ex:493
+#: lib/tuist/accounts/user_notifier.ex:535
 #, elixir-autogen, elixir-format
 msgid "You were invited to join the %{organization_name} Tuist organization by %{inviter_email}"
 msgstr "您受 %{inviter_email} 邀請，加入 %{organization_name} Tuist 組織"
@@ -953,7 +953,7 @@ msgstr "選取「OIDC - OpenID Connect」與「Web Application」"
 msgid "Single Sign-On"
 msgstr "單一登入"
 
-#: lib/tuist_web/live/authentication_settings_live.ex:817
+#: lib/tuist_web/live/authentication_settings_live.ex:806
 #, elixir-autogen, elixir-format
 msgid "You must be authenticated with Google using an email tied to this domain. Please sign in with Google first."
 msgstr "你必須使用綁定至此網域的電子郵件透過 Google 進行驗證。請先使用 Google 登入。"
@@ -1013,7 +1013,7 @@ msgstr "強制使用 SSO"
 msgid "When enabled, organization members will not be able to log in with email and password. They must use SSO instead."
 msgstr "啟用後，組織成員將無法使用電子郵件和密碼登入，必須改用 SSO。"
 
-#: lib/tuist_web/live/authentication_settings_live.ex:798
+#: lib/tuist_web/live/authentication_settings_live.ex:787
 #, elixir-autogen, elixir-format
 msgid "You must authenticate with the SSO provider before enforcing SSO. Please sign in with your SSO provider first."
 msgstr "在強制使用 SSO 之前，您必須先透過 SSO 提供者進行驗證。請先使用您的 SSO 提供者登入。"
@@ -1193,12 +1193,12 @@ msgstr "Token 已建立"
 msgid "Token name"
 msgstr "Token 名稱"
 
-#: lib/tuist_web/live/account_tokens_live.ex:160 lib/tuist_web/live/authentication_settings_live.ex:499
+#: lib/tuist_web/live/account_tokens_live.ex:160 lib/tuist_web/live/authentication_settings_live.ex:488
 #, elixir-autogen, elixir-format
 msgid "Token name is required."
 msgstr "Token 名稱為必填。"
 
-#: lib/tuist_web/live/authentication_settings_live.ex:548
+#: lib/tuist_web/live/authentication_settings_live.ex:537
 #, elixir-autogen, elixir-format
 msgid "Token not found."
 msgstr "找不到 Token。"
@@ -1529,27 +1529,27 @@ msgstr "複製主體"
 msgid "Copy payload"
 msgstr "複製酬載"
 
-#: lib/tuist/accounts/user_notifier.ex:536
+#: lib/tuist/accounts/user_notifier.ex:578
 #, elixir-autogen, elixir-format
 msgid "Hi %{user_email}, your account was added to %{organization_name} by your identity provider's automated user provisioning (SCIM)."
 msgstr "您好 %{user_email}，您的帳號已透過身分識別提供者的自動化使用者佈建 (SCIM) 新增至 %{organization_name}。"
 
-#: lib/tuist/accounts/user_notifier.ex:551
+#: lib/tuist/accounts/user_notifier.ex:593
 #, elixir-autogen, elixir-format
 msgid "If this is unexpected, contact your identity provider administrator (the team that manages your single sign-on) to remove this provisioning. An organization admin in Tuist can also remove you from %{organization_name}."
 msgstr "若此情況非您預期，請聯絡您的身分識別提供者管理員（管理單一登入的團隊）以移除此佈建。Tuist 的組織管理員也可以將您從 %{organization_name} 中移除。"
 
-#: lib/tuist/accounts/user_notifier.ex:542
+#: lib/tuist/accounts/user_notifier.ex:584
 #, elixir-autogen, elixir-format
 msgid "If you expected this, no action is needed. You can open the organization here:"
 msgstr "若這是您預期的情況，則無需採取任何行動。您可以在此處開啟該組織："
 
-#: lib/tuist/accounts/user_notifier.ex:548
+#: lib/tuist/accounts/user_notifier.ex:590
 #, elixir-autogen, elixir-format
 msgid "Open %{organization_name}"
 msgstr "開啟 %{organization_name}"
 
-#: lib/tuist/accounts/user_notifier.ex:528
+#: lib/tuist/accounts/user_notifier.ex:570
 #, elixir-autogen, elixir-format
 msgid "You were added to the %{organization_name} Tuist organization"
 msgstr "您已新增至 %{organization_name} Tuist 組織"
@@ -2189,7 +2189,7 @@ msgstr "更新發票上顯示的公司名稱、帳單地址、稅務編號及電
 msgid "Automatic enrollment"
 msgstr "自動加入"
 
-#: lib/tuist_web/live/authentication_settings_live.ex:465
+#: lib/tuist_web/live/authentication_settings_live.ex:454
 #, elixir-autogen, elixir-format
 msgid "Configure and save a login domain first."
 msgstr "請先設定並儲存登入網域。"
@@ -2214,7 +2214,7 @@ msgstr "記錄名稱"
 msgid "Record value"
 msgstr "記錄值"
 
-#: lib/tuist_web/live/authentication_settings_live.ex:482
+#: lib/tuist_web/live/authentication_settings_live.ex:471
 #, elixir-autogen, elixir-format
 msgid "Save the login domain before verifying it."
 msgstr "請在驗證前先儲存登入網域。"
@@ -2371,72 +2371,72 @@ msgstr "已加入成員的角色"
 msgid "The role members get when they join through automatic enrollment."
 msgstr "成員透過自動註冊加入時所獲得的角色。"
 
-#: lib/tuist/accounts/user_notifier.ex:667
+#: lib/tuist/accounts/user_notifier.ex:709
 #, elixir-autogen, elixir-format
 msgid "Pro includes the same free allowance, with usage-based pricing beyond it."
 msgstr "Pro 方案包含相同的免費額度，超出部分將依使用量計費。"
 
-#: lib/tuist/accounts/user_notifier.ex:916
+#: lib/tuist/accounts/user_notifier.ex:958
 #, elixir-autogen, elixir-format
 msgid "Remote cache access is paused for this account. Upgrade to Pro to keep using the cache, or wait until your free allowance resets."
 msgstr "此帳號的遠端快取存取已暫停。升級至 Pro 以繼續使用快取，或等待免費額度重置。"
 
-#: lib/tuist/accounts/user_notifier.ex:664
+#: lib/tuist/accounts/user_notifier.ex:706
 #, elixir-autogen, elixir-format
 msgid "Review usage and upgrade"
 msgstr "檢視使用量並升級"
 
-#: lib/tuist/accounts/user_notifier.ex:925
+#: lib/tuist/accounts/user_notifier.ex:967
 #, elixir-autogen, elixir-format
 msgid "You're approaching your Air limit"
 msgstr "您即將達到 Air 方案上限"
 
-#: lib/tuist/accounts/user_notifier.ex:926
+#: lib/tuist/accounts/user_notifier.ex:968
 #, elixir-autogen, elixir-format
 msgid "You're getting close to your monthly free allowance. Upgrade to Pro before you reach the limit to keep remote cache access uninterrupted."
 msgstr "您即將用完每月的免費額度。在達到上限前升級至 Pro，以保持遠端快取存取不中斷。"
 
-#: lib/tuist/accounts/user_notifier.ex:670 lib/tuist/accounts/user_notifier.ex:777 lib/tuist/accounts/user_notifier.ex:818 lib/tuist/accounts/user_notifier.ex:856
+#: lib/tuist/accounts/user_notifier.ex:712 lib/tuist/accounts/user_notifier.ex:819 lib/tuist/accounts/user_notifier.ex:860 lib/tuist/accounts/user_notifier.ex:898
 #, elixir-autogen, elixir-format
 msgid "You're receiving this email because you administer this Tuist account."
 msgstr "您收到此電子郵件是因為您管理此 Tuist 帳號。"
 
-#: lib/tuist/accounts/user_notifier.ex:915
+#: lib/tuist/accounts/user_notifier.ex:957
 #, elixir-autogen, elixir-format
 msgid "You've reached your Air limit"
 msgstr "您已達到 Air 方案上限"
 
-#: lib/tuist/accounts/user_notifier.ex:657
+#: lib/tuist/accounts/user_notifier.ex:699
 #, elixir-autogen, elixir-format
 msgid "Your free allowance resets on %{date} (UTC)."
 msgstr "您的免費額度將於 %{date} (UTC) 重置。"
 
-#: lib/tuist/accounts/user_notifier.ex:896
+#: lib/tuist/accounts/user_notifier.ex:938
 #, elixir-autogen, elixir-format
 msgid "New runner jobs are paused for this account. Upgrade to Pro to keep running jobs, or wait until your free runner allowance resets."
 msgstr "此帳號的新 Runner 作業已暫停。升級至 Pro 以繼續執行作業，或等待免費 Runner 額度重置。"
 
-#: lib/tuist/accounts/user_notifier.ex:895
+#: lib/tuist/accounts/user_notifier.ex:937
 #, elixir-autogen, elixir-format
 msgid "You've reached your Air runner limit"
 msgstr "你已達到 Air 執行器上限"
 
-#: lib/tuist/accounts/user_notifier.ex:906
+#: lib/tuist/accounts/user_notifier.ex:948
 #, elixir-autogen, elixir-format
 msgid "You're getting close to your monthly free runner allowance. Upgrade to Pro before you reach the limit to keep using runners."
 msgstr "你的每月免費執行器額度即將用完。請在達到上限前升級至 Pro，以繼續使用執行器。"
 
-#: lib/tuist/accounts/user_notifier.ex:905
+#: lib/tuist/accounts/user_notifier.ex:947
 #, elixir-autogen, elixir-format
 msgid "You're nearing your Air runner limit"
 msgstr "你即將達到 Air 執行器上限"
 
-#: lib/tuist/accounts/user_notifier.ex:640
+#: lib/tuist/accounts/user_notifier.ex:682
 #, elixir-autogen, elixir-format
 msgid "%{account_name} has reached %{percentage}% of its Air limit"
 msgstr "%{account_name} 已達到其 Air 上限的 %{percentage}%"
 
-#: lib/tuist/accounts/user_notifier.ex:635
+#: lib/tuist/accounts/user_notifier.ex:677
 #, elixir-autogen, elixir-format
 msgid "%{account_name} has reached %{percentage}% of its Air runner limit"
 msgstr "%{account_name} 已達到其 Air 執行器上限的 %{percentage}%"
@@ -2446,12 +2446,12 @@ msgstr "%{account_name} 已達到其 Air 執行器上限的 %{percentage}%"
 msgid "All rights reserved."
 msgstr "保留所有權利。"
 
-#: lib/tuist/accounts/user_notifier.ex:943
+#: lib/tuist/accounts/user_notifier.ex:985
 #, elixir-autogen, elixir-format
 msgid "Hi %{email}, you can change your email by clicking the button below:"
 msgstr "你好 %{email}，你可以點擊下方按鈕來變更你的電子郵件："
 
-#: lib/tuist/accounts/user_notifier.ex:948
+#: lib/tuist/accounts/user_notifier.ex:990
 #, elixir-autogen, elixir-format
 msgid "If you didn't request this change, please ignore this email."
 msgstr "如果你沒有要求此變更，請忽略這封電子郵件。"
@@ -2461,12 +2461,12 @@ msgstr "如果你沒有要求此變更，請忽略這封電子郵件。"
 msgid "This email was sent by Tuist. By using our services, you agree to our"
 msgstr "這封電子郵件由 Tuist 發送。使用我們的服務即表示你同意我們的"
 
-#: lib/tuist/accounts/user_notifier.ex:939
+#: lib/tuist/accounts/user_notifier.ex:981
 #, elixir-autogen, elixir-format
 msgid "Update email instructions"
 msgstr "更新電子郵件指示"
 
-#: lib/tuist/accounts/user_notifier.ex:941 lib/tuist/accounts/user_notifier.ex:947
+#: lib/tuist/accounts/user_notifier.ex:983 lib/tuist/accounts/user_notifier.ex:989
 #, elixir-autogen, elixir-format
 msgid "Update your email"
 msgstr "更新你的電子郵件"
@@ -2516,12 +2516,12 @@ msgstr "快取流出流量:"
 msgid "of your usage"
 msgstr "的使用量"
 
-#: lib/tuist/accounts/user_notifier.ex:879
+#: lib/tuist/accounts/user_notifier.ex:921
 #, elixir-autogen, elixir-format
 msgid "%{usage} of %{limit} cache requests used"
 msgstr "已使用 %{usage} / %{limit} 次快取請求"
 
-#: lib/tuist/accounts/user_notifier.ex:872
+#: lib/tuist/accounts/user_notifier.ex:914
 #, elixir-autogen, elixir-format
 msgid "%{usage} of %{limit} of cache egress used"
 msgstr "已使用 %{usage} / %{limit} 快取流出流量"
@@ -2566,7 +2566,7 @@ msgstr "複製記錄值"
 msgid "Copy redirect URI"
 msgstr "複製重新導向 URI"
 
-#: lib/tuist_web/live/authentication_settings_live.ex:453
+#: lib/tuist_web/live/authentication_settings_live.ex:442
 #, elixir-autogen, elixir-format
 msgid "No TXT record with the verification value was found at %{record_name}. DNS changes can take a while to propagate, so try again in a few minutes."
 msgstr "在 %{record_name} 找不到包含驗證值的 TXT 記錄。DNS 變更可能需要一些時間才能生效，請幾分鐘後再試一次。"
@@ -2576,7 +2576,7 @@ msgstr "在 %{record_name} 找不到包含驗證值的 TXT 記錄。DNS 變更�
 msgid "Record type"
 msgstr "記錄類型"
 
-#: lib/tuist_web/live/authentication_settings_live.ex:1112
+#: lib/tuist_web/live/authentication_settings_live.ex:1101
 #, elixir-autogen, elixir-format
 msgid "Add the TXT record below at your DNS provider, then click Verify domain."
 msgstr "請在 DNS 提供者處新增下方的 TXT 記錄，然後點擊驗證網域。"
@@ -2592,7 +2592,7 @@ msgstr[0] "%{count} 天後到期"
 msgid "Once verified, used to find your provider and to decide which email addresses to trust."
 msgstr "驗證完成後，將用於尋找您的提供者並決定要信任哪些電子郵件地址。"
 
-#: lib/tuist_web/live/authentication_settings_live.ex:1106
+#: lib/tuist_web/live/authentication_settings_live.ex:1095
 #, elixir-autogen, elixir-format
 msgid "The TXT record below no longer resolves. Publish it again at your DNS provider, then click Verify domain."
 msgstr "下方的 TXT 記錄已無法解析。請在您的 DNS 提供者處重新發布，然後點擊「驗證網域」。"
@@ -2612,7 +2612,7 @@ msgstr "帳號「%{account}」的訂閱付款失敗，因此該帳號已受限�
 msgid "A payment for your subscription failed"
 msgstr "您的訂閱付款失敗"
 
-#: lib/tuist/accounts/user_notifier.ex:817 lib/tuist/accounts/user_notifier.ex:855 lib/tuist_web/live/billing_live.html.heex:28
+#: lib/tuist/accounts/user_notifier.ex:859 lib/tuist/accounts/user_notifier.ex:897 lib/tuist_web/live/billing_live.html.heex:28
 #, elixir-autogen, elixir-format
 msgid "Pay open invoice"
 msgstr "支付未結發票"
@@ -2627,47 +2627,47 @@ msgstr "在支付未結發票前，您的方案將受限於 Air 方案的免費�
 msgid "Your plan stays active while the payment is retried. Pay the open invoice or update your payment method to keep it."
 msgstr "在系統重試付款期間，您的方案仍保持啟用。請支付未結發票或更新您的付款方式以繼續使用。"
 
-#: lib/tuist/accounts/user_notifier.ex:798
+#: lib/tuist/accounts/user_notifier.ex:840
 #, elixir-autogen, elixir-format
 msgid "A payment for the Tuist subscription of %{account_name} failed"
 msgstr "%{account_name} 的 Tuist 訂閱付款失敗"
 
-#: lib/tuist/accounts/user_notifier.ex:815
+#: lib/tuist/accounts/user_notifier.ex:857
 #, elixir-autogen, elixir-format
 msgid "Pay the open invoice or update your payment method to keep your plan:"
 msgstr "請支付未結發票或更新您的付款方式以保留您的方案："
 
-#: lib/tuist/accounts/user_notifier.ex:805
+#: lib/tuist/accounts/user_notifier.ex:847
 #, elixir-autogen, elixir-format
 msgid "We couldn't charge the payment method on file for the subscription of %{account_name}. The payment is retried automatically."
 msgstr "我們無法從 %{account_name} 訂閱的現有付款方式中扣款。系統將自動重試付款。"
 
-#: lib/tuist/accounts/user_notifier.ex:803
+#: lib/tuist/accounts/user_notifier.ex:845
 #, elixir-autogen, elixir-format
 msgid "Your subscription payment failed"
 msgstr "您的訂閱付款失敗"
 
-#: lib/tuist/accounts/user_notifier.ex:810
+#: lib/tuist/accounts/user_notifier.ex:852
 #, elixir-autogen, elixir-format
 msgid "Your plan stays active while the payment is retried. If it still hasn't gone through when the retries end, %{account_name} is limited to the free tier of the Air plan until the invoice is paid."
 msgstr "在重試付款期間，您的方案仍會保持啟用。如果重試結束時付款仍未成功，%{account_name} 將被限制為 Air 方案的免費層級，直到發票付清為止。"
 
-#: lib/tuist/accounts/user_notifier.ex:837
+#: lib/tuist/accounts/user_notifier.ex:879
 #, elixir-autogen, elixir-format
 msgid "%{account_name} moved to the Air plan because its subscription payment failed"
 msgstr "%{account_name} 因訂閱付款失敗已移至 Air 方案"
 
-#: lib/tuist/accounts/user_notifier.ex:849
+#: lib/tuist/accounts/user_notifier.ex:891
 #, elixir-autogen, elixir-format
 msgid "Paying the open invoice restores your plan. You can also update your payment method before paying:"
 msgstr "支付未結發票即可恢復您的方案。您也可以在支付前更新付款方式："
 
-#: lib/tuist/accounts/user_notifier.ex:844
+#: lib/tuist/accounts/user_notifier.ex:886
 #, elixir-autogen, elixir-format
 msgid "We couldn't collect the payment for the subscription of %{account_name}, and the retries have ended. %{account_name} is now limited to the free tier of the Air plan."
 msgstr "我們無法收取 %{account_name} 的訂閱付款，且重試已結束。%{account_name} 現已限制為 Air 方案的免費層級。"
 
-#: lib/tuist/accounts/user_notifier.ex:842
+#: lib/tuist/accounts/user_notifier.ex:884
 #, elixir-autogen, elixir-format
 msgid "Your account moved to the Air plan"
 msgstr "您的帳戶已移至 Air 方案"
@@ -2862,7 +2862,7 @@ msgstr "在此之前您將繼續使用 Pro 方案，且期間的使用量將照�
 msgid "Your plan switches to Air on %{date}"
 msgstr "您的方案將於 %{date} 切換為 Air"
 
-#: lib/tuist/accounts/user_notifier.ex:345 lib/tuist/accounts/user_notifier.ex:367 lib/tuist/accounts/user_notifier.ex:392 lib/tuist/accounts/user_notifier.ex:417 lib/tuist/accounts/user_notifier.ex:451
+#: lib/tuist/accounts/user_notifier.ex:345 lib/tuist/accounts/user_notifier.ex:367 lib/tuist/accounts/user_notifier.ex:392 lib/tuist/accounts/user_notifier.ex:417 lib/tuist/accounts/user_notifier.ex:493
 #, elixir-autogen, elixir-format
 msgid "If you did not make this change, contact Tuist support immediately and secure your account."
 msgstr "如果您未進行此變更，請立即聯絡 Tuist 支援團隊並確保您的帳號安全。"
@@ -2897,7 +2897,7 @@ msgstr "已移除密碼金鑰"
 msgid "The passkeys that can sign in to your Tuist account were changed."
 msgstr "可用於登入您 Tuist 帳號的密碼金鑰已變更。"
 
-#: lib/tuist/accounts/user_notifier.ex:863
+#: lib/tuist/accounts/user_notifier.ex:905
 #, elixir-autogen, elixir-format
 msgid "%{usage} of %{limit} free runner minutes used, counted in macOS minutes (%{linux} Linux minutes count as %{limit})"
 msgstr "已使用 %{limit} 分鐘免費 Runner 時間中的 %{usage} 分鐘，以 macOS 分鐘計算（%{linux} 分鐘 Linux 時間折算為 %{limit} 分鐘）"
@@ -2927,7 +2927,7 @@ msgstr "您要尋找的頁面不存在或已移動。"
 msgid "Two-factor authentication"
 msgstr "雙因素驗證"
 
-#: lib/tuist/accounts/user_notifier.ex:433
+#: lib/tuist/accounts/user_notifier.ex:475
 #, elixir-autogen, elixir-format
 msgid "A recovery code was used to access or change security settings on your Tuist account."
 msgstr "已使用復原碼存取或變更你的 Tuist 帳號安全設定。"
@@ -2942,7 +2942,7 @@ msgstr "為你的密碼或 SSO 登入新增驗證器代碼。請保留復原碼�
 msgid "Enabled"
 msgstr "已啟用"
 
-#: lib/tuist/accounts/user_notifier.ex:440
+#: lib/tuist/accounts/user_notifier.ex:482
 #, elixir-autogen, elixir-format
 msgid "New recovery codes were created for your Tuist account. All previous codes are now invalid."
 msgstr "已為你的 Tuist 帳號建立新的復原碼。所有先前的代碼現已失效。"
@@ -2957,12 +2957,12 @@ msgstr "未啟用"
 msgid "Passkeys"
 msgstr "通行金鑰"
 
-#: lib/tuist/accounts/user_notifier.ex:432
+#: lib/tuist/accounts/user_notifier.ex:474
 #, elixir-autogen, elixir-format
 msgid "Recovery code used"
 msgstr "已使用復原碼"
 
-#: lib/tuist/accounts/user_notifier.ex:439
+#: lib/tuist/accounts/user_notifier.ex:481
 #, elixir-autogen, elixir-format
 msgid "Recovery codes regenerated"
 msgstr "已重新產生復原碼"
@@ -3137,57 +3137,57 @@ msgstr "該模型已無法使用。請選擇其他模型。"
 msgid "The model ID from your provider, including any account or model prefix."
 msgstr "來自提供者的模型 ID，包含任何帳戶或模型前綴。"
 
-#: lib/tuist/accounts/user_notifier.ex:568
+#: lib/tuist/accounts/user_notifier.ex:610
 #, elixir-autogen, elixir-format
 msgid "%{account_name}: prepaid runner credits %{threshold}% consumed"
 msgstr "%{account_name}：已消耗 %{threshold}% 的預付 Runner 點數"
 
-#: lib/tuist/accounts/user_notifier.ex:602
+#: lib/tuist/accounts/user_notifier.ex:644
 #, elixir-autogen, elixir-format
 msgid "%{usage} of %{budget} in runner credits consumed."
 msgstr "已消耗 %{budget} 額度中的 %{usage} Runner 點數。"
 
-#: lib/tuist/accounts/user_notifier.ex:580
+#: lib/tuist/accounts/user_notifier.ex:622
 #, elixir-autogen, elixir-format
 msgid "You have consumed 80% of your prepaid runner credits. Jobs will continue at the standard on-demand rates after the credits are exhausted."
 msgstr "你已消耗 80% 的預付 Runner 點數。點數耗盡後，作業將以標準隨需費率繼續執行。"
 
-#: lib/tuist/accounts/user_notifier.ex:575
+#: lib/tuist/accounts/user_notifier.ex:617
 #, elixir-autogen, elixir-format
 msgid "Your prepaid runner credits are exhausted. Further billable runner usage continues at the standard on-demand rates; jobs are not blocked."
 msgstr "您的預付 Runner 點數已用完。後續可計費的 Runner 使用量將按標準隨需費率繼續計費；工作不會被封鎖。"
 
-#: lib/tuist/accounts/user_notifier.ex:753
+#: lib/tuist/accounts/user_notifier.ex:795
 #, elixir-autogen, elixir-format
 msgid "As a precaution after a security incident, we recommend rotating the credentials of %{account_name}: revoke its account and project tokens and create new ones."
 msgstr "作為安全事件發生後的預防措施，我們建議輪換 %{account_name} 的憑證：撤銷其帳戶和專案權杖，並建立新的權杖。"
 
-#: lib/tuist/accounts/user_notifier.ex:745
+#: lib/tuist/accounts/user_notifier.ex:787
 #, elixir-autogen, elixir-format
 msgid "As a precaution after a security incident, we revoked the credentials of %{account_name}: browser sessions, CLI sign-ins, account tokens, project tokens and legacy tokens. Members need to sign in again."
 msgstr "作為安全事件發生後的預防措施，我們已撤銷 %{account_name} 的憑證：包含瀏覽器工作階段、CLI 登入、帳戶權杖、專案權杖及舊版權杖。成員需要重新登入。"
 
-#: lib/tuist/accounts/user_notifier.ex:763
+#: lib/tuist/accounts/user_notifier.ex:805
 #, elixir-autogen, elixir-format
 msgid "Create new tokens and update them wherever they are used, such as the TUIST_TOKEN variable of your CI. Where your CI supports it, use OpenID Connect instead, which needs no stored token."
 msgstr "建立新權杖並在其使用處進行更新，例如您 CI 中的 TUIST_TOKEN 變數。如果您的 CI 支援，請改用 OpenID Connect，這不需要儲存權杖。"
 
-#: lib/tuist/accounts/user_notifier.ex:776
+#: lib/tuist/accounts/user_notifier.ex:818
 #, elixir-autogen, elixir-format
 msgid "Manage tokens"
 msgstr "管理權杖"
 
-#: lib/tuist/accounts/user_notifier.ex:769
+#: lib/tuist/accounts/user_notifier.ex:811
 #, elixir-autogen, elixir-format
 msgid "Read more about the incident: %{url}"
 msgstr "閱讀有關此事件的更多資訊：%{url}"
 
-#: lib/tuist/accounts/user_notifier.ex:752
+#: lib/tuist/accounts/user_notifier.ex:794
 #, elixir-autogen, elixir-format
 msgid "Rotate the Tuist credentials of %{account_name}"
 msgstr "輪換 %{account_name} 的 Tuist 憑證"
 
-#: lib/tuist/accounts/user_notifier.ex:742
+#: lib/tuist/accounts/user_notifier.ex:784
 #, elixir-autogen, elixir-format
 msgid "We revoked the Tuist credentials of %{account_name}"
 msgstr "我們已撤銷 %{account_name} 的 Tuist 憑證"
@@ -4285,7 +4285,7 @@ msgstr "檢視帳戶權杖"
 msgid "Write to the cache"
 msgstr "寫入快取"
 
-#: lib/tuist_web/live/authentication_settings_live.ex:424
+#: lib/tuist_web/live/authentication_settings_live.ex:413
 #, elixir-autogen, elixir-format
 msgid "Only %{name} can change single sign-on for their own organization."
 msgstr "僅 %{name} 能變更其所屬組織的單一登入設定。"
@@ -4684,3 +4684,33 @@ msgstr "找不到事件"
 #, elixir-autogen, elixir-format
 msgid "Try changing or clearing your filters."
 msgstr "請嘗試變更或清除篩選條件。"
+
+#: lib/tuist/accounts/user_notifier.ex:448
+#, elixir-autogen, elixir-format
+msgid "IP address: %{ip}. Time: %{time}."
+msgstr "IP 位址：%{ip}。時間：%{time}。"
+
+#: lib/tuist/accounts/user_notifier.ex:459
+#, elixir-autogen, elixir-format
+msgid "If this was you and you mistyped the code, you can ignore this email. If it wasn't, someone knows your password: change it now and review the sessions, passkeys and SSH keys on your account."
+msgstr "如果是你本人操作且輸錯了驗證碼，你可以忽略這封電子郵件。如果不是，表示有人知道你的密碼：請立即變更密碼，並檢視你帳號中的工作階段、密碼金鑰和 SSH 金鑰。"
+
+#: lib/tuist/accounts/user_notifier.ex:432
+#, elixir-autogen, elixir-format
+msgid "Incorrect two-factor code entered"
+msgstr "輸入了不正確的雙因素驗證碼"
+
+#: lib/tuist/accounts/user_notifier.ex:437
+#, elixir-autogen, elixir-format
+msgid "Someone entered your password correctly and then an incorrect two-factor authentication code while confirming it was you before a security change on your Tuist account."
+msgstr "有人正確輸入了你的密碼，但在 Tuist 帳號進行安全變更前驗證身分時，輸入了不正確的雙因素驗證碼。"
+
+#: lib/tuist/accounts/user_notifier.ex:442
+#, elixir-autogen, elixir-format
+msgid "Someone tried to sign in to your Tuist account with your password and an incorrect two-factor authentication code."
+msgstr "有人嘗試使用你的密碼和不正確的雙因素驗證碼登入你的 Tuist 帳號。"
+
+#: lib/tuist/accounts/user_notifier.ex:449
+#, elixir-autogen, elixir-format
+msgid "unknown"
+msgstr "未知"

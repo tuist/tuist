@@ -27,7 +27,7 @@ msgstr "%{inviter}님이 %{organization} 조직에 초대했습니다"
 msgid "%{month}/%{year}"
 msgstr "%{month}/%{year}"
 
-#: lib/tuist/accounts/user_notifier.ex:506 lib/tuist_web/live/accept_invitation_live.ex:159
+#: lib/tuist/accounts/user_notifier.ex:548 lib/tuist_web/live/accept_invitation_live.ex:159
 #, elixir-autogen, elixir-format
 msgid "Accept invitation"
 msgstr "초대 수락"
@@ -367,7 +367,7 @@ msgstr "신용카드 없이 시작하기"
 msgid "Get started with no credit card required—try with no commitment."
 msgstr "신용카드 없이 시작하세요. 약정 없이 사용해 볼 수 있습니다."
 
-#: lib/tuist/accounts/user_notifier.ex:500
+#: lib/tuist/accounts/user_notifier.ex:542
 #, elixir-autogen, elixir-format
 msgid "Hola %{invitee_email}, you can join the organization by clicking the button below:"
 msgstr "%{invitee_email}님, 아래 버튼을 클릭하여 조직에 참여할 수 있습니다:"
@@ -387,7 +387,7 @@ msgstr "본인이 요청하지 않은 경우, 이 이메일을 무시하셔도 �
 msgid "Invitation not found"
 msgstr "초대를 찾을 수 없습니다"
 
-#: lib/tuist/accounts/user_notifier.ex:490
+#: lib/tuist/accounts/user_notifier.ex:532
 #, elixir-autogen, elixir-format
 msgid "Invitation to %{organization_name}"
 msgstr "%{organization_name} 초대"
@@ -817,7 +817,7 @@ msgstr "최근 Tuist 계정에 가입하셔서 이 이메일을 받으셨습니�
 msgid "You received this email because you requested a password reset for your Tuist account."
 msgstr "Tuist 계정의 비밀번호 재설정을 요청하셔서 이 이메일을 받으셨습니다."
 
-#: lib/tuist/accounts/user_notifier.ex:493
+#: lib/tuist/accounts/user_notifier.ex:535
 #, elixir-autogen, elixir-format
 msgid "You were invited to join the %{organization_name} Tuist organization by %{inviter_email}"
 msgstr "%{inviter_email}님의 초대로 %{organization_name} Tuist 조직에 초대되었습니다."
@@ -952,7 +952,7 @@ msgstr "\"OIDC - OpenID Connect\" 및 \"Web Application\" 선택"
 msgid "Single Sign-On"
 msgstr "싱글 사인온"
 
-#: lib/tuist_web/live/authentication_settings_live.ex:817
+#: lib/tuist_web/live/authentication_settings_live.ex:806
 #, elixir-autogen, elixir-format
 msgid "You must be authenticated with Google using an email tied to this domain. Please sign in with Google first."
 msgstr "이 도메인과 연결된 이메일을 사용하여 Google로 인증해야 합니다. 먼저 Google로 로그인해 주세요."
@@ -1012,7 +1012,7 @@ msgstr "SSO 강제"
 msgid "When enabled, organization members will not be able to log in with email and password. They must use SSO instead."
 msgstr "활성화하면 조직 구성원은 이메일과 비밀번호로 로그인할 수 없으며, 반드시 SSO를 사용해야 합니다."
 
-#: lib/tuist_web/live/authentication_settings_live.ex:798
+#: lib/tuist_web/live/authentication_settings_live.ex:787
 #, elixir-autogen, elixir-format
 msgid "You must authenticate with the SSO provider before enforcing SSO. Please sign in with your SSO provider first."
 msgstr "SSO를 강제하기 전 SSO 제공업체에서 인증해야 합니다. 먼저 SSO 제공업체로 로그인하세요."
@@ -1192,12 +1192,12 @@ msgstr "토큰 생성됨"
 msgid "Token name"
 msgstr "토큰 이름"
 
-#: lib/tuist_web/live/account_tokens_live.ex:160 lib/tuist_web/live/authentication_settings_live.ex:499
+#: lib/tuist_web/live/account_tokens_live.ex:160 lib/tuist_web/live/authentication_settings_live.ex:488
 #, elixir-autogen, elixir-format
 msgid "Token name is required."
 msgstr "토큰 이름은 필수입니다."
 
-#: lib/tuist_web/live/authentication_settings_live.ex:548
+#: lib/tuist_web/live/authentication_settings_live.ex:537
 #, elixir-autogen, elixir-format
 msgid "Token not found."
 msgstr "토큰을 찾을 수 없습니다."
@@ -1528,27 +1528,27 @@ msgstr "본문 복사"
 msgid "Copy payload"
 msgstr "페이로드 복사"
 
-#: lib/tuist/accounts/user_notifier.ex:536
+#: lib/tuist/accounts/user_notifier.ex:578
 #, elixir-autogen, elixir-format
 msgid "Hi %{user_email}, your account was added to %{organization_name} by your identity provider's automated user provisioning (SCIM)."
 msgstr "안녕하세요 %{user_email}님, ID 공급자의 자동 사용자 프로비저닝(SCIM)을 통해 %{organization_name}에 계정이 추가되었습니다."
 
-#: lib/tuist/accounts/user_notifier.ex:551
+#: lib/tuist/accounts/user_notifier.ex:593
 #, elixir-autogen, elixir-format
 msgid "If this is unexpected, contact your identity provider administrator (the team that manages your single sign-on) to remove this provisioning. An organization admin in Tuist can also remove you from %{organization_name}."
 msgstr "예상치 못한 상황이라면 ID 공급자 관리자(SSO를 관리하는 팀)에게 연락하여 이 프로비저닝을 제거하세요. Tuist의 조직 관리자도 %{organization_name}에서 사용자를 제거할 수 있습니다."
 
-#: lib/tuist/accounts/user_notifier.ex:542
+#: lib/tuist/accounts/user_notifier.ex:584
 #, elixir-autogen, elixir-format
 msgid "If you expected this, no action is needed. You can open the organization here:"
 msgstr "예상했던 일이라면 추가 조치가 필요 없습니다. 여기에서 조직을 열 수 있습니다."
 
-#: lib/tuist/accounts/user_notifier.ex:548
+#: lib/tuist/accounts/user_notifier.ex:590
 #, elixir-autogen, elixir-format
 msgid "Open %{organization_name}"
 msgstr "%{organization_name} 열기"
 
-#: lib/tuist/accounts/user_notifier.ex:528
+#: lib/tuist/accounts/user_notifier.ex:570
 #, elixir-autogen, elixir-format
 msgid "You were added to the %{organization_name} Tuist organization"
 msgstr "%{organization_name} Tuist 조직에 추가되었습니다"
@@ -2188,7 +2188,7 @@ msgstr "청구서에 표시되는 회사 이름, 청구 주소, 세금 번호 �
 msgid "Automatic enrollment"
 msgstr "자동 등록"
 
-#: lib/tuist_web/live/authentication_settings_live.ex:465
+#: lib/tuist_web/live/authentication_settings_live.ex:454
 #, elixir-autogen, elixir-format
 msgid "Configure and save a login domain first."
 msgstr "먼저 로그인 도메인을 구성하고 저장하세요."
@@ -2213,7 +2213,7 @@ msgstr "레코드 이름"
 msgid "Record value"
 msgstr "레코드 값"
 
-#: lib/tuist_web/live/authentication_settings_live.ex:482
+#: lib/tuist_web/live/authentication_settings_live.ex:471
 #, elixir-autogen, elixir-format
 msgid "Save the login domain before verifying it."
 msgstr "로그인 도메인을 인증하기 전에 저장하세요."
@@ -2370,72 +2370,72 @@ msgstr "등록된 멤버의 역할"
 msgid "The role members get when they join through automatic enrollment."
 msgstr "멤버가 자동 등록을 통해 합류할 때 부여받는 역할입니다."
 
-#: lib/tuist/accounts/user_notifier.ex:667
+#: lib/tuist/accounts/user_notifier.ex:709
 #, elixir-autogen, elixir-format
 msgid "Pro includes the same free allowance, with usage-based pricing beyond it."
 msgstr "Pro는 동일한 무료 할당량을 제공하며, 초과 사용량에 대해 종량제가 적용됩니다."
 
-#: lib/tuist/accounts/user_notifier.ex:916
+#: lib/tuist/accounts/user_notifier.ex:958
 #, elixir-autogen, elixir-format
 msgid "Remote cache access is paused for this account. Upgrade to Pro to keep using the cache, or wait until your free allowance resets."
 msgstr "이 계정의 원격 캐시 접근이 일시 중지되었습니다. 캐시를 계속 사용하려면 Pro로 업그레이드하거나 무료 할당량이 초기화될 때까지 기다려 주세요."
 
-#: lib/tuist/accounts/user_notifier.ex:664
+#: lib/tuist/accounts/user_notifier.ex:706
 #, elixir-autogen, elixir-format
 msgid "Review usage and upgrade"
 msgstr "사용량 확인 및 업그레이드"
 
-#: lib/tuist/accounts/user_notifier.ex:925
+#: lib/tuist/accounts/user_notifier.ex:967
 #, elixir-autogen, elixir-format
 msgid "You're approaching your Air limit"
 msgstr "Air 한도에 근접했습니다"
 
-#: lib/tuist/accounts/user_notifier.ex:926
+#: lib/tuist/accounts/user_notifier.ex:968
 #, elixir-autogen, elixir-format
 msgid "You're getting close to your monthly free allowance. Upgrade to Pro before you reach the limit to keep remote cache access uninterrupted."
 msgstr "월간 무료 할당량에 근접하고 있습니다. 원격 캐시 접근을 중단 없이 계속하려면 한도에 도달하기 전에 Pro로 업그레이드하세요."
 
-#: lib/tuist/accounts/user_notifier.ex:670 lib/tuist/accounts/user_notifier.ex:777 lib/tuist/accounts/user_notifier.ex:818 lib/tuist/accounts/user_notifier.ex:856
+#: lib/tuist/accounts/user_notifier.ex:712 lib/tuist/accounts/user_notifier.ex:819 lib/tuist/accounts/user_notifier.ex:860 lib/tuist/accounts/user_notifier.ex:898
 #, elixir-autogen, elixir-format
 msgid "You're receiving this email because you administer this Tuist account."
 msgstr "이 Tuist 계정의 관리자이셔서 이 이메일을 받았습니다."
 
-#: lib/tuist/accounts/user_notifier.ex:915
+#: lib/tuist/accounts/user_notifier.ex:957
 #, elixir-autogen, elixir-format
 msgid "You've reached your Air limit"
 msgstr "Air 한도에 도달했습니다"
 
-#: lib/tuist/accounts/user_notifier.ex:657
+#: lib/tuist/accounts/user_notifier.ex:699
 #, elixir-autogen, elixir-format
 msgid "Your free allowance resets on %{date} (UTC)."
 msgstr "무료 할당량은 %{date}(UTC)에 초기화됩니다."
 
-#: lib/tuist/accounts/user_notifier.ex:896
+#: lib/tuist/accounts/user_notifier.ex:938
 #, elixir-autogen, elixir-format
 msgid "New runner jobs are paused for this account. Upgrade to Pro to keep running jobs, or wait until your free runner allowance resets."
 msgstr "이 계정의 새 러너 작업이 일시 중지되었습니다. 작업을 계속 실행하려면 Pro로 업그레이드하거나 무료 러너 할당량이 초기화될 때까지 기다려 주세요."
 
-#: lib/tuist/accounts/user_notifier.ex:895
+#: lib/tuist/accounts/user_notifier.ex:937
 #, elixir-autogen, elixir-format
 msgid "You've reached your Air runner limit"
 msgstr "Air 러너 한도에 도달했습니다"
 
-#: lib/tuist/accounts/user_notifier.ex:906
+#: lib/tuist/accounts/user_notifier.ex:948
 #, elixir-autogen, elixir-format
 msgid "You're getting close to your monthly free runner allowance. Upgrade to Pro before you reach the limit to keep using runners."
 msgstr "월간 무료 러너 할당량에 근접하고 있습니다. 러너를 계속 사용하려면 한도에 도달하기 전에 Pro로 업그레이드하세요."
 
-#: lib/tuist/accounts/user_notifier.ex:905
+#: lib/tuist/accounts/user_notifier.ex:947
 #, elixir-autogen, elixir-format
 msgid "You're nearing your Air runner limit"
 msgstr "Air 러너 한도에 가까워지고 있습니다"
 
-#: lib/tuist/accounts/user_notifier.ex:640
+#: lib/tuist/accounts/user_notifier.ex:682
 #, elixir-autogen, elixir-format
 msgid "%{account_name} has reached %{percentage}% of its Air limit"
 msgstr "%{account_name}이(가) Air 한도의 %{percentage}%에 도달했습니다"
 
-#: lib/tuist/accounts/user_notifier.ex:635
+#: lib/tuist/accounts/user_notifier.ex:677
 #, elixir-autogen, elixir-format
 msgid "%{account_name} has reached %{percentage}% of its Air runner limit"
 msgstr "%{account_name}이(가) Air 러너 한도의 %{percentage}%에 도달했습니다"
@@ -2445,12 +2445,12 @@ msgstr "%{account_name}이(가) Air 러너 한도의 %{percentage}%에 도달했
 msgid "All rights reserved."
 msgstr "모든 권리 보유."
 
-#: lib/tuist/accounts/user_notifier.ex:943
+#: lib/tuist/accounts/user_notifier.ex:985
 #, elixir-autogen, elixir-format
 msgid "Hi %{email}, you can change your email by clicking the button below:"
 msgstr "%{email}님, 아래 버튼을 클릭하여 이메일을 변경할 수 있습니다:"
 
-#: lib/tuist/accounts/user_notifier.ex:948
+#: lib/tuist/accounts/user_notifier.ex:990
 #, elixir-autogen, elixir-format
 msgid "If you didn't request this change, please ignore this email."
 msgstr "본인이 요청하지 않은 변경 사항이라면 이 이메일을 무시해 주세요."
@@ -2460,12 +2460,12 @@ msgstr "본인이 요청하지 않은 변경 사항이라면 이 이메일을 �
 msgid "This email was sent by Tuist. By using our services, you agree to our"
 msgstr "이 이메일은 Tuist에서 발송되었습니다. 서비스 이용을 통해 다음 사항에 동의하게 됩니다:"
 
-#: lib/tuist/accounts/user_notifier.ex:939
+#: lib/tuist/accounts/user_notifier.ex:981
 #, elixir-autogen, elixir-format
 msgid "Update email instructions"
 msgstr "이메일 변경 안내"
 
-#: lib/tuist/accounts/user_notifier.ex:941 lib/tuist/accounts/user_notifier.ex:947
+#: lib/tuist/accounts/user_notifier.ex:983 lib/tuist/accounts/user_notifier.ex:989
 #, elixir-autogen, elixir-format
 msgid "Update your email"
 msgstr "이메일 변경"
@@ -2515,12 +2515,12 @@ msgstr "캐시 전송량:"
 msgid "of your usage"
 msgstr "사용량"
 
-#: lib/tuist/accounts/user_notifier.ex:879
+#: lib/tuist/accounts/user_notifier.ex:921
 #, elixir-autogen, elixir-format
 msgid "%{usage} of %{limit} cache requests used"
 msgstr "캐시 요청 %{limit}회 중 %{usage}회 사용"
 
-#: lib/tuist/accounts/user_notifier.ex:872
+#: lib/tuist/accounts/user_notifier.ex:914
 #, elixir-autogen, elixir-format
 msgid "%{usage} of %{limit} of cache egress used"
 msgstr "캐시 전송량 %{limit} 중 %{usage} 사용"
@@ -2565,7 +2565,7 @@ msgstr "레코드 값 복사"
 msgid "Copy redirect URI"
 msgstr "리디렉션 URI 복사"
 
-#: lib/tuist_web/live/authentication_settings_live.ex:453
+#: lib/tuist_web/live/authentication_settings_live.ex:442
 #, elixir-autogen, elixir-format
 msgid "No TXT record with the verification value was found at %{record_name}. DNS changes can take a while to propagate, so try again in a few minutes."
 msgstr "검증 값이 포함된 TXT 레코드가 %{record_name}에서 발견되지 않았습니다. DNS 변경 사항이 전파되는 데 시간이 걸릴 수 있으므로 몇 분 후에 다시 시도하세요."
@@ -2575,7 +2575,7 @@ msgstr "검증 값이 포함된 TXT 레코드가 %{record_name}에서 발견되�
 msgid "Record type"
 msgstr "레코드 유형"
 
-#: lib/tuist_web/live/authentication_settings_live.ex:1112
+#: lib/tuist_web/live/authentication_settings_live.ex:1101
 #, elixir-autogen, elixir-format
 msgid "Add the TXT record below at your DNS provider, then click Verify domain."
 msgstr "아래 TXT 레코드를 DNS 제공업체에 추가한 다음 도메인 검증을 클릭하세요."
@@ -2591,7 +2591,7 @@ msgstr[0] "%{count}일 후 만료"
 msgid "Once verified, used to find your provider and to decide which email addresses to trust."
 msgstr "인증 후 제공업체를 찾고 신뢰할 이메일 주소를 결정하는 데 사용됩니다."
 
-#: lib/tuist_web/live/authentication_settings_live.ex:1106
+#: lib/tuist_web/live/authentication_settings_live.ex:1095
 #, elixir-autogen, elixir-format
 msgid "The TXT record below no longer resolves. Publish it again at your DNS provider, then click Verify domain."
 msgstr "아래 TXT 레코드가 더 이상 조회되지 않습니다. DNS 제공업체에 다시 게시한 다음 도메인 검증을 클릭하세요."
@@ -2611,7 +2611,7 @@ msgstr "'%{account}' 계정의 구독 결제에 실패하여, 해당 계정은 �
 msgid "A payment for your subscription failed"
 msgstr "구독 결제에 실패했습니다"
 
-#: lib/tuist/accounts/user_notifier.ex:817 lib/tuist/accounts/user_notifier.ex:855 lib/tuist_web/live/billing_live.html.heex:28
+#: lib/tuist/accounts/user_notifier.ex:859 lib/tuist/accounts/user_notifier.ex:897 lib/tuist_web/live/billing_live.html.heex:28
 #, elixir-autogen, elixir-format
 msgid "Pay open invoice"
 msgstr "미결제 청구서 결제"
@@ -2626,47 +2626,47 @@ msgstr "미결제 청구서가 결제될 때까지 플랜은 Air 플랜의 무�
 msgid "Your plan stays active while the payment is retried. Pay the open invoice or update your payment method to keep it."
 msgstr "결제 재시도 중에는 플랜이 계속 활성화됩니다. 플랜을 유지하려면 미결제 청구서를 결제하거나 결제 수단을 업데이트하세요."
 
-#: lib/tuist/accounts/user_notifier.ex:798
+#: lib/tuist/accounts/user_notifier.ex:840
 #, elixir-autogen, elixir-format
 msgid "A payment for the Tuist subscription of %{account_name} failed"
 msgstr "%{account_name}의 Tuist 구독 결제에 실패했습니다"
 
-#: lib/tuist/accounts/user_notifier.ex:815
+#: lib/tuist/accounts/user_notifier.ex:857
 #, elixir-autogen, elixir-format
 msgid "Pay the open invoice or update your payment method to keep your plan:"
 msgstr "플랜을 유지하려면 미결제 청구서를 결제하거나 결제 수단을 업데이트하세요:"
 
-#: lib/tuist/accounts/user_notifier.ex:805
+#: lib/tuist/accounts/user_notifier.ex:847
 #, elixir-autogen, elixir-format
 msgid "We couldn't charge the payment method on file for the subscription of %{account_name}. The payment is retried automatically."
 msgstr "%{account_name}의 구독에 등록된 결제 수단으로 결제할 수 없습니다. 결제는 자동으로 재시도됩니다."
 
-#: lib/tuist/accounts/user_notifier.ex:803
+#: lib/tuist/accounts/user_notifier.ex:845
 #, elixir-autogen, elixir-format
 msgid "Your subscription payment failed"
 msgstr "구독 결제에 실패했습니다"
 
-#: lib/tuist/accounts/user_notifier.ex:810
+#: lib/tuist/accounts/user_notifier.ex:852
 #, elixir-autogen, elixir-format
 msgid "Your plan stays active while the payment is retried. If it still hasn't gone through when the retries end, %{account_name} is limited to the free tier of the Air plan until the invoice is paid."
 msgstr "결제 재시도 중에는 플랜이 계속 활성화됩니다. 재시도가 종료될 때까지 결제가 완료되지 않으면, 청구서가 결제될 때까지 %{account_name}은(는) Air 플랜의 무료 티어로 제한됩니다."
 
-#: lib/tuist/accounts/user_notifier.ex:837
+#: lib/tuist/accounts/user_notifier.ex:879
 #, elixir-autogen, elixir-format
 msgid "%{account_name} moved to the Air plan because its subscription payment failed"
 msgstr "구독 결제 실패로 %{account_name}이(가) Air 플랜으로 변경되었습니다"
 
-#: lib/tuist/accounts/user_notifier.ex:849
+#: lib/tuist/accounts/user_notifier.ex:891
 #, elixir-autogen, elixir-format
 msgid "Paying the open invoice restores your plan. You can also update your payment method before paying:"
 msgstr "미결제 청구서를 납부하면 플랜이 복원됩니다. 납부 전에 결제 수단을 업데이트할 수도 있습니다:"
 
-#: lib/tuist/accounts/user_notifier.ex:844
+#: lib/tuist/accounts/user_notifier.ex:886
 #, elixir-autogen, elixir-format
 msgid "We couldn't collect the payment for the subscription of %{account_name}, and the retries have ended. %{account_name} is now limited to the free tier of the Air plan."
 msgstr "%{account_name} 구독 결제에 실패했으며 재시도 기간이 종료되었습니다. 이제 %{account_name}은(는) Air 플랜의 무료 티어로 제한됩니다."
 
-#: lib/tuist/accounts/user_notifier.ex:842
+#: lib/tuist/accounts/user_notifier.ex:884
 #, elixir-autogen, elixir-format
 msgid "Your account moved to the Air plan"
 msgstr "계정이 Air 플랜으로 변경되었습니다"
@@ -2861,7 +2861,7 @@ msgstr "그때까지 Pro가 유지되며, 해당 기간의 사용량은 평소�
 msgid "Your plan switches to Air on %{date}"
 msgstr "%{date}에 플랜이 Air로 변경됩니다"
 
-#: lib/tuist/accounts/user_notifier.ex:345 lib/tuist/accounts/user_notifier.ex:367 lib/tuist/accounts/user_notifier.ex:392 lib/tuist/accounts/user_notifier.ex:417 lib/tuist/accounts/user_notifier.ex:451
+#: lib/tuist/accounts/user_notifier.ex:345 lib/tuist/accounts/user_notifier.ex:367 lib/tuist/accounts/user_notifier.ex:392 lib/tuist/accounts/user_notifier.ex:417 lib/tuist/accounts/user_notifier.ex:493
 #, elixir-autogen, elixir-format
 msgid "If you did not make this change, contact Tuist support immediately and secure your account."
 msgstr "본인이 변경하지 않은 경우, 즉시 Tuist 지원팀에 연락하여 계정을 보호하세요."
@@ -2896,7 +2896,7 @@ msgstr "패스키 제거"
 msgid "The passkeys that can sign in to your Tuist account were changed."
 msgstr "Tuist 계정에 로그인할 수 있는 패스키가 변경되었습니다."
 
-#: lib/tuist/accounts/user_notifier.ex:863
+#: lib/tuist/accounts/user_notifier.ex:905
 #, elixir-autogen, elixir-format
 msgid "%{usage} of %{limit} free runner minutes used, counted in macOS minutes (%{linux} Linux minutes count as %{limit})"
 msgstr "%{limit} 무료 러너 분 중 %{usage} 사용(macOS 분 기준, %{linux} Linux 분은 %{limit}분으로 계산)"
@@ -2926,7 +2926,7 @@ msgstr "찾으시는 페이지가 존재하지 않거나 이동되었습니다."
 msgid "Two-factor authentication"
 msgstr "2단계 인증"
 
-#: lib/tuist/accounts/user_notifier.ex:433
+#: lib/tuist/accounts/user_notifier.ex:475
 #, elixir-autogen, elixir-format
 msgid "A recovery code was used to access or change security settings on your Tuist account."
 msgstr "Tuist 계정의 보안 설정에 접근하거나 변경하는 데 복구 코드가 사용되었습니다."
@@ -2941,7 +2941,7 @@ msgstr "비밀번호 또는 SSO 로그인에 인증기 코드를 추가하세요
 msgid "Enabled"
 msgstr "활성화됨"
 
-#: lib/tuist/accounts/user_notifier.ex:440
+#: lib/tuist/accounts/user_notifier.ex:482
 #, elixir-autogen, elixir-format
 msgid "New recovery codes were created for your Tuist account. All previous codes are now invalid."
 msgstr "Tuist 계정에 대한 새 복구 코드가 생성되었습니다. 이전 코드는 모두 더 이상 유효하지 않습니다."
@@ -2956,12 +2956,12 @@ msgstr "비활성화됨"
 msgid "Passkeys"
 msgstr "패스키"
 
-#: lib/tuist/accounts/user_notifier.ex:432
+#: lib/tuist/accounts/user_notifier.ex:474
 #, elixir-autogen, elixir-format
 msgid "Recovery code used"
 msgstr "복구 코드 사용됨"
 
-#: lib/tuist/accounts/user_notifier.ex:439
+#: lib/tuist/accounts/user_notifier.ex:481
 #, elixir-autogen, elixir-format
 msgid "Recovery codes regenerated"
 msgstr "복구 코드 재생성됨"
@@ -3136,57 +3136,57 @@ msgstr "해당 모델은 더 이상 사용할 수 없습니다. 다른 모델을
 msgid "The model ID from your provider, including any account or model prefix."
 msgstr "제공업체의 모델 ID로, 계정 또는 모델 접두사를 포함합니다."
 
-#: lib/tuist/accounts/user_notifier.ex:568
+#: lib/tuist/accounts/user_notifier.ex:610
 #, elixir-autogen, elixir-format
 msgid "%{account_name}: prepaid runner credits %{threshold}% consumed"
 msgstr "%{account_name}: 선불 러너 크레딧 %{threshold}% 소진됨"
 
-#: lib/tuist/accounts/user_notifier.ex:602
+#: lib/tuist/accounts/user_notifier.ex:644
 #, elixir-autogen, elixir-format
 msgid "%{usage} of %{budget} in runner credits consumed."
 msgstr "러너 크레딧 %{budget} 중 %{usage} 소진됨."
 
-#: lib/tuist/accounts/user_notifier.ex:580
+#: lib/tuist/accounts/user_notifier.ex:622
 #, elixir-autogen, elixir-format
 msgid "You have consumed 80% of your prepaid runner credits. Jobs will continue at the standard on-demand rates after the credits are exhausted."
 msgstr "선불 러너 크레딧의 80%를 소진했습니다. 크레딧이 모두 소진된 후에는 표준 온디맨드 요금으로 작업이 계속됩니다."
 
-#: lib/tuist/accounts/user_notifier.ex:575
+#: lib/tuist/accounts/user_notifier.ex:617
 #, elixir-autogen, elixir-format
 msgid "Your prepaid runner credits are exhausted. Further billable runner usage continues at the standard on-demand rates; jobs are not blocked."
 msgstr "선불 러너 크레딧이 모두 소진되었습니다. 이후 과금 대상 러너 사용은 표준 온디맨드 요금으로 계속되며, 작업이 차단되지는 않습니다."
 
-#: lib/tuist/accounts/user_notifier.ex:753
+#: lib/tuist/accounts/user_notifier.ex:795
 #, elixir-autogen, elixir-format
 msgid "As a precaution after a security incident, we recommend rotating the credentials of %{account_name}: revoke its account and project tokens and create new ones."
 msgstr "보안 사고에 대한 예방 조치로 %{account_name}의 자격 증명을 교체할 것을 권장합니다. 계정 및 프로젝트 토큰을 취소하고 새 토큰을 생성하세요."
 
-#: lib/tuist/accounts/user_notifier.ex:745
+#: lib/tuist/accounts/user_notifier.ex:787
 #, elixir-autogen, elixir-format
 msgid "As a precaution after a security incident, we revoked the credentials of %{account_name}: browser sessions, CLI sign-ins, account tokens, project tokens and legacy tokens. Members need to sign in again."
 msgstr "보안 사고에 대한 예방 조치로 %{account_name}의 자격 증명을 취소했습니다. 여기에는 브라우저 세션, CLI 로그인, 계정 토큰, 프로젝트 토큰 및 레거시 토큰이 포함됩니다. 멤버는 다시 로그인해야 합니다."
 
-#: lib/tuist/accounts/user_notifier.ex:763
+#: lib/tuist/accounts/user_notifier.ex:805
 #, elixir-autogen, elixir-format
 msgid "Create new tokens and update them wherever they are used, such as the TUIST_TOKEN variable of your CI. Where your CI supports it, use OpenID Connect instead, which needs no stored token."
 msgstr "새 토큰을 생성하고 CI의 TUIST_TOKEN 변수와 같이 토큰이 사용되는 모든 곳을 업데이트하세요. CI에서 지원하는 경우, 저장된 토큰이 필요 없는 OpenID Connect를 대신 사용하세요."
 
-#: lib/tuist/accounts/user_notifier.ex:776
+#: lib/tuist/accounts/user_notifier.ex:818
 #, elixir-autogen, elixir-format
 msgid "Manage tokens"
 msgstr "토큰 관리"
 
-#: lib/tuist/accounts/user_notifier.ex:769
+#: lib/tuist/accounts/user_notifier.ex:811
 #, elixir-autogen, elixir-format
 msgid "Read more about the incident: %{url}"
 msgstr "사고에 대한 자세한 정보: %{url}"
 
-#: lib/tuist/accounts/user_notifier.ex:752
+#: lib/tuist/accounts/user_notifier.ex:794
 #, elixir-autogen, elixir-format
 msgid "Rotate the Tuist credentials of %{account_name}"
 msgstr "%{account_name}의 Tuist 자격 증명 회전"
 
-#: lib/tuist/accounts/user_notifier.ex:742
+#: lib/tuist/accounts/user_notifier.ex:784
 #, elixir-autogen, elixir-format
 msgid "We revoked the Tuist credentials of %{account_name}"
 msgstr "%{account_name}의 Tuist 자격 증명을 취소했습니다"
@@ -4284,7 +4284,7 @@ msgstr "계정 토큰 보기"
 msgid "Write to the cache"
 msgstr "캐시에 쓰기"
 
-#: lib/tuist_web/live/authentication_settings_live.ex:424
+#: lib/tuist_web/live/authentication_settings_live.ex:413
 #, elixir-autogen, elixir-format
 msgid "Only %{name} can change single sign-on for their own organization."
 msgstr "%{name}만 자신의 조직에 대한 싱글 사인온을 변경할 수 있습니다."
@@ -4683,3 +4683,33 @@ msgstr "이벤트를 찾을 수 없습니다"
 #, elixir-autogen, elixir-format
 msgid "Try changing or clearing your filters."
 msgstr "필터를 변경하거나 초기화해 보세요."
+
+#: lib/tuist/accounts/user_notifier.ex:448
+#, elixir-autogen, elixir-format
+msgid "IP address: %{ip}. Time: %{time}."
+msgstr "IP 주소: %{ip}. 시간: %{time}."
+
+#: lib/tuist/accounts/user_notifier.ex:459
+#, elixir-autogen, elixir-format
+msgid "If this was you and you mistyped the code, you can ignore this email. If it wasn't, someone knows your password: change it now and review the sessions, passkeys and SSH keys on your account."
+msgstr "본인이 직접 시도하셨고 코드를 잘못 입력하셨다면 이 이메일을 무시하셔도 됩니다. 그렇지 않다면 누군가 비밀번호를 알고 있다는 뜻입니다. 지금 바로 비밀번호를 변경하고, 계정의 세션, 패스키, SSH 키를 검토해 주세요."
+
+#: lib/tuist/accounts/user_notifier.ex:432
+#, elixir-autogen, elixir-format
+msgid "Incorrect two-factor code entered"
+msgstr "잘못된 2단계 인증 코드 입력됨"
+
+#: lib/tuist/accounts/user_notifier.ex:437
+#, elixir-autogen, elixir-format
+msgid "Someone entered your password correctly and then an incorrect two-factor authentication code while confirming it was you before a security change on your Tuist account."
+msgstr "누군가 Tuist 계정 보안 변경 전 본인 확인 과정에서 비밀번호는 올바르게 입력했으나 잘못된 2단계 인증 코드를 입력했습니다."
+
+#: lib/tuist/accounts/user_notifier.ex:442
+#, elixir-autogen, elixir-format
+msgid "Someone tried to sign in to your Tuist account with your password and an incorrect two-factor authentication code."
+msgstr "누군가 비밀번호와 잘못된 2단계 인증 코드로 Tuist 계정에 로그인을 시도했습니다."
+
+#: lib/tuist/accounts/user_notifier.ex:449
+#, elixir-autogen, elixir-format
+msgid "unknown"
+msgstr "알 수 없음"
