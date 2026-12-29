@@ -318,8 +318,13 @@ generating the hash again and storing it as
 
 scepserver signs each Mac's RSA-2048 MDM identity for
 `SCEP_CERT_VALID` days. The chart renders `scep.certValidityDays` into
-`mdm-scep-defaults`; the optional `mdm-scep-overrides`, which no chart
-renders, wins over it and survives deploys. NanoMDM checks the identity
+`mdm-scep-defaults`; the `SCEP_CERT_VALID` key of the optional
+`mdm-scep-overrides`, which no chart renders, wins over it and survives
+deploys. The pod reads that one key, never the whole ConfigMap: scepserver
+also takes `SCEP_SIGN_SERVER_ATTRS` (device identities that are also TLS
+server certificates), `SCEP_CSR_VERIFIER_EXEC` and `SCEP_CA_PASS` from env.
+Deploys fail while the ConfigMap holds another key, or a lifetime longer than
+`scep.certValidityDays`: the override only shortens. NanoMDM checks the identity
 against the CA at the current time, so a Mac whose identity has expired
 stops checking in. The MDM only sends commands at enrollment, so that
 costs nothing until it has to reach Macs for longer; then the enroller
@@ -343,6 +348,8 @@ The restart takes a few seconds without SCEP (the Deployment uses
 `Recreate`). Enrolled Macs keep the NotAfter they got; a DFU-restored
 Mac gets the value in force when it re-enrolls. A value that isn't an
 integer stops scepserver at start, so check the pod after the restart.
+Writes to `mdm-scep-overrides` are in the API server audit log, with the
+value written, once `apiServerAuditLog` is on for the cluster.
 
 ### 4. Bootstrap package (build + sign)
 
