@@ -26,7 +26,6 @@ SOURCES = {
     "sentry_pulse_password": {"PULSE_SENTRY_WRITER/password"},
 }
 SHARED_KEY_REFS = {
-    "TUIST_CLICKHOUSE_CA_CERT_PEM": "clickhouse-credentials/ca.crt",
     "TUIST_LICENSE": "server-external-secrets/server-license-certificate-base64",
     "TUIST_LICENSE_CERTIFICATE_BASE64": "server-external-secrets/server-license-certificate-base64",
     "TUIST_S3_ACCESS_KEY_ID": "object-storage-external-secrets/object-storage-access-key",
@@ -36,12 +35,21 @@ KEY_REFS = {
     "xcresult-processor": {
         "DATABASE_URL": "processor-external-secrets/xcresult-processor-database-url",
         "TAILSCALE_AUTH_KEY": "capi-scaleway-applesilicon-tailscale/auth-key",
-        "TUIST_CLICKHOUSE_URL": "clickhouse-credentials/url-tailnet-tls",
     },
     "processor": {
         "DATABASE_URL": "processor-external-secrets/processor-database-url",
+        "TUIST_CLICKHOUSE_CA_CERT_PEM": "clickhouse-credentials/ca.crt",
         "TUIST_CLICKHOUSE_URL": "clickhouse-credentials/url-tls",
     },
+}
+# The Secret of the ClickHouse user the xcresult processors connect as. The
+# cluster's `default` user can drop every tenant's data, so only environments
+# that have not enabled `clickhouse.managed.xcresultProcessorUser` yet use it.
+XCRESULT_USER = "clickhouse.managed.xcresultProcessorUser.enabled=true"
+XCRESULT_CLICKHOUSE_SECRET = {
+    "staging": "clickhouse-xcresult-credentials",
+    "canary": "clickhouse-xcresult-credentials",
+    "production": "clickhouse-credentials",
 }
 SHARD_KEY_REFS = {
     "staging": {},
@@ -104,8 +112,12 @@ class ProcessorSecretsTests(unittest.TestCase):
         release = render(CHART, environment, *settings)
         with self.subTest(environment=environment, component="xcresult-processor"):
             own = render(CHART.parent / "xcresult-processor", environment, "tuistRelease=tuist", *settings)
+            clickhouse = (XCRESULT_CLICKHOUSE_SECRET["staging"] if XCRESULT_USER in settings
+                          else XCRESULT_CLICKHOUSE_SECRET[environment])
             pod = self.check(release, own["Deployment", PREFIX + "xcresult-processor"], "xcresult-processor",
-                             "xcresult-processor-external-secrets", {})
+                             "xcresult-processor-external-secrets",
+                             {"TUIST_CLICKHOUSE_CA_CERT_PEM": f"{clickhouse}/ca.crt",
+                              "TUIST_CLICKHOUSE_URL": f"{clickhouse}/url-tailnet-tls"})
             self.assertNotIn("volumes", pod)
         with self.subTest(environment=environment, component="processor"):
             pod = self.check(release, release["Deployment", PREFIX + "processor"], "processor",
@@ -126,6 +138,9 @@ class ProcessorSecretsTests(unittest.TestCase):
     def test_managed_processors_receive_only_the_allowed_secrets(self):
         for environment in ("staging", "canary", "production"):
             self.check_environment(environment)
+
+    def test_production_xcresult_processors_can_get_their_own_clickhouse_user(self):
+        self.check_environment("production", XCRESULT_USER)
 
     def test_the_legacy_encryption_key_can_be_restored(self):
         self.check_environment("production", "server.config.encryptionKeys.legacyKey=true")
