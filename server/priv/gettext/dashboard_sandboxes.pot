@@ -74,8 +74,8 @@ msgstr ""
 #: lib/tuist_web/live/prebuilds_live.ex:382
 #: lib/tuist_web/live/sandbox_instances_live.ex:375
 #: lib/tuist_web/live/sandboxes_live.ex:910
-#: lib/tuist_web/live/simulator_live/network.ex:532
-#: lib/tuist_web/live/simulator_live/network.ex:547
+#: lib/tuist_web/live/simulator_live/network.ex:534
+#: lib/tuist_web/live/simulator_live/network.ex:549
 #: lib/tuist_web/live/simulators_live.ex:156
 #, elixir-autogen, elixir-format
 msgid "Failed"
@@ -113,7 +113,7 @@ msgstr ""
 #: lib/tuist_web/live/sandbox_live.html.heex:165
 #: lib/tuist_web/live/sandboxes_live.ex:908
 #: lib/tuist_web/live/simulator_live.html.heex:335
-#: lib/tuist_web/live/simulator_live/network.ex:253
+#: lib/tuist_web/live/simulator_live/network.ex:255
 #: lib/tuist_web/live/simulators_live.ex:160
 #, elixir-autogen, elixir-format
 msgid "Paused"
@@ -847,7 +847,7 @@ msgid "This browser can't decode the stream. Use a current Chrome, Edge or Safar
 msgstr ""
 
 #: lib/tuist_web/live/simulator_live.ex:1260
-#: lib/tuist_web/live/simulator_live/network.ex:316
+#: lib/tuist_web/live/simulator_live/network.ex:318
 #, elixir-autogen, elixir-format
 msgid "You don't have access to this simulator's Mac."
 msgstr ""
@@ -1081,8 +1081,8 @@ msgid "Choose an app"
 msgstr ""
 
 #: lib/tuist_web/live/simulator_live.html.heex:667
-#: lib/tuist_web/live/simulator_live/network.ex:276
-#: lib/tuist_web/live/simulator_live/network.ex:277
+#: lib/tuist_web/live/simulator_live/network.ex:278
+#: lib/tuist_web/live/simulator_live/network.ex:279
 #, elixir-autogen, elixir-format
 msgid "Clear"
 msgstr ""
@@ -1389,7 +1389,7 @@ msgid "Shook the device"
 msgstr ""
 
 #: lib/tuist_web/live/simulator_live.html.heex:524
-#: lib/tuist_web/live/simulator_live/network.ex:506
+#: lib/tuist_web/live/simulator_live/network.ex:508
 #, elixir-autogen, elixir-format
 msgid "Show more"
 msgstr ""
@@ -1996,7 +1996,7 @@ msgstr ""
 #: lib/tuist_web/live/simulator_live/artifacts.ex:101
 #: lib/tuist_web/live/simulator_live/artifacts.ex:102
 #: lib/tuist_web/live/simulator_live/artifacts.ex:103
-#: lib/tuist_web/live/simulator_live/network.ex:761
+#: lib/tuist_web/live/simulator_live/network.ex:763
 #, elixir-autogen, elixir-format
 msgid "Download"
 msgstr ""
@@ -2101,42 +2101,42 @@ msgstr ""
 msgid "Your account already runs %{limit} simulators, as many as its limit allows. It stays paused with its apps and data; delete a simulator or wait until one is paused, then reload the page."
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live/network.ex:529
+#: lib/tuist_web/live/simulator_live/network.ex:531
 #, elixir-autogen, elixir-format
 msgid "API"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live/network.ex:347
+#: lib/tuist_web/live/simulator_live/network.ex:349
 #, elixir-autogen, elixir-format
 msgid "About recording headers and bodies"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live/network.ex:528
+#: lib/tuist_web/live/simulator_live/network.ex:530
 #, elixir-autogen, elixir-format
 msgid "All"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live/network.ex:592
+#: lib/tuist_web/live/simulator_live/network.ex:594
 #, elixir-autogen, elixir-format
 msgid "All requests"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live/network.ex:743
+#: lib/tuist_web/live/simulator_live/network.ex:745
 #, elixir-autogen, elixir-format
 msgid "Binary body, %{size}. Download the HAR file to see it."
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live/network.ex:254
+#: lib/tuist_web/live/simulator_live/network.ex:256
 #, elixir-autogen, elixir-format
 msgid "Capturing"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live/network.ex:757
+#: lib/tuist_web/live/simulator_live/network.ex:759
 #, elixir-autogen, elixir-format
 msgid "Connect"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live/network.ex:602
+#: lib/tuist_web/live/simulator_live/network.ex:604
 #, elixir-autogen, elixir-format
 msgid "Copy as cURL"
 msgstr ""
@@ -2146,53 +2146,53 @@ msgstr ""
 msgid "Couldn't export the requests. Try again."
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live/network.ex:319
+#: lib/tuist_web/live/simulator_live/network.ex:321
 #, elixir-autogen, elixir-format
 msgid "Couldn't read the requests. Trying again…"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live/network.ex:531
+#: lib/tuist_web/live/simulator_live/network.ex:533
 #, elixir-autogen, elixir-format
 msgid "Doc"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live/network.ex:394
+#: lib/tuist_web/live/simulator_live/network.ex:396
 #, elixir-autogen, elixir-format
 msgid "Double-click the timeline or press Home to show everything"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live/network.ex:263
-#: lib/tuist_web/live/simulator_live/network.ex:264
+#: lib/tuist_web/live/simulator_live/network.ex:265
+#: lib/tuist_web/live/simulator_live/network.ex:266
 #, elixir-autogen, elixir-format
 msgid "Download HAR"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live/network.ex:408
+#: lib/tuist_web/live/simulator_live/network.ex:410
 #, elixir-autogen, elixir-format
 msgid "Drag to zoom into a time range"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live/network.ex:367
+#: lib/tuist_web/live/simulator_live/network.ex:369
 #, elixir-autogen, elixir-format
 msgid "Filter by URL"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live/network.ex:337
+#: lib/tuist_web/live/simulator_live/network.ex:339
 #, elixir-autogen, elixir-format
 msgid "For new requests, besides method, URL, status, timing and size. Authorization and cookies stay hidden."
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live/network.ex:687
+#: lib/tuist_web/live/simulator_live/network.ex:689
 #, elixir-autogen, elixir-format
 msgid "Headers"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live/network.ex:667
+#: lib/tuist_web/live/simulator_live/network.ex:669
 #, elixir-autogen, elixir-format
 msgid "Headers and bodies weren't recorded."
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live/network.ex:704
+#: lib/tuist_web/live/simulator_live/network.ex:706
 #, elixir-autogen, elixir-format
 msgid "Hidden"
 msgstr ""
@@ -2203,37 +2203,37 @@ msgstr ""
 msgid "Hide panel"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live/network.ex:530
+#: lib/tuist_web/live/simulator_live/network.ex:532
 #, elixir-autogen, elixir-format
 msgid "Img"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live/network.ex:307
+#: lib/tuist_web/live/simulator_live/network.ex:309
 #, elixir-autogen, elixir-format
 msgid "Loading requests…"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live/network.ex:580
+#: lib/tuist_web/live/simulator_live/network.ex:582
 #, elixir-autogen, elixir-format
 msgid "Loading the request…"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live/network.ex:723
+#: lib/tuist_web/live/simulator_live/network.ex:725
 #, elixir-autogen, elixir-format
 msgid "No body."
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live/network.ex:465
+#: lib/tuist_web/live/simulator_live/network.ex:467
 #, elixir-autogen, elixir-format
 msgid "No requests yet. Requests the simulator's apps make through URLSession show up here as they happen."
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live/network.ex:787
+#: lib/tuist_web/live/simulator_live/network.ex:789
 #, elixir-autogen, elixir-format
 msgid "No timing: the request reused a connection or got no response."
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live/network.ex:714
+#: lib/tuist_web/live/simulator_live/network.ex:716
 #, elixir-autogen, elixir-format
 msgid "None."
 msgstr ""
@@ -2243,44 +2243,44 @@ msgstr ""
 msgid "Panel"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live/network.ex:292
-#: lib/tuist_web/live/simulator_live/network.ex:297
+#: lib/tuist_web/live/simulator_live/network.ex:294
+#: lib/tuist_web/live/simulator_live/network.ex:299
 #, elixir-autogen, elixir-format
 msgid "Pause capture"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live/network.ex:539
+#: lib/tuist_web/live/simulator_live/network.ex:541
 #, elixir-autogen, elixir-format
 msgid "Pending"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live/network.ex:328
-#: lib/tuist_web/live/simulator_live/network.ex:335
+#: lib/tuist_web/live/simulator_live/network.ex:330
+#: lib/tuist_web/live/simulator_live/network.ex:337
 #, elixir-autogen, elixir-format
 msgid "Record headers and bodies"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live/network.ex:463
+#: lib/tuist_web/live/simulator_live/network.ex:465
 #, elixir-autogen, elixir-format
 msgid "Recording is paused."
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live/network.ex:688
+#: lib/tuist_web/live/simulator_live/network.ex:690
 #, elixir-autogen, elixir-format
 msgid "Request"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live/network.ex:656
+#: lib/tuist_web/live/simulator_live/network.ex:658
 #, elixir-autogen, elixir-format
 msgid "Request headers"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live/network.ex:412
+#: lib/tuist_web/live/simulator_live/network.ex:414
 #, elixir-autogen, elixir-format
 msgid "Request timeline. Drag across a time range to focus. Press Escape to cancel a drag, and Home or double-click to reset."
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live/network.ex:244
+#: lib/tuist_web/live/simulator_live/network.ex:246
 #, elixir-autogen, elixir-format
 msgid "Requests"
 msgstr ""
@@ -2290,23 +2290,23 @@ msgstr ""
 msgid "Resize panel"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live/network.ex:689
+#: lib/tuist_web/live/simulator_live/network.ex:691
 #, elixir-autogen, elixir-format
 msgid "Response"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live/network.ex:658
+#: lib/tuist_web/live/simulator_live/network.ex:660
 #, elixir-autogen, elixir-format
 msgid "Response headers"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live/network.ex:291
-#: lib/tuist_web/live/simulator_live/network.ex:296
+#: lib/tuist_web/live/simulator_live/network.ex:293
+#: lib/tuist_web/live/simulator_live/network.ex:298
 #, elixir-autogen, elixir-format
 msgid "Resume capture"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live/network.ex:759
+#: lib/tuist_web/live/simulator_live/network.ex:761
 #, elixir-autogen, elixir-format
 msgid "Send"
 msgstr ""
@@ -2317,38 +2317,38 @@ msgstr ""
 msgid "Show panel"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live/network.ex:516
+#: lib/tuist_web/live/simulator_live/network.ex:518
 #, elixir-autogen, elixir-format
 msgid "Showing the latest 1,000 requests"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live/network.ex:735
+#: lib/tuist_web/live/simulator_live/network.ex:737
 #, elixir-autogen, elixir-format
 msgid "Showing the start of a %{size} body. The HAR file has up to 1 MB of it."
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live/network.ex:310
+#: lib/tuist_web/live/simulator_live/network.ex:312
 #, elixir-autogen, elixir-format
 msgid "This simulator doesn't record network requests. iOS simulators created on an up-to-date host do; Android emulators don't yet."
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live/network.ex:662
-#: lib/tuist_web/live/simulator_live/network.ex:690
+#: lib/tuist_web/live/simulator_live/network.ex:664
+#: lib/tuist_web/live/simulator_live/network.ex:692
 #, elixir-autogen, elixir-format
 msgid "Timing"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live/network.ex:675
+#: lib/tuist_web/live/simulator_live/network.ex:677
 #, elixir-autogen, elixir-format
 msgid "Turn on"
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live/network.ex:668
+#: lib/tuist_web/live/simulator_live/network.ex:670
 #, elixir-autogen, elixir-format
 msgid "Turn on recording to keep them for new requests."
 msgstr ""
 
-#: lib/tuist_web/live/simulator_live/network.ex:760
+#: lib/tuist_web/live/simulator_live/network.ex:762
 #, elixir-autogen, elixir-format
 msgid "Waiting"
 msgstr ""

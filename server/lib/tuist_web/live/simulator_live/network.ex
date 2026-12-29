@@ -174,7 +174,9 @@ defmodule TuistWeb.SimulatorLive.Network do
   @doc """
   A request as a cURL command, with the headers and body it was recorded with.
   The recorded app chose all of them, so each is quoted for the shell, and the
-  body is `--data-raw`, which doesn't read a file when it starts with `@`.
+  body is `--data-raw`, which doesn't read a file when it starts with `@`. The
+  URL comes last, after `--`, so curl doesn't read one starting with `-` as an
+  option.
   """
   def curl(request) do
     headers =
@@ -188,7 +190,7 @@ defmodule TuistWeb.SimulatorLive.Network do
         _ -> ""
       end
 
-    "curl -X #{shell_quote(request.method)} #{shell_quote(request.url)}" <> Enum.join(headers) <> body
+    "curl -X #{shell_quote(request.method)}" <> Enum.join(headers) <> body <> " -- #{shell_quote(request.url)}"
   end
 
   defp shell_quote(value), do: "'" <> String.replace(value, "'", ~S('\'')) <> "'"

@@ -25,8 +25,14 @@ defmodule TuistWeb.SimulatorLive.NetworkTest do
     {output, 0} = System.cmd("/bin/sh", ["-c", command], cd: dir, env: [{"PATH", dir <> ":" <> System.get_env("PATH")}])
 
     assert String.split(output, "\0", trim: true) ==
-             ["-X", method, url, "-H", "X-Note: `touch injected`", "--data-raw", body]
+             ["-X", method, "-H", "X-Note: `touch injected`", "--data-raw", body, "--", url]
 
     refute File.exists?(Path.join(dir, "injected"))
+  end
+
+  test "a recorded URL is never read as a curl option" do
+    command = Network.curl(%{method: "GET", url: "-oinjected", request_headers: []})
+
+    assert command == "curl -X 'GET' -- '-oinjected'"
   end
 end
