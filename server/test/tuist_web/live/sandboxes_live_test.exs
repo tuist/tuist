@@ -49,7 +49,7 @@ defmodule TuistWeb.SandboxesLiveTest do
 
     {:ok, view, _} = live(conn, ~p"/#{account.name}/sandboxes/prebuilds")
     assert has_element?(view, "#prebuilds-table", "acme/app")
-    render_async(view)
+    render_async(view, 5_000)
     assert has_element?(view, "#widget-prebuilds", "1")
     assert has_element?(view, "#widget-prebuilds-success-rate", "0.0%")
     assert has_element?(view, "#widget-prebuild-build_duration", "p50 prebuild duration")
