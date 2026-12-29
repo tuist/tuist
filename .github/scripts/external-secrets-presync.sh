@@ -36,18 +36,23 @@ fi
 
 k() { kubectl --request-timeout=30s -n "$namespace" "$@"; }
 # name -> last refresh, for the ExternalSecrets that exist.
-refreshes() {
-  local live
-  live="$(k get externalsecrets.external-secrets.io "${names[@]}" --ignore-not-found -o json)"
+refreshes_from() {
+  local live=$1
   [ -n "$live" ] || { echo '{}'; return; }
   jq -c '(if .kind == "List" then .items else [.] end)
       | map({key: .metadata.name, value: {refresh: (.status.refreshTime // ""),
           ready: ((.status.conditions // []) | map(select(.type == "Ready")) | first // {})}}) | from_entries' <<< "$live"
 }
+refreshes() {
+  refreshes_from "$(k get externalsecrets.external-secrets.io "${names[@]}" --ignore-not-found -o json)"
+}
 
-before="$(refreshes)"
 live="$(k get externalsecrets.external-secrets.io "${names[@]}" --ignore-not-found -o json)"
-live_items() { jq -c '(if .kind == "List" then .items else [.] end)[]' <<< "$live"; }
+before="$(refreshes_from "$live")"
+live_items() {
+  [ -n "$live" ] || return 0
+  jq -c '(if .kind == "List" then .items else [.] end)[]' <<< "$live"
+}
 # Once per ExternalSecret: drop what Helm set when it created it as a hook,
 # or the upgrade would strip it and ESO would sync once more.
 mapfile -t hooked < <(live_items | jq -r 'select(.metadata.annotations["helm.sh/hook"] != null) | .metadata.name')
@@ -58,12 +63,21 @@ fi
 # Helm's upgrades own these specs as an Update manager. A template key the
 # chart drops would outlive the apply, which still replaces the atomic `data`
 # list, and ESO would fail on a template reading data that is gone. So replace
-# each existing spec whole first.
+# each existing spec whole first, in parallel before the single apply below.
 mapfile -t existing < <(live_items | jq -r '.metadata.name')
-for n in "${existing[@]}"; do
-  k patch externalsecrets.external-secrets.io "$n" --type=json --field-manager=helm \
-    -p "$(jq -c --arg n "$n" '[.[] | select(.metadata.name == $n) | {op: "replace", path: "/spec", value: .spec}]' <<< "$objects")" >/dev/null
-done
+if [ "${#existing[@]}" -gt 0 ]; then
+  patch_pids=()
+  for n in "${existing[@]}"; do
+    patch_body="$(jq -c --arg n "$n" '[.[] | select(.metadata.name == $n) | {op: "replace", path: "/spec", value: .spec}]' <<< "$objects")"
+    k patch externalsecrets.external-secrets.io "$n" --type=json --field-manager=helm -p "$patch_body" >/dev/null &
+    patch_pids+=("$!")
+  done
+  patch_failed=0
+  for pid in "${patch_pids[@]}"; do
+    wait "$pid" || patch_failed=1
+  done
+  [ "$patch_failed" -eq 0 ] || exit 1
+fi
 # As Helm's own field manager, so the upgrade owns what this applies and
 # never conflicts with it, whether it applies client- or server-side.
 jq -c '.[]' <<< "$objects" | k apply --server-side --field-manager=helm --force-conflicts -f - >/dev/null

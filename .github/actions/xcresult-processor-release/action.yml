@@ -28,6 +28,13 @@ inputs:
       reuses it instead of building it again.
     required: false
     default: ""
+  cache-push:
+    description: |
+      Whether to push native binary (`nif-<key>`) and compiled dependency
+      (`deps-<key>`) OCI cache artifacts to GHCR on cache misses. Callers must
+      enable this only on `refs/heads/main` (same trust boundary as `inputs-<key>`).
+    required: false
+    default: "false"
 
 outputs:
   release-ref:
@@ -52,23 +59,107 @@ runs:
         install: "erlang elixir"
         working-directory: server
         cache: "false"
-    # Every release builds from scratch, in about 9 minutes: any job of the
-    # repository can save a cache volume, and this release would ship what it holds.
+    # No runner cache volume or Actions cache is attached: any job of the
+    # repository can write those. Instead, intermediate native binaries
+    # (`nif-<key>`) and precompiled fetched Hex deps (`deps-<key>`) are stored
+    # as OCI artifacts in the same main-only GHCR package (`packages: write`) as
+    # `inputs-<key>` — the exact trust boundary `server/Dockerfile`'s GHCR
+    # buildcache uses. Local path deps and `tuist` always compile fresh.
+    #
     # The deployment target keeps the C and Swift native code loadable on a
     # guest older than the runner. It matches the NIF packages' minimum.
     - name: Configure the build
+      id: config
       shell: bash
+      env:
+        REGISTRY_USERNAME: ${{ inputs.registry-username }}
+        REGISTRY_TOKEN: ${{ inputs.registry-token }}
       run: |
         set -euo pipefail
         root="${HOME}/.cache/tuist-ci/xcresult-processor-release"
-        mkdir -p "$root/nif"
+        rm -rf "$root/build" "$root/deps"
+        mkdir -p "$root/nif" "$root/build" "$root/deps"
+        release_repo="ghcr.io/tuist/tuist-xcresult-processor-release"
+        arch="$(uname -m)"
+        swift_version="$(swift --version | head -n1)"
+        elixir_version="$(cd server && elixir --version | tr '\n' ' ')"
+
+        nif_key="$({
+          printf 'v1\n%s\n14.0\n%s\n' "$arch" "$swift_version"
+          git rev-parse HEAD:server/native/xcresult_nif
+          git rev-parse HEAD:server/native/xcactivitylog_nif
+        } | shasum -a 256 | awk '{ print substr($1, 1, 32) }')"
+
+        deps_key="$({
+          printf 'v1\n%s\n14.0\n%s\n%s\n' "$arch" "$root" "$elixir_version"
+          for p in \
+            server/mix.exs server/mix.lock \
+            server/config/config.exs server/config/prod.exs server/config/can.exs server/config/stag.exs \
+            tuist_common/mix.exs tuist_ex/mix.exs noora/mix.exs condukt/mix.exs mldsa/mix.exs \
+            server/mise.toml server/mise.lock; do
+            printf '%s %s\n' "$p" "$(git rev-parse "HEAD:${p}")"
+          done
+        } | shasum -a 256 | awk '{ print substr($1, 1, 32) }')"
+
+        echo "$REGISTRY_TOKEN" | oras login ghcr.io --username "$REGISTRY_USERNAME" --password-stdin
+
         {
           echo "MIX_ENV=prod"
           echo "MIX_BUILD_ROOT=${root}/build"
           echo "MIX_DEPS_PATH=${root}/deps"
           echo "TUIST_NIF_BUILD_ROOT=${root}/nif"
+          echo "TUIST_ENABLE_CACHING=false"
           echo "MACOSX_DEPLOYMENT_TARGET=14.0"
+          echo "RELEASE_REPOSITORY=${release_repo}"
+          echo "XCRESULT_CACHE_ROOT=${root}"
+          echo "XCRESULT_NIF_CACHE_KEY=${nif_key}"
+          echo "XCRESULT_DEPS_CACHE_KEY=${deps_key}"
         } >> "$GITHUB_ENV"
+        echo "nif cache key: ${nif_key}"
+        echo "deps cache key: ${deps_key}"
+    - name: Restore native binaries and compiled deps from GHCR
+      id: cache
+      shell: bash
+      run: |
+        set -euo pipefail
+        work="$(mktemp -d)"
+        trap 'rm -rf "$work"' EXIT
+
+        (
+          mkdir -p "$work/nif"
+          if oras pull "${RELEASE_REPOSITORY}:nif-${XCRESULT_NIF_CACHE_KEY}" -o "$work/nif" >/dev/null 2>&1 \
+            && [ -f "$work/nif/native.tar.gz" ]; then
+            mkdir -p server/priv/native
+            tar -xzf "$work/nif/native.tar.gz" -C server/priv/native
+            if [ -x server/priv/native/xcresult-worker ] && [ -x server/priv/native/xcactivitylog-parser ]; then
+              touch "$work/nif.hit"
+            fi
+          fi
+        ) &
+        nif_pid=$!
+
+        (
+          mkdir -p "$work/deps"
+          if oras pull "${RELEASE_REPOSITORY}:deps-${XCRESULT_DEPS_CACHE_KEY}" -o "$work/deps" >/dev/null 2>&1 \
+            && [ -f "$work/deps/deps.tar.gz" ]; then
+            tar -xzf "$work/deps/deps.tar.gz" -C "$XCRESULT_CACHE_ROOT"
+            if [ -d "$MIX_DEPS_PATH" ] && [ -d "$MIX_BUILD_ROOT/prod/lib" ]; then
+              touch "$work/deps.hit"
+            fi
+          fi
+        ) &
+        deps_pid=$!
+
+        wait "$nif_pid" || true
+        wait "$deps_pid" || true
+
+        nif_hit=false
+        deps_hit=false
+        [ -f "$work/nif.hit" ] && nif_hit=true
+        [ -f "$work/deps.hit" ] && deps_hit=true
+        echo "nif_hit=${nif_hit}" >> "$GITHUB_OUTPUT"
+        echo "deps_hit=${deps_hit}" >> "$GITHUB_OUTPUT"
+        echo "GHCR cache: nif=${nif_hit} (nif-${XCRESULT_NIF_CACHE_KEY}), deps=${deps_hit} (deps-${XCRESULT_DEPS_CACHE_KEY})"
     - name: Install Hex and Rebar
       shell: bash
       working-directory: server
@@ -76,19 +167,74 @@ runs:
         mix local.hex --force --if-missing
         mix local.rebar --force --if-missing
     - uses: ./.github/actions/mix-deps-get
+      if: steps.cache.outputs.deps_hit != 'true'
       with:
         working-directory: server
         github-token: ${{ inputs.github-token }}
+        only: prod
     - name: Build server release for macOS
       id: release
       shell: bash
       working-directory: server
+      env:
+        NIF_HIT: ${{ steps.cache.outputs.nif_hit }}
+        DEPS_HIT: ${{ steps.cache.outputs.deps_hit }}
+        CACHE_PUSH: ${{ inputs.cache-push }}
       run: |
         set -euo pipefail
         release_dir="${MIX_BUILD_ROOT}/prod/rel/tuist"
-        ./native/xcresult_nif/build.sh
-        ./native/xcactivitylog_nif/build.sh
-        mix compile --force --warnings-as-errors
+        cache_work="$(mktemp -d)"
+        push_pids=()
+        cleanup() {
+          for pid in "${push_pids[@]}"; do
+            wait "$pid" || true
+          done
+          rm -rf "$cache_work"
+        }
+        trap cleanup EXIT
+
+        if [ "$NIF_HIT" != "true" ]; then
+          mkdir -p priv/native
+          ./native/xcresult_nif/build.sh > "$cache_work/xcresult_nif.log" 2>&1 &
+          p1=$!
+          ./native/xcactivitylog_nif/build.sh > "$cache_work/xcactivitylog_nif.log" 2>&1 &
+          p2=$!
+          s1=0; s2=0
+          wait "$p1" || s1=$?
+          wait "$p2" || s2=$?
+          cat "$cache_work/xcresult_nif.log"
+          cat "$cache_work/xcactivitylog_nif.log"
+          [ "$s1" -eq 0 ] && [ "$s2" -eq 0 ]
+
+          if [ "$CACHE_PUSH" = "true" ]; then
+            GZIP=-1 tar -czf "$cache_work/native.tar.gz" -C priv/native xcresult-worker xcactivitylog-parser
+            (
+              cd "$cache_work"
+              oras push "${RELEASE_REPOSITORY}:nif-${XCRESULT_NIF_CACHE_KEY}" \
+                --artifact-type application/vnd.tuist.xcresult-processor-cache.v1 \
+                native.tar.gz:application/vnd.tuist.xcresult-processor-cache.v1.tar+gzip >/dev/null \
+                || echo "::warning::Failed to push nif-${XCRESULT_NIF_CACHE_KEY} cache artifact"
+            ) &
+            push_pids+=("$!")
+          fi
+        fi
+
+        if [ "$DEPS_HIT" != "true" ]; then
+          mix deps.compile --skip-local-deps
+          if [ "$CACHE_PUSH" = "true" ]; then
+            GZIP=-1 tar -czf "$cache_work/deps.tar.gz" -C "$XCRESULT_CACHE_ROOT" deps build/prod
+            (
+              cd "$cache_work"
+              oras push "${RELEASE_REPOSITORY}:deps-${XCRESULT_DEPS_CACHE_KEY}" \
+                --artifact-type application/vnd.tuist.xcresult-processor-cache.v1 \
+                deps.tar.gz:application/vnd.tuist.xcresult-processor-cache.v1.tar+gzip >/dev/null \
+                || echo "::warning::Failed to push deps-${XCRESULT_DEPS_CACHE_KEY} cache artifact"
+            ) &
+            push_pids+=("$!")
+          fi
+        fi
+
+        mix compile --warnings-as-errors
         mix release tuist --overwrite
         echo "dir=${release_dir}" >> "$GITHUB_OUTPUT"
     # The guest has macOS and Xcode and nothing else, so a library loaded
@@ -145,10 +291,9 @@ runs:
       run: |
         set -euo pipefail
         workdir="$(mktemp -d)"
-        tar -czf "$workdir/release.tar.gz" -C "$RELEASE_DIR" .
+        GZIP=-1 tar -czf "$workdir/release.tar.gz" -C "$RELEASE_DIR" .
         tarball_digest="sha256:$(shasum -a 256 "$workdir/release.tar.gz" | awk '{ print $1 }')"
         release_ref="${RELEASE_REPOSITORY}:sha-${REVISION:0:12}"
-        echo "$REGISTRY_TOKEN" | oras login ghcr.io --username "$REGISTRY_USERNAME" --password-stdin
         cd "$workdir"
         # GHCR occasionally resets the connection mid-upload. Pushing the same
         # tarball to the same tag again is safe, so retry before failing the

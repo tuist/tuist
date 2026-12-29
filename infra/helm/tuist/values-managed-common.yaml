@@ -304,14 +304,17 @@ server:
         memory: "4Gi"
 
   # HTTP probes all hit /ready. startupProbe covers the ~30-60s Phoenix boot
-  # and the OTel / Sentry init latency we occasionally see in prod.
+  # and the OTel / Sentry init latency we occasionally see in prod
+  # (150 * 2s = 300s). Kubernetes disables readinessProbe until startupProbe
+  # succeeds, so readiness needs no extra initialDelaySeconds and polls every
+  # 5s (6 * 5s = 30s) so rolling updates advance as soon as pods are ready.
   probes:
     readiness:
       path: /ready
-      initialDelaySeconds: 5
-      periodSeconds: 10
+      initialDelaySeconds: 0
+      periodSeconds: 5
       timeoutSeconds: 3
-      failureThreshold: 3
+      failureThreshold: 6
     liveness:
       path: /ready
       initialDelaySeconds: 30
@@ -321,9 +324,9 @@ server:
     startup:
       path: /ready
       initialDelaySeconds: 0
-      periodSeconds: 5
+      periodSeconds: 2
       timeoutSeconds: 3
-      failureThreshold: 60
+      failureThreshold: 150
 
   # /tmp is on the node's disk. It holds request bodies and artifact uploads
   # over 1 MB (capped at 8 GB in total by TuistWeb.BodyDiskLimiter) and

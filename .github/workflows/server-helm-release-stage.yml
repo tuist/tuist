@@ -1,0 +1,144 @@
+name: Server Helm Release Stage
+
+# Publishes the self-hosted Helm charts (oci://ghcr.io/tuist/charts/tuist and
+# kura) and creates the helm@<semver> GitHub Release under its own lock. Runs
+# beside the production cascade without blocking canary, production, or hotfix
+# deploys (which render from the local checkout rather than the OCI chart).
+
+on:
+  workflow_call: {}
+
+env:
+  MISE_GITHUB_TOKEN: ${{ github.token }}
+  GITHUB_TOKEN: ${{ github.token }}
+  MISE_GITHUB_ATTESTATIONS: 0
+  MISE_GITHUB_SLSA: 0
+
+jobs:
+  check-helm-release:
+    name: Check Helm release version
+    runs-on: tuist-linux
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    env:
+      MISE_TASK_RUN_AUTO_INSTALL: "0"
+    outputs:
+      helm-should-release: ${{ steps.check.outputs.helm-should-release }}
+      helm-next-version: ${{ steps.check.outputs.helm-next-version }}
+      helm-next-version-number: ${{ steps.check.outputs.helm-next-version-number }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          filter: blob:none
+      - uses: ./.github/actions/mise
+        with:
+          install_args: "--locked git-cliff jq"
+          cache: "false"
+          github_token: ${{ env.MISE_GITHUB_TOKEN }}
+      - id: check
+        run: mise run release:check helm
+
+  release-helm:
+    name: Release Helm Chart
+    needs: [check-helm-release]
+    if: needs.check-helm-release.outputs.helm-should-release == 'true'
+    runs-on: tuist-linux
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    outputs:
+      release-notes: ${{ steps.release-notes.outputs.RELEASE_NOTES }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          filter: blob:none
+      - uses: ./.github/actions/mise
+        with:
+          install_args: "--locked git-cliff helm"
+          cache: "false"
+          github_token: ${{ env.MISE_GITHUB_TOKEN }}
+
+      - name: Get release notes
+        id: release-notes
+        run: |
+          LATEST_VERSION=$(git tag -l | grep -E "^helm@[0-9]+\.[0-9]+\.[0-9]+$" | sort -V | tail -n1)
+
+          echo "RELEASE_NOTES<<EOF" >> "$GITHUB_OUTPUT"
+          if [ -n "$LATEST_VERSION" ]; then
+            git cliff --include-path "infra/helm/**/*" --include-path "kura/ops/helm/kura/**/*" --config infra/helm/cliff.toml --repository "." 2>/dev/null -- ${LATEST_VERSION}..HEAD | sed -n '/<!-- RELEASE NOTES START -->/,$p' | tail -n +2 >> "$GITHUB_OUTPUT"
+          else
+            git cliff --include-path "infra/helm/**/*" --include-path "kura/ops/helm/kura/**/*" --config infra/helm/cliff.toml --repository "." 2>/dev/null | sed -n '/<!-- RELEASE NOTES START -->/,$p' | tail -n +2 >> "$GITHUB_OUTPUT"
+          fi
+          echo "EOF" >> "$GITHUB_OUTPUT"
+
+      - name: Update Chart.yaml version
+        run: |
+          set -euo pipefail
+          sed -i 's/^version: .*/version: ${{ needs.check-helm-release.outputs.helm-next-version-number }}/' infra/helm/tuist/Chart.yaml
+          sed -i 's/^appVersion: .*/appVersion: "${{ needs.check-helm-release.outputs.helm-next-version-number }}"/' infra/helm/tuist/Chart.yaml
+          sed -i 's/^version: .*/version: ${{ needs.check-helm-release.outputs.helm-next-version-number }}/' kura/ops/helm/kura/Chart.yaml
+          KURA_APPVERSION=$(git tag -l 'kura@[0-9]*' \
+            | sed 's|^kura@||' \
+            | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' \
+            | sort -V | tail -n1)
+          if [ -z "$KURA_APPVERSION" ]; then
+            echo "::error::No stable kura@ tag found; the kura chart cannot pin appVersion."
+            exit 1
+          fi
+          sed -i 's/^appVersion: .*/appVersion: "'"$KURA_APPVERSION"'"/' kura/ops/helm/kura/Chart.yaml
+
+      - name: Login to GitHub Container Registry
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | helm registry login ghcr.io -u ${{ github.actor }} --password-stdin
+
+      - name: Package Helm charts
+        run: |
+          helm package infra/helm/tuist
+          helm package kura/ops/helm/kura
+
+      - name: Push Helm charts
+        run: |
+          helm push tuist-${{ needs.check-helm-release.outputs.helm-next-version-number }}.tgz oci://ghcr.io/tuist/charts
+          helm push kura-${{ needs.check-helm-release.outputs.helm-next-version-number }}.tgz oci://ghcr.io/tuist/charts
+
+  publish-helm-release:
+    name: Publish Helm GitHub Release
+    needs: [check-helm-release, release-helm]
+    if: needs.check-helm-release.outputs.helm-should-release == 'true' && needs.release-helm.result == 'success'
+    runs-on: tuist-linux
+    # Main-only environment: the only place the Tuist Automation App key exists.
+    environment: github-automation
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          sparse-checkout: .github/actions/github-app-token
+          persist-credentials: false
+      - id: release-token
+        uses: ./.github/actions/github-app-token
+        with:
+          private-key: ${{ secrets.TUIST_AUTOMATION_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-workflows: write
+      - name: Create Helm GitHub Release
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
+        with:
+          token: ${{ steps.release-token.outputs.token }}
+          draft: false
+          repository: tuist/tuist
+          target_commitish: ${{ github.sha }}
+          name: Helm Chart ${{ needs.check-helm-release.outputs.helm-next-version-number }}
+          tag_name: ${{ needs.check-helm-release.outputs.helm-next-version }}
+          body: |
+            OCI registries:
+            - `oci://ghcr.io/tuist/charts/tuist:${{ needs.check-helm-release.outputs.helm-next-version-number }}`
+            - `oci://ghcr.io/tuist/charts/kura:${{ needs.check-helm-release.outputs.helm-next-version-number }}`
+
+            ${{ needs.release-helm.outputs.release-notes }}

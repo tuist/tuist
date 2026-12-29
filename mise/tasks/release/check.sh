@@ -25,14 +25,65 @@ emit_output() {
 check_component() {
   local component=$1 tag_prefix=$2 tag_regex=$3 cliff_config=$4 initial=$5
   shift 5
+  local include_paths=("$@")
   local include_args=()
   local p
-  for p in "$@"; do include_args+=(--include-path "$p"); done
+  for p in "${include_paths[@]}"; do include_args+=(--include-path "$p"); done
 
   local latest next_num latest_num
   latest=$(git -C "$REPO_ROOT" tag -l | grep -E "$tag_regex" | sort -V | tail -n1 || true)
   if [[ -n "$latest" ]]; then
-    next_num=$(git cliff "${include_args[@]}" --config "$cliff_config" --repository "$REPO_ROOT" --bumped-version 2>/dev/null -- "${latest}..HEAD" || true)
+    # git-cliff's --include-path runs a libgit2 tree diff on every commit in
+    # ${latest}..HEAD (hundreds or thousands of commits for rarely-released
+    # components), taking 2-3 minutes without a warm .git/git-cliff-core cache.
+    # Every cliff.toml here matches only commit messages, so pre-filtering with
+    # native `git log` (which reads only commit/tree objects and works on
+    # blobless clones) and feeding the matching messages via --with-commit gives
+    # identical bump decisions in milliseconds. Fall back to a full git-cliff
+    # range scan if a path pattern cannot be mapped cleanly or matches >200
+    # commits (to stay well below ARG_MAX).
+    local use_fast_path=true
+    local git_paths=()
+    if (( ${#include_paths[@]} == 0 )); then
+      use_fast_path=false
+    else
+      for p in "${include_paths[@]}"; do
+        if [[ "$p" == '!'* ]]; then
+          use_fast_path=false
+          break
+        elif [[ "$p" == *'/**/*' ]]; then
+          local dir="${p%'/**/*'}"
+          if [[ "$dir" == *"*"* || "$dir" == *"?"* || "$dir" == *"["* ]]; then
+            git_paths+=(":(glob)$p")
+          else
+            git_paths+=("${dir}/")
+          fi
+        elif [[ "$p" == *"*"* || "$p" == *"?"* || "$p" == *"["* ]]; then
+          git_paths+=(":(glob)$p")
+        else
+          git_paths+=("$p")
+        fi
+      done
+    fi
+
+    if [[ "$use_fast_path" == "true" ]]; then
+      local msgs=()
+      mapfile -d '' msgs < <(git -C "$REPO_ROOT" log -z --format='%B' "${latest}..HEAD" -- "${git_paths[@]}")
+      if (( ${#msgs[@]} == 0 )); then
+        next_num=""
+      elif (( ${#msgs[@]} <= 200 )); then
+        local with_commit_args=()
+        local m
+        for m in "${msgs[@]}"; do
+          with_commit_args+=("--with-commit=$m")
+        done
+        next_num=$(git cliff --config "$cliff_config" --repository "$REPO_ROOT" --bumped-version "${with_commit_args[@]}" 2>/dev/null -- HEAD..HEAD || true)
+      else
+        next_num=$(git cliff "${include_args[@]}" --config "$cliff_config" --repository "$REPO_ROOT" --bumped-version 2>/dev/null -- "${latest}..HEAD" || true)
+      fi
+    else
+      next_num=$(git cliff "${include_args[@]}" --config "$cliff_config" --repository "$REPO_ROOT" --bumped-version 2>/dev/null -- "${latest}..HEAD" || true)
+    fi
   else
     next_num=$(git cliff "${include_args[@]}" --config "$cliff_config" --repository "$REPO_ROOT" --bumped-version 2>/dev/null || true)
   fi

@@ -75,8 +75,8 @@ jq -se 'all(.metadata.namespace == "tuist"
 jq -se '.[] | select(.metadata.name == "config") | .metadata.labels.a == "b"' "$work/applied" >/dev/null
 # Only a whole-spec replace drops template keys the chart no longer renders,
 # which a server-side apply as Helm keeps; `new` does not exist yet.
-test "$(jq -sc 'map(.name)' "$work/patched")" = '["config","fleet"]'
-jq -se '.[0].patch == [{op: "replace", path: "/spec", value: {target: {template: {data: {KEPT: "{{ .kept }}"}}}, data: [{secretKey: "kept"}]}}]' "$work/patched" >/dev/null
+test "$(jq -sc 'map(.name) | sort' "$work/patched")" = '["config","fleet"]'
+jq -se 'map(select(.name == "config"))[0].patch == [{op: "replace", path: "/spec", value: {target: {template: {data: {KEPT: "{{ .kept }}"}}}, data: [{secretKey: "kept"}]}}]' "$work/patched" >/dev/null
 test "$(grep -n ' patch ' "$work/calls" | tail -1 | cut -d: -f1)" -lt "$(grep -n ' apply ' "$work/calls" | cut -d: -f1)"
 echo 'ok - waits for a refresh newer than the apply on every marked ExternalSecret'
 echo 'ok - replaces each existing spec whole before the apply'

@@ -84,4 +84,22 @@ check "deploys when one of several runs' jobs cannot be read" true
 reset
 check "deploys when runs cannot be listed" true
 
+# Early-stop: once batch 1 finds a deploy at 11:00Z, runs in batch 2 whose
+# updated_at <= 11:00Z are never fetched (their missing jobs-*.txt would have
+# caused a failed fetch -> proceed=true if fetched).
+reset
+{
+  echo "9 head 2026-12-02T12:00:00Z"
+  for id in 20 19 18 17 16 15 14 13 12 11; do
+    echo "$id sha-$id 2026-12-02T11:30:00Z"
+  done
+  echo "10 old-run 2026-12-02T10:30:00Z"
+} > "$work/runs.txt"
+for id in 20 19 18 17 16 15 14 13 12; do
+  : > "$work/jobs-$id.txt"
+done
+echo 2026-12-02T11:00:00Z > "$work/jobs-11.txt"
+echo behind > "$work/compare-sha-11.txt"
+check "stops fetching older batches once updated_at <= last_at" false
+
 exit "$fail"

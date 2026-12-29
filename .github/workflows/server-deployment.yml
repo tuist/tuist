@@ -369,11 +369,12 @@ jobs:
             infra/helm/tuist
           persist-credentials: false
       - uses: ./.github/actions/mise
-        if: hashFiles('.github/scripts/server-debian-suite.sh') != ''
+        if: inputs.image_tag == '' && hashFiles('.github/scripts/server-debian-suite.sh') != ''
         with:
           install_args: "--locked jq yq"
           cache: "false"
       - id: server-suites
+        if: inputs.image_tag == ''
         env:
           TARGET_ENVIRONMENT: ${{ inputs.environment }}
           DEBIAN_SUITE_OVERRIDE: ${{ inputs.debian_suite }}
@@ -388,7 +389,7 @@ jobs:
             echo 'required=["bookworm"]' >> "$GITHUB_OUTPUT"
           fi
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        if: inputs.environment == 'production'
+        if: inputs.environment == 'production' && inputs.commit_sha != '' && inputs.commit_sha != github.sha
         with:
           sparse-checkout: .github/scripts
           persist-credentials: false
@@ -465,10 +466,10 @@ jobs:
     needs: guard_production_source
     if: needs.guard_production_source.result == 'success' && inputs.image_tag == ''
     # Bigger shape: the server image build (Elixir release compile inside
-    # the dind sidecar) OOMs the 2 vCPU / 8 GB default microVM, killing the
-    # runner mid-build ("lost communication"). Mirrors server.yml's
-    # docker_build job.
-    runs-on: tuist-linux-publish-large
+    # the dind sidecar) OOMs the 2 vCPU / 8 GB default microVM, and benefits
+    # from the 7-core / 32 GB shape for parallel Elixir/Rust/esbuild builds.
+    # Mirrors server-production-deployment.yml's build job.
+    runs-on: tuist-linux-xlarge
     # 60m absorbs a fully cold build (no buildcache hits).
     timeout-minutes: 60
     strategy:
@@ -527,7 +528,7 @@ jobs:
           # build in server-production-deployment.yml. `mode=max` exports
           # cache for every stage (deps.compile, builder, og-images).
           cache-from: type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-buildcache:server-v4${{ steps.tag.outputs.suffix }}
-          cache-to: ${{ github.ref == 'refs/heads/main' && env.DEPLOY_SHA == github.sha && format('type=registry,ref={0}/{1}-buildcache:server-v4{2},mode=max', env.REGISTRY, env.IMAGE_NAME, steps.tag.outputs.suffix) || '' }}
+          cache-to: ${{ github.ref == 'refs/heads/main' && env.DEPLOY_SHA == github.sha && format('type=registry,ref={0}/{1}-buildcache:server-v4{2},mode=max,compression=zstd,ignore-error=true', env.REGISTRY, env.IMAGE_NAME, steps.tag.outputs.suffix) || '' }}
           # TUIST_VERSION is baked into the image as the value Sentry reports as
           # `release`. The Dockerfile default is `0.0.0`, so without this line
           # every hosted-server event lands in Atlas without a release tag.
@@ -555,7 +556,7 @@ jobs:
           secrets: |
             github_token=${{ secrets.GITHUB_TOKEN }}
           cache-from: type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-buildcache:server-v4${{ steps.tag.outputs.suffix }}
-          cache-to: ${{ github.ref == 'refs/heads/main' && env.DEPLOY_SHA == github.sha && format('type=registry,ref={0}/{1}-buildcache:server-v4{2},mode=max', env.REGISTRY, env.IMAGE_NAME, steps.tag.outputs.suffix) || '' }}
+          cache-to: ${{ github.ref == 'refs/heads/main' && env.DEPLOY_SHA == github.sha && format('type=registry,ref={0}/{1}-buildcache:server-v4{2},mode=max,compression=zstd,ignore-error=true', env.REGISTRY, env.IMAGE_NAME, steps.tag.outputs.suffix) || '' }}
           build-args: |
             TUIST_HOSTED=1
             TUIST_VERSION=${{ steps.tag.outputs.image_tag }}
@@ -628,7 +629,7 @@ jobs:
           tags: ${{ env.REGISTRY }}/${{ matrix.image }}:${{ steps.tag.outputs.image_tag }}
           build-args: ${{ matrix.build-args }}
           cache-from: ${{ matrix.cache && format('type=registry,ref={0}/{1}', env.REGISTRY, matrix.cache) || '' }}
-          cache-to: ${{ github.ref == 'refs/heads/main' && env.DEPLOY_SHA == github.sha && matrix.cache && format('type=registry,ref={0}/{1},mode=max', env.REGISTRY, matrix.cache) || '' }}
+          cache-to: ${{ github.ref == 'refs/heads/main' && env.DEPLOY_SHA == github.sha && matrix.cache && format('type=registry,ref={0}/{1},mode=max,compression=zstd,ignore-error=true', env.REGISTRY, matrix.cache) || '' }}
       - name: Wait before retrying build and push ${{ matrix.name }} image
         if: steps.build-push.outcome == 'failure'
         run: sleep 30
@@ -643,7 +644,7 @@ jobs:
           tags: ${{ env.REGISTRY }}/${{ matrix.image }}:${{ steps.tag.outputs.image_tag }}
           build-args: ${{ matrix.build-args }}
           cache-from: ${{ matrix.cache && format('type=registry,ref={0}/{1}', env.REGISTRY, matrix.cache) || '' }}
-          cache-to: ${{ github.ref == 'refs/heads/main' && env.DEPLOY_SHA == github.sha && matrix.cache && format('type=registry,ref={0}/{1},mode=max', env.REGISTRY, matrix.cache) || '' }}
+          cache-to: ${{ github.ref == 'refs/heads/main' && env.DEPLOY_SHA == github.sha && matrix.cache && format('type=registry,ref={0}/{1},mode=max,compression=zstd,ignore-error=true', env.REGISTRY, matrix.cache) || '' }}
 
   # The macOS server release the xcresult processor boots, built alongside a
   # server image this workflow builds itself. A pre-built image already has
@@ -668,6 +669,7 @@ jobs:
           registry-username: ${{ github.actor }}
           registry-token: ${{ secrets.GITHUB_TOKEN }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
+          cache-push: ${{ github.ref == 'refs/heads/main' && env.DEPLOY_SHA == github.sha }}
 
   build-kura-runtime:
     # The kura runtime image (the Rust mesh node, not the controller) is
@@ -1194,13 +1196,15 @@ jobs:
           # Production only accepts images signed by a run on main.
           ref_args=()
           if [ "$ENVIRONMENT" = production ]; then ref_args=(--source-ref refs/heads/main); fi
-          error_file=$(mktemp)
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
           failed=0
-          # Sets `digest` to the digest gh resolved the tag to and verified, or
-          # leaves it empty.
+          # Writes the verified digest to `$4` (empty when skipped via
+          # UNATTESTED_TAGS) and returns non-zero on failure.
           verify() {
-            local image=ghcr.io/$1 workflow=$2 tag=$3 attested
-            digest=""
+            local image=ghcr.io/$1 workflow=$2 tag=$3 out=$4 attested error_file digest=""
+            error_file=$(mktemp "$work/err.XXXXXX")
+            : > "$out"
             if [[ " ${UNATTESTED_TAGS:-} " == *" $tag "* ]]; then
               echo "::warning::$image: provenance not checked, $tag is in SANDBOX_UNATTESTED_IMAGE_TAGS"
               return 0
@@ -1210,8 +1214,7 @@ jobs:
               if (( SECONDS >= deadline )); then
                 cat "$error_file" >&2
                 echo "::error::$image has no build provenance attestation signed by $workflow"
-                failed=1
-                return 0
+                return 1
               fi
               sleep 20
             done
@@ -1221,12 +1224,14 @@ jobs:
               | if length == 1 then "sha256:\(.[0])" else "" end' <<< "$attested")
             if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
               echo "::error::$image: its attestation does not name exactly one image digest"
-              digest=""
-              failed=1
-              return 0
+              return 1
             fi
             echo "$image: provenance signed by $workflow for $digest"
+            printf '%s' "$digest" > "$out"
           }
+          pids=()
+          log_ids=()
+          images=()
           if [ -n "$SANDBOX_TEMPLATE_IMAGE_TAG" ]; then
             # The chart pulls the template and, under the same tag, the ci
             # template and the Amp orb and Claude Code providers, and the
@@ -1237,16 +1242,36 @@ jobs:
             if grep -A2 '^  androidTemplate:' "$HELM_CHART_PATH/values-managed-$ENVIRONMENT.yaml" 2>/dev/null | grep -q '^    enabled: true'; then
               images+=(android:-android)
             fi
+            for entry in "${images[@]}"; do
+              key="${entry%%:*}"
+              verify "tuist/tuist-sandbox-template:$SANDBOX_TEMPLATE_IMAGE_TAG${entry#*:}" sandbox-image.yml "$SANDBOX_TEMPLATE_IMAGE_TAG" "$work/tpl-$key" >"$work/out-tpl-$key" 2>"$work/err-tpl-$key" &
+              pids+=("$!")
+              log_ids+=("tpl-$key")
+            done
+          fi
+          if [ -n "$SANDBOXD_IMAGE_TAG" ]; then
+            verify "tuist/sandboxd:$SANDBOXD_IMAGE_TAG" sandboxd-image.yml "$SANDBOXD_IMAGE_TAG" "$work/sandboxd" >"$work/out-sandboxd" 2>"$work/err-sandboxd" &
+            pids+=("$!")
+            log_ids+=("sandboxd")
+          fi
+          for pid in "${pids[@]}"; do
+            wait "$pid" || failed=1
+          done
+          for id in "${log_ids[@]}"; do
+            cat "$work/out-$id"
+            cat "$work/err-$id" >&2
+          done
+          if [ -n "$SANDBOX_TEMPLATE_IMAGE_TAG" ]; then
             digests='{}'
             for entry in "${images[@]}"; do
-              verify "tuist/tuist-sandbox-template:$SANDBOX_TEMPLATE_IMAGE_TAG${entry#*:}" sandbox-image.yml "$SANDBOX_TEMPLATE_IMAGE_TAG"
-              [ -z "$digest" ] || digests=$(jq -c --arg key "${entry%%:*}" --arg digest "$digest" '. + {($key): $digest}' <<< "$digests")
+              key="${entry%%:*}"
+              digest="$(cat "$work/tpl-$key" 2>/dev/null || true)"
+              [ -z "$digest" ] || digests=$(jq -c --arg key "$key" --arg digest "$digest" '. + {($key): $digest}' <<< "$digests")
             done
             echo "SANDBOX_TEMPLATE_IMAGE_DIGESTS=$digests" >> "$GITHUB_ENV"
           fi
           if [ -n "$SANDBOXD_IMAGE_TAG" ]; then
-            verify "tuist/sandboxd:$SANDBOXD_IMAGE_TAG" sandboxd-image.yml "$SANDBOXD_IMAGE_TAG"
-            echo "SANDBOXD_IMAGE_DIGEST=$digest" >> "$GITHUB_ENV"
+            echo "SANDBOXD_IMAGE_DIGEST=$(cat "$work/sandboxd" 2>/dev/null || true)" >> "$GITHUB_ENV"
           fi
           [ "$failed" = 0 ] || exit 1
       - name: Resolve fleet and runtime image versions from git tags
@@ -1331,23 +1356,32 @@ jobs:
             runner_image_semver="$MACOS_RUNNER_IMAGE_VERSION_INPUT"
           fi
 
-          {
-            echo "XCRESULT_PROCESSOR_TAG=$(resolve 'xcresult-processor-image@' 'tuist/tuist-xcresult-processor')"
-            # Hosted Kura follows main like the server: the newest canary
-            # this commit contains (server-production-deployment.yml calls
-            # kura-release.yml before deploying a Kura change). The weekly
-            # RC/stable train is for self-hosted operators. The stable
-            # fallback only covers re-deploys of commits that predate
-            # canaries.
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          pids=()
+
+          ( resolve 'xcresult-processor-image@' 'tuist/tuist-xcresult-processor' > "$work/xcresult_tag" ) &
+          pids+=("$!")
+          # Hosted Kura follows main like the server: the newest canary
+          # this commit contains (server-production-deployment.yml calls
+          # kura-release.yml before deploying a Kura change). The weekly
+          # RC/stable train is for self-hosted operators. The stable
+          # fallback only covers re-deploys of commits that predate
+          # canaries.
+          (
             kura_runtime_tag="$(resolve 'kura@' 'tuist/kura' merged '^[0-9]+\.[0-9]+\.[0-9]+-canary\.[0-9]+$')"
             [ -n "$kura_runtime_tag" ] || kura_runtime_tag="$(resolve 'kura@' 'tuist/kura' any)"
-            echo "KURA_RUNTIME_TAG=$kura_runtime_tag"
-            echo "RUNNER_IMAGE_SEMVER=$runner_image_semver"
-            echo "LINUX_RUNNER_IMAGE_VERSION=$(resolve 'linux-runner-image@' 'tuist/tuist-linux-runner')"
-            echo "CAPI_TAG=$(resolve 'capi-scaleway@' 'tuist/capi-provider-scaleway-applesilicon')"
-            echo "RUNNERS_CONTROLLER_TAG=$(resolve 'runners-controller@' 'tuist/tuist-runners-controller')"
-            echo "EGRESS_TREE_AGENT_TAG=$(resolve 'egress-tree-agent@' "$EGRESS_TREE_AGENT_IMAGE_NAME")"
-          } >> "$GITHUB_ENV"
+            printf '%s' "$kura_runtime_tag" > "$work/kura_tag"
+          ) &
+          pids+=("$!")
+          ( resolve 'linux-runner-image@' 'tuist/tuist-linux-runner' > "$work/linux_tag" ) &
+          pids+=("$!")
+          ( resolve 'capi-scaleway@' 'tuist/capi-provider-scaleway-applesilicon' > "$work/capi_tag" ) &
+          pids+=("$!")
+          ( resolve 'runners-controller@' 'tuist/tuist-runners-controller' > "$work/runners_controller_tag" ) &
+          pids+=("$!")
+          ( resolve 'egress-tree-agent@' "$EGRESS_TREE_AGENT_IMAGE_NAME" > "$work/egress_tag" ) &
+          pids+=("$!")
 
           # Each macOS pool names its runner image by the digest its release
           # tag serves, not by the tag. A release re-tags the profiles it did
@@ -1358,43 +1392,76 @@ jobs:
           # deploy instead of falling back to the tag. A checkout predating
           # the digest script also predates the chart's digest support.
           digest_script=.github/scripts/ghcr-manifest-digest.sh
+          profiles=""
           if [ -n "$runner_image_semver" ] && [ -x "$digest_script" ]; then
             profiles="$(git show "runner-image@${runner_image_semver}:infra/runner-image/profiles.json" | jq -r '.[]')"
-            runner_image_digests='{}'
             for xcode in $profiles; do
-              tag="macos-${xcode//./-}-${runner_image_semver}"
-              digest="$("$digest_script" tuist/tuist-runner "$tag")"
-              echo "ghcr.io/tuist/tuist-runner:${tag} is ${digest}"
-              runner_image_digests="$(jq -c --arg xcode "$xcode" --arg digest "$digest" '. + {($xcode): $digest}' <<< "$runner_image_digests")"
+              (
+                tag="macos-${xcode//./-}-${runner_image_semver}"
+                digest="$("$digest_script" tuist/tuist-runner "$tag")"
+                printf '%s' "$digest" > "$work/digest-$xcode"
+              ) &
+              pids+=("$!")
+              # The stacked image of each profile, for the rack pools that run
+              # them (`rackFleet.runners.stackedImages`). Releases before
+              # stacked images have none, and their pools keep the standalone
+              # image.
+              (
+                tag="macos-${xcode//./-}-${runner_image_semver}-stacked"
+                if .github/scripts/ghcr-image-published.sh tuist/tuist-runner "$tag"; then
+                  digest="$("$digest_script" tuist/tuist-runner "$tag")"
+                  printf '%s' "$digest" > "$work/stacked-$xcode"
+                fi
+              ) &
+              pids+=("$!")
             done
-            echo "RUNNER_IMAGE_DIGESTS=$runner_image_digests" >> "$GITHUB_ENV"
-
-            # The stacked image of each profile, for the rack pools that run
-            # them (`rackFleet.runners.stackedImages`). Releases before
-            # stacked images have none, and their pools keep the standalone
-            # image.
-            runner_image_stacked_digests='{}'
-            for xcode in $profiles; do
-              tag="macos-${xcode//./-}-${runner_image_semver}-stacked"
-              if ! .github/scripts/ghcr-image-published.sh tuist/tuist-runner "$tag"; then
-                continue
-              fi
-              digest="$("$digest_script" tuist/tuist-runner "$tag")"
-              echo "ghcr.io/tuist/tuist-runner:${tag} is ${digest}"
-              runner_image_stacked_digests="$(jq -c --arg xcode "$xcode" --arg digest "$digest" '. + {($xcode): $digest}' <<< "$runner_image_stacked_digests")"
-            done
-            echo "RUNNER_IMAGE_STACKED_DIGESTS=$runner_image_stacked_digests" >> "$GITHUB_ENV"
-
             # The simulators each profile's image ships pre-booted, which the
             # release recorded in its build-manifest.json, for the docs
             # ("Pre-booted simulators"). A release without the manifest or the
             # field leaves the chart's empty default, and the docs say so.
-            runner_image_prebooted_simulators="$(
+            (
               gh release download "runner-image@${runner_image_semver}" --repo "$GITHUB_REPOSITORY" \
                 --pattern build-manifest.json --output - 2>/dev/null \
                 | jq -c 'map(select(.prebooted_simulators | length > 0) | {key: .xcode, value: .prebooted_simulators}) | from_entries' \
-                || echo '{}'
-            )"
+                > "$work/prebooted" || printf '{}' > "$work/prebooted"
+            ) &
+            pids+=("$!")
+          fi
+
+          failed=0
+          for pid in "${pids[@]}"; do
+            wait "$pid" || failed=1
+          done
+          [ "$failed" -eq 0 ] || exit 1
+
+          {
+            echo "XCRESULT_PROCESSOR_TAG=$(cat "$work/xcresult_tag")"
+            echo "KURA_RUNTIME_TAG=$(cat "$work/kura_tag")"
+            echo "RUNNER_IMAGE_SEMVER=$runner_image_semver"
+            echo "LINUX_RUNNER_IMAGE_VERSION=$(cat "$work/linux_tag")"
+            echo "CAPI_TAG=$(cat "$work/capi_tag")"
+            echo "RUNNERS_CONTROLLER_TAG=$(cat "$work/runners_controller_tag")"
+            echo "EGRESS_TREE_AGENT_TAG=$(cat "$work/egress_tag")"
+          } >> "$GITHUB_ENV"
+
+          if [ -n "$runner_image_semver" ] && [ -x "$digest_script" ]; then
+            runner_image_digests='{}'
+            runner_image_stacked_digests='{}'
+            for xcode in $profiles; do
+              tag="macos-${xcode//./-}-${runner_image_semver}"
+              digest="$(cat "$work/digest-$xcode")"
+              echo "ghcr.io/tuist/tuist-runner:${tag} is ${digest}"
+              runner_image_digests="$(jq -c --arg xcode "$xcode" --arg digest "$digest" '. + {($xcode): $digest}' <<< "$runner_image_digests")"
+              if [ -f "$work/stacked-$xcode" ]; then
+                stacked_tag="${tag}-stacked"
+                stacked_digest="$(cat "$work/stacked-$xcode")"
+                echo "ghcr.io/tuist/tuist-runner:${stacked_tag} is ${stacked_digest}"
+                runner_image_stacked_digests="$(jq -c --arg xcode "$xcode" --arg digest "$stacked_digest" '. + {($xcode): $digest}' <<< "$runner_image_stacked_digests")"
+              fi
+            done
+            echo "RUNNER_IMAGE_DIGESTS=$runner_image_digests" >> "$GITHUB_ENV"
+            echo "RUNNER_IMAGE_STACKED_DIGESTS=$runner_image_stacked_digests" >> "$GITHUB_ENV"
+            runner_image_prebooted_simulators="$(cat "$work/prebooted")"
             echo "Pre-booted simulators: $runner_image_prebooted_simulators"
             echo "RUNNER_IMAGE_PREBOOTED_SIMULATORS=$runner_image_prebooted_simulators" >> "$GITHUB_ENV"
           fi
@@ -2141,6 +2208,41 @@ jobs:
           fi
 
 
+          # Render the release once here so pre-sync ExternalSecrets can start
+          # syncing immediately (overlapping with RunnerPool drift checks,
+          # ownership handoffs, release-size check, adoption, and dry-run
+          # preflights), and reuse the rendered JSON for RunnerPool checks and
+          # Helm label adoption below.
+          adopt_render="$(mktemp)"
+          helm template "$HELM_RELEASE_NAME" "$HELM_CHART_PATH" \
+            --namespace "$NAMESPACE" \
+            "${helm_values_args[@]}" \
+            --set server.image.tag="$IMAGE_TAG" \
+            --set codebaseSearch.image.tag="$CODEBASE_SEARCH_IMAGE_TAG" \
+            --set registry.image.tag="$registry_image_tag" \
+            --set kuraController.image.tag="$KURA_CONTROLLER_IMAGE_TAG" \
+            "${image_sets[@]}" | yq -o=json -I=0 'select(.kind != null)' | jq -s . > "$adopt_render"
+
+          # ESO fetches them while the pre-upgrade checks and preflight run;
+          # the upgrade waits for it below.
+          external_secrets_presync_pid=""
+          external_secrets_presync_log="$RUNNER_TEMP/external-secrets-presync.log"
+          if [ "$external_secrets_presync" = true ]; then
+            bash .github/scripts/external-secrets-presync.sh "$adopt_render" "$HELM_RELEASE_NAME" "$NAMESPACE" \
+              "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" > "$external_secrets_presync_log" 2>&1 &
+            external_secrets_presync_pid=$!
+          fi
+          wait_for_external_secrets_presync() {
+            [ -n "$external_secrets_presync_pid" ] || return 0
+            local status=0
+            wait "$external_secrets_presync_pid" || status=$?
+            external_secrets_presync_pid=""
+            echo "::group::ExternalSecrets synced ahead of the upgrade"
+            cat "$external_secrets_presync_log"
+            echo "::endgroup::"
+            return "$status"
+          }
+
           # Helm patches custom resources with a two-way JSON merge between the
           # previously released manifest and the new one. A field whose rendered
           # value has not changed is therefore absent from the patch, so a manual
@@ -2155,36 +2257,29 @@ jobs:
           # from then on. Reasserting it would have this step fight the
           # controller on every deploy.
           echo "::group::Reassert chart-owned RunnerPool scaling settings"
-          runner_pools_render="$(mktemp)"
-          if helm template "$HELM_RELEASE_NAME" "$HELM_CHART_PATH" \
-               "${helm_values_args[@]}" \
-               --set server.image.tag="$IMAGE_TAG" \
-               --set codebaseSearch.image.tag="$CODEBASE_SEARCH_IMAGE_TAG" \
-               --set registry.image.tag="$registry_probe_tag" \
-               --set kuraController.image.tag="$KURA_CONTROLLER_IMAGE_TAG" \
-               "${image_sets[@]}" \
-               --show-only templates/runner-pool.yaml \
-               > "$runner_pools_render" 2>/dev/null; then
-            # `mapfile` does not report failures from a process substitution, so
-            # the pipeline is captured first: a `kubectl` or `jq` error would
-            # otherwise read as "no pools to reconcile" and let the upgrade
-            # proceed unreconciled.
-            rendered_pools_json="$(
-              kubectl create --dry-run=client -o json -f "$runner_pools_render" |
-                jq -c -s '[.[] | if .kind == "List" then .items[] else . end
-                            | select(.kind == "RunnerPool" and .spec.autoscaling != null)
-                            | {name: .metadata.name, namespace: .metadata.namespace,
-                               autoscaling: (.spec.autoscaling
-                                 | with_entries(select(.key | . == "maxReplicas"
-                                                         or . == "minWarmPoolFloor"
-                                                         or . == "scaleDownCooldownSeconds")))}
-                            | select(.autoscaling != {})]
-                          | .[]'
-            )"
-            rendered_pools=()
-            if [ -n "$rendered_pools_json" ]; then
-              mapfile -t rendered_pools <<< "$rendered_pools_json"
-            fi
+          rendered_pools_json="$(
+            jq -c '.[]
+                   | select(.kind == "RunnerPool" and .spec.autoscaling != null)
+                   | {name: .metadata.name, namespace: (.metadata.namespace // $ns),
+                      autoscaling: (.spec.autoscaling
+                        | with_entries(select(.key | . == "maxReplicas"
+                                                or . == "minWarmPoolFloor"
+                                                or . == "scaleDownCooldownSeconds")))}
+                   | select(.autoscaling != {})' --arg ns "$NAMESPACE" "$adopt_render"
+          )"
+          if [ -n "$rendered_pools_json" ]; then
+            mapfile -t rendered_pools <<< "$rendered_pools_json"
+            # Fetch all live RunnerPools once per namespace instead of one API
+            # call per pool. A genuine API error exits non-zero and stops the
+            # step instead of being swallowed into "nothing to do".
+            declare -A live_pools_by_ns=()
+            mapfile -t pool_namespaces < <(jq -r '.namespace' <<< "$rendered_pools_json" | sort -u)
+            for pool_namespace in "${pool_namespaces[@]}"; do
+              live_pools_by_ns["$pool_namespace"]="$(
+                kubectl -n "$pool_namespace" get runnerpools.tuist.dev -o json |
+                  jq -c '[.items[] | {key: .metadata.name, value: (.spec.autoscaling // {})}] | from_entries'
+              )"
+            done
             for rendered_pool in "${rendered_pools[@]}"; do
               pool_name="$(jq -r '.name' <<< "$rendered_pool")"
               # RunnerPools render into the runners namespace, which is not the
@@ -2192,15 +2287,7 @@ jobs:
               pool_namespace="$(jq -r '.namespace' <<< "$rendered_pool")"
               want="$(jq -Sc '.autoscaling' <<< "$rendered_pool")"
 
-              # `--ignore-not-found` separates the three states this read can be
-              # in: a missing pool prints nothing and exits 0, an existing one
-              # prints its JSON, and a genuine API error exits non-zero and stops
-              # the step instead of being swallowed into "nothing to do".
-              pool_json="$(
-                kubectl -n "$pool_namespace" get runnerpool "$pool_name" \
-                  --ignore-not-found -o json
-              )"
-              if [ -z "$pool_json" ]; then
+              if [ "$(jq -r --arg n "$pool_name" 'has($n)' <<< "${live_pools_by_ns[$pool_namespace]}")" != "true" ]; then
                 # Not created yet; the upgrade below renders it from scratch.
                 continue
               fi
@@ -2208,7 +2295,7 @@ jobs:
               # A pool whose autoscaling object was removed outright reads as
               # `{}` and is drift the upgrade cannot repair either: an unset
               # `maxReplicas` opts the pool out of autoscaling altogether.
-              have="$(jq -Sc '.spec.autoscaling // {}' <<< "$pool_json")"
+              have="$(jq -Sc --arg n "$pool_name" '.[$n]' <<< "${live_pools_by_ns[$pool_namespace]}")"
               # Merging the chart's keys over the live object is a no-op exactly
               # when every reasserted key already matches, which leaves every
               # other key alone rather than reporting it as drift.
@@ -2225,7 +2312,6 @@ jobs:
           else
             echo "Chart renders no RunnerPools for this environment; nothing to reassert."
           fi
-          rm -f "$runner_pools_render"
           echo "::endgroup::"
 
           # The xcresult processor's Deployment and PDB ship in a release of
@@ -2456,42 +2542,16 @@ jobs:
           # run. That case is a first install, where there is no live release
           # for a rollback to damage.
           echo "::group::Adopt release objects missing Helm's label"
-          adopt_render="$(mktemp)"
-          helm template "$HELM_RELEASE_NAME" "$HELM_CHART_PATH" \
-            --namespace "$NAMESPACE" \
-            "${helm_values_args[@]}" \
-            --set server.image.tag="$IMAGE_TAG" \
-            --set codebaseSearch.image.tag="$CODEBASE_SEARCH_IMAGE_TAG" \
-            --set registry.image.tag="$registry_image_tag" \
-            --set kuraController.image.tag="$KURA_CONTROLLER_IMAGE_TAG" \
-            "${image_sets[@]}" | yq -o=json -I=0 'select(.kind != null)' | jq -s . > "$adopt_render"
           bash .github/scripts/helm-adopt-release-objects.sh "$adopt_render" "$HELM_RELEASE_NAME" "$NAMESPACE"
           echo "::endgroup::"
 
-          # ESO fetches them while the preflight and the steps before the
-          # upgrade run; the upgrade waits for it below.
-          external_secrets_presync_pid=""
-          external_secrets_presync_log="$RUNNER_TEMP/external-secrets-presync.log"
-          if [ "$external_secrets_presync" = true ]; then
-            bash .github/scripts/external-secrets-presync.sh "$adopt_render" "$HELM_RELEASE_NAME" "$NAMESPACE" \
-              "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" > "$external_secrets_presync_log" 2>&1 &
-            external_secrets_presync_pid=$!
-          fi
-          wait_for_external_secrets_presync() {
-            [ -n "$external_secrets_presync_pid" ] || return 0
-            local status=0
-            wait "$external_secrets_presync_pid" || status=$?
-            external_secrets_presync_pid=""
-            echo "::group::ExternalSecrets synced ahead of the upgrade"
-            cat "$external_secrets_presync_log"
-            echo "::endgroup::"
-            return "$status"
-          }
-
           echo "::group::helm upgrade --dry-run=server (preflight)"
           if kubectl get namespace "$NAMESPACE" >/dev/null 2>&1; then
-            preflight_log="$(mktemp)"
-            if helm upgrade --install "$HELM_RELEASE_NAME" "$HELM_CHART_PATH" \
+            preflight_dir="$(mktemp -d)"
+            preflight_pids=()
+            preflight_logs=()
+
+            helm upgrade --install "$HELM_RELEASE_NAME" "$HELM_CHART_PATH" \
               --namespace "$NAMESPACE" \
               "${helm_values_args[@]}" \
               --set server.image.tag="$IMAGE_TAG" \
@@ -2499,28 +2559,52 @@ jobs:
               --set registry.image.tag="$registry_image_tag" \
               --set kuraController.image.tag="$KURA_CONTROLLER_IMAGE_TAG" \
               "${image_sets[@]}" \
-              --dry-run=server >"$preflight_log" 2>&1 &&
-              helm upgrade --install "$xcresult_release" infra/helm/xcresult-processor \
-                "${xcresult_args[@]}" \
-                --dry-run=server >>"$preflight_log" 2>&1 &&
-              { [ "$runner_nodes_owned" != true ] ||
-                helm upgrade --install "$runner_nodes_release" infra/helm/runner-nodes \
-                  "${runner_nodes_args[@]}" \
-                  --force-conflicts \
-                  --dry-run=server >>"$preflight_log" 2>&1; } &&
-              { [ "$cnpg_preflight" != true ] ||
-                helm upgrade --install "$cnpg_release" infra/helm/cnpg-cluster \
-                  "${cnpg_args[@]}" \
-                  --force-conflicts \
-                  --dry-run=server >>"$preflight_log" 2>&1; }; then
-              rm -f "$preflight_log"
+              --dry-run=server >"$preflight_dir/main.log" 2>&1 &
+            preflight_pids+=("$!")
+            preflight_logs+=("$preflight_dir/main.log")
+
+            helm upgrade --install "$xcresult_release" infra/helm/xcresult-processor \
+              "${xcresult_args[@]}" \
+              --dry-run=server >"$preflight_dir/xcresult.log" 2>&1 &
+            preflight_pids+=("$!")
+            preflight_logs+=("$preflight_dir/xcresult.log")
+
+            if [ "$runner_nodes_owned" = true ]; then
+              helm upgrade --install "$runner_nodes_release" infra/helm/runner-nodes \
+                "${runner_nodes_args[@]}" \
+                --force-conflicts \
+                --dry-run=server >"$preflight_dir/runner-nodes.log" 2>&1 &
+              preflight_pids+=("$!")
+              preflight_logs+=("$preflight_dir/runner-nodes.log")
+            fi
+
+            if [ "$cnpg_preflight" = true ]; then
+              helm upgrade --install "$cnpg_release" infra/helm/cnpg-cluster \
+                "${cnpg_args[@]}" \
+                --force-conflicts \
+                --dry-run=server >"$preflight_dir/cnpg.log" 2>&1 &
+              preflight_pids+=("$!")
+              preflight_logs+=("$preflight_dir/cnpg.log")
+            fi
+
+            preflight_failed=0
+            failed_log=""
+            for i in "${!preflight_pids[@]}"; do
+              if ! wait "${preflight_pids[$i]}"; then
+                preflight_failed=1
+                [ -n "$failed_log" ] || failed_log="${preflight_logs[$i]}"
+              fi
+            done
+
+            if [ "$preflight_failed" -eq 0 ]; then
+              rm -rf "$preflight_dir"
               echo "Preflight passed; the API server accepts the rendered releases."
               echo "::endgroup::"
             else
               echo "::endgroup::"
               echo "::error title=Helm preflight failed::The API server rejected a rendered release. Neither release was upgraded."
-              tail -80 "$preflight_log"
-              rm -f "$preflight_log"
+              tail -80 "$failed_log"
+              rm -rf "$preflight_dir"
               exit 1
             fi
           else
@@ -2600,31 +2684,40 @@ jobs:
               fi
               ;;
             production)
-              # Garage is retired: its buckets were copied into RustFS, which
-              # serves gra-production-v1 as an alias. Its PVC outlives the
-              # release until it is reclaimed by hand.
-              helm uninstall shard-storage --namespace kura --ignore-not-found ||
-                echo "::warning::Could not uninstall the retired Garage store."
+              # Garage is retired (its buckets moved to RustFS, which serves
+              # gra-production-v1 as an alias) and its PVC outlives the release
+              # until reclaimed by hand. Public RustFS (s3.tuist.dev) and the
+              # rack Macs' RustFS (larch-store-a) live in separate namespaces
+              # and nothing waits on them, so run all three in parallel.
+              storage_dir="$(mktemp -d)"
+              (
+                helm uninstall shard-storage --namespace kura --ignore-not-found ||
+                  echo "::warning::Could not uninstall the retired Garage store."
+              ) >"$storage_dir/garage.log" 2>&1 &
+              pid_garage=$!
+              (
+                helm upgrade --install rustfs infra/helm/shard-storage-rustfs \
+                  --namespace rustfs-production --create-namespace \
+                  -f infra/helm/shard-storage-rustfs/values-production-gra.yaml \
+                  --wait=hookOnly ||
+                  echo "::warning::Could not upgrade the public RustFS store; the server keeps default shard storage."
+              ) >"$storage_dir/rustfs.log" 2>&1 &
+              pid_rustfs=$!
+              (
+                helm upgrade --install rustfs-larch infra/helm/shard-storage-rustfs \
+                  --namespace rustfs-larch --create-namespace \
+                  -f infra/helm/shard-storage-rustfs/values-production-larch.yaml \
+                  --wait=hookOnly ||
+                  echo "::warning::Could not upgrade the rack Macs' RustFS store; Macs keep default shard storage."
+              ) >"$storage_dir/rustfs-larch.log" 2>&1 &
+              pid_rustfs_larch=$!
+              wait "$pid_garage" || true
+              wait "$pid_rustfs" || true
+              wait "$pid_rustfs_larch" || true
+              cat "$storage_dir/garage.log" "$storage_dir/rustfs.log" "$storage_dir/rustfs-larch.log"
+              rm -rf "$storage_dir"
               ;;
           esac
-          # Public RustFS store (s3.tuist.dev) for plans from runners other than
-          # ours. Nothing waits on it either: until it serves, the server keeps
-          # those plans on default storage.
-          if [ "$TARGET_ENVIRONMENT" = production ]; then
-            helm upgrade --install rustfs infra/helm/shard-storage-rustfs \
-              --namespace rustfs-production --create-namespace \
-              -f infra/helm/shard-storage-rustfs/values-production-gra.yaml \
-              --wait=hookOnly ||
-              echo "::warning::Could not upgrade the public RustFS store; the server keeps default shard storage."
-            # The rack Macs' store on larch-store-a. A rack is down for days at
-            # a time, so nothing waits on it: Macs keep default shard storage
-            # until it serves and its entrances are marked ready.
-            helm upgrade --install rustfs-larch infra/helm/shard-storage-rustfs \
-              --namespace rustfs-larch --create-namespace \
-              -f infra/helm/shard-storage-rustfs/values-production-larch.yaml \
-              --wait=hookOnly ||
-              echo "::warning::Could not upgrade the rack Macs' RustFS store; Macs keep default shard storage."
-          fi
 
           # The release's migration and Pods read these Secrets, so nothing
           # upgrades until ESO has fetched every one of them for this deploy.
@@ -2671,6 +2764,40 @@ jobs:
             ) &
             sandboxd_updater=$!
           fi
+          # On canary and staging (where `xcresult processor rollout` waits for
+          # the Tart VM to boot), overlap the independent xcresult-processor
+          # Helm upgrade with `helm upgrade tuist --wait` once
+          # `deploy/tuist-tuist-server`'s generation advances — which happens
+          # only after the `pre-upgrade` migration Job succeeds and Helm applies
+          # the new server spec. That overlaps the ~2m Tart VM boot with the
+          # server rollout instead of paying both serially. If the server
+          # generation never changes (e.g. no-op redeploy), the post-upgrade
+          # block below still runs the xcresult-processor upgrade.
+          xcresult_overlap_pid=""
+          xcresult_overlap_started="$(mktemp -u)"
+          xcresult_overlap_stop="$(mktemp -u)"
+          xcresult_overlap_log="$(mktemp)"
+          if [ "${{ inputs.environment }}" != "production" ]; then
+            server_gen_before="$(kubectl -n "$NAMESPACE" get deploy/tuist-tuist-server -o jsonpath='{.metadata.generation}' 2>/dev/null || echo 0)"
+            (
+              set -euo pipefail
+              while [ ! -e "$xcresult_overlap_stop" ]; do
+                cur_gen="$(kubectl -n "$NAMESPACE" get deploy/tuist-tuist-server -o jsonpath='{.metadata.generation}' 2>/dev/null || echo 0)"
+                if [ -n "$cur_gen" ] && [ "$cur_gen" -gt "${server_gen_before:-0}" ]; then
+                  touch "$xcresult_overlap_started"
+                  echo "Server generation advanced (${server_gen_before:-0} -> $cur_gen after pre-upgrade migration); starting overlapped xcresult-processor upgrade."
+                  helm upgrade --install "$xcresult_release" infra/helm/xcresult-processor \
+                    "${xcresult_args[@]}" \
+                    --wait=hookOnly
+                  clear_xcresult_keep
+                  exit 0
+                fi
+                sleep 3
+              done
+            ) >"$xcresult_overlap_log" 2>&1 &
+            xcresult_overlap_pid=$!
+          fi
+          helm_upgrade_status=0
           helm upgrade --install "$HELM_RELEASE_NAME" "$HELM_CHART_PATH" \
             --namespace "$NAMESPACE" --create-namespace \
             "${helm_values_args[@]}" \
@@ -2679,7 +2806,21 @@ jobs:
             --set registry.image.tag="$registry_image_tag" \
             --set kuraController.image.tag="$KURA_CONTROLLER_IMAGE_TAG" \
             "${image_sets[@]}" \
-            --atomic --timeout 60m --wait
+            --atomic --timeout 60m --wait || helm_upgrade_status=$?
+          if [ -n "$xcresult_overlap_pid" ]; then
+            touch "$xcresult_overlap_stop"
+            if [ ! -e "$xcresult_overlap_started" ]; then
+              kill "$xcresult_overlap_pid" 2>/dev/null || true
+            fi
+          fi
+          if [ "$helm_upgrade_status" -ne 0 ]; then
+            if [ -n "$xcresult_overlap_pid" ]; then
+              wait "$xcresult_overlap_pid" 2>/dev/null || true
+              cat "$xcresult_overlap_log"
+              rm -f "$xcresult_overlap_log" "$xcresult_overlap_started" "$xcresult_overlap_stop"
+            fi
+            exit "$helm_upgrade_status"
+          fi
           if [ -n "$sandboxd_updater" ]; then
             # Helm is done: let a roll in progress finish, then stop watching.
             touch "$sandboxd_updater_stop"
@@ -2718,76 +2859,125 @@ jobs:
             rack_node_sets+=(--set-string "runnersFleet.xcodeOverrides.26\\.5.imageTag=$MACOS_RUNNER_IMAGE_TAG_INPUT")
           fi
           rack_node_sets+=(--set tuistRelease="$HELM_RELEASE_NAME")
-          # The rented Kura CSI plugin moved here from the tuist release, which
-          # keeps the live DaemonSet; hand it over before the release adopts it.
-          echo "::group::Move rack-node objects from the tuist release"
-          move_render="$(mktemp)"
-          helm template "$HELM_RELEASE_NAME-rack-nodes" infra/helm/rack-nodes \
-            --namespace "$NAMESPACE" \
-            -f "$HELM_CHART_PATH/values.yaml" \
-            "${helm_values_args[@]}" \
-            "${rack_node_sets[@]}" | yq -o=json -I=0 'select(.kind != null)' | jq -s . > "$move_render"
-          bash .github/scripts/helm-move-release-objects.sh "$move_render" "$HELM_RELEASE_NAME" "$HELM_RELEASE_NAME-rack-nodes" "$NAMESPACE"
-          rm -f "$move_render"
-          echo "::endgroup::"
-          # This release applies server-side. It owns every field it renders,
-          # including fields the tuist release or a manual edit set on an object
-          # moved above, as the tuist release's client-side upgrades do.
-          helm upgrade --install "$HELM_RELEASE_NAME-rack-nodes" infra/helm/rack-nodes \
-            --namespace "$NAMESPACE" \
-            -f "$HELM_CHART_PATH/values.yaml" \
-            "${helm_values_args[@]}" \
-            "${rack_node_sets[@]}" \
-            --force-conflicts \
-            --wait=hookOnly
+          # After the main release above has rolled out, upgrade the four
+          # independent companion releases (rack-nodes, xcresult-processor,
+          # runner-nodes, cnpg-cluster) in parallel. They own disjoint objects
+          # and none waits on workload readiness.
+          post_dir="$(mktemp -d)"
+          post_pids=()
+          post_names=()
 
-          # After the upgrade above, so a new processor boots against migrated
-          # databases, and without waiting: a NotReady processor must not
-          # fail a deploy whose server release is already out.
-          helm upgrade --install "$xcresult_release" infra/helm/xcresult-processor \
-            "${xcresult_args[@]}" \
-            --wait=hookOnly
-          clear_xcresult_keep
-
-          # The runner boxes' DaemonSets, without waiting: the DaemonSet
-          # controller rolls them out on the boxes that can take them, the
-          # "sandboxd in-place upgrade" step rolls sandboxd's OnDelete Pods,
-          # and "Runner node DaemonSets rollout" reports the rest.
-          #
-          # It applies server-side, so like rack-nodes it takes every field it
-          # renders, including ones the tuist release's client-side upgrades
-          # or runner-kvm-prepare.sh's `kubectl apply` set on these objects.
-          if [ "$runner_nodes_owned" = true ]; then
-            helm upgrade --install "$runner_nodes_release" infra/helm/runner-nodes \
-              "${runner_nodes_args[@]}" \
+          (
+            set -euo pipefail
+            # The rented Kura CSI plugin moved here from the tuist release, which
+            # keeps the live DaemonSet; hand it over before the release adopts it.
+            echo "::group::Move rack-node objects from the tuist release"
+            move_render="$(mktemp)"
+            helm template "$HELM_RELEASE_NAME-rack-nodes" infra/helm/rack-nodes \
+              --namespace "$NAMESPACE" \
+              -f "$HELM_CHART_PATH/values.yaml" \
+              "${helm_values_args[@]}" \
+              "${rack_node_sets[@]}" | yq -o=json -I=0 'select(.kind != null)' | jq -s . > "$move_render"
+            bash .github/scripts/helm-move-release-objects.sh "$move_render" "$HELM_RELEASE_NAME" "$HELM_RELEASE_NAME-rack-nodes" "$NAMESPACE"
+            rm -f "$move_render"
+            echo "::endgroup::"
+            # This release applies server-side. It owns every field it renders,
+            # including fields the tuist release or a manual edit set on an object
+            # moved above, as the tuist release's client-side upgrades do.
+            helm upgrade --install "$HELM_RELEASE_NAME-rack-nodes" infra/helm/rack-nodes \
+              --namespace "$NAMESPACE" \
+              -f "$HELM_CHART_PATH/values.yaml" \
+              "${helm_values_args[@]}" \
+              "${rack_node_sets[@]}" \
               --force-conflicts \
               --wait=hookOnly
+          ) >"$post_dir/rack-nodes.log" 2>&1 &
+          post_pids+=("$!")
+          post_names+=("rack-nodes")
+
+          if [ -n "$xcresult_overlap_pid" ] && [ -e "$xcresult_overlap_started" ]; then
+            post_pids+=("$xcresult_overlap_pid")
+            post_names+=("xcresult-processor")
+            # Reuse the overlapped log file under $post_dir so the wait loop prints it.
+            ln -sf "$xcresult_overlap_log" "$post_dir/xcresult-processor.log"
+          else
+            if [ -n "$xcresult_overlap_pid" ]; then
+              wait "$xcresult_overlap_pid" 2>/dev/null || true
+            fi
+            (
+              set -euo pipefail
+              # After the upgrade above, so a new processor boots against migrated
+              # databases, and without waiting: a NotReady processor must not
+              # fail a deploy whose server release is already out.
+              helm upgrade --install "$xcresult_release" infra/helm/xcresult-processor \
+                "${xcresult_args[@]}" \
+                --wait=hookOnly
+              clear_xcresult_keep
+            ) >"$post_dir/xcresult-processor.log" 2>&1 &
+            post_pids+=("$!")
+            post_names+=("xcresult-processor")
           fi
-          clear_runner_nodes_keep
+
+          (
+            set -euo pipefail
+            # The runner boxes' DaemonSets, without waiting: the DaemonSet
+            # controller rolls them out on the boxes that can take them, the
+            # "sandboxd in-place upgrade" step rolls sandboxd's OnDelete Pods,
+            # and "Runner node DaemonSets rollout" reports the rest.
+            #
+            # It applies server-side, so like rack-nodes it takes every field it
+            # renders, including ones the tuist release's client-side upgrades
+            # or runner-kvm-prepare.sh's `kubectl apply` set on these objects.
+            if [ "$runner_nodes_owned" = true ]; then
+              helm upgrade --install "$runner_nodes_release" infra/helm/runner-nodes \
+                "${runner_nodes_args[@]}" \
+                --force-conflicts \
+                --wait=hookOnly
+            fi
+            clear_runner_nodes_keep
+          ) >"$post_dir/runner-nodes.log" 2>&1 &
+          post_pids+=("$!")
+          post_names+=("runner-nodes")
 
           if [ "$cnpg_owned" = true ]; then
-            for cluster in "${cnpg_clusters[@]}"; do
-              current_owner="$(kubectl -n "$NAMESPACE" get "clusters.postgresql.cnpg.io/$cluster" \
-                -o jsonpath='{.metadata.annotations.meta\.helm\.sh/release-name}')"
-              if [ "$current_owner" != "$cnpg_release" ]; then
-                echo "Handing Cluster $cluster from release $current_owner to $cnpg_release."
-                kubectl -n "$NAMESPACE" annotate --overwrite "clusters.postgresql.cnpg.io/$cluster" \
-                  "meta.helm.sh/release-name=$cnpg_release" "meta.helm.sh/release-namespace=$NAMESPACE"
-              fi
-            done
-            # The release applies server-side, and the Cluster's spec holds
-            # fields the CNPG operator, the tuist release's client-side apply
-            # and hand patches wrote; it takes over the ones it renders, as
-            # the tuist release's apply always did.
-            helm upgrade --install "$cnpg_release" infra/helm/cnpg-cluster \
-              "${cnpg_args[@]}" \
-              --force-conflicts \
-              --wait=hookOnly
-            # Not a gate: a rolling update, supervised in production, can
-            # take until someone promotes a replica.
-            kubectl -n "$NAMESPACE" get clusters.postgresql.cnpg.io \
-              -o custom-columns='CLUSTER:.metadata.name,PHASE:.status.phase,READY:.status.readyInstances,INSTANCES:.spec.instances' || true
+            (
+              set -euo pipefail
+              for cluster in "${cnpg_clusters[@]}"; do
+                current_owner="$(kubectl -n "$NAMESPACE" get "clusters.postgresql.cnpg.io/$cluster" \
+                  -o jsonpath='{.metadata.annotations.meta\.helm\.sh/release-name}')"
+                if [ "$current_owner" != "$cnpg_release" ]; then
+                  echo "Handing Cluster $cluster from release $current_owner to $cnpg_release."
+                  kubectl -n "$NAMESPACE" annotate --overwrite "clusters.postgresql.cnpg.io/$cluster" \
+                    "meta.helm.sh/release-name=$cnpg_release" "meta.helm.sh/release-namespace=$NAMESPACE"
+                fi
+              done
+              # The release applies server-side, and the Cluster's spec holds
+              # fields the CNPG operator, the tuist release's client-side apply
+              # and hand patches wrote; it takes over the ones it renders, as
+              # the tuist release's apply always did.
+              helm upgrade --install "$cnpg_release" infra/helm/cnpg-cluster \
+                "${cnpg_args[@]}" \
+                --force-conflicts \
+                --wait=hookOnly
+              # Not a gate: a rolling update, supervised in production, can
+              # take until someone promotes a replica.
+              kubectl -n "$NAMESPACE" get clusters.postgresql.cnpg.io \
+                -o custom-columns='CLUSTER:.metadata.name,PHASE:.status.phase,READY:.status.readyInstances,INSTANCES:.spec.instances' || true
+            ) >"$post_dir/cnpg-cluster.log" 2>&1 &
+            post_pids+=("$!")
+            post_names+=("cnpg-cluster")
           fi
+
+          post_failed=0
+          for i in "${!post_pids[@]}"; do
+            if ! wait "${post_pids[$i]}"; then
+              post_failed=1
+            fi
+            cat "$post_dir/${post_names[$i]}.log"
+          done
+          rm -rf "$post_dir"
+          rm -f "$xcresult_overlap_log" "$xcresult_overlap_started" "$xcresult_overlap_stop"
+          [ "$post_failed" -eq 0 ] || exit 1
       - name: Plan runner image line probes
         # The macOS catalog lines this deploy moved to an image some host
         # already holds, one probe job each (runner-image-line-probes.yml,
@@ -2955,17 +3145,37 @@ jobs:
         run: kubectl -n "$NAMESPACE" delete daemonset tuist-server-image-prepull --ignore-not-found --wait=false || true
       - name: Post-deploy smoke test
         run: |
-          kubectl -n "$NAMESPACE" rollout status deploy/tuist-tuist-server --timeout=10m
-          kubectl -n "$NAMESPACE" run smoke-$RANDOM --rm -i --restart=Never --image=curlimages/curl \
-            --command -- curl -fsS "http://tuist-tuist-server/ready"
+          set -euo pipefail
+          smoke_dir="$(mktemp -d)"
+          trap 'rm -rf "$smoke_dir"' EXIT
+          (
+            set -euo pipefail
+            kubectl -n "$NAMESPACE" rollout status deploy/tuist-tuist-server --timeout=10m
+            kubectl -n "$NAMESPACE" run smoke-$RANDOM --rm -i --restart=Never --image=curlimages/curl \
+              --command -- curl -fsS "http://tuist-tuist-server/ready"
+          ) >"$smoke_dir/server.log" 2>&1 &
+          server_smoke_pid=$!
+          registry_smoke_pid=""
           if [ "${REGISTRY_ENABLED:-false}" = "true" ]; then
-            kubectl -n "$NAMESPACE" rollout status deploy/tuist-tuist-registry --timeout=10m
-            kubectl -n "$NAMESPACE" run registry-smoke-$RANDOM --rm -i --restart=Never --image=curlimages/curl \
-              --labels=app.kubernetes.io/name=tuist,app.kubernetes.io/instance=tuist,app.kubernetes.io/component=registry-smoke \
-              --command -- curl -fsS "http://tuist-tuist-registry/up"
+            (
+              set -euo pipefail
+              kubectl -n "$NAMESPACE" rollout status deploy/tuist-tuist-registry --timeout=10m
+              kubectl -n "$NAMESPACE" run registry-smoke-$RANDOM --rm -i --restart=Never --image=curlimages/curl \
+                --labels=app.kubernetes.io/name=tuist,app.kubernetes.io/instance=tuist,app.kubernetes.io/component=registry-smoke \
+                --command -- curl -fsS "http://tuist-tuist-registry/up"
+            ) >"$smoke_dir/registry.log" 2>&1 &
+            registry_smoke_pid=$!
           else
             echo "Swift registry component disabled; skipping registry smoke test."
           fi
+          smoke_failed=0
+          wait "$server_smoke_pid" || smoke_failed=1
+          cat "$smoke_dir/server.log"
+          if [ -n "$registry_smoke_pid" ]; then
+            wait "$registry_smoke_pid" || smoke_failed=1
+            cat "$smoke_dir/registry.log"
+          fi
+          [ "$smoke_failed" -eq 0 ]
       - name: xcresult processor rollout
         # Canary must have a Ready processor before acceptance and production
         # promotion. A failed rollout fails the canary job, but does not roll

@@ -42,16 +42,41 @@ test('all image builds agree on every combination of change and release signals'
 test('only a complete release may queue for canary or take the hotfix route, never both', () => {
   const queue = expression(jobs['canary-queue'].if);
   const bypass = expression(jobs['production-hotfix'].if);
-  const builds = ['build', 'build-images', 'build-sandbox-template', 'build-sandboxd', 'xcresult-processor-release'];
+  const builds = ['build', 'build-images', 'build-sandbox-template', 'build-sandboxd', 'xcresult-processor-release-key'];
   for (const state of combinations([...builds, 'xcresult-processor-mirror'], results)) {
-    for (const { tagged, hotfix } of combinations(['tagged', 'hotfix'], flags)) {
+    for (const { infra, tagged, hotfix } of combinations(['infra', 'tagged', 'hotfix'], flags)) {
       const needs = Object.fromEntries(Object.entries(state).map(([name, result]) => [name, { result }]));
+      needs['xcresult-processor-release-key'].outputs = { reuse_digest: 'sha256:abc' };
+      needs['build-xcresult-processor-release'] = { result: 'skipped' };
       needs.release = { outputs: { 'infra-tagged': tagged } };
-      needs['check-releases'] = { outputs: { 'is-hotfix': hotfix } };
-      const ready = tagged === 'true' && builds.every(name => state[name] === 'success') &&
+      needs['check-releases'] = { outputs: { 'infra-should-release': infra, 'is-hotfix': hotfix } };
+      const ready = (infra !== 'true' || tagged === 'true') && builds.every(name => state[name] === 'success') &&
         !['failure', 'cancelled'].includes(state['xcresult-processor-mirror']);
       assert.deepEqual([queue({ needs }), bypass({ needs })],
         [String(ready && hotfix === 'false'), String(ready && hotfix === 'true')], JSON.stringify(needs));
+    }
+  }
+  for (const keyResult of results) {
+    for (const buildResult of results) {
+      for (const reuse of ['', 'sha256:abc']) {
+        for (const { infra, tagged, hotfix } of combinations(['infra', 'tagged', 'hotfix'], flags)) {
+          const needs = {
+            build: { result: 'success' },
+            'build-images': { result: 'success' },
+            'build-sandbox-template': { result: 'success' },
+            'build-sandboxd': { result: 'success' },
+            'xcresult-processor-release-key': { result: keyResult, outputs: { reuse_digest: reuse } },
+            'build-xcresult-processor-release': { result: buildResult },
+            'xcresult-processor-mirror': { result: 'skipped' },
+            release: { outputs: { 'infra-tagged': tagged } },
+            'check-releases': { outputs: { 'infra-should-release': infra, 'is-hotfix': hotfix } },
+          };
+          const ready = (infra !== 'true' || tagged === 'true') &&
+            keyResult === 'success' && (reuse !== '' || buildResult === 'success');
+          assert.deepEqual([queue({ needs }), bypass({ needs })],
+            [String(ready && hotfix === 'false'), String(ready && hotfix === 'true')], JSON.stringify(needs));
+        }
+      }
     }
   }
 });
@@ -59,6 +84,7 @@ test('only a complete release may queue for canary or take the hotfix route, nev
 test('a queue decision is valid only if the guard finished successfully', () => {
   const canary = expression(jobs.canary.if);
   const needs = Object.fromEntries(jobs.canary.needs.map(name => [name, { result: 'success' }]));
+  needs['xcresult-processor-release-key'].outputs = { reuse_digest: '' };
   for (const result of results) for (const proceed of flags) {
     needs['canary-queue'] = { result, outputs: { proceed } };
     assert.equal(canary({ needs }), String(result === 'success' && proceed === 'true'), `proceed=${proceed} → ${result}`);
@@ -69,11 +95,13 @@ test('production requires a successful canary that actually deployed, unless exp
   const promote = expression(jobs.production.if);
   const stage = expression(workflow('server-canary-stage').on.workflow_call.outputs.deployed.value);
   const needs = Object.fromEntries(jobs.production.needs.map(name => [name, { result: 'success' }]));
-  needs.release.outputs = { 'infra-tagged': 'true' };
-  for (const result of results) for (const { hotfix, deployed } of combinations(['hotfix', 'deployed'], flags)) {
-    needs['check-releases'].outputs = { 'is-hotfix': hotfix };
+  needs['xcresult-processor-release-key'].outputs = { reuse_digest: '' };
+  for (const result of results) for (const { infra, tagged, hotfix, deployed } of combinations(['infra', 'tagged', 'hotfix', 'deployed'], flags)) {
+    needs.release.outputs = { 'infra-tagged': tagged };
+    needs['check-releases'].outputs = { 'infra-should-release': infra, 'is-hotfix': hotfix };
     needs.canary = { result, outputs: { deployed: stage({ jobs: { canary: { outputs: { deployed } } } }) } };
-    assert.equal(promote({ needs }), String(result === 'success' && deployed === 'true' && hotfix === 'false'), JSON.stringify(needs));
+    const infraReady = infra !== 'true' || tagged === 'true';
+    assert.equal(promote({ needs }), String(infraReady && result === 'success' && deployed === 'true' && hotfix === 'false'), JSON.stringify(needs));
   }
 });
 

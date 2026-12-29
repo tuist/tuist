@@ -137,14 +137,6 @@ ENV TUIST_HOSTED=$TUIST_HOSTED
 # during the first resolver fetch. No measurable effect on fast networks.
 ENV HEX_HTTP_TIMEOUT=120
 
-# Cap the BEAM at 2 schedulers for every compile in this stage and the two
-# that branch from it. og-images and builder compile concurrently, so the
-# default (4 schedulers each on the 4-core runner) oversubscribes to 8
-# threads holding ~8 in-flight module copies, which OOM-kills the 16 GB
-# runner mid-build ("lost communication"). 2 each = 4 total still saturates
-# the cores, without the memory spike.
-ENV ELIXIR_ERL_OPTIONS="+S 2"
-
 COPY server/mix.exs server/mix.lock ./
 COPY server/mise/tasks/cldr mise/tasks/cldr
 RUN mkdir config
@@ -205,6 +197,8 @@ RUN --mount=type=secret,id=github_token,env=GITHUB_TOKEN \
 # ========================================
 FROM deps-builder AS compiled
 
+# Compile local path dependencies in their own layer so server-only edits reuse
+# the compiled noora, condukt, tuist_common, tuist_ex, and mldsa (C NIF) build.
 COPY tuist_common /tuist_common
 COPY tuist_ex /tuist_ex
 COPY noora /noora
@@ -213,15 +207,9 @@ COPY condukt/priv /condukt/priv
 COPY mldsa/Makefile /mldsa/Makefile
 COPY mldsa/lib /mldsa/lib
 COPY mldsa/c_src /mldsa/c_src
+RUN mix deps.compile tuist_common tuist_ex noora condukt mldsa
+
 COPY server/priv priv
-COPY skills/skills priv/static/skills
-COPY server/assets assets
-COPY server/native native
-
-# Xcode example READMEs needed by Tuist.Docs.Loader in source and release paths
-COPY examples/xcode /examples/xcode
-COPY examples/xcode priv/examples/xcode
-
 COPY server/lib lib
 # Erlang sources, such as the tuist_dist_epmd module rel/env.sh names with
 # -epmd_module once TLS distribution is on.
@@ -233,6 +221,12 @@ FROM compiled AS builder
 
 COPY server/config/runtime.exs config/
 COPY server/rel rel
+COPY skills/skills priv/static/skills
+COPY server/assets assets
+COPY server/native native
+# Xcode example READMEs needed by Tuist.Docs.Loader in source and release paths
+COPY examples/xcode /examples/xcode
+COPY examples/xcode priv/examples/xcode
 
 COPY --from=npm-deps /app/node_modules /app/node_modules
 COPY --from=npm-deps /noora/priv/static /noora/priv/static
@@ -299,15 +293,14 @@ RUN chown nobody /app
 
 ARG MIX_ENV=prod
 ARG TUIST_HOSTED=1
-ARG TUIST_VERSION=0.0.0
 ARG EMBED_CLICKHOUSE=false
 ENV MIX_ENV=$MIX_ENV
 ENV TUIST_HOSTED=$TUIST_HOSTED
-ENV TUIST_VERSION=$TUIST_VERSION
 
 # Swift runtime libs the parser links against. Small (~20 MB) but carried by
 # every release image because any pod may run in processor mode
-# (TUIST_PROCESSOR_MODE=true) and spawn the xcactivitylog parser.
+# (TUIST_PROCESSOR_MODE=true) and spawn the xcactivitylog parser. Kept ahead of
+# TUIST_VERSION and the release COPY so commits share this layer unchanged.
 COPY --from=swift-artifacts /swift-libs/ /usr/local/lib/
 RUN ldconfig
 
@@ -338,6 +331,11 @@ COPY server/clickhouse-preview-config.xml /tmp/clickhouse-preview-config.xml
 RUN if [ "$EMBED_CLICKHOUSE" = "true" ]; then \
   cp /tmp/clickhouse-preview-config.xml /etc/clickhouse-server/config.d/preview.xml; \
   fi && rm -f /tmp/clickhouse-preview-config.xml
+
+# Set last so the per-commit TUIST_VERSION value does not bust the Swift runtime
+# libs or preview ClickHouse layers above.
+ARG TUIST_VERSION=0.0.0
+ENV TUIST_VERSION=$TUIST_VERSION
 
 # ========================================
 # Stage: Default runtime

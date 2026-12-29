@@ -355,6 +355,39 @@ mapfile -t lines < <(jq -r --arg c "$container" --argjson pins "$want_pins" --ar
         or ($pins[.name] != null and (($revision[.name] // "") | split("@")[1]) != $pins[.name] and ((.imageID // "") | test("@sha256:"))
           and (.imageID | split("@")[1]) != $pins[.name]))) | .name] | join(","))]
   | join("|")' <<< "$pods")
+# Pre-fetch loaded config hashes in parallel for Pods that will be checked
+# against $want_config (those already running the wanted daemon image on the
+# current revision, or adoptable into it). Avoids serial kubectl-exec round
+# trips across the whole runner fleet on deploys where sandboxd did not change.
+config_cache=$(mktemp -d)
+trap 'rm -rf "$config_cache"' EXIT
+probe_pods=()
+for line in "${lines[@]}"; do
+  IFS='|' read -r pod _node hash _old_id image image_id replace_for <<< "$line"
+  [ -n "$pod" ] || continue
+  if runs_wanted "$image" "$image_id" && { [ "$hash" = "$current_hash" ] || same_template "$hash" "$replace_for"; }; then
+    probe_pods+=("$pod")
+  fi
+done
+if [ "${#probe_pods[@]}" -gt 0 ]; then
+  probe_pids=()
+  for pod in "${probe_pods[@]}"; do
+    while [ "${#probe_pids[@]}" -ge 8 ]; do
+      wait -n "${probe_pids[@]}" || true
+      next_pids=()
+      for pid in "${probe_pids[@]}"; do
+        kill -0 "$pid" 2>/dev/null && next_pids+=("$pid")
+      done
+      probe_pids=("${next_pids[@]}")
+    done
+    ( loaded_config "$pod" > "$config_cache/$pod" ) </dev/null &
+    probe_pids+=("$!")
+  done
+  for pid in "${probe_pids[@]}"; do
+    wait "$pid" || true
+  done
+fi
+
 deferred=()
 rolled=0
 for pass in first deferred; do
@@ -372,7 +405,11 @@ for pass in first deferred; do
       hash=$current_hash
     fi
     if [ "$hash" = "$current_hash" ] && runs_wanted "$image" "$image_id"; then
-      loaded=$(loaded_config "$pod")
+      if [ "$pass" = first ] && [ -e "$config_cache/$pod" ]; then
+        loaded=$(cat "$config_cache/$pod")
+      else
+        loaded=$(loaded_config "$pod")
+      fi
       if [ -z "$loaded" ]; then
         echo "::warning::$pod does not report the configuration it loaded; leaving it"
         continue

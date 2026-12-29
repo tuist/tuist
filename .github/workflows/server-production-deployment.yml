@@ -139,9 +139,11 @@ jobs:
             steps.check.outputs.capi-scaleway-should-release == 'true' ||
             steps.check.outputs.xcresult-processor-image-should-release == 'true' ||
             steps.kura.outputs.kura-changed == 'true' }}
+      helm-should-release: ${{ steps.check.outputs.helm-should-release }}
       capi-scaleway-should-release: ${{ steps.check.outputs.capi-scaleway-should-release }}
       xcresult-processor-image-should-release: ${{ steps.check.outputs.xcresult-processor-image-should-release }}
       xcresult-processor-image-next-version-number: ${{ steps.check.outputs.xcresult-processor-image-next-version-number }}
+      infra-should-release: ${{ steps.check.outputs.capi-scaleway-should-release == 'true' || steps.check.outputs.xcresult-processor-image-should-release == 'true' || steps.check.outputs.runners-controller-should-release == 'true' || steps.check.outputs.stable-egress-controller-should-release == 'true' || steps.check.outputs.egress-tree-agent-should-release == 'true' }}
       platform-changed: ${{ steps.deployable.outputs.platform-changed }}
       observability-changed: ${{ steps.deployable.outputs.observability-changed }}
       tailscale-operator-changed: ${{ steps.deployable.outputs.tailscale-operator-changed }}
@@ -202,14 +204,6 @@ jobs:
       - name: Check migration versions are unique
         if: steps.supersede.outputs.superseded != 'true'
         run: .github/scripts/server-migration-versions.sh
-      # git-cliff diffs every commit since each component's last tag to find
-      # the commits touching its paths, and caches each commit's changed files
-      # in .git/git-cliff-core. A fresh checkout recomputes them back to the
-      # oldest tag, ~2 min on the critical path of every run; with the cache
-      # only the commits since it was saved are diffed, in seconds. A commit's
-      # changed files never change, so an old cache is never wrong; the key
-      # carries the git-cliff version in case its cache format does. One
-      # entry a day keeps the cache from churning out others.
       - uses: ./.github/actions/mise
         if: steps.supersede.outputs.superseded != 'true'
         with:
@@ -226,24 +220,13 @@ jobs:
           echo "suites=$suites" >> "$GITHUB_OUTPUT"
           echo "required=$suites" >> "$GITHUB_OUTPUT"
           echo "required-hotfix=$(.github/scripts/server-debian-suite.sh production | jq -Rnc '[inputs]')" >> "$GITHUB_OUTPUT"
-      - id: cliff-cache
-        if: steps.supersede.outputs.superseded != 'true'
-        run: |
-          echo "prefix=git-cliff-changed-files-$(git-cliff --version | tr ' ' '-')-" >> "$GITHUB_OUTPUT"
-          echo "day=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        if: steps.supersede.outputs.superseded != 'true'
-        with:
-          path: .git/git-cliff-core
-          key: ${{ steps.cliff-cache.outputs.prefix }}${{ steps.cliff-cache.outputs.day }}
-          restore-keys: |
-            ${{ steps.cliff-cache.outputs.prefix }}
       # Only the components this workflow releases: the others' releases run
-      # in their own workflows, and the oldest of their tags would set how far
-      # back git-cliff has to diff. Computed without the release lock, so a
-      # previous run may still be about to tag a component; these outputs only
-      # decide whether to build, and can only overstate. The release stage
-      # computes the versions it releases again inside its lock.
+      # in their own workflows. release:check pre-filters changed commits via
+      # native `git log`, so it finishes in ~2s with no .git/git-cliff-core
+      # cache (and no untrusted cache restore). Computed without the release
+      # lock, so a previous run may still be about to tag a component; these
+      # outputs can only overstate, never understate. The release stage
+      # recomputes inside its lock when any infra image needs releasing.
       - id: check
         if: steps.supersede.outputs.superseded != 'true'
         run: mise run release:check helm capi-scaleway xcresult-processor-image runners-controller stable-egress-controller egress-tree-agent
@@ -390,21 +373,44 @@ jobs:
             echo "kura-changed=false" >> "$GITHUB_OUTPUT"
           fi
 
-  # Release stage: fleet/runtime component releases, tags and GitHub Releases
+  # Self-hosted Helm chart release (server-helm-release-stage.yml), under its
+  # own lock. Managed canary/production deploys render from the local checkout,
+  # so nothing in the deploy cascade waits on this job.
+  release-helm:
+    name: Release Helm Chart
+    needs: [check-releases]
+    if: >-
+      !cancelled() &&
+      needs.check-releases.result == 'success' &&
+      needs.check-releases.outputs.superseded != 'true' &&
+      needs.check-releases.outputs.helm-should-release == 'true'
+    concurrency:
+      group: release-workflow-main-helm
+      cancel-in-progress: false
+    permissions:
+      actions: read
+      contents: write
+      packages: write
+    uses: ./.github/workflows/server-helm-release-stage.yml
+    secrets: inherit
+
+  # Release stage: fleet/runtime image releases, tags and GitHub Releases
   # (server-release-stage.yml), under the release-lane lock. Builds run beside
-  # it. It runs whenever check-releases did: its own check decides what to
-  # release, and the deploy legs need its tags. It waits for
-  # build-capi-operator and build-xcresult-processor-image before taking the
-  # lock, so the lock covers tagging those images, not their builds (5-12 and
-  # 30-40 minutes); a failed or skipped build only means the stage builds the
-  # image itself.
+  # it. Only runs when unlocked check-releases saw a releasable change in one of
+  # the 5 fleet/runtime images (unlocked check can only overstate, never miss a
+  # release), so server-only deploys and hotfixes skip this stage and its lock
+  # completely. It waits for build-capi-operator and
+  # build-xcresult-processor-image before taking the lock, so the lock covers
+  # tagging those images, not their builds (5-12 and 30-40 minutes); a failed
+  # or skipped build only means the stage builds the image itself.
   release:
     name: Release
     needs: [check-releases, build-capi-operator, build-xcresult-processor-image]
     if: >-
       !cancelled() &&
       needs.check-releases.result == 'success' &&
-      needs.check-releases.outputs.superseded != 'true'
+      needs.check-releases.outputs.superseded != 'true' &&
+      needs.check-releases.outputs.infra-should-release == 'true'
     concurrency:
       group: release-workflow-main-release
       cancel-in-progress: false
@@ -510,16 +516,14 @@ jobs:
     name: Build server image
     needs: [check-releases]
     if: needs.check-releases.outputs.build-required == 'true'
-    # Bigger shape: the server image build (Elixir release compile inside
-    # the dind sidecar) OOMs the 2 vCPU / 8 GB default microVM, killing the
-    # runner mid-build ("lost communication"). Mirrors server.yml's
-    # docker_build job.
-    runs-on: tuist-linux-publish-large
+    # 7 dedicated physical cores / 32 GB (image cache off, approved for
+    # publishing builds) so `mix compile` scales across all cores without OOM.
+    runs-on: tuist-linux-xlarge
     timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
-        debian_suite: ${{ fromJSON(needs.check-releases.outputs.server-debian-suites || '["bookworm"]') }}
+        debian_suite: ${{ fromJSON((needs.check-releases.outputs.is-hotfix == 'true' && needs.check-releases.outputs.server-required-suites-hotfix) || needs.check-releases.outputs.server-debian-suites || '["bookworm"]') }}
     # A suite no target environment runs can fail without failing the build.
     continue-on-error: ${{ !contains(fromJSON((needs.check-releases.outputs.is-hotfix == 'true' && needs.check-releases.outputs.server-required-suites-hotfix) || needs.check-releases.outputs.server-required-suites || '["bookworm"]'), matrix.debian_suite) }}
     # Both legs report the same plain tag: the chart appends `-trixie` for a
@@ -569,12 +573,15 @@ jobs:
             ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.tag.outputs.push_tag }}
           secrets: |
             github_token=${{ secrets.GITHUB_TOKEN }}
-          # Shared registry layer cache. This workflow runs on every push to
-          # main, so it keeps `buildcache:server-v4` warm merge to merge;
-          # server-deployment.yml reads and writes the same ref. `mode=max`
-          # caches every stage (deps.compile, builder, og-images).
+          # Shared registry layer cache as cold-node fallback alongside the
+          # isolated per-profile BuildKit cache volume. This workflow runs on
+          # every push to main, so it keeps `buildcache:server-v4` warm merge
+          # to merge; server-deployment.yml reads and writes the same ref.
+          # `mode=max` caches every stage; `compression=zstd` exports faster,
+          # and hotfixes skip cache-to so the production push doesn't wait on
+          # registry cache upload.
           cache-from: type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-buildcache:server-v4${{ steps.tag.outputs.suffix }}
-          cache-to: ${{ github.ref == 'refs/heads/main' && format('type=registry,ref={0}/{1}-buildcache:server-v4{2},mode=max', env.REGISTRY, env.IMAGE_NAME, steps.tag.outputs.suffix) || '' }}
+          cache-to: ${{ github.ref == 'refs/heads/main' && needs.check-releases.outputs.is-hotfix != 'true' && format('type=registry,ref={0}/{1}-buildcache:server-v4{2},mode=max,compression=zstd,ignore-error=true', env.REGISTRY, env.IMAGE_NAME, steps.tag.outputs.suffix) || '' }}
           # TUIST_VERSION is baked into the image as the value Sentry reports as
           # `release`. The Dockerfile default is `0.0.0`, so without this line
           # every hosted-server event lands in Atlas without a release tag.
@@ -602,7 +609,7 @@ jobs:
           secrets: |
             github_token=${{ secrets.GITHUB_TOKEN }}
           cache-from: type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-buildcache:server-v4${{ steps.tag.outputs.suffix }}
-          cache-to: ${{ github.ref == 'refs/heads/main' && format('type=registry,ref={0}/{1}-buildcache:server-v4{2},mode=max', env.REGISTRY, env.IMAGE_NAME, steps.tag.outputs.suffix) || '' }}
+          cache-to: ${{ github.ref == 'refs/heads/main' && needs.check-releases.outputs.is-hotfix != 'true' && format('type=registry,ref={0}/{1}-buildcache:server-v4{2},mode=max,compression=zstd,ignore-error=true', env.REGISTRY, env.IMAGE_NAME, steps.tag.outputs.suffix) || '' }}
           build-args: |
             TUIST_HOSTED=1
             TUIST_VERSION=${{ steps.tag.outputs.image_tag }}
@@ -677,7 +684,7 @@ jobs:
           tags: ${{ env.REGISTRY }}/${{ matrix.image }}:${{ steps.tag.outputs.image_tag }}
           build-args: ${{ matrix.build-args }}
           cache-from: ${{ matrix.cache && format('type=registry,ref={0}/{1}', env.REGISTRY, matrix.cache) || '' }}
-          cache-to: ${{ github.ref == 'refs/heads/main' && matrix.cache && format('type=registry,ref={0}/{1},mode=max', env.REGISTRY, matrix.cache) || '' }}
+          cache-to: ${{ github.ref == 'refs/heads/main' && needs.check-releases.outputs.is-hotfix != 'true' && matrix.cache && format('type=registry,ref={0}/{1},mode=max,compression=zstd,ignore-error=true', env.REGISTRY, matrix.cache) || '' }}
       - name: Wait before retrying build and push ${{ matrix.name }} image
         if: steps.build-push.outcome == 'failure'
         run: sleep 30
@@ -692,7 +699,7 @@ jobs:
           tags: ${{ env.REGISTRY }}/${{ matrix.image }}:${{ steps.tag.outputs.image_tag }}
           build-args: ${{ matrix.build-args }}
           cache-from: ${{ matrix.cache && format('type=registry,ref={0}/{1}', env.REGISTRY, matrix.cache) || '' }}
-          cache-to: ${{ github.ref == 'refs/heads/main' && matrix.cache && format('type=registry,ref={0}/{1},mode=max', env.REGISTRY, matrix.cache) || '' }}
+          cache-to: ${{ github.ref == 'refs/heads/main' && needs.check-releases.outputs.is-hotfix != 'true' && matrix.cache && format('type=registry,ref={0}/{1},mode=max,compression=zstd,ignore-error=true', env.REGISTRY, matrix.cache) || '' }}
 
   # The CAPI operator image a release of it would ship, built by commit
   # outside the release-lane lock. The release stage gives it its version
@@ -915,7 +922,7 @@ jobs:
 
   build-xcresult-processor-release:
     name: Build xcresult processor release
-    needs: [xcresult-processor-release-key]
+    needs: [check-releases, xcresult-processor-release-key]
     # The key job carries `build`'s gate; this builds only when no release
     # with the same inputs exists.
     if: needs.xcresult-processor-release-key.outputs.reuse_digest == ''
@@ -939,35 +946,10 @@ jobs:
         with:
           revision: ${{ github.sha }}
           inputs-key: ${{ needs.xcresult-processor-release-key.outputs.key }}
+          cache-push: ${{ github.ref == 'refs/heads/main' && needs.check-releases.outputs.is-hotfix != 'true' }}
           registry-username: ${{ github.actor }}
           registry-token: ${{ secrets.GITHUB_TOKEN }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
-
-  # The release the deploy legs pin: the reused one or the one just built.
-  xcresult-processor-release:
-    name: Resolve xcresult processor release
-    needs: [xcresult-processor-release-key, build-xcresult-processor-release]
-    if: >-
-      always() &&
-      needs.xcresult-processor-release-key.result == 'success' &&
-      (
-        needs.xcresult-processor-release-key.outputs.reuse_digest != '' ||
-        needs.build-xcresult-processor-release.result == 'success'
-      )
-    runs-on: tuist-linux
-    outputs:
-      tarball_digest: ${{ steps.resolve.outputs.tarball_digest }}
-    steps:
-      - id: resolve
-        env:
-          REUSED: ${{ needs.xcresult-processor-release-key.outputs.reuse_digest }}
-          BUILT: ${{ needs.build-xcresult-processor-release.outputs.tarball_digest }}
-        run: |
-          set -euo pipefail
-          digest="${REUSED:-$BUILT}"
-          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]] || { echo "::error::No xcresult processor release digest"; exit 1; }
-          echo "tarball_digest=$digest" >> "$GITHUB_OUTPUT"
-          echo "xcresult processor release: $digest"
 
   # --------------------------------------------------------------------------
   # Canary stage - deploys the pre-built images to canary and runs every gate
@@ -977,8 +959,8 @@ jobs:
   #
   # Optional dependencies can be skipped, so the deploy legs explicitly
   # require success from each mandatory build. The legs wait for the
-  # release stage's tags, not its result: a failed component release leaves
-  # that component on its previous version.
+  # release stage's tags only when an infra image had releasable changes; a
+  # failed component release leaves that component on its previous version.
   # --------------------------------------------------------------------------
   # GitHub keeps one pending job per lock, and the last to arrive replaces it,
   # not the newest commit. A run whose builds were slower would push a newer
@@ -986,8 +968,8 @@ jobs:
   # already waiting for or in the canary stage (cascade-queue-guard.sh).
   canary-queue:
     name: Queue for canary
-    needs: [check-releases, build, build-images, build-sandbox-template, build-sandboxd, xcresult-processor-release, release, xcresult-processor-mirror, kura-release]
-    if: ${{ always() && needs.build.result == 'success' && needs.build-images.result == 'success' && needs.build-sandbox-template.result == 'success' && needs.build-sandboxd.result == 'success' && needs.xcresult-processor-release.result == 'success' && needs.release.outputs.infra-tagged == 'true' && contains(fromJSON('["success", "skipped"]'), needs.xcresult-processor-mirror.result) && needs.check-releases.outputs.is-hotfix != 'true' }}
+    needs: [check-releases, build, build-images, build-sandbox-template, build-sandboxd, xcresult-processor-release-key, build-xcresult-processor-release, release, xcresult-processor-mirror, kura-release]
+    if: ${{ always() && needs.build.result == 'success' && needs.build-images.result == 'success' && needs.build-sandbox-template.result == 'success' && needs.build-sandboxd.result == 'success' && needs.xcresult-processor-release-key.result == 'success' && (needs.xcresult-processor-release-key.outputs.reuse_digest != '' || needs.build-xcresult-processor-release.result == 'success') && (needs.check-releases.outputs.infra-should-release != 'true' || needs.release.outputs.infra-tagged == 'true') && contains(fromJSON('["success", "skipped"]'), needs.xcresult-processor-mirror.result) && needs.check-releases.outputs.is-hotfix != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -1009,7 +991,7 @@ jobs:
 
   canary:
     name: Canary
-    needs: [check-releases, build, build-images, build-sandbox-template, build-sandboxd, xcresult-processor-release, canary-queue]
+    needs: [check-releases, build, build-images, build-sandbox-template, build-sandboxd, xcresult-processor-release-key, build-xcresult-processor-release, canary-queue]
     if: >-
       always() &&
       needs.canary-queue.result == 'success' &&
@@ -1018,7 +1000,8 @@ jobs:
       needs.build-images.result == 'success' &&
       needs.build-sandbox-template.result == 'success' &&
       needs.build-sandboxd.result == 'success' &&
-      needs.xcresult-processor-release.result == 'success'
+      needs.xcresult-processor-release-key.result == 'success' &&
+      (needs.xcresult-processor-release-key.outputs.reuse_digest != '' || needs.build-xcresult-processor-release.result == 'success')
     concurrency:
       group: release-workflow-main-canary
       cancel-in-progress: false
@@ -1039,7 +1022,7 @@ jobs:
       registry_image_tag: ${{ needs.build.outputs.registry_image_tag }}
       sandbox_template_image_tag: ${{ needs.build-sandbox-template.outputs.image_tag }}
       sandboxd_image_tag: ${{ needs.build-sandboxd.outputs.image_tag }}
-      xcresult_processor_release_digest: ${{ needs.xcresult-processor-release.outputs.tarball_digest }}
+      xcresult_processor_release_digest: ${{ needs.xcresult-processor-release-key.outputs.reuse_digest || needs.build-xcresult-processor-release.outputs.tarball_digest }}
       install_platform: ${{ needs.check-releases.outputs.platform-changed != 'false' }}
       install_observability: ${{ needs.check-releases.outputs.observability-changed != 'false' }}
       install_tailscale_operator: ${{ needs.check-releases.outputs.tailscale-operator-changed != 'false' }}
@@ -1053,15 +1036,16 @@ jobs:
   # deployed canary: that run carries this one's changes.
   production:
     name: Production
-    needs: [check-releases, build, build-images, build-sandbox-template, build-sandboxd, xcresult-processor-release, release, canary]
+    needs: [check-releases, build, build-images, build-sandbox-template, build-sandboxd, xcresult-processor-release-key, build-xcresult-processor-release, release, canary]
     if: >-
       always() &&
       needs.build.result == 'success' &&
       needs.build-images.result == 'success' &&
       needs.build-sandbox-template.result == 'success' &&
       needs.build-sandboxd.result == 'success' &&
-      needs.xcresult-processor-release.result == 'success' &&
-      needs.release.outputs.infra-tagged == 'true' &&
+      needs.xcresult-processor-release-key.result == 'success' &&
+      (needs.xcresult-processor-release-key.outputs.reuse_digest != '' || needs.build-xcresult-processor-release.result == 'success') &&
+      (needs.check-releases.outputs.infra-should-release != 'true' || needs.release.outputs.infra-tagged == 'true') &&
       needs.canary.result == 'success' &&
       needs.canary.outputs.deployed == 'true' &&
       needs.check-releases.outputs.is-hotfix != 'true'
@@ -1084,7 +1068,7 @@ jobs:
       registry_image_tag: ${{ needs.build.outputs.registry_image_tag }}
       sandbox_template_image_tag: ${{ needs.build-sandbox-template.outputs.image_tag }}
       sandboxd_image_tag: ${{ needs.build-sandboxd.outputs.image_tag }}
-      xcresult_processor_release_digest: ${{ needs.xcresult-processor-release.outputs.tarball_digest }}
+      xcresult_processor_release_digest: ${{ needs.xcresult-processor-release-key.outputs.reuse_digest || needs.build-xcresult-processor-release.outputs.tarball_digest }}
       install_platform: ${{ needs.check-releases.outputs.platform-changed != 'false' }}
       install_observability: ${{ needs.check-releases.outputs.observability-changed != 'false' }}
       install_tailscale_operator: ${{ needs.check-releases.outputs.tailscale-operator-changed != 'false' }}
@@ -1147,8 +1131,8 @@ jobs:
   # production lock as the standard leg.
   production-hotfix:
     name: Production hotfix
-    needs: [check-releases, build, build-images, build-sandbox-template, build-sandboxd, xcresult-processor-release, release, xcresult-processor-mirror, kura-release]
-    if: ${{ always() && needs.build.result == 'success' && needs.build-images.result == 'success' && needs.build-sandbox-template.result == 'success' && needs.build-sandboxd.result == 'success' && needs.xcresult-processor-release.result == 'success' && needs.release.outputs.infra-tagged == 'true' && contains(fromJSON('["success", "skipped"]'), needs.xcresult-processor-mirror.result) && needs.check-releases.outputs.is-hotfix == 'true' }}
+    needs: [check-releases, build, build-images, build-sandbox-template, build-sandboxd, xcresult-processor-release-key, build-xcresult-processor-release, release, xcresult-processor-mirror, kura-release]
+    if: ${{ always() && needs.build.result == 'success' && needs.build-images.result == 'success' && needs.build-sandbox-template.result == 'success' && needs.build-sandboxd.result == 'success' && needs.xcresult-processor-release-key.result == 'success' && (needs.xcresult-processor-release-key.outputs.reuse_digest != '' || needs.build-xcresult-processor-release.result == 'success') && (needs.check-releases.outputs.infra-should-release != 'true' || needs.release.outputs.infra-tagged == 'true') && contains(fromJSON('["success", "skipped"]'), needs.xcresult-processor-mirror.result) && needs.check-releases.outputs.is-hotfix == 'true' }}
     concurrency:
       group: release-workflow-main-production
       cancel-in-progress: false
@@ -1168,7 +1152,7 @@ jobs:
       registry_image_tag: ${{ needs.build.outputs.registry_image_tag }}
       sandbox_template_image_tag: ${{ needs.build-sandbox-template.outputs.image_tag }}
       sandboxd_image_tag: ${{ needs.build-sandboxd.outputs.image_tag }}
-      xcresult_processor_release_digest: ${{ needs.xcresult-processor-release.outputs.tarball_digest }}
+      xcresult_processor_release_digest: ${{ needs.xcresult-processor-release-key.outputs.reuse_digest || needs.build-xcresult-processor-release.outputs.tarball_digest }}
       install_platform: ${{ needs.check-releases.outputs.platform-changed != 'false' }}
       install_observability: ${{ needs.check-releases.outputs.observability-changed != 'false' }}
       install_tailscale_operator: ${{ needs.check-releases.outputs.tailscale-operator-changed != 'false' }}
