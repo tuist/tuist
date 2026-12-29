@@ -32,6 +32,15 @@ spec:
   # be served from a read-only replica.
   type: rw
   instances: {{ .Values.postgresql.cnpg.pooler.instances }}
+  {{- with .Values.postgresql.cnpg.pooler.image }}
+  # CNPG sets the operator's default PgBouncer image only when the
+  # `pgbouncer` container here names none.
+  template:
+    spec:
+      containers:
+        - name: pgbouncer
+          image: {{ . | quote }}
+  {{- end }}
   pgbouncer:
     poolMode: {{ .Values.postgresql.cnpg.pooler.poolMode }}
     {{- with .Values.postgresql.cnpg.pooler.parameters }}

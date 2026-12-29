@@ -4699,6 +4699,11 @@ postgresql:
     pooler:
       enabled: false
       instances: 1
+      # PgBouncer image, pinned by tag and digest. Empty falls back to the
+      # CNPG operator's built-in default, which moves only with operator
+      # releases (CNPG 1.31.0 ships 1.26.1, without 1.26.2's security
+      # fixes). Renovate tracks it; see renovate.json.
+      image: "ghcr.io/cloudnative-pg/pgbouncer:1.26.2@sha256:8de393efefa500815547af9008474a8af5ae7b1d50ef2197a027443c345d7b28"
       poolMode: transaction
       parameters:
         default_pool_size: "20"

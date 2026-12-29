@@ -104,6 +104,16 @@
     },
     {
       "customType": "regex",
+      "description": "PgBouncer image the CNPG Pooler runs (`postgresql.cnpg.pooler.image`), pinned by tag and digest. The operator's built-in default moves only with CNPG releases and lags PgBouncer security fixes. Docker versioning keeps it on the plain version tags rather than the dated `-trixie` builds.",
+      "fileMatch": ["^infra/helm/tuist/values\\.yaml$"],
+      "matchStrings": [
+        "image: \"(?<depName>ghcr\\.io/cloudnative-pg/pgbouncer):(?<currentValue>[^\"@\\s]+)@(?<currentDigest>sha256:[a-f0-9]+)\""
+      ],
+      "datasourceTemplate": "docker",
+      "versioningTemplate": "docker"
+    },
+    {
+      "customType": "regex",
       "description": "Tailscale releases built into the CAPI operator image, each with the commit its tag must point to. Version and commit move together, or the image build fails its commit check.",
       "fileMatch": ["^infra/cluster-api-provider-tuist/Dockerfile$"],
       "matchStrings": [
@@ -332,6 +342,16 @@
       "matchFileNames": ["server/Dockerfile"],
       "matchPackageNames": ["debian"],
       "versioning": "regex:^(?<compatibility>[a-z]+)-(?<major>\\d{4})(?<minor>\\d{2})(?<patch>\\d{2})-slim$"
+    },
+    {
+      "description": "PgBouncer pooler image. A bump replaces the processors' only pooler pod, so it ships through the normal canary-gated server deploy after review and is never automerged.",
+      "matchManagers": ["custom.regex"],
+      "matchFileNames": ["infra/helm/tuist/values.yaml"],
+      "matchPackageNames": ["ghcr.io/cloudnative-pg/pgbouncer"],
+      "commitMessagePrefix": "fix(infra):",
+      "commitMessageTopic": "PgBouncer pooler image",
+      "prPriority": 10,
+      "automerge": false
     }
   ]
 }
