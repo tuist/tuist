@@ -111,7 +111,7 @@ msgstr ""
 #: lib/tuist_web/live/organization_ai_settings_live.html.heex:563
 #: lib/tuist_web/live/organization_ai_settings_live.html.heex:677
 #: lib/tuist_web/live/organization_ai_settings_live.html.heex:782
-#: lib/tuist_web/live/user_settings_live.html.heex:358
+#: lib/tuist_web/live/user_settings_live.html.heex:393
 #: lib/tuist_web/live/webhook_live.html.heex:339
 #: lib/tuist_web/live/webhooks_live.html.heex:111
 #, elixir-autogen, elixir-format
@@ -226,9 +226,9 @@ msgstr ""
 msgid "Delete"
 msgstr ""
 
-#: lib/tuist_web/live/user_settings_live.html.heex:315
-#: lib/tuist_web/live/user_settings_live.html.heex:335
-#: lib/tuist_web/live/user_settings_live.html.heex:365
+#: lib/tuist_web/live/user_settings_live.html.heex:350
+#: lib/tuist_web/live/user_settings_live.html.heex:370
+#: lib/tuist_web/live/user_settings_live.html.heex:400
 #, elixir-autogen, elixir-format
 msgid "Delete account"
 msgstr ""
@@ -766,7 +766,7 @@ msgid "Tailored agreements to meet your specific needs"
 msgstr ""
 
 #: lib/tuist_web/live/account_settings_live.html.heex:120
-#: lib/tuist_web/live/user_settings_live.html.heex:318
+#: lib/tuist_web/live/user_settings_live.html.heex:353
 #, elixir-autogen, elixir-format
 msgid "This action cannot be undone."
 msgstr ""
@@ -1164,23 +1164,23 @@ msgstr ""
 msgid "What's the name of your company or team? You can change this later in the settings"
 msgstr ""
 
-#: lib/tuist_web/live/user_settings_live.ex:163
+#: lib/tuist_web/live/user_settings_live.ex:185
 #, elixir-autogen, elixir-format
 msgid "Browser default"
 msgstr ""
 
-#: lib/tuist_web/live/user_settings_live.ex:173
+#: lib/tuist_web/live/user_settings_live.ex:195
 #, elixir-autogen, elixir-format
 msgid "Choose your preferred dashboard language."
 msgstr ""
 
-#: lib/tuist_web/live/user_settings_live.ex:170
+#: lib/tuist_web/live/user_settings_live.ex:192
 #, elixir-autogen, elixir-format
 msgid "Dashboard language"
 msgstr ""
 
-#: lib/tuist_web/live/user_settings_live.ex:178
-#: lib/tuist_web/live/user_settings_live.ex:183
+#: lib/tuist_web/live/user_settings_live.ex:200
+#: lib/tuist_web/live/user_settings_live.ex:205
 #, elixir-autogen, elixir-format
 msgid "Language"
 msgstr ""
@@ -3162,7 +3162,7 @@ msgstr ""
 msgid "The page you are looking for doesn't exist or has been moved."
 msgstr ""
 
-#: lib/tuist_web/live/user_settings_live.html.heex:88
+#: lib/tuist_web/live/user_settings_live.html.heex:120
 #, elixir-autogen, elixir-format
 msgid "Two-factor authentication"
 msgstr ""
@@ -3172,7 +3172,7 @@ msgstr ""
 msgid "A recovery code was used to access or change security settings on your Tuist account."
 msgstr ""
 
-#: lib/tuist_web/live/user_settings_live.html.heex:89
+#: lib/tuist_web/live/user_settings_live.html.heex:121
 #, elixir-autogen, elixir-format
 msgid "Add an authenticator code to your password or SSO sign-in. Keep recovery codes as a backup."
 msgstr ""
@@ -3182,7 +3182,7 @@ msgstr ""
 msgid "New recovery codes were created for your Tuist account. All previous codes are now invalid."
 msgstr ""
 
-#: lib/tuist_web/live/user_settings_live.html.heex:34
+#: lib/tuist_web/live/user_settings_live.html.heex:65
 #, elixir-autogen, elixir-format
 msgid "Passkeys"
 msgstr ""
@@ -3197,7 +3197,7 @@ msgstr ""
 msgid "Recovery codes regenerated"
 msgstr ""
 
-#: lib/tuist_web/live/user_settings_live.html.heex:35
+#: lib/tuist_web/live/user_settings_live.html.heex:66
 #, elixir-autogen, elixir-format
 msgid "Sign in without a password using a passkey saved in your password manager or on a security key."
 msgstr ""
@@ -3766,7 +3766,8 @@ msgstr ""
 msgid "SSH key removed"
 msgstr ""
 
-#: lib/tuist_web/live/user_settings_live.html.heex:224
+#: lib/tuist_web/live/user_settings_live.ex:30
+#: lib/tuist_web/live/user_settings_live.html.heex:256
 #, elixir-autogen, elixir-format
 msgid "SSH keys"
 msgstr ""
@@ -3776,7 +3777,7 @@ msgstr ""
 msgid "The SSH keys that can connect to your accounts' sandboxes were changed."
 msgstr ""
 
-#: lib/tuist_web/live/user_settings_live.html.heex:225
+#: lib/tuist_web/live/user_settings_live.html.heex:257
 #, elixir-autogen, elixir-format
 msgid "Connect to your sandboxes with ssh %{host}, without the Tuist CLI."
 msgstr ""
@@ -4620,7 +4621,7 @@ msgstr ""
 msgid "Only %{name} can change single sign-on for their own organization."
 msgstr ""
 
-#: lib/tuist_web/live/user_settings_live.ex:132
+#: lib/tuist_web/live/user_settings_live.ex:154
 #, elixir-autogen, elixir-format
 msgid "Remove the other members before deleting your account."
 msgstr ""
@@ -4636,13 +4637,14 @@ msgid "See the plan and invoices, and change the plan and payment method."
 msgstr ""
 
 #: lib/tuist_web/live/create_organization_live.ex:79
-#: lib/tuist_web/live/user_settings_live.ex:21
-#: lib/tuist_web/live/user_settings_live.html.heex:11
+#: lib/tuist_web/live/user_settings_live.ex:43
+#: lib/tuist_web/live/user_settings_live.html.heex:4
+#: lib/tuist_web/live/user_settings_live.html.heex:18
 #, elixir-autogen, elixir-format
 msgid "Personal settings"
 msgstr ""
 
-#: lib/tuist_web/live/user_settings_live.html.heex:343
+#: lib/tuist_web/live/user_settings_live.html.heex:378
 #, elixir-autogen, elixir-format
 msgid "Enter your email address to confirm"
 msgstr ""
@@ -4652,17 +4654,17 @@ msgstr ""
 msgid "This action cannot be undone. You keep your sign-in."
 msgstr ""
 
-#: lib/tuist_web/live/user_settings_live.html.heex:324
+#: lib/tuist_web/live/user_settings_live.html.heex:359
 #, elixir-autogen, elixir-format
 msgid "Delete account?"
 msgstr ""
 
-#: lib/tuist_web/live/user_settings_live.ex:135
+#: lib/tuist_web/live/user_settings_live.ex:157
 #, elixir-autogen, elixir-format
 msgid "This email address doesn’t match your account."
 msgstr ""
 
-#: lib/tuist_web/live/user_settings_live.html.heex:326
+#: lib/tuist_web/live/user_settings_live.html.heex:361
 #, elixir-autogen, elixir-format
 msgid "You’ll permanently lose access to Tuist with this sign-in. All projects in your personal account will be deleted."
 msgstr ""

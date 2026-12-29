@@ -104,7 +104,7 @@ defmodule TuistWeb.UserMFAControllerTest do
     assert Floki.find(document, ".layout__content") == []
     assert_enqueued(worker: SecurityNotificationWorker, args: %{user_id: user.id, event: "mfa_enabled"})
     assert UserMFA.enabled?(user)
-    settings = confirmed |> recycle() |> get(~p"/users/settings") |> html_response(200)
+    settings = confirmed |> recycle() |> get(~p"/users/settings?section=security") |> html_response(200)
     document = Floki.parse_document!(settings)
     assert Floki.find(document, "#mfa-recovery-count") == []
     assert Floki.find(document, "#regenerate-recovery-modal button") != []
@@ -136,7 +136,7 @@ defmodule TuistWeb.UserMFAControllerTest do
     old_token = get_session(signed_in, :user_token)
     created_at = Accounts.get_user_session(old_token).inserted_at
     stub(Time, :utc_now, fn -> DateTime.add(now, 301) end)
-    path = ~p"/users/settings"
+    path = ~p"/users/settings?section=security"
     settings = signed_in |> recycle() |> get(path)
     document = settings |> html_response(200) |> Floki.parse_document!()
     assert Floki.find(document, "[data-part='terms-notice']") == []

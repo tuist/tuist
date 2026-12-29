@@ -76,14 +76,19 @@ defmodule TuistWeb.AccountSettingsLiveTest do
     refute has_element?(view, "#delete-organization-form")
     refute has_element?(view, "#region-selection")
 
-    assert has_element?(view, "#two-factor-settings")
+    assert has_element?(view, "#personal-settings-sidebar a[href='/dashboard']", "Back to dashboard")
+    assert has_element?(view, "#personal-settings-navigation a[aria-current='page']", "General")
+    refute has_element?(view, "#two-factor-settings")
     refute has_element?(view, "#sso-form")
     refute has_element?(view, "#oidc-trust-policies")
 
     other = log_in_user(build_conn(), AccountsFixtures.user_fixture())
 
-    for page <- ["settings", "settings/authentication"] do
-      assert conn |> get("/#{account.name}/#{page}") |> redirected_to() == ~p"/users/settings"
+    for {page, target} <- [
+          {"settings", ~p"/users/settings"},
+          {"settings/authentication", ~p"/users/settings?section=security"}
+        ] do
+      assert conn |> get("/#{account.name}/#{page}") |> redirected_to() == target
       assert_raise UnauthorizedError, fn -> live(other, "/#{account.name}/#{page}") end
     end
   end
@@ -93,8 +98,11 @@ defmodule TuistWeb.AccountSettingsLiveTest do
     user: user
   } do
     user.account |> Ecto.Changeset.change(user_id: nil) |> Tuist.Repo.update!()
-    {:ok, view, _} = live(conn, ~p"/users/settings")
+    {:ok, view, _} = live(conn, ~p"/users/settings?section=security")
+    assert has_element?(view, "#personal-settings-navigation a[aria-current='page']", "Security")
     assert has_element?(view, "#two-factor-settings")
+    refute has_element?(view, "#delete-user-modal")
+    {:ok, view, _} = live(conn, ~p"/users/settings")
     render_hook(view, "select_preferred_locale", %{"value" => ["en"]})
     assert Accounts.get_user_by_id(user.id).preferred_locale == "en"
 
@@ -129,12 +137,12 @@ defmodule TuistWeb.AccountSettingsLiveTest do
     conn = log_in_user(conn, user)
 
     assert conn |> get(~p"/users/settings/passkeys") |> redirected_to() ==
-             ~p"/users/settings"
+             ~p"/users/settings?section=security"
 
     assert conn |> get(~p"/users/settings/mfa") |> redirected_to() ==
-             ~p"/users/settings"
+             ~p"/users/settings?section=security"
 
-    {:ok, view, html} = live(conn, ~p"/users/settings")
+    {:ok, view, html} = live(conn, ~p"/users/settings?section=security")
     assert has_element?(view, "#user-settings #passkeys-settings")
     assert has_element?(view, "#passkey-add", "Add passkey")
     refute html =~ "passkey-registration"
@@ -146,7 +154,7 @@ defmodule TuistWeb.AccountSettingsLiveTest do
       UserMFA.confirm_enrollment(user, session, NimbleTOTP.verification_code(factor.secret))
 
     conn = put_session(conn, :user_token, result.session.token)
-    {:ok, view, html} = live(conn, ~p"/users/settings")
+    {:ok, view, html} = live(conn, ~p"/users/settings?section=security")
     refute has_element?(view, "#mfa-recovery-count")
     document = Floki.parse_document!(html)
 
@@ -158,7 +166,7 @@ defmodule TuistWeb.AccountSettingsLiveTest do
 
   test "old credential links redirect to the signed-in person regardless of handle", %{conn: conn, account: account} do
     for path <- [~p"/#{account.name}/settings/passkeys", ~p"/#{account.name}/settings/two-factor-authentication"] do
-      assert conn |> get(path) |> redirected_to() == ~p"/users/settings"
+      assert conn |> get(path) |> redirected_to() == ~p"/users/settings?section=security"
     end
   end
 

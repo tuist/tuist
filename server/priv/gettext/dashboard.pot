@@ -1364,6 +1364,7 @@ msgid "GitHub Enterprise Server returned HTTP %{status} when converting the mani
 msgstr ""
 
 #: lib/tuist_web/components/app_layout_components.ex:608
+#: lib/tuist_web/live/user_settings_live.ex:21
 #, elixir-autogen, elixir-format
 msgid "General"
 msgstr ""
@@ -3622,4 +3623,14 @@ msgstr ""
 #: lib/tuist_web/components/dashboard_navigation.ex:143
 #, elixir-autogen, elixir-format
 msgid "Personal settings"
+msgstr ""
+
+#: lib/tuist_web/live/user_settings_live.html.heex:12
+#, elixir-autogen, elixir-format
+msgid "Back to dashboard"
+msgstr ""
+
+#: lib/tuist_web/live/user_settings_live.ex:24
+#, elixir-autogen, elixir-format
+msgid "Security"
 msgstr ""

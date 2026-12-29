@@ -14,20 +14,42 @@ defmodule TuistWeb.UserSettingsLive do
   alias Tuist.Locale, as: SharedLocale
 
   @impl true
-  def mount(_params, _session, %{assigns: %{current_user: current_user}} = socket) do
+  def mount(params, _session, %{assigns: %{current_user: current_user}} = socket) do
+    ssh_host = Environment.sandbox_ssh_host()
+
+    sections = [
+      %{id: "general", label: dgettext("dashboard", "General"), icon: "settings", path: ~p"/users/settings"},
+      %{
+        id: "security",
+        label: dgettext("dashboard", "Security"),
+        icon: "lock",
+        path: ~p"/users/settings?section=security"
+      },
+      %{
+        id: "ssh-keys",
+        label: dgettext("dashboard_account", "SSH keys"),
+        icon: "devices_code",
+        path: ~p"/users/settings?section=ssh-keys"
+      }
+    ]
+
+    sections = Enum.reject(sections, &(&1.id == "ssh-keys" and is_nil(ssh_host)))
+    section = Enum.find(sections, hd(sections), &(&1.id == params["section"]))
+
     {:ok,
      socket
      |> TuistWeb.LayoutLive.assign_latest_app_release()
-     |> assign(:head_title, "#{dgettext("dashboard_account", "Personal settings")} · Tuist")
+     |> assign(sections: sections, section: section)
+     |> assign(:head_title, "#{section.label} · #{dgettext("dashboard_account", "Personal settings")} · Tuist")
      |> assign(flash_message: nil, delete_user_form: to_form(%{"email" => ""}, id: "delete-user"))
      |> assign(preferred_locale_form: to_form(%{"preferred_locale" => current_user.preferred_locale || "browser"}))
      |> assign(passkeys_enabled?: TuistWeb.UserPasskeyController.enabled?(), mfa_secret: nil)
      |> assign(:fresh_session?, UserMFA.fresh_session?(socket.assigns.current_user_session, current_user))
      |> assign(:mfa_enabled?, UserMFA.enabled?(current_user))
-     |> assign(:passkeys, UserPasskey.list(current_user))
-     |> assign(:ssh_keys, UserSSHKey.list(current_user))
+     |> assign(:passkeys, if(section.id == "security", do: UserPasskey.list(current_user), else: []))
+     |> assign(:ssh_keys, if(section.id == "ssh-keys", do: UserSSHKey.list(current_user), else: []))
      |> assign(:ssh_key_form, to_form(%{"name" => "", "public_key" => ""}, as: :ssh_key))
-     |> assign(:ssh_host, Environment.sandbox_ssh_host()), layout: false}
+     |> assign(:ssh_host, ssh_host), layout: false}
   end
 
   @impl true
