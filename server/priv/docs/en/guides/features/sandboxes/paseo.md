@@ -2,7 +2,7 @@
 {
   "title": "Paseo",
   "titleTemplate": ":title · Sandboxes · Features · Guides · Tuist",
-  "description": "Open Linux and macOS workspaces in Paseo, run Codex and interact with an iOS Simulator in a Tuist sandbox."
+  "description": "Open Linux and macOS workspaces in Paseo, run coding agents and try your app in a live simulator."
 }
 ---
 # Paseo {#paseo}
@@ -11,39 +11,33 @@ The Tuist plugin adds remote workspaces to [Paseo](https://paseo.sh). Choose Lin
 
 ## Connect your Tuist account {#connect}
 
-Use Paseo 0.23 or later, Node.js 24 and npm on the machine running your Paseo daemon. Sign in with the Tuist CLI and set `TUIST_ACCOUNT_HANDLE` to the account that will pay for compute. For example, to start a standalone daemon:
-
-```bash
-tuist auth login
-TUIST_ACCOUNT_HANDLE=your-account paseo daemon run
-```
-
-If your daemon already runs as a service, set `TUIST_ACCOUNT_HANDLE` in its environment and restart it. Instead of the CLI session, you can give the daemon a `TUIST_TOKEN` with `account:sandboxes:write`. Only use a trusted daemon. People who can manage it can also operate your sandboxes.
+Use Paseo 0.23 or later, Node.js 24 and npm. On the machine running your Paseo daemon, sign in with `tuist auth login`. Only use a trusted daemon. People who can manage it can also operate your sandboxes.
 
 ## Install the plugin {#install}
 
-Enable plugins in **Settings → Plugins**. In a second terminal on the daemon machine, run:
+Enable plugins in **Settings → Plugins**. On the daemon machine, run:
 
 ```bash
 paseo plugin add npm:@tuist/paseo-sandbox
 ```
 
-Allow the plugin in Paseo. Open **Tuist Sandboxes** in the sidebar and select **Create** next to Linux or macOS. The plugin installs Paseo and Codex from npm in the sandbox and connects it through Paseo's encrypted relay. Both machines need outbound access to the relay.
+Allow the plugin in Paseo and open **Tuist Sandboxes** in the sidebar. Under **Billing organization**, choose your personal account or an organization. If you have only one option, Paseo selects it automatically. Paseo remembers your choice on this device.
+
+Select **Create** next to Linux or macOS. The plugin installs Paseo and Codex from npm in the sandbox and connects it through Paseo's encrypted relay. Both machines need outbound access to the relay.
+
+![Paseo showing Linux and macOS online, with a workspace for each host in the sidebar](/marketing/images/changelog/2026.12.29-paseo.webp)
 
 ## Start a session {#session}
 
-When the sandbox shows **Online**, choose **Open workspace**. The workspace starts empty. In its terminal, clone your repository and sign in to Codex:
+When the sandbox shows **Online**, select the folder icon (**Open workspace**). The terminal and agents run in the sandbox. Each new workspace starts empty, without your local checkout or credentials. Your files and agent history stay there between sessions.
 
-```bash
-git clone https://github.com/your-org/your-repo.git .
-codex login --device-auth
-```
+## Simulator {#simulator}
 
-Start a chat in Paseo and ask Codex to run your tests. Files, agent history and provider credentials live in the sandbox. The plugin doesn't copy your local checkout or forward your local model credentials.
+Select the phone icon (**Simulator**) next to macOS. Paseo opens a live preview of the running simulator or starts one for you. Ask your agent to build and run your app on that device.
 
-## Use the iOS Simulator {#simulator}
+![The live iPhone preview with the streaming device selected in the device list](/marketing/images/changelog/2026.12.29-paseo-simulator.webp)
 
-Choose **Simulator** on the macOS row. The plugin reuses a running iPhone or boots one, then starts `serve-sim` from npm. Run your app on that device from the workspace. You can tap and type in the preview in Paseo's desktop browser panel or your external browser. Keep the preview URL private because it contains access credentials.
+You can tap and type in the preview in Paseo's desktop browser panel or your external browser. Keep the preview URL private because it contains access credentials.
 
 ## Stop compute charges {#pause}
 
