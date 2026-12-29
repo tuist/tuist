@@ -59,6 +59,29 @@ defmodule Tuist.Accounts.CredentialRevocationTest do
   defp next_second, do: Process.sleep(1_000)
 
   describe "revoke_account/1" do
+    test "a delayed earlier cutoff cannot restore a revoked grant" do
+      %{account: account} = organization_with_credentials()
+      cutoff = DateTime.utc_now(:second)
+      claims = %{"auth_time" => DateTime.to_unix(cutoff), "iat" => DateTime.to_unix(cutoff) + 1}
+      refute Accounts.credentials_revoked?(account, claims)
+
+      for offset <- [0, -1, 0] do
+        CredentialRevocation.revoke_account_credentials(account.id, DateTime.add(cutoff, offset))
+        current = Repo.reload!(account)
+        assert Accounts.credentials_revoked?(current, claims)
+        refute Accounts.credentials_revoked?(current, Map.delete(claims, "auth_time"))
+      end
+    end
+
+    test "a request authenticated before revocation cannot issue new credentials" do
+      %{account: account, member: stale} = organization_with_credentials()
+      {:ok, _} = CredentialRevocation.revoke_account(account.id)
+      issue = fn -> {:ok, :issued} end
+      assert {:error, :credentials_revoked} = Accounts.issue_user_credential(stale, issue)
+      assert {:error, :credentials_revoked} = Accounts.issue_account_access(stale, issue)
+      assert {:ok, :issued} = Accounts.issue_account_access(Repo.reload!(stale), issue)
+    end
+
     test "revokes the account's credentials and its members', and leaves other accounts alone" do
       target = organization_with_credentials()
       other = organization_with_credentials()
@@ -102,7 +125,8 @@ defmodule Tuist.Accounts.CredentialRevocationTest do
       CredentialRevocation.revoke_everything()
       next_second()
 
-      {:ok, fresh, _} = Authentication.encode_and_sign(member, %{}, token_type: :access, ttl: {1, :hour})
+      assert {:error, :credentials_revoked} = Authentication.encode_and_sign(member, %{}, token_type: :access)
+      {:ok, fresh, _} = Authentication.encode_and_sign(Repo.reload!(member), %{}, token_type: :access, ttl: {1, :hour})
       assert Authentication.authenticated_subject(fresh)
     end
   end

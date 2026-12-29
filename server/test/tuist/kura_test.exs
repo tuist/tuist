@@ -1678,6 +1678,17 @@ defmodule Tuist.KuraTest do
       assert Repo.get!(Server, server.id).status == :destroying
     end
 
+    test "a decision from an earlier drain cannot stop or complete a later one", %{server: server} do
+      {:ok, first} = Kura.begin_drain(server)
+      {:ok, active} = Kura.cancel_drain(first)
+      {:ok, second} = Kura.begin_drain(active)
+
+      assert {:error, :not_draining} = Kura.cancel_drain(first)
+      assert {:error, :not_archivable} = Kura.archive_server(first)
+      assert Repo.reload!(second).status == :drain_pending
+      assert {:ok, %{status: :archived}} = Kura.archive_server(second)
+    end
+
     test "a deployment read before begin_drain/1 cancelled it stays cancelled", %{server: server} do
       stale = Repo.get_by!(Deployment, kura_server_id: server.id, status: :pending)
 

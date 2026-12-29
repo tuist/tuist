@@ -549,15 +549,7 @@ defmodule Tuist.Storage do
 
   def delete_all_objects(prefix, actor) do
     {time, result} =
-      Performance.measure_time_in_milliseconds(fn ->
-        case storage_provider(actor) do
-          :azure_blob ->
-            AzureBlob.delete_all_objects(prefix)
-
-          :s3 ->
-            s3_delete_all_objects(prefix, actor)
-        end
-      end)
+      Performance.measure_time_in_milliseconds(fn -> delete_pages(prefix, actor, nil) end)
 
     :telemetry.execute(
       Tuist.Telemetry.event_name_storage_delete_all_objects(),
@@ -875,37 +867,24 @@ defmodule Tuist.Storage do
   defp normalize_upload_file_result(:ok), do: {:ok, :done}
   defp normalize_upload_file_result(response), do: {:ok, response}
 
-  defp s3_delete_all_objects(prefix, actor) do
-    {config, bucket_name} = s3_config_and_bucket(actor)
-
-    if s3_objects_with_prefix?(bucket_name, prefix, config) do
-      s3_delete_all_objects_with_prefix(bucket_name, prefix, config)
-    else
-      :ok
+  defp delete_pages(prefix, actor, token) do
+    with {:ok, %{body: page}} <- list_objects(prefix, actor, continuation_token: token),
+         {:ok, next} <- next_page(page, token),
+         :ok <- delete_objects(Enum.map(page.contents, & &1.key), actor) do
+      if next, do: delete_pages(prefix, actor, next), else: :ok
     end
   end
 
-  defp s3_objects_with_prefix?(bucket_name, prefix, config) do
-    bucket_name
-    |> ExAws.S3.list_objects_v2(prefix: prefix, max_keys: 1)
-    |> ExAws.request!(config)
-    |> Map.get(:body)
-    |> Map.get(:contents)
-    |> Enum.any?()
-  end
-
-  defp s3_delete_all_objects_with_prefix(bucket_name, prefix, config) do
-    stream =
-      bucket_name
-      |> ExAws.S3.list_objects_v2(prefix: prefix, max_keys: 1000)
-      |> ExAws.stream!(config)
-      |> Stream.map(& &1.key)
-
-    case bucket_name |> ExAws.S3.delete_all_objects(stream) |> ExAws.request(config) do
-      {:ok, _response} -> :ok
-      {:error, reason} -> {:error, reason}
+  # Only a final page may finish a sweep. A truncated page must make progress
+  # or the caller retries without committing a cursor.
+  def next_page(%{is_truncated: flag} = page, current) when flag in [true, "true"] do
+    case Map.get(page, :next_continuation_token) do
+      token when is_binary(token) and token != "" and token != current -> {:ok, token}
+      _ -> {:error, :invalid_continuation_token}
     end
   end
+
+  def next_page(_page, _current), do: {:ok, nil}
 
   defp s3_upload_file(file_path, object_key, actor, bucket_name_override) do
     {config, bucket_name} = s3_config_and_bucket(actor)

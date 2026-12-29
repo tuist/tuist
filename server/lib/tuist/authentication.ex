@@ -113,7 +113,7 @@ defmodule Tuist.Authentication do
     project_token = Projects.get_project_by_full_token(token)
 
     if is_nil(project_token) do
-      case Accounts.account_token(token, preload: [:account, :account_token_projects]) do
+      case Accounts.account_token(token, preload: [:account]) do
         {:ok, account_token} ->
           touch_account_owner_sign_in(account_token)
 
@@ -137,30 +137,28 @@ defmodule Tuist.Authentication do
     end
   end
 
+  # Only Guardian's API refresh tokens rotate here. Boruta owns OAuth's
+  # `refresh_token` grants and their client checks.
+  def refresh_resource(token, opts \\ []) do
+    case Tuist.Guardian.resource_from_token(token, %{}, opts) do
+      {:ok, %User{active: false}, %{"typ" => "refresh"}} -> {:error, :inactive_user}
+      {:ok, %User{}, %{"typ" => "refresh"}} = result -> result
+      {:ok, %AuthenticatedAccount{}, %{"typ" => "refresh"}} = result -> result
+      {:ok, nil, _} -> {:error, "The token user doesn't exist"}
+      {:ok, _, _} -> {:error, :invalid_token_type}
+      {:error, _} = error -> error
+    end
+  end
+
   @doc """
-    Refreshes a given token, updating the account handle in the `preferred_username` claim.
-
-    This overrides the default `refresh/2` function in `Tuist.Guardian` in order to support us updating the handle. Guardian's `on_*` hooks
-    only run _after_ a token has been refreshed, resulting in the need to override the `refresh/2` function to update the handle _before_ a
-    new token is signed.
-
-    This follows the same functionality as the `refresh` function:
-    1. Decode the old token to make sure it is valid.
-    2. Drop the `jti`, `iss`, `iat`, `nbf`, and `exp` claims from the old token. [`Guardian.Token.Jwt.reset_claims/3`]
-    3. Sign a new token.
-    4. Call `on_refresh`, which is a wrapper around `on_encode_and_sign` and `on_revoke` - the `on_revoke_and_sign` hook is automatically
-       called by us calling `encode_and_sign` here, we are calling `on_revoke` manually.
-
+  Rotates an API refresh token, updating the account handle before signing.
   """
   def refresh(old_token, opts) do
     # `:sso_claims` replaces the old token's (see `Tuist.Accounts.refresh_sso_claims/2`).
     {sso_claims, opts} = Keyword.pop(opts, :sso_claims)
     {origin, opts} = Keyword.pop(opts, :origin)
 
-    with {:ok, resource, old_claims} <- Tuist.Guardian.resource_from_token(old_token, %{}, opts),
-         {:ok, {:resource, resource}} when resource != nil <-
-           {:ok, {:resource, preload_account(resource)}},
-         {:ok, {preferred_username, subject}} <- refresh_subject(resource),
+    with {:ok, subject, old_claims} <- refresh_resource(old_token, opts),
          new_claims =
            old_claims
            |> Map.drop(["jti", "iss", "iat", "nbf", "exp"])
@@ -173,16 +171,10 @@ defmodule Tuist.Authentication do
            # its cache traffic where it used to be.
            |> Map.delete("cache_origin")
            |> Map.merge(origin_claims(origin))
-           |> Map.put("preferred_username", preferred_username),
-         {:ok, new_token, new_claims} <- __MODULE__.encode_and_sign(subject, new_claims, opts) do
-      Tuist.Guardian.on_revoke(old_claims, old_token)
+           |> Map.put("preferred_username", subject.account.name),
+         {:ok, new_token, new_claims} <- __MODULE__.encode_and_sign(subject, new_claims, opts),
+         {:ok, _} <- Tuist.Guardian.on_revoke(old_claims, old_token) do
       {:ok, {old_token, old_claims}, {new_token, new_claims}}
-    else
-      {:error, reason} ->
-        {:error, reason}
-
-      {:ok, {:resource, nil}} ->
-        {:error, "The token user doesn't exist"}
     end
   end
 
@@ -225,17 +217,6 @@ defmodule Tuist.Authentication do
   defp replace_sso_claims(claims, sso_claims) do
     claims |> Map.drop(["sso", "sso_grace_until"]) |> Map.merge(sso_claims)
   end
-
-  defp preload_account(%User{} = user), do: Tuist.Repo.preload(user, :account)
-  defp preload_account(%AuthenticatedAccount{} = resource), do: resource
-  defp preload_account(_), do: nil
-
-  # Access tokens of deactivated users are already rejected, so don't keep
-  # extending their refresh chain either.
-  defp refresh_subject(%User{active: false}), do: {:error, :inactive_user}
-  defp refresh_subject(%User{account: %{name: name}} = user), do: {:ok, {name, user}}
-
-  defp refresh_subject(%AuthenticatedAccount{account: %{name: name}} = resource), do: {:ok, {name, resource}}
 
   def exchange(old_token, from_type, to_type, options) do
     Tuist.Guardian.exchange(old_token, from_type, to_type, options)

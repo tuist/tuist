@@ -1805,26 +1805,7 @@ defmodule Tuist.Kura do
   without rediscovering it.
   """
   def begin_drain(%Server{status: :active} = server) do
-    case Repo.transaction(fn ->
-           server = lock_with_status(server, :active, :not_drainable)
-
-           with {:ok, server} <-
-                  server
-                  |> Server.lifecycle_changeset(%{status: :drain_pending, drain_started_at: now_truncated()})
-                  |> Repo.update(),
-                :ok <- cancel_open_deployments(server) do
-             server
-           else
-             {:error, reason} -> Repo.rollback(reason)
-           end
-         end) do
-      {:ok, server} ->
-        broadcast_server(server, :updated)
-        {:ok, server}
-
-      {:error, reason} ->
-        {:error, reason}
-    end
+    transition_drain(server, :not_drainable, %{status: :drain_pending, drain_started_at: DateTime.utc_now()})
   end
 
   def begin_drain(%Server{}), do: {:error, :not_drainable}
@@ -1858,38 +1839,10 @@ defmodule Tuist.Kura do
   provisions instead.
   """
   def cancel_drain(%Server{status: :drain_pending} = server) do
-    with {:ok, server} <- cancel_drain_transaction(server) do
-      broadcast_server(server, :updated)
-      {:ok, server}
-    end
+    transition_drain(server, :not_draining, %{status: :active, drain_started_at: nil})
   end
 
   def cancel_drain(%Server{}), do: {:error, :not_draining}
-
-  defp cancel_drain_transaction(server) do
-    Repo.transaction(fn ->
-      server = lock_with_status(server, :drain_pending, :not_draining)
-
-      case server |> Server.lifecycle_changeset(%{status: :active, drain_started_at: nil}) |> Repo.update() do
-        {:ok, server} -> server
-        {:error, reason} -> Repo.rollback(reason)
-      end
-    end)
-  end
-
-  # The status on a preloaded struct is what was true when it was read. A
-  # destroy committing between that read and this write would be silently
-  # replaced by the stale lifecycle status — and for `cancel_drain/1` that
-  # would republish the endpoint of a server being torn down. Locking the row
-  # and re-reading its status is what makes the transition act on the server
-  # as it is now, and is the same guard activation already uses.
-  defp lock_with_status(%Server{} = server, expected_status, mismatch_reason) do
-    case lock_server(server.id, server.account_id) do
-      %Server{status: ^expected_status} = locked_server -> locked_server
-      %Server{} -> Repo.rollback(mismatch_reason)
-      nil -> Repo.rollback(:not_found)
-    end
-  end
 
   @doc """
   Marks a drained server archived once its backing resource is gone.
@@ -1901,33 +1854,40 @@ defmodule Tuist.Kura do
   describe.
   """
   def archive_server(%Server{status: :drain_pending} = server) do
-    case Repo.transaction(fn ->
-           server = lock_with_status(server, :drain_pending, :not_archivable)
-
-           case server
-                |> Server.lifecycle_changeset(%{
-                  status: :archived,
-                  url: nil,
-                  drain_started_at: nil,
-                  current_image_tag: nil,
-                  observed_image_tag: nil,
-                  last_ready_at: nil
-                })
-                |> Repo.update() do
-             {:ok, server} -> server
-             {:error, reason} -> Repo.rollback(reason)
-           end
-         end) do
-      {:ok, server} ->
-        broadcast_server(server, :updated)
-        {:ok, server}
-
-      {:error, reason} ->
-        {:error, reason}
-    end
+    transition_drain(server, :not_archivable, %{
+      status: :archived,
+      url: nil,
+      drain_started_at: nil,
+      current_image_tag: nil,
+      observed_image_tag: nil,
+      last_observed_at: nil,
+      last_ready_at: nil
+    })
   end
 
   def archive_server(%Server{}), do: {:error, :not_archivable}
+
+  defp transition_drain(server, mismatch, attrs) do
+    result =
+      Repo.transact(fn ->
+        current = lock_server_or_rollback(server)
+
+        # A cancelled drain can be followed by another with the same status.
+        if current.status != server.status or current.drain_started_at != server.drain_started_at do
+          Repo.rollback(mismatch)
+        end
+
+        with {:ok, updated} <- Repo.update(Server.lifecycle_changeset(current, attrs)),
+             :ok <- if(updated.status == :drain_pending, do: cancel_open_deployments(updated), else: :ok) do
+          {:ok, updated}
+        end
+      end)
+
+    with {:ok, updated} <- result do
+      broadcast_server(updated, :updated)
+      {:ok, updated}
+    end
+  end
 
   @doc """
   Cold-provisions an archived instance back into service on the same row.
@@ -2570,48 +2530,22 @@ defmodule Tuist.Kura do
   end
 
   @doc "Marks a deployment record as running and stamps the start time."
-  def mark_running(%Deployment{} = deployment) do
-    update_deployment_status(deployment, %{
-      status: :running,
-      started_at: now_truncated()
-    })
-  end
+  def mark_running(%Deployment{} = deployment), do: update_deployment_status(deployment, :running)
 
   @doc "Marks a deployment record as succeeded."
-  def mark_succeeded(%Deployment{} = deployment) do
-    update_deployment_status(deployment, %{
-      status: :succeeded,
-      error_message: nil,
-      finished_at: now_truncated()
-    })
-  end
+  def mark_succeeded(%Deployment{} = deployment), do: update_deployment_status(deployment, :succeeded)
 
   @doc "Marks a deployment record as failed."
-  def mark_failed(%Deployment{} = deployment, message) when is_binary(message) do
-    update_deployment_status(deployment, %{
-      status: :failed,
-      error_message: message,
-      finished_at: now_truncated()
-    })
-  end
+  def mark_failed(%Deployment{} = deployment, message) when is_binary(message),
+    do: update_deployment_status(deployment, :failed, message)
 
   @doc "Marks a deployment record as cancelled before the provisioner runs."
-  def mark_cancelled(%Deployment{} = deployment, message) when is_binary(message) do
-    update_deployment_status(deployment, %{
-      status: :cancelled,
-      error_message: message,
-      finished_at: now_truncated()
-    })
-  end
+  def mark_cancelled(%Deployment{} = deployment, message) when is_binary(message),
+    do: update_deployment_status(deployment, :cancelled, message)
 
   @doc "Marks an open deployment as superseded by a newer runtime image."
-  def mark_superseded(%Deployment{} = deployment, message) when is_binary(message) do
-    update_deployment_status(deployment, %{
-      status: :superseded,
-      error_message: message,
-      finished_at: now_truncated()
-    })
-  end
+  def mark_superseded(%Deployment{} = deployment, message) when is_binary(message),
+    do: update_deployment_status(deployment, :superseded, message)
 
   # Validates the transition against the row as it is now, not the caller's
   # copy: the reconciler holds a deployment across Kubernetes calls, and a
@@ -2619,27 +2553,33 @@ defmodule Tuist.Kura do
   # closed: closing it again keeps the first outcome, and reopening it fails.
   # A row deleted in between, with its server, is treated the same way:
   # closing it is a no-op, and reopening it fails with `:not_found`.
-  defp update_deployment_status(deployment, %{status: status} = attrs) do
+  defp update_deployment_status(deployment, status, message \\ nil) do
     Repo.transaction(fn ->
       case Repo.one(from(d in Deployment, where: d.id == ^deployment.id, lock: "FOR UPDATE")) do
         nil ->
           if status in @open_deployment_statuses, do: Repo.rollback(:not_found), else: deployment
 
         current ->
-          transition_stored_deployment(current, attrs)
+          transition_stored_deployment(current, status, message)
       end
     end)
   end
 
-  defp transition_stored_deployment(current, %{status: status} = attrs) do
-    if current.status == status or
-         (current.status not in @open_deployment_statuses and status not in @open_deployment_statuses) do
-      current
-    else
-      case current |> Deployment.status_changeset(attrs) |> Repo.update() do
-        {:ok, updated} -> updated
-        {:error, changeset} -> Repo.rollback(changeset)
+  defp transition_stored_deployment(%{status: status} = current, status, _), do: current
+
+  defp transition_stored_deployment(%{status: previous} = current, status, _)
+       when previous not in @open_deployment_statuses and status not in @open_deployment_statuses, do: current
+
+  defp transition_stored_deployment(current, status, message) do
+    attrs =
+      case status do
+        :running -> %{status: :running, started_at: now_truncated()}
+        _ -> %{status: status, error_message: message, finished_at: now_truncated()}
       end
+
+    case current |> Deployment.status_changeset(attrs) |> Repo.update() do
+      {:ok, updated} -> updated
+      {:error, changeset} -> Repo.rollback(changeset)
     end
   end
 

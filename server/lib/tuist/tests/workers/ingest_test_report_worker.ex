@@ -130,9 +130,11 @@ defmodule Tuist.Tests.Workers.IngestTestReportWorker do
 
   defp perform_with_project(project, %Oban.Job{args: args} = job) do
     case ingest(project, job) do
-      :ok ->
+      :already_written ->
         finish(project, args)
-        :ok
+
+      :written ->
+        finish(project, args, args["vcs_comment_params"])
 
       {:error, reason} when reason in @permanent_reasons ->
         give_up(project, args, reason)
@@ -147,15 +149,13 @@ defmodule Tuist.Tests.Workers.IngestTestReportWorker do
 
         error
     end
-  rescue
-    exception ->
-      if final_attempt?(job), do: give_up(project, args, exception)
-      reraise exception, __STACKTRACE__
   end
 
-  defp ingest(project, %Oban.Job{args: args, attempt: attempt}) do
+  # Only a failed write can fail the run. A comment or cleanup exception
+  # after the write must never replace its result with failed_processing.
+  defp ingest(project, %Oban.Job{args: args, attempt: attempt} = job) do
     if attempt > 1 and already_written?(args) do
-      :ok
+      :already_written
     else
       with {:ok, attrs} <- read_report(project, args),
            {:ok, _test} <- Tests.create_test(attrs) do
@@ -165,17 +165,16 @@ defmodule Tuist.Tests.Workers.IngestTestReportWorker do
             "claimed actor #{inspect(Map.get(attrs, :claimed_actor_id))}, auth #{inspect(Map.get(attrs, :submission_auth))}"
         )
 
-        case args["vcs_comment_params"] do
-          params when is_map(params) and params != %{} -> Tuist.VCS.enqueue_vcs_pull_request_comment(params)
-          _ -> :ok
-        end
-
-        :ok
+        :written
       else
-        {:error, %Ecto.Changeset{} = changeset} -> {:error, {:invalid_report, changeset.errors}}
+        {:error, %Ecto.Changeset{}} -> {:error, :invalid_report}
         error -> error
       end
     end
+  rescue
+    exception ->
+      if final_attempt?(job), do: give_up(project, args, exception)
+      reraise exception, __STACKTRACE__
   end
 
   # A processed run's row is there from the start, as `processing`, until its report is written.
@@ -244,12 +243,18 @@ defmodule Tuist.Tests.Workers.IngestTestReportWorker do
 
   defp mark_failed_processing(_processing_args), do: :ok
 
-  defp finish(project, args) do
+  defp finish(project, args, comment_params \\ nil) do
+    RunInputs.report_written(project.id, args["gate_sha"], args["report_id"] || args["test_run_id"])
+
+    if is_map(comment_params) and comment_params != %{} do
+      Tuist.VCS.enqueue_vcs_pull_request_comment(comment_params)
+    end
+
     with {:error, reason} <- Storage.delete_object(args["storage_key"], project.account) do
       Logger.warning("Could not delete the stored test report #{args["storage_key"]}: #{inspect(reason)}")
     end
 
-    RunInputs.report_written(project.id, args["gate_sha"], args["report_id"] || args["test_run_id"])
+    :ok
   end
 
   defp final_attempt?(%Oban.Job{attempt: attempt, max_attempts: max_attempts}), do: attempt >= max_attempts

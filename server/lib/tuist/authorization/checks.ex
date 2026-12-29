@@ -204,19 +204,12 @@ defmodule Tuist.Authorization.Checks do
     account_id == project_account_id
   end
 
-  def project_access_permitted(%AuthenticatedAccount{all_projects: false, project_ids: nil}, _project) do
-    false
-  end
-
-  def project_access_permitted(%AuthenticatedAccount{all_projects: false, project_ids: []}, _project) do
-    false
-  end
-
   def project_access_permitted(
         %AuthenticatedAccount{account: %Account{id: account_id}, all_projects: false, project_ids: project_ids},
-        %Project{id: project_id, account_id: project_account_id}
-      ) do
-    account_id == project_account_id and project_id in project_ids
+        %Project{id: project_id, account_id: account_id}
+      )
+      when is_list(project_ids) do
+    project_id in project_ids
   end
 
   def project_access_permitted(_, _) do
@@ -382,83 +375,16 @@ defmodule Tuist.Authorization.Checks do
 
   def object_account_id(_), do: nil
 
-  def project_command_event_access(%User{} = user, %{project: %Project{} = project}) do
-    project_reader?(user, project)
-  end
-
-  def project_command_event_access(%User{} = user, command_event) when is_struct(command_event) do
-    case Map.get(command_event, :project_id) do
-      project_id when not is_nil(project_id) ->
-        project = Projects.get_project_by_id(project_id)
-        project_reader?(user, project)
-
-      _ ->
-        false
+  def command_event_project_access(subject, event) when is_struct(event) do
+    case event_project(event) do
+      %Project{} = project -> public_project(subject, project) or permits(subject, project, "project:dashboard:read")
+      nil -> false
     end
   end
 
-  def project_command_event_access(nil, command_event) when is_struct(command_event) do
-    case Map.get(command_event, :project) do
-      %Project{} = project ->
-        public_project(nil, project)
+  def command_event_project_access(_, _), do: false
 
-      _ ->
-        case Map.get(command_event, :project_id) do
-          project_id when not is_nil(project_id) ->
-            project = Projects.get_project_by_id(project_id)
-            public_project(nil, project)
-
-          _ ->
-            false
-        end
-    end
-  end
-
-  def project_command_event_access(_, _) do
-    false
-  end
-
-  # credo:disable-for-next-line Credo.Check.Refactor.CyclomaticComplexity
-  def command_event_project_access(user_or_nil, command_event) when is_struct(command_event) do
-    project =
-      case Map.get(command_event, :project) do
-        %Project{} = project ->
-          project
-
-        _ ->
-          case Map.get(command_event, :project_id) do
-            project_id when not is_nil(project_id) ->
-              Projects.get_project_by_id(project_id)
-
-            _ ->
-              nil
-          end
-      end
-
-    case project do
-      %Project{} = project ->
-        if public_project(user_or_nil, project) do
-          true
-        else
-          case user_or_nil do
-            %User{} = user ->
-              project_reader?(user, project)
-
-            _ ->
-              false
-          end
-        end
-
-      _ ->
-        false
-    end
-  end
-
-  def command_event_project_access(_, _) do
-    false
-  end
-
-  defp project_reader?(user, project) do
-    permits(user, project, "project:dashboard:read")
-  end
+  defp event_project(%{project: %Project{} = project}), do: project
+  defp event_project(%{project_id: id}) when not is_nil(id), do: Projects.get_project_by_id(id)
+  defp event_project(_), do: nil
 end

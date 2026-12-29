@@ -1891,6 +1891,35 @@ defmodule Tuist.AccountsTest do
       assert Accounts.organization_user?(invitee, organization)
     end
 
+    test "only the current recipient can accept a reissued invitation, once, in its own organization" do
+      accept = admin_invitation()
+      other = organization_fixture(creator: accept.inviter)
+      assert {:error, :not_found} = Accounts.accept_invitation(%{accept | organization: other})
+      refute Accounts.belongs_to_organization?(accept.invitee, other)
+
+      {:ok, resent} = Accounts.resend_invitation(accept.invitation, %{url: & &1, inviter: accept.admin})
+      assert {:error, :not_found} = Accounts.accept_invitation(accept)
+      assert {:error, :not_found} = Accounts.decline_invitation(accept)
+      assert {:error, %Ecto.Changeset{}} = Accounts.delete_invitation(accept)
+
+      assert {:error, %Ecto.Changeset{}} =
+               Accounts.resend_invitation(accept.invitation, %{url: & &1, inviter: accept.admin})
+
+      current = %{accept | invitation: resent}
+      assert {:ok, _} = Accounts.accept_invitation(current)
+      assert {:error, :not_found} = Accounts.accept_invitation(current)
+      assert {:error, %Ecto.Changeset{}} = Accounts.resend_invitation(resent, %{url: & &1, inviter: accept.admin})
+    end
+
+    test "a change of mailbox invalidates a pending acceptance" do
+      accept = admin_invitation()
+      accept.invitee |> Ecto.Changeset.change(email: "changed@example.org") |> Repo.update!()
+      assert {:error, :not_found} = Accounts.accept_invitation(accept)
+      assert {:error, :not_found} = Accounts.decline_invitation(accept)
+      refute Accounts.belongs_to_organization?(accept.invitee, accept.organization)
+      assert Repo.get(Invitation, accept.invitation.id)
+    end
+
     defp admin_invitation(opts \\ []) do
       admin = AccountsFixtures.user_fixture()
       inviter = AccountsFixtures.user_fixture()
@@ -4100,7 +4129,7 @@ defmodule Tuist.AccountsTest do
       assert {:ok, _} = Tuist.Sandboxes.create_agent_environment(user.account, environment, owner)
     end
 
-    test "gives no access for an account token deleted since the request authenticated" do
+    test "gives no access for an account token expired or deleted since the request authenticated" do
       account = user_fixture(preload: [:account]).account
       {:ok, {token, _}} = Accounts.create_account_token(%{account: account, scopes: ["ci"], name: "agent"})
       subject = %AuthenticatedAccount{account: account, scopes: ["mcp"], token_id: token.id}
@@ -4108,6 +4137,12 @@ defmodule Tuist.AccountsTest do
 
       assert {:ok, {%AccountToken{} = issued, _}} = Accounts.issue_account_access(subject, create)
       Repo.delete!(issued)
+
+      Repo.update_all(from(t in AccountToken, where: t.id == ^token.id),
+        set: [expires_at: DateTime.add(DateTime.utc_now(), -60)]
+      )
+
+      assert {:error, :credentials_revoked} = Accounts.issue_account_access(subject, create)
       Repo.delete!(token)
 
       assert {:error, :credentials_revoked} = Accounts.issue_account_access(subject, create)
@@ -4554,6 +4589,43 @@ defmodule Tuist.AccountsTest do
   end
 
   describe "authenticate_device_code/2" do
+    test "approval cannot be redeemed after expiry or through a pending snapshot" do
+      pending = Accounts.create_device_code("pending")
+      {:ok, approved} = Accounts.authenticate_device_code(pending.code, user_fixture())
+      assert {:error, :already_used} = Accounts.consume_device_code(pending)
+      now = DateTime.from_naive!(pending.created_at, "Etc/UTC")
+      stub(Tuist.Time, :utc_now, fn -> DateTime.add(now, Accounts.device_code_ttl_seconds() + 1) end)
+      assert {:error, :expired} = Accounts.consume_device_code(approved)
+      assert Accounts.get_device_code(pending.code).user_id == approved.user_id
+    end
+
+    test "every three-event sequence matches the one-use device flow" do
+      user = user_fixture()
+      events = [:approve, :consume, :expire]
+      transitions = %{{:pending, :approve} => :approved, {:approved, :consume} => :used}
+
+      for a <- events, b <- events, c <- events do
+        code = Accounts.create_device_code("#{a}-#{b}-#{c}")
+        deadline = code.created_at |> DateTime.from_naive!("Etc/UTC") |> DateTime.add(Accounts.device_code_ttl_seconds())
+        stub(Tuist.Time, :utc_now, fn -> deadline end)
+
+        Enum.reduce([a, b, c], :pending, fn event, state ->
+          next = if event == :expire, do: :expired, else: Map.get(transitions, {state, event}, state)
+
+          result =
+            case event do
+              :approve -> Accounts.authenticate_device_code(code.code, user)
+              :consume -> Accounts.consume_device_code(Accounts.get_device_code(code.code))
+              :expire -> stub(Tuist.Time, :utc_now, fn -> DateTime.add(deadline, 1) end)
+            end
+
+          if event != :expire, do: assert(match?({:ok, _}, result) == (next != state))
+          assert Accounts.device_code_state(Accounts.get_device_code(code.code)) == next
+          next
+        end)
+      end
+    end
+
     test "authenticates existing DeviceCode" do
       # Given
       device_code = Accounts.create_device_code("AOKJ-1234")
@@ -5535,6 +5607,7 @@ defmodule Tuist.AccountsTest do
 
       # Then
       assert deleted_token.id == token.id
+      assert {:ok, _} = Accounts.delete_account_token(token)
       assert {:error, :not_found} == Accounts.get_account_token_by_name(account, "token-to-delete")
     end
 
@@ -5787,7 +5860,7 @@ defmodule Tuist.AccountsTest do
       assert saved_simulators_prefix == "simulator-saves/#{account.id}/"
     end
 
-    test "a failed cache-master purge does not skip the GitLab cache purge" do
+    test "a failed purge does not skip other account storage families" do
       # Given
       user = AccountsFixtures.user_fixture()
       account = Accounts.get_account_from_user(user)
@@ -5796,6 +5869,9 @@ defmodule Tuist.AccountsTest do
       stub(Tuist.Storage, :delete_all_objects, fn
         "runner-volume-masters/" <> _, _actor ->
           raise "storage down"
+
+        "sandbox-archives/" <> _, _actor ->
+          raise "archive storage down"
 
         prefix, _actor ->
           send(test_pid, {:purged, prefix})
@@ -5806,7 +5882,9 @@ defmodule Tuist.AccountsTest do
       Accounts.delete_account!(account)
 
       # Then
+      assert_received {:purged, "runner-actions-cache/" <> _}
       assert_receive {:purged, "runner-gitlab-cache/" <> _}
+      assert_received {:purged, "simulator-artifacts/" <> _}
     end
 
     test "account deletion still succeeds when the cache-master purge fails" do
@@ -8175,6 +8253,22 @@ defmodule Tuist.AccountsTest do
 
       # Clients without a browser session, such as password API sign-ins.
       assert {:sign_in_with, %{id: ^organization_id}} = Accounts.sso_requirement(user, nil)
+    end
+
+    test "refresh moves from grace to denial at the deadline, then accepts proof until requirements conflict", %{
+      user: user
+    } do
+      org = member_of(user, sso_enforced: true, sso_provider: :google, sso_organization_id: "example.com")
+      proof = UserToken.sso_claims(session(user, sso_auth(org)))
+      assert {:ok, %{"sso_grace_until" => deadline} = grace} = Accounts.refresh_sso_claims(user, %{})
+      stub(Tuist.Time, :utc_now, fn -> DateTime.from_unix!(deadline - 1) end)
+      assert {:ok, ^grace} = Accounts.refresh_sso_claims(user, grace)
+      stub(Tuist.Time, :utc_now, fn -> DateTime.from_unix!(deadline) end)
+      assert {:error, :sso_required} = Accounts.refresh_sso_claims(user, grace)
+      assert {:ok, ^proof} = Accounts.refresh_sso_claims(user, Map.merge(grace, proof))
+
+      member_of(user, sso_enforced: true, sso_provider: :google, sso_organization_id: "other.com")
+      assert {:error, :sso_required} = Accounts.refresh_sso_claims(user, proof)
     end
 
     test "cannot be satisfied when several organizations enforce it", %{user: user} do

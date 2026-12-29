@@ -108,6 +108,24 @@ defmodule Tuist.SnapshotsTest do
   end
 
   describe "process_build/1" do
+    test "the first terminal result wins across stale worker and upload retries", %{project: project} do
+      for first <- [:success, :failure], second <- [:success, :failure, :complete] do
+        {:ok, upload, _} = Snapshots.create_build(project, %{set_name: "phone"}, [])
+        {:ok, processing} = Snapshots.complete_build(project, upload)
+
+        apply_event = fn
+          :complete -> Snapshots.complete_build(project, upload)
+          :success -> Snapshots.process_build(processing)
+          :failure -> Snapshots.mark_failed(processing)
+        end
+
+        expected = if first == :success, do: "processed", else: "failed"
+        assert {:ok, %{state: ^expected}} = apply_event.(first)
+        apply_event.(second)
+        assert Repo.get!(Build, upload.id).state == expected, inspect({first, second})
+      end
+    end
+
     test "classifies every image against the baseline", %{project: project} do
       processed_build(project, %{git_branch: "main", git_commit_sha: @a}, [
         {"same.png", png(5)},

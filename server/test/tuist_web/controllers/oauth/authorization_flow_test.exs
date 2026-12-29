@@ -523,26 +523,8 @@ defmodule TuistWeb.Oauth.AuthorizationFlowTest do
   test "replays a used refresh token's response within the window and rejects it after", %{conn: conn} do
     client_id = register_client(conn)
     other_client_id = register_client(conn)
-    code = authorize(conn, client_id)
-
-    assert %{"refresh_token" => refresh_token} =
-             build_conn()
-             |> post(~p"/oauth2/token", %{
-               "grant_type" => "authorization_code",
-               "client_id" => client_id,
-               "redirect_uri" => @redirect_uri,
-               "code" => code,
-               "code_verifier" => @code_verifier
-             })
-             |> json_response(200)
-
-    refresh = fn client_id ->
-      post(build_conn(), ~p"/oauth2/token", %{
-        "grant_type" => "refresh_token",
-        "client_id" => client_id,
-        "refresh_token" => refresh_token
-      })
-    end
+    %{"refresh_token" => refresh_token} = exchange_code(client_id, authorize(conn, client_id))
+    refresh = &refresh_conn(&1, refresh_token)
 
     first_conn = refresh.(client_id)
     assert %{"access_token" => _, "refresh_token" => rotated_refresh_token} = first = json_response(first_conn, 200)
@@ -555,19 +537,23 @@ defmodule TuistWeb.Oauth.AuthorizationFlowTest do
     # Another client presenting the token gets nothing.
     assert %{"error" => "invalid_grant"} = json_response(refresh.(other_client_id), 400)
 
-    assert %{"access_token" => _} =
-             build_conn()
-             |> post(~p"/oauth2/token", %{
-               "grant_type" => "refresh_token",
-               "client_id" => client_id,
-               "refresh_token" => rotated_refresh_token
-             })
-             |> json_response(200)
+    assert %{"access_token" => _} = second = json_response(refresh_conn(client_id, rotated_refresh_token), 200)
+    assert %{"error" => "invalid_grant"} = json_response(refresh.(client_id), 400)
+    assert json_response(refresh_conn(client_id, rotated_refresh_token), 200) == second
 
     after_window = DateTime.add(DateTime.utc_now(), RefreshReplays.window_seconds() + 1, :second)
     stub(Tuist.Time, :utc_now, fn -> after_window end)
 
-    assert %{"error" => "invalid_grant"} = json_response(refresh.(client_id), 400)
+    assert %{"error" => "invalid_grant"} = json_response(refresh_conn(client_id, rotated_refresh_token), 400)
+  end
+
+  test "revocation ends replay before the retry window closes", %{conn: conn} do
+    client_id = register_client(conn)
+    %{"refresh_token" => original} = exchange_code(client_id, authorize(conn, client_id))
+    %{"refresh_token" => replacement} = json_response(refresh_conn(client_id, original), 200)
+    token = AccessTokens.get_by(refresh_token: replacement)
+    {:ok, _} = AccessTokens.revoke(token)
+    assert %{"error" => "invalid_grant"} = json_response(refresh_conn(client_id, original), 400)
   end
 
   test "concurrent refreshes of the same token return one pair", %{conn: conn} do

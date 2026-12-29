@@ -39,7 +39,7 @@ defmodule Tuist.Webhooks.Workers.DeliveryWorker do
   # over the body; surfacing it in the dashboard would let anyone with
   # read access replay the request to the receiver within the tolerance
   # window.
-  @redacted_request_headers ["Tuist-Signature"]
+  @redacted_request_headers ["tuist-signature"]
 
   # Customer-controlled response headers that may carry secrets — auth
   # tokens, session cookies, internal tracing IDs. Redacted before the
@@ -100,7 +100,7 @@ defmodule Tuist.Webhooks.Workers.DeliveryWorker do
 
     started_at = System.monotonic_time(:millisecond)
 
-    {result, response} =
+    response =
       case SSRFGuard.pin(endpoint.url) do
         {:ok, pinned_url, hostname} ->
           task =
@@ -109,6 +109,8 @@ defmodule Tuist.Webhooks.Workers.DeliveryWorker do
                 headers: headers,
                 body: body,
                 receive_timeout: @request_timeout_ms,
+                # The status acknowledges delivery, even if the body isn't valid JSON.
+                decode_body: false,
                 retry: false,
                 # SSRFGuard.pin/1 only validates the first hop. Following
                 # a 3xx would bypass the guard if the upstream redirects
@@ -122,30 +124,28 @@ defmodule Tuist.Webhooks.Workers.DeliveryWorker do
 
           # Killing the task stops the request; Finch discards a connection
           # whose caller died.
-          resp =
-            case Task.yield(task, @delivery_deadline_ms) || Task.shutdown(task, :brutal_kill) do
-              {:ok, resp} -> resp
-              nil -> {:error, %Req.TransportError{reason: :timeout}}
-            end
-
-          {classify(resp, attempt), resp}
+          case Task.yield(task, @delivery_deadline_ms) || Task.shutdown(task, :brutal_kill) do
+            {:ok, resp} -> resp
+            nil -> {:error, %Req.TransportError{reason: :timeout}}
+          end
 
         {:error, reason} ->
           # Reject before the request leaves the process — an account
           # owner can't point a webhook at localhost, RFC1918, link-local
           # metadata IPs, etc. The attempt is still recorded so the
           # dashboard surfaces *why* the delivery never happened.
-          {{:error, "blocked: #{reason}"}, {:error, reason}}
+          {:error, "blocked: #{reason}"}
       end
 
     duration_ms = System.monotonic_time(:millisecond) - started_at
+    result = classify(response, attempt)
 
     record_attempt(endpoint, %{
       event_id: event_id,
       event_type: event_type,
       attempt: attempt,
       request_body: body,
-      request_headers: headers_to_map(headers),
+      request_headers: headers,
       response: response,
       result: result,
       duration_ms: duration_ms
@@ -183,9 +183,9 @@ defmodule Tuist.Webhooks.Workers.DeliveryWorker do
       attempt: fields.attempt,
       status: if(result == :ok, do: "delivered", else: "failed"),
       request_body: fields.request_body,
-      request_headers: encode_headers(redact_request_headers(fields.request_headers)),
+      request_headers: encode_headers(fields.request_headers, @redacted_request_headers),
       response_status: response_status(response),
-      response_headers: encode_headers(redact_response_headers(response_headers_map(response))),
+      response_headers: encode_headers(response_headers(response), @sensitive_response_headers),
       response_body: response_body(response),
       error: error_message(result),
       duration_ms: fields.duration_ms,
@@ -198,12 +198,8 @@ defmodule Tuist.Webhooks.Workers.DeliveryWorker do
   defp response_status({:ok, %Req.Response{status: status}}), do: status
   defp response_status(_), do: 0
 
-  defp response_headers_map({:ok, %Req.Response{headers: headers}}) when is_map(headers), do: headers
-
-  defp response_headers_map({:ok, %Req.Response{headers: headers}}) when is_list(headers),
-    do: Map.new(headers, fn {k, v} -> {k, v} end)
-
-  defp response_headers_map(_), do: %{}
+  defp response_headers({:ok, %Req.Response{headers: headers}}), do: headers
+  defp response_headers(_), do: %{}
 
   defp response_body({:ok, %Req.Response{body: body}}) when is_binary(body), do: truncate(body)
   defp response_body({:ok, %Req.Response{body: body}}), do: body |> inspect() |> truncate()
@@ -214,9 +210,15 @@ defmodule Tuist.Webhooks.Workers.DeliveryWorker do
   defp error_message({:error, reason}), do: inspect(reason)
   defp error_message(:ok), do: ""
 
-  defp encode_headers(headers) when headers == %{}, do: ""
-  defp encode_headers(headers) when is_map(headers), do: JSON.encode!(headers)
-  defp encode_headers(_), do: ""
+  defp encode_headers(headers, _) when headers in [%{}, []], do: ""
+
+  defp encode_headers(headers, sensitive) do
+    headers
+    |> Map.new(fn {key, value} ->
+      if String.downcase(key) in sensitive, do: {key, "[redacted]"}, else: {key, value}
+    end)
+    |> JSON.encode!()
+  end
 
   # Cap response bodies so a chatty upstream can't bloat the row. The
   # dashboard surfaces a "response truncated" hint when this kicks in.
@@ -225,24 +227,4 @@ defmodule Tuist.Webhooks.Workers.DeliveryWorker do
     do: binary_part(binary, 0, @max_response_body_bytes)
 
   defp truncate(binary), do: binary
-
-  defp headers_to_map(headers) do
-    Enum.reduce(headers, %{}, fn {key, value}, acc ->
-      Map.update(acc, key, value, fn existing -> "#{existing}, #{value}" end)
-    end)
-  end
-
-  defp redact_request_headers(headers) when is_map(headers) do
-    Map.new(headers, fn {key, value} ->
-      if key in @redacted_request_headers, do: {key, "[redacted]"}, else: {key, value}
-    end)
-  end
-
-  defp redact_response_headers(headers) when is_map(headers) do
-    Map.new(headers, fn {key, value} ->
-      if String.downcase(to_string(key)) in @sensitive_response_headers,
-        do: {key, "[redacted]"},
-        else: {key, value}
-    end)
-  end
 end

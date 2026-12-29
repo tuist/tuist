@@ -701,6 +701,19 @@ defmodule Tuist.Builds.Workers.ProcessBuildWorkerTest do
       %{build_id: UUIDv7.generate(), ahead: NaiveDateTime.add(NaiveDateTime.utc_now(), 3, :second)}
     end
 
+    test "a late download failure cannot replace a parsed result", %{
+      account: account,
+      project: project,
+      build_id: build_id
+    } do
+      process_successfully(build_id, account, project)
+      Build.Buffer.flush()
+      expect(Tuist.Storage, :download_to_file, fn _, _, _ -> {:error, :timeout} end)
+
+      assert {:error, :timeout} = ProcessBuildWorker.perform(oban_job(job_args(build_id, account.id, project.id), 3, 3))
+      assert %{status: "success", duration: 1200} = merged_build(build_id, project)
+    end
+
     test "the processed row wins", %{account: account, project: project, build_id: build_id, ahead: ahead} do
       process_successfully(build_id, account, project)
 

@@ -97,8 +97,14 @@ defmodule TuistWeb.Oauth.TokenController do
           exchange = fn -> oauth_module().token(conn, CapturedTokenResponse) end
 
           case RefreshReplays.exchange("oauth", refresh_token, refresh_credential(request), exchange) do
-            {:ok, token_data} -> oauth_json(conn, token_data)
-            {:error, %Error{} = error} -> token_error(conn, error)
+            {:ok, token_data} ->
+              oauth_json(conn, token_data)
+
+            {:error, :invalid_refresh_token} ->
+              oauth_error(conn, "invalid_grant", "The refresh token is no longer valid.")
+
+            {:error, %Error{} = error} ->
+              token_error(conn, error)
           end
         else
           # `invalid_grant` makes clients sign in again through the browser,

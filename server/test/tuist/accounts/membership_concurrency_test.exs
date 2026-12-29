@@ -123,13 +123,10 @@ defmodule Tuist.Accounts.MembershipConcurrencyTest do
       # Holds the claim once it has the owner's row, before it deletes the invitation.
       hold_token = fn -> Repo.one!(from(t in UserToken, where: t.id == ^token.id, lock: "FOR UPDATE")) end
 
-      resend = fn ->
-        assert_raise Ecto.StaleEntryError, fn ->
-          Accounts.resend_invitation(invitation, %{url: & &1, inviter: owner})
-        end
-      end
+      resend = fn -> Accounts.resend_invitation(invitation, %{url: & &1, inviter: owner}) end
 
-      assert [{:ok, _}, %Ecto.StaleEntryError{}] = DatabaseRace.run(hold_token, [claim, resend])
+      assert [{:ok, _}, {:error, %Ecto.Changeset{errors: [token: _]}}] = DatabaseRace.run(hold_token, [claim, resend])
+      assert {:error, :not_found} = Accounts.get_invitation_by_token(invitation.token)
     end)
   end
 

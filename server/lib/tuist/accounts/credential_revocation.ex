@@ -41,11 +41,11 @@ defmodule Tuist.Accounts.CredentialRevocation do
     session_tokens = Repo.all(from(t in UserToken, where: t.context == "session", select: t.token))
 
     counts = %{
-      accounts: count(Repo.update_all(from(a in Account), set: [credentials_revoked_at: now])),
-      users: count(Repo.update_all(from(u in "users"), set: [credentials_revoked_at: now])),
+      accounts: count(advance_cutoff(Account, now)),
+      users: count(advance_cutoff("users", now)),
       browser_tokens: count(Repo.delete_all(UserToken)),
       refresh_tokens: count(Repo.delete_all("guardian_tokens")),
-      oauth_tokens: count(Repo.update_all(unrevoked_oauth_tokens(), set: oauth_revocation(now))),
+      oauth_tokens: revoke_oauth_tokens(Boruta.Ecto.Token, now),
       device_codes: count(Repo.delete_all(DeviceCode)),
       agent_credentials:
         count(Repo.update_all(from(c in AgentAuthCredential, where: is_nil(c.revoked_at)), set: [revoked_at: now])),
@@ -89,12 +89,25 @@ defmodule Tuist.Accounts.CredentialRevocation do
   """
   def revoke_account_credentials(account_id, revoked_at) do
     project_ids = from(p in "projects", where: p.account_id == ^account_id, select: p.id)
-    Repo.update_all(from(a in Account, where: a.id == ^account_id), set: [credentials_revoked_at: revoked_at])
+    advance_cutoff(from(a in Account, where: a.id == ^account_id), revoked_at)
 
     %{
       account_tokens: count(Repo.delete_all(from(t in AccountToken, where: t.account_id == ^account_id))),
       project_tokens: count(Repo.delete_all(from(t in ProjectToken, where: t.project_id in subquery(project_ids))))
     }
+  end
+
+  # An earlier revocation can finish later, and a mailbox claim deliberately
+  # uses the previous second. Neither may restore an already revoked grant.
+  def advance_cutoff(query, at) do
+    Repo.update_all(
+      from(s in query,
+        update: [
+          set: [credentials_revoked_at: fragment("GREATEST(?, ?)", s.credentials_revoked_at, type(^at, :utc_datetime))]
+        ]
+      ),
+      []
+    )
   end
 
   # The same revocation a password reset performs, under the user row lock
@@ -115,13 +128,15 @@ defmodule Tuist.Accounts.CredentialRevocation do
     [:admin, :user, :viewer]
     |> Enum.flat_map(&Accounts.get_organization_members(organization, &1))
     |> Enum.uniq_by(& &1.id)
+    |> Enum.sort_by(& &1.id)
   end
 
-  defp unrevoked_oauth_tokens do
-    from(t in Boruta.Ecto.Token, where: is_nil(t.revoked_at) or is_nil(t.refresh_token_revoked_at))
+  def revoke_oauth_tokens(query, now) do
+    query
+    |> where([t], is_nil(t.revoked_at) or is_nil(t.refresh_token_revoked_at))
+    |> Repo.update_all(set: [revoked_at: now, refresh_token_revoked_at: now])
+    |> count()
   end
-
-  defp oauth_revocation(now), do: [revoked_at: now, refresh_token_revoked_at: now]
 
   # A connected LiveView keeps its user in assigns and never looks the session
   # up again, so deleting the rows alone leaves it working. Published to the

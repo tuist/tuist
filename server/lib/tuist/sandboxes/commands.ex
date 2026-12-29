@@ -573,12 +573,12 @@ defmodule Tuist.Sandboxes.Commands do
             |> then(&step(:watch, fn -> Oban.insert(&1) end))
         end
 
-        {:ok, step(:record, fn -> with_read(held, command, read) end)}
+        step(:record, fn -> with_read(held, command, read) end)
 
       {:error, reason} ->
         # A delete of the sandbox that made the start fail may have removed
         # the command with it (StaleEntryError, production, 2026-12-24).
-        Repo.delete!(command, allow_stale: true)
+        Repo.delete_all(from(c in SandboxCommand, where: c.id == ^command.id and c.sandbox_id == ^sandbox.id))
         # A start that failed does not begin a session, but it leaves one
         # that was already leased alone.
         release_if_idle(sandbox, lease: sandbox.residency_work_id == @residency)
@@ -623,11 +623,12 @@ defmodule Tuist.Sandboxes.Commands do
   defp inline_wait(%{wait_seconds: wait}) when is_integer(wait) and wait > 0, do: min(wait, @max_collect_seconds)
   defp inline_wait(_params), do: nil
 
-  defp with_read(_sandbox, command, nil), do: serialize(command)
+  defp with_read(_sandbox, command, nil), do: {:ok, serialize(command)}
 
   defp with_read(sandbox, command, read) do
-    command = record(sandbox, command, read.status, read.exit_code)
-    Map.merge(serialize(command), Map.drop(read, [:status, :exit_code]))
+    with %SandboxCommand{} = updated <- record(sandbox, command, read.status, read.exit_code) do
+      {:ok, Map.merge(serialize(updated), Map.drop(read, [:status, :exit_code]))}
+    end
   end
 
   # A timeout the caller gave is also enforced in the guest: a watchdog in a
@@ -796,13 +797,15 @@ defmodule Tuist.Sandboxes.Commands do
       {:ok, result} ->
         case parse(result, stdout_offset, stderr_offset) do
           {:ok, read} ->
-            command = record(sandbox, command, read.status, read.exit_code)
-            {:ok, Map.merge(serialize(command), Map.drop(read, [:status, :exit_code]))}
+            with_read(sandbox, command, read)
 
           {:error, :not_found} ->
             # The guest lost the directory, such as a sandbox created again.
-            command = record(sandbox, command, :lost, nil)
-            {:ok, Map.merge(serialize(command), empty_read(stdout_offset, stderr_offset))}
+            with_read(
+              sandbox,
+              command,
+              Map.merge(empty_read(stdout_offset, stderr_offset), %{status: :lost, exit_code: nil})
+            )
 
           {:error, reason} ->
             {:error, reason}
@@ -950,7 +953,7 @@ defmodule Tuist.Sandboxes.Commands do
       now = DateTime.utc_now(:second)
 
       # A watcher may have already recorded the exit while cancellation ran.
-      Repo.update_all(from(c in SandboxCommand, where: c.id == ^command.id and c.status == :running),
+      Repo.update_all(running_command(sandbox, command),
         set: [status: :cancelled, finished_at: now, updated_at: now]
       )
     end)
@@ -998,7 +1001,7 @@ defmodule Tuist.Sandboxes.Commands do
   def record(sandbox, %SandboxCommand{status: :running} = command, status, exit_code) when status != :running do
     now = DateTime.utc_now(:second)
 
-    query = from(c in SandboxCommand, where: c.id == ^command.id and c.status == :running, select: c)
+    query = select(running_command(sandbox, command), [c], c)
 
     # The watcher and a reader can both see the same exit with a stale running row.
     case Repo.update_all(query, set: [status: status, exit_code: exit_code, finished_at: now, updated_at: now]) do
@@ -1007,11 +1010,15 @@ defmodule Tuist.Sandboxes.Commands do
         updated
 
       {0, []} ->
-        Repo.get!(SandboxCommand, command.id)
+        with {:ok, current} <- get(sandbox, command.id), do: current
     end
   end
 
   def record(_sandbox, command, _status, _exit_code), do: command
+
+  defp running_command(sandbox, command) do
+    from(c in SandboxCommand, where: c.id == ^command.id and c.sandbox_id == ^sandbox.id and c.status == :running)
+  end
 
   # A Mac's release only renews the session's lease, which nothing reading
   # the command waits for, so it runs after the reply: under database load

@@ -1062,6 +1062,18 @@ defmodule Tuist.SandboxesTest do
       assert {:ok, %Sandbox{}} = Sandboxes.delete(sandbox)
     end
 
+    test "a delete after placement stops the boot before the node receives create" do
+      account = account_fixture()
+
+      expect(Capacity, :place, fn sandbox ->
+        assert {:ok, _} = Sandboxes.delete(sandbox)
+        {:ok, "node-a"}
+      end)
+
+      reject(&Nodes.call/4)
+      assert {:error, :deleted} = Sandboxes.create_sandbox(account, %{})
+    end
+
     test "a create its node failed because the sandbox was deleted meanwhile answers deleted and leaves the delete alone" do
       account = account_fixture()
 

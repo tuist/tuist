@@ -29,7 +29,7 @@ defmodule Tuist.Runners.Workers.WebhookRedeliveryWorker do
   GitHub does support a server-side `status=failure` filter, but
   using it breaks GUID-based dedup: a successful redelivery from a
   previous cycle has `status="OK"` and gets filtered out, so the
-  dedup check `Enum.any?(attempts, &succeeded?/1)` never sees it
+  recovery worker never sees it
   and we'd re-redeliver the same GUID until it aged out. GitHub's
   documented pattern fetches all and groups locally for exactly
   this reason.
@@ -78,17 +78,14 @@ defmodule Tuist.Runners.Workers.WebhookRedeliveryWorker do
   end
 
   defp redeliver_for_app(%{credentials: creds, api_url: api_url} = app, threshold) do
-    threshold
-    |> list_deliveries_since(creds, api_url, Map.get(app, :client_url))
-    |> Enum.filter(&workflow_job?/1)
-    |> Enum.group_by(& &1.guid)
-    |> Enum.count(fn {guid, attempts} ->
-      redeliver_if_unrecovered(guid, attempts, creds, api_url)
-    end)
-  end
+    opts = [credentials: creds, api_url: api_url, client_url: Map.get(app, :client_url)]
 
-  defp list_deliveries_since(threshold, creds, api_url, client_url) do
-    fetch_pages(threshold, [credentials: creds, api_url: api_url, client_url: client_url], [])
+    threshold
+    |> fetch_pages(opts, %{})
+    |> Enum.count(fn
+      {_, :delivered} -> false
+      {_, {:failed, latest}} -> redeliver(latest, creds, api_url)
+    end)
   end
 
   defp fetch_pages(threshold, opts, acc) do
@@ -97,8 +94,12 @@ defmodule Tuist.Runners.Workers.WebhookRedeliveryWorker do
         # Pages are ordered newest-first. Stop as soon as a page's
         # last entry is older than `threshold` — every subsequent
         # page is older still.
-        in_window = Enum.filter(deliveries, &within_window?(&1, threshold))
-        acc = acc ++ in_window
+        acc =
+          for %{event: "workflow_job", delivered_at: %DateTime{} = at} = delivery <- deliveries,
+              not DateTime.before?(at, threshold),
+              reduce: acc do
+            states -> Map.put(states, delivery.guid, transition(states[delivery.guid], delivery))
+          end
 
         if next_url == nil or has_pre_threshold?(deliveries, threshold) do
           acc
@@ -111,76 +112,47 @@ defmodule Tuist.Runners.Workers.WebhookRedeliveryWorker do
           reason: inspect(reason)
         )
 
-        acc
+        # A missing page could contain a successful attempt for any GUID.
+        %{}
     end
   end
-
-  defp within_window?(%{delivered_at: %DateTime{} = at}, threshold), do: DateTime.compare(at, threshold) != :lt
-
-  defp within_window?(_, _), do: false
 
   defp has_pre_threshold?(deliveries, threshold) do
-    Enum.any?(deliveries, fn d ->
-      case d do
-        %{delivered_at: %DateTime{} = at} -> DateTime.before?(at, threshold)
-        _ -> false
-      end
+    Enum.any?(deliveries, fn
+      %{delivered_at: %DateTime{} = at} -> DateTime.before?(at, threshold)
+      _ -> false
     end)
   end
 
-  defp workflow_job?(%{event: "workflow_job"}), do: true
-  defp workflow_job?(_), do: false
+  # A success is terminal, regardless of page or attempt order.
+  defp transition(:delivered, _), do: :delivered
+  defp transition(_, %{status: "OK"}), do: :delivered
+  defp transition(_, %{status_code: code}) when code in 200..299, do: :delivered
+  defp transition(nil, delivery), do: {:failed, delivery}
 
-  # GitHub's documented dedup: if ANY attempt for this GUID
-  # succeeded (status="OK" / 2xx), we're done — that's our
-  # redelivery from a previous cycle landing. Otherwise, the
-  # most-recent failed attempt is the one to redeliver from.
-  defp redeliver_if_unrecovered(_guid, attempts, creds, api_url) do
-    cond do
-      Enum.any?(attempts, &succeeded?/1) ->
-        false
+  defp transition({:failed, latest} = state, delivery) do
+    if DateTime.after?(delivery.delivered_at, latest.delivered_at), do: {:failed, delivery}, else: state
+  end
 
-      latest = pick_latest(attempts) ->
-        case GitHubClient.redeliver_app_hook_delivery(latest.id, credentials: creds, api_url: api_url) do
-          :ok ->
-            Logger.warning("runners: redelivered failed webhook",
-              delivery_id: latest.id,
-              action: latest.action,
-              installation_id: latest.installation_id
-            )
+  defp redeliver(latest, creds, api_url) do
+    case GitHubClient.redeliver_app_hook_delivery(latest.id, credentials: creds, api_url: api_url) do
+      :ok ->
+        Logger.warning("runners: redelivered failed webhook",
+          delivery_id: latest.id,
+          action: latest.action,
+          installation_id: latest.installation_id
+        )
 
-            :telemetry.execute(
-              Telemetry.event_name_recovery(),
-              %{count: 1},
-              %{kind: "redelivered"}
-            )
+        :telemetry.execute(Telemetry.event_name_recovery(), %{count: 1}, %{kind: "redelivered"})
+        true
 
-            true
+      {:error, reason} ->
+        Logger.warning("runners: redelivery request failed; will retry next tick",
+          delivery_id: latest.id,
+          reason: inspect(reason)
+        )
 
-          {:error, reason} ->
-            Logger.warning("runners: redelivery request failed; will retry next tick",
-              delivery_id: latest.id,
-              reason: inspect(reason)
-            )
-
-            false
-        end
-
-      true ->
         false
     end
-  end
-
-  defp succeeded?(%{status_code: code}) when is_integer(code) and code in 200..299, do: true
-  defp succeeded?(%{status: "OK"}), do: true
-  defp succeeded?(_), do: false
-
-  defp pick_latest([]), do: nil
-
-  defp pick_latest(attempts) do
-    Enum.max_by(attempts, fn
-      %{delivered_at: %DateTime{} = at} -> DateTime.to_unix(at, :microsecond)
-      _ -> 0
-    end)
   end
 end

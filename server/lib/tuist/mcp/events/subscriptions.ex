@@ -178,9 +178,10 @@ defmodule Tuist.MCP.Events.Subscriptions do
   defp subscription_available?(user_id, id) do
     now = DateTime.utc_now()
 
-    Repo.exists?(from s in Subscription, where: s.id == ^id) or
-      Repo.aggregate(from(s in Subscription, where: s.user_id == ^user_id and s.refresh_before > ^now), :count, :id) <
-        @maximum_subscriptions_per_user
+    # Replacing a live subscription costs no slot. An expired row awaiting
+    # pruning competes for capacity just like a new subscription.
+    active_others = from s in Subscription, where: s.user_id == ^user_id and s.refresh_before > ^now and s.id != ^id
+    Repo.aggregate(active_others, :count, :id) < @maximum_subscriptions_per_user
   end
 
   defp verify_endpoint(_user_id, url, secret, id, :legacy), do: Callback.verify(url, secret, id)

@@ -737,9 +737,9 @@ defmodule Tuist.Snapshots do
     {queue_us, result} =
       :timer.tc(fn ->
         if missing == [] do
-          Repo.transaction(fn ->
-            {:ok, build} = build |> Build.state_changeset(%{state: "processing"}) |> Repo.update()
-            {:ok, _job} = %{build_id: build.id} |> ProcessBuildWorker.new() |> Oban.insert()
+          transition(build, "uploading", fn build ->
+            build = build |> Build.state_changeset(%{state: "processing"}) |> Repo.update!()
+            %{build_id: build.id} |> ProcessBuildWorker.new() |> Oban.insert!()
             build
           end)
         else
@@ -878,7 +878,8 @@ defmodule Tuist.Snapshots do
 
     now = DateTime.truncate(DateTime.utc_now(), :second)
 
-    fn ->
+    build
+    |> transition("processing", fn build ->
       write_comparisons(compared, now)
 
       Repo.delete_all(from(i in Image, where: i.id in ^Enum.map(placeholders, & &1.id)))
@@ -958,8 +959,7 @@ defmodule Tuist.Snapshots do
         do: %{build_id: build.id} |> SyncRackWorker.new() |> Oban.insert!()
 
       build
-    end
-    |> Repo.transaction()
+    end)
     |> tap(fn {:ok, build} -> refresh_commit(project, build.git_commit_sha) end)
   end
 
@@ -1177,44 +1177,64 @@ defmodule Tuist.Snapshots do
     cutoff = now |> DateTime.add(-stalled_after_seconds(), :second) |> DateTime.truncate(:second)
     worker = inspect(ProcessBuildWorker)
 
+    # Lock both rows so a heartbeat, a new attempt or another recovery cannot
+    # invalidate the decision between selecting the job and updating it.
     stalled =
-      Repo.all(
-        from(j in Oban.Job,
-          join: b in Build,
-          on: fragment("? ->> 'build_id'", j.args) == fragment("?::text", b.id),
-          where:
-            j.worker == ^worker and j.state == "executing" and j.attempted_at < ^cutoff and
-              b.state == "processing" and b.updated_at < ^cutoff,
-          select: {j, b}
-        )
+      from(j in Oban.Job,
+        join: b in Build,
+        on: fragment("? ->> 'build_id'", j.args) == fragment("?::text", b.id),
+        where:
+          j.worker == ^worker and j.state == "executing" and j.attempted_at < ^cutoff and
+            b.state == "processing" and b.updated_at < ^cutoff,
+        select: {j, b},
+        lock: "FOR UPDATE SKIP LOCKED"
       )
 
-    Enum.each(stalled, fn {job, build} -> recover_stalled_build(job, build, now) end)
-    length(stalled)
+    {:ok, recovered} =
+      Repo.transaction(fn ->
+        for {job, build} <- Repo.all(stalled), do: recover_stalled_build(job, build, now)
+      end)
+
+    for %Build{} = failed <- recovered, do: refresh_commit(Repo.preload(failed, :project).project, failed.git_commit_sha)
+    length(recovered)
   end
 
   # Two minutes: three missed beats, plus room for a slow write.
   defp stalled_after_seconds, do: div(ProcessBuildWorker.heartbeat_interval(), 1000) * 4
 
   defp recover_stalled_build(job, build, now) do
-    executing = from(j in Oban.Job, where: j.id == ^job.id and j.state == "executing")
+    executing = from(j in Oban.Job, where: j.id == ^job.id)
 
     if job.attempt < job.max_attempts do
       Logger.warning("Requeuing the stalled comparison of snapshot build #{build.id}")
       Repo.update_all(executing, set: [state: "available", scheduled_at: now])
+      :requeued
     else
       Logger.warning("Failing snapshot build #{build.id}: its last comparison attempt stalled")
-
-      {count, _} = Repo.update_all(executing, set: [state: "discarded", discarded_at: now])
-      if count == 1, do: mark_failed(build)
+      Repo.update_all(executing, set: [state: "discarded", discarded_at: now])
+      fail_build(build)
     end
   end
 
   def mark_failed(%Build{} = build) do
-    with {:ok, build} <- build |> Build.state_changeset(%{state: "failed"}) |> Repo.update() do
+    build
+    |> transition("processing", &fail_build/1)
+    |> tap(fn {:ok, build} ->
       refresh_commit(Repo.preload(build, :project).project, build.git_commit_sha)
-      {:ok, build}
-    end
+    end)
+  end
+
+  defp fail_build(build), do: build |> Build.state_changeset(%{state: "failed"}) |> Repo.update!()
+
+  # uploading -> processing -> processed | failed. Check after storage and diff work,
+  # before writing any images or jobs: a competing attempt may have finished first.
+  defp transition(build, expected, apply_transition) do
+    Repo.transaction(fn ->
+      case Repo.one!(from(b in Build, where: b.id == ^build.id, lock: "FOR UPDATE")) do
+        %Build{state: ^expected} = current -> apply_transition.(%{current | project: build.project})
+        current -> current
+      end
+    end)
   end
 
   defp compare_image(_project, _build, image, nil), do: {image, %{status: "added"}}

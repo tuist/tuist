@@ -131,17 +131,16 @@ defmodule Tuist.Alerts.Workers.AlertWorkerTest do
         )
 
       stub(Alerts, :measure, fn _alert_rule -> {:triggered, %{current: 1200.0, previous: 1000.0, deviation: 20.0}} end)
-      expect(Client, :post_to_webhook, fn _url, _blocks -> {:error, "Unexpected status code: 503"} end)
-      expect(Client, :post_to_webhook, fn _url, _blocks -> :ok end)
-      job = %Oban.Job{args: %{"alert_rule_id" => alert_rule.id}}
+      job = %Oban.Job{args: %{"alert_rule_id" => alert_rule.id}, max_attempts: 3}
 
-      # When
-      assert {:error, _reason} = AlertWorker.perform(job)
-      assert Repo.all(Alerts.Alert) == []
-      result = AlertWorker.perform(job)
+      for {status, attempt} <- [{429, 1}, {503, 2}] do
+        expect(Req, :post, fn _, _ -> {:ok, %Req.Response{status: status}} end)
+        assert {:error, _} = AlertWorker.perform(%{job | attempt: attempt})
+        assert Repo.all(Alerts.Alert) == []
+      end
 
-      # Then
-      assert result == :ok
+      expect(Req, :post, fn _, _ -> {:ok, %Req.Response{status: 200}} end)
+      assert :ok = AlertWorker.perform(%{job | attempt: 3})
       assert [_delivered] = Repo.all(Alerts.Alert)
     end
 

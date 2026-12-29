@@ -719,7 +719,7 @@ defmodule TuistWeb.AuthController do
 
     # Codes from the standard device flow are approved by typing their user
     # code at /auth/device, never through this link.
-    if device_code.authenticated or not is_nil(device_code.user_code) or Accounts.device_code_expired?(device_code) do
+    if Accounts.device_code_state(device_code) != :pending or not is_nil(device_code.user_code) do
       render_device_code_unavailable(conn)
     else
       conn

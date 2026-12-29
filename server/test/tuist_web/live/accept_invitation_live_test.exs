@@ -64,6 +64,7 @@ defmodule TuistWeb.AcceptInvitationLiveTest do
       html = lv |> element("button", "Accept invitation") |> render_click()
 
       assert html =~ "Invitation accepted!"
+      assert render_hook(lv, "decline_invitation", %{}) =~ "Invitation accepted!"
       assert Accounts.organization_user?(invitee, organization)
       assert {:error, :not_found} = Accounts.get_invitation_by_token(invitation.token)
     end
@@ -221,6 +222,7 @@ defmodule TuistWeb.AcceptInvitationLiveTest do
       html = lv |> element("button", "Decline") |> render_click()
 
       assert html =~ "Invitation rejected"
+      assert render_hook(lv, "accept_invitation", %{}) =~ "Invitation rejected"
       refute Accounts.organization_user?(invitee, organization)
       assert {:error, :not_found} = Accounts.get_invitation_by_token(invitation.token)
     end

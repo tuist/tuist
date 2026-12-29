@@ -163,6 +163,30 @@ defmodule Tuist.Tests.Workers.IngestTestReportWorkerTest do
     assert {:ok, %{status: "success"}} = Tests.get_test(attrs.id)
   end
 
+  test "a decoded report that fails validation is not retried", %{project: project, user: user, objects: objects} do
+    attrs = attrs(project, user, %{status: "invalid"})
+    assert :ok = IngestTestReportWorker.accept(project, attrs)
+    assert {:cancel, :invalid_report} = perform_job(IngestTestReportWorker, job_args(attrs.id))
+    assert Agent.get(objects, & &1) == %{}
+    assert {:error, :not_found} = Tests.get_test(attrs.id)
+  end
+
+  test "cleanup failure on the last attempt does not fail a written run", %{project: project, user: user} do
+    attrs = attrs(project, user, %{coverage: %{tool: "cover", files: []}})
+    processing = %{"test_run_id" => attrs.id, "project_id" => project.id, "account_id" => user.account.id}
+    assert :ok = IngestTestReportWorker.accept(project, attrs, failed_processing: processing)
+    assert %{written_at: nil} = receipt(project, attrs.id)
+    [job] = all_enqueued(worker: IngestTestReportWorker)
+    expect(Storage, :delete_object, fn _, _ -> raise "cleanup failed" end)
+
+    assert_raise RuntimeError, "cleanup failed", fn ->
+      perform_job(IngestTestReportWorker, job.args, meta: job.meta, attempt: 10, max_attempts: 10)
+    end
+
+    assert {:ok, %{status: "success", duration: 1000}} = Tests.get_test(attrs.id)
+    assert %{written_at: %DateTime{}} = receipt(project, attrs.id)
+  end
+
   test "a processed run whose report can't be written is marked failed_processing", %{
     project: project,
     user: user,

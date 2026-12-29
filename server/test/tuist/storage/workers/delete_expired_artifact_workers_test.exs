@@ -26,6 +26,40 @@ defmodule Tuist.Storage.Workers.DeleteExpiredArtifactWorkersTest do
   alias Tuist.Tests
 
   describe "perform/1" do
+    test "a shared icon expires with the last build, even across deletion retries" do
+      project = project_fixture()
+      preview = preview_fixture(project: project)
+      old = app_build_fixture(preview: preview, inserted_at: DateTime.add(DateTime.utc_now(), -40, :day))
+      recent = app_build_fixture(preview: preview, type: :apk, inserted_at: DateTime.add(DateTime.utc_now(), -20, :day))
+      scope = %{account_handle: project.account.name, project_handle: project.name}
+      icon = AppBuilds.icon_storage_key(Map.put(scope, :preview_id, preview.id))
+      archive = AppBuilds.storage_key(Map.put(scope, :app_build, old))
+      apk = AppBuilds.storage_key(Map.put(scope, :app_build, recent))
+
+      for {days, keys, result} <- [
+            {30, [archive], {:error, :timeout}},
+            {30, [archive], :ok},
+            {10, [apk, icon], :ok},
+            {10, [], :ok}
+          ] do
+        stub(Environment, :artifact_retention_days, fn -> %{app_previews: days} end)
+
+        stub(Storage, :delete_objects, fn actual, _, _ ->
+          send(self(), {:deleted, actual})
+          result
+        end)
+
+        assert ^result =
+                 perform_job(DeleteExpiredPreviewArtifactsWorker, %{
+                   "account_id" => project.account.id,
+                   "self_hosted" => true
+                 })
+
+        assert_received {:deleted, actual}
+        assert Enum.sort(actual) == Enum.sort(keys)
+      end
+    end
+
     test "the preview worker uses an explicit retention window" do
       project = project_fixture()
       account = project.account

@@ -69,7 +69,7 @@ defmodule Tuist.Runners.Claims do
 
   Recovery: `list_stale/1` returns `claimed` claims older than the
   threshold WITHOUT deleting them; the stale-claims worker calls
-  `release/2` per row, which deletes the claim and re-queues the
+  `release_stale/2` per row, which deletes the claim and re-queues the
   lifecycle row atomically.
   """
 
@@ -482,10 +482,19 @@ defmodule Tuist.Runners.Claims do
   is gone or its `claimed_at` has moved on.
   """
   def release(workflow_job_id, %DateTime{} = claimed_at, reason \\ "unspecified") when is_integer(workflow_job_id) do
+    release_matching(Claim, workflow_job_id, claimed_at, reason)
+  end
+
+  @doc "Reaps a stalled mint only if it has not started running since the scan."
+  def release_stale(workflow_job_id, %DateTime{} = claimed_at) do
+    release_matching(from(c in Claim, where: c.lifecycle_state == "claimed"), workflow_job_id, claimed_at, "stale_claim")
+  end
+
+  defp release_matching(query, workflow_job_id, claimed_at, reason) do
     {:ok, outcome} =
       Repo.transaction(fn ->
         {count, _} =
-          Repo.delete_all(from(c in Claim, where: c.workflow_job_id == ^workflow_job_id and c.claimed_at == ^claimed_at))
+          Repo.delete_all(from(c in query, where: c.workflow_job_id == ^workflow_job_id and c.claimed_at == ^claimed_at))
 
         # The lifecycle row re-queues in the same transaction as the
         # claim delete, so claim and row state cannot diverge across
@@ -804,7 +813,7 @@ defmodule Tuist.Runners.Claims do
   @doc """
   Returns claims still in `lifecycle_state = 'claimed'` and older
   than `threshold` without deleting them. The stale-claims worker
-  recovers row-by-row via `release/2` with the `claimed_at` handle —
+  recovers row-by-row via `release_stale/2` with the `claimed_at` handle —
   each release deletes the claim and re-queues the lifecycle row in
   one transaction, so a partial recovery cannot strand a job.
 

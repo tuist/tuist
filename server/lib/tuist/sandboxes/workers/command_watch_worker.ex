@@ -8,7 +8,7 @@ defmodule Tuist.Sandboxes.Workers.CommandWatchWorker do
   use Oban.Worker,
     queue: :default,
     max_attempts: 5,
-    unique: [keys: [:command_id], states: [:available, :scheduled], period: :infinity]
+    unique: [keys: [:sandbox_id, :command_id], states: [:available, :scheduled], period: :infinity]
 
   alias Tuist.Repo
   alias Tuist.Sandboxes
@@ -31,7 +31,8 @@ defmodule Tuist.Sandboxes.Workers.CommandWatchWorker do
   # args, because `Sandboxes.extend/2` moves it.
   @impl Oban.Worker
   def perform(%Oban.Job{args: %{"sandbox_id" => sandbox_id, "command_id" => id}}) do
-    with %SandboxCommand{status: :running} = command <- Repo.get(SandboxCommand, id),
+    with %SandboxCommand{status: :running, background: false} = command <-
+           Repo.get_by(SandboxCommand, id: id, sandbox_id: sandbox_id),
          %Sandbox{} = sandbox <- Sandboxes.get_sandbox_by_id(sandbox_id) do
       if sandbox.state == :running do
         check(sandbox, command, DateTime.to_unix(command.deadline_at, :millisecond))

@@ -1446,7 +1446,7 @@ defmodule Tuist.Sandboxes.Capacity do
   archived (`Tuist.Sandboxes.Archives.make_node_room/1`), so a retry finds
   room once the upload completes. Returns `{:error, :no_node}` when no
   connected node has the template and `{:error, :no_capacity}` when none
-  has room.
+  has room. A reservation that loses to deletion returns `{:error, :deleted}`.
   """
   def place(%Sandbox{platform: :darwin} = sandbox), do: MacosCapacity.place(sandbox)
   def place(%Sandbox{} = sandbox), do: place(sandbox, fn _node -> true end)
@@ -1554,6 +1554,7 @@ defmodule Tuist.Sandboxes.Capacity do
 
     case others != [] && place_on(others, sandbox, prefer) do
       {:ok, node_name} -> {:ok, node_name}
+      {:error, :deleted} = deleted -> deleted
       _no_room when avoided != [] -> place_on(avoided, sandbox)
       no_room -> no_room
     end
@@ -1661,18 +1662,14 @@ defmodule Tuist.Sandboxes.Capacity do
       end)
     end
 
+    # Only a capacity refusal tries another strategy. Deletion ends placement.
     result =
-      with nil <- reserve_first(preferred, reserve),
-           nil <- grow_preferred(preferred, charge, reserve),
-           nil <- reserve_first(others, reserve) do
-        case place_by_reclaiming(ranked, charge, reserve) do
-          {:ok, node_name} ->
-            {:ok, node_name, :reclaimed}
-
-          {:error, :no_capacity} ->
-            with {:error, :no_capacity} <- place_by_growing(ranked, charge, reserve, prefer),
-                 do: spend_held_room(ranked, reserve, sandbox)
-        end
+      with {:error, :no_capacity} <- reserve_first(preferred, reserve),
+           {:error, :no_capacity} <- grow_preferred(preferred, charge, reserve),
+           {:error, :no_capacity} <- reserve_first(others, reserve),
+           {:error, :no_capacity} <- place_by_reclaiming(ranked, charge, reserve),
+           {:error, :no_capacity} <- place_by_growing(ranked, charge, reserve, prefer) do
+        spend_held_room(ranked, reserve, sandbox)
       end
 
     if prefer != [] do
@@ -1700,31 +1697,31 @@ defmodule Tuist.Sandboxes.Capacity do
   # sandboxes' resumes instead of being refused. Those resumes grow the
   # carve-out again, as they did before the hold.
   defp spend_held_room(ranked, reserve, %Sandbox{} = sandbox) do
-    case ranked |> Enum.map(&Map.put(&1, :spend_hold, true)) |> reserve_first(reserve) do
-      {:ok, node_name, _path} ->
-        Logger.info("sandboxes: a placement took room held for a resume", sandbox_id: sandbox.id, node: node_name)
-        {:ok, node_name, :held_room}
-
-      nil ->
-        {:error, :no_capacity}
+    with {:ok, node_name, _path} <- reserve_first(Enum.map(ranked, &Map.put(&1, :spend_hold, true)), reserve) do
+      Logger.info("sandboxes: a placement took room held for a resume", sandbox_id: sandbox.id, node: node_name)
+      {:ok, node_name, :held_room}
     end
   end
 
   defp reserve_first(nodes, reserve) do
-    case Enum.find(nodes, &(reserve.(&1) == :ok)) do
-      %{name: node_name} -> {:ok, node_name, :room}
-      nil -> nil
-    end
+    Enum.find_value(nodes, {:error, :no_capacity}, fn node ->
+      case reserve.(node) do
+        :ok -> {:ok, node.name, :room}
+        {:error, :deleted} = deleted -> deleted
+        _no_room -> nil
+      end
+    end)
   end
 
-  defp grow_preferred([], _charge, _reserve), do: nil
+  defp grow_preferred([], _charge, _reserve), do: {:error, :no_capacity}
 
   defp grow_preferred(preferred, charge, reserve) do
     with {:ok, grown} <- grow_somewhere(preferred, charge, wait_ms(:admission_grow_wait_ms), :reported),
          :ok <- reserve.(grown) do
       {:ok, grown.name, :grown}
     else
-      _no_room -> nil
+      {:error, :deleted} = deleted -> deleted
+      _no_room -> {:error, :no_capacity}
     end
   end
 
@@ -1736,8 +1733,9 @@ defmodule Tuist.Sandboxes.Capacity do
     with {:ok, node} <- most_reclaimable(ranked, charge),
          :ok <- reclaim(node, charge, settled_reclaimable(node.name)),
          :ok <- reserve.(node) do
-      {:ok, node.name}
+      {:ok, node.name, :reclaimed}
     else
+      {:error, :deleted} = deleted -> deleted
       _no_room -> {:error, :no_capacity}
     end
   end
@@ -1763,6 +1761,9 @@ defmodule Tuist.Sandboxes.Capacity do
     else
       :no_capacity when attempts > 1 and remaining > 0 ->
         place_by_growing(ranked, charge, reserve, prefer, deadline, attempts - 1)
+
+      {:error, :deleted} = deleted ->
+        deleted
 
       _no_room ->
         {:error, :no_capacity}
@@ -3359,8 +3360,17 @@ defmodule Tuist.Sandboxes.Capacity do
     end
   end
 
+  # A failed delete leaves an error row with its deletion request intact.
+  # Neither host type may reserve it while the delete waits for a retry.
+  def reservation_query(%Sandbox{id: id}) do
+    from(s in Sandbox, where: s.id == ^id and s.state != :deleted and is_nil(s.delete_requested_at))
+  end
+
   defp set_node(sandbox, node_name) do
-    sandbox |> Sandbox.update_changeset(%{node_name: node_name}) |> Repo.update!()
+    case Repo.update_all(reservation_query(sandbox), set: [node_name: node_name, updated_at: DateTime.utc_now(:second)]) do
+      {1, _} -> :ok
+      {0, _} -> Repo.rollback(:deleted)
+    end
   end
 
   # Housekeeping resumes (refreshing a checkpoint before archiving) pass

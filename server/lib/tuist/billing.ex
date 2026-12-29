@@ -1424,19 +1424,19 @@ defmodule Tuist.Billing do
   def on_invoice_payment_failed(invoice), do: PaymentFailedNotifications.enqueue(invoice)
 
   def on_subscription_change(subscription) do
-    case Accounts.get_account_from_customer_id(subscription.customer) do
-      {:error, :not_found} ->
-        # We had a race-condition that caused multiple customers to be created on Stripe
-        # for the same account. Because of that, we were getting webhooks for customers
-        # that we couldn't look up in our database. Until we sync the customers, we'll
-        # ignore the webhooks for those customers.
-        :ok
-
-      {:ok, account} ->
-        if prepaid_instalment_subscription?(subscription),
-          do: :ok,
-          else: on_subscription_change_for_account(subscription, account)
+    if !prepaid_instalment_subscription?(subscription) do
+      # Serialize deliveries even before the first subscription row exists.
+      # Commit the transition and its notification jobs together.
+      {:ok, :ok} =
+        Repo.transaction(fn ->
+          case Repo.one(from(a in Account, where: a.customer_id == ^subscription.customer, lock: "FOR UPDATE")) do
+            nil -> :ok
+            account -> on_subscription_change_for_account(subscription, account)
+          end
+        end)
     end
+
+    :ok
   end
 
   @doc """
@@ -1467,42 +1467,27 @@ defmodule Tuist.Billing do
   defp apply_subscription_change(subscription, account, current_subscription) do
     plan = get_plan(subscription)
 
-    trial_end = stripe_timestamp(subscription, :trial_end)
-    current_period_start = stripe_timestamp(subscription, :current_period_start)
-    current_period_end = stripe_timestamp(subscription, :current_period_end)
+    if plan == :none do
+      raise "Unable to determine plan from subscription items. Subscription ID: #{subscription.id}, Price IDs: #{inspect(Enum.map(subscription.items.data, & &1.price.id))}"
+    end
+
+    attrs = %{
+      plan: plan,
+      subscription_id: subscription.id,
+      account_id: account.id,
+      status: subscription.status,
+      default_payment_method: subscription.default_payment_method,
+      trial_end: stripe_timestamp(subscription, :trial_end),
+      cancel_at_period_end: Map.get(subscription, :cancel_at_period_end) || false,
+      current_period_start: stripe_timestamp(subscription, :current_period_start),
+      current_period_end: stripe_timestamp(subscription, :current_period_end)
+    }
 
     stored =
-      cond do
-        plan == :none ->
-          raise "Unable to determine plan from subscription items. Subscription ID: #{subscription.id}, Price IDs: #{inspect(Enum.map(subscription.items.data, & &1.price.id))}"
-
-        is_nil(current_subscription) ->
-          %Subscription{}
-          |> Subscription.create_changeset(%{
-            plan: plan,
-            subscription_id: subscription.id,
-            status: subscription.status,
-            account_id: account.id,
-            default_payment_method: subscription.default_payment_method,
-            trial_end: trial_end,
-            cancel_at_period_end: Map.get(subscription, :cancel_at_period_end, false) || false,
-            current_period_start: current_period_start,
-            current_period_end: current_period_end
-          })
-          |> Repo.insert!()
-
-        true ->
-          current_subscription
-          |> Subscription.update_changeset(%{
-            plan: plan,
-            status: subscription.status,
-            default_payment_method: subscription.default_payment_method,
-            trial_end: trial_end,
-            cancel_at_period_end: Map.get(subscription, :cancel_at_period_end, false) || false,
-            current_period_start: current_period_start,
-            current_period_end: current_period_end
-          })
-          |> Repo.update!()
+      if current_subscription do
+        Repo.update!(Subscription.update_changeset(current_subscription, attrs))
+      else
+        Repo.insert!(Subscription.create_changeset(%Subscription{}, attrs))
       end
 
     # Air starts with lower runner and macOS sandbox limits than the paid

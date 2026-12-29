@@ -47,6 +47,18 @@ defmodule Tuist.Projects.Workers.CleanProjectWorkerTest do
       assert received_paths == expected_paths
     end
 
+    test "a failed prefix leaves cleanup retryable without persisting store details", %{project: project} do
+      job = %Oban.Job{args: %{"project_id" => project.id}}
+
+      stub(Storage, :delete_all_objects, fn prefix, _ ->
+        if String.ends_with?(prefix, "/tests"), do: {:error, :provider_details}, else: :ok
+      end)
+
+      assert {:error, :incomplete_cleanup} = CleanProjectWorker.perform(job)
+      stub(Storage, :delete_all_objects, fn _, _ -> :ok end)
+      assert :ok = CleanProjectWorker.perform(job)
+    end
+
     test "returns :ok when the project doesn't exist" do
       # Given
       non_existent_project_id = UUIDv7.generate()

@@ -34,51 +34,25 @@ defmodule Tuist.AppBuilds do
   cases. A remote build's preview never matches: a shared build that joined it
   would be hidden with it.
   """
-  def find_or_create_preview(
-        %{
-          project_id: project_id,
-          bundle_identifier: bundle_identifier,
-          version: version,
-          git_commit_sha: git_commit_sha,
-          created_by_account_id: created_by_account_id,
-          display_name: display_name
-        } = attrs
-      ) do
+  def find_or_create_preview(%{project_id: project_id} = attrs) do
     track = Map.get(attrs, :track) || ""
-
     release_notes = normalize_release_notes(Map.get(attrs, :release_notes))
-    attrs = Map.put(attrs, :release_notes, release_notes)
+
+    identity =
+      attrs
+      |> Map.take([:display_name, :bundle_identifier, :created_by_account_id, :git_commit_sha, :version])
+      |> Enum.reject(fn {_, value} -> is_nil(value) end)
 
     preview =
       from(p in Preview, as: :preview)
-      |> where([p], p.project_id == ^project_id)
+      |> where([p], p.project_id == ^project_id and p.track == ^track)
+      |> where(^identity)
       |> query_hiding_remote_builds([])
-      |> then(&if(is_nil(display_name), do: &1, else: where(&1, [p], p.display_name == ^display_name)))
-      |> then(
-        &if(is_nil(bundle_identifier),
-          do: &1,
-          else: where(&1, [p], p.bundle_identifier == ^bundle_identifier)
-        )
-      )
-      |> then(
-        &if(is_nil(created_by_account_id),
-          do: &1,
-          else: where(&1, [p], p.created_by_account_id == ^created_by_account_id)
-        )
-      )
-      |> then(
-        &if(is_nil(git_commit_sha),
-          do: &1,
-          else: where(&1, [p], p.git_commit_sha == ^git_commit_sha)
-        )
-      )
-      |> then(&if(is_nil(version), do: &1, else: where(&1, [p], p.version == ^version)))
-      |> where([p], p.track == ^track)
       |> limit(1)
       |> Repo.one()
 
     if is_nil(preview) do
-      with {:ok, created} <- create_preview(Map.put(attrs, :track, track)) do
+      with {:ok, created} <- create_preview(Map.merge(attrs, %{track: track, release_notes: release_notes})) do
         {:ok, created, :created}
       end
     else
@@ -243,10 +217,30 @@ defmodule Tuist.AppBuilds do
     end)
   end
 
-  def mark_upload_completed(%AppBuild{upload_completed: true} = app_build), do: {:ok, app_build}
+  # Storage completes outside the transaction. Only the current upload can
+  # publish, and the build and its preview's platforms become visible together.
+  def mark_upload_completed(%AppBuild{} = upload) do
+    Repo.transaction(fn ->
+      current =
+        from(b in AppBuild,
+          where: b.id == ^upload.id and b.preview_id == ^upload.preview_id and b.type == ^upload.type,
+          where: b.inserted_at == ^upload.inserted_at and is_nil(b.artifact_storage_key),
+          lock: "FOR UPDATE"
+        )
 
-  def mark_upload_completed(%AppBuild{} = app_build) do
-    app_build |> Ecto.Changeset.change(upload_completed: true) |> Repo.update()
+      case Repo.one(current) do
+        nil ->
+          Repo.rollback(:stale_upload)
+
+        %{upload_completed: true} ->
+          :already_completed
+
+        build ->
+          completed = build |> Ecto.Changeset.change(upload_completed: true) |> Repo.update!()
+          preview = update_preview_with_app_build(build.preview_id, completed)
+          {:published, %{completed | preview: preview}}
+      end
+    end)
   end
 
   def update_preview_with_app_build(preview_id, app_build) do

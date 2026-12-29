@@ -38,40 +38,35 @@ defmodule Tuist.OAuth.TokenGenerator do
   # as `previous_token`. The previous values come from Boruta's own token
   # store, which holds only tokens this module generated, so their claims are
   # read without verifying again (the access token may have expired).
-  defp sso_claims(%Token{resource_owner: %ResourceOwner{extra_claims: %{"sso" => sso}}}, _user), do: %{"sso" => sso}
+  defp grant_claims(token, user) do
+    previous = previous_claims(token.previous_token || token.previous_code)
+    proof = sso_claims(token, user, previous)
+
+    # Rotation never advances the sign-in time past a credential revocation.
+    case previous do
+      %{"auth_time" => time} -> Map.put(proof, "auth_time", time)
+      %{"iat" => time} -> Map.put(proof, "auth_time", time)
+      _ -> proof
+    end
+  end
+
+  defp sso_claims(%Token{resource_owner: %ResourceOwner{extra_claims: %{"sso" => sso}}}, _user, _claims),
+    do: %{"sso" => sso}
 
   # `TuistWeb.Oauth.TokenController` refuses refreshes that
   # `Accounts.refresh_sso_claims/2` refuses before Boruta gets here. Should
   # the grace period end in between, the claims carry over unchanged so the
   # next refresh is refused rather than granted a new period.
-  defp sso_claims(%Token{previous_token: previous}, user) when is_binary(previous) do
-    claims = previous_claims(previous)
-
+  defp sso_claims(%Token{previous_token: previous}, user, claims) when is_binary(previous) do
     case Accounts.refresh_sso_claims(user, claims) do
       {:ok, sso_claims} -> sso_claims
       {:error, :sso_required} -> Map.take(claims, ["sso", "sso_grace_until"])
     end
   end
 
-  defp sso_claims(%Token{previous_code: previous}, _user) when is_binary(previous) do
-    previous |> previous_claims() |> Map.take(["sso"])
-  end
+  defp sso_claims(_token, _user, claims), do: Map.take(claims, ["sso"])
 
-  defp sso_claims(_token, _user), do: %{}
-
-  # Tokens exchanged for a code or refreshed keep the time of the sign-in that
-  # authorized the grant, which `Tuist.Accounts.credentials_revoked?/2` checks.
-  defp auth_time_claim(%Token{previous_token: previous}) when is_binary(previous), do: inherited_auth_time(previous)
-  defp auth_time_claim(%Token{previous_code: previous}) when is_binary(previous), do: inherited_auth_time(previous)
-  defp auth_time_claim(_token), do: %{}
-
-  defp inherited_auth_time(previous) do
-    case previous_claims(previous) do
-      %{"auth_time" => auth_time} -> %{"auth_time" => auth_time}
-      %{"iat" => iat} -> %{"auth_time" => iat}
-      _ -> %{}
-    end
-  end
+  defp previous_claims(nil), do: %{}
 
   defp previous_claims(previous) do
     case Tuist.Guardian.peek(previous) do
@@ -158,8 +153,7 @@ defmodule Tuist.OAuth.TokenGenerator do
 
       claims =
         claims
-        |> Map.merge(auth_time_claim(token))
-        |> Map.merge(sso_claims(token, user))
+        |> Map.merge(grant_claims(token, user))
         |> Map.merge(Cache.embedded_cache_claims(cache_subject, recent: 5))
 
       {:ok, jwt_token, _claims} =

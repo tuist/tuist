@@ -262,6 +262,34 @@ defmodule Tuist.AuthenticationTest do
     assert {:error, :token_not_found} = Authentication.refresh(forged, ttl: {60, :minute})
   end
 
+  test "only an API refresh token can start an API rotation" do
+    user = AccountsFixtures.user_fixture(preload: [:account])
+
+    for type <- ["access", "access_token", "refresh_token"] do
+      {:ok, token, _} = Tuist.Guardian.encode_and_sign(user, %{}, token_type: type)
+      assert {:error, :invalid_token_type} = Authentication.refresh(token, ttl: {60, :minute})
+    end
+  end
+
+  test "an account key cannot grant new access after its creator is deactivated" do
+    account = AccountsFixtures.organization_fixture(preload: [:account]).account
+    creator = AccountsFixtures.user_fixture(preload: [:account])
+
+    {:ok, {_, key}} =
+      Accounts.create_account_token(%{
+        account: account,
+        created_by_account: creator.account,
+        scopes: ["ci"],
+        name: "build"
+      })
+
+    subject = Authentication.authenticated_subject(key)
+    assert {:ok, :issued} = Accounts.issue_account_access(subject, fn -> {:ok, :issued} end)
+    creator |> User.active_changeset(false) |> Repo.update!()
+    refute Authentication.authenticated_subject(key)
+    assert {:error, :credentials_revoked} = Accounts.issue_account_access(subject, fn -> {:ok, :issued} end)
+  end
+
   test "refresh/2 refreshes an account JWT" do
     # Given
     account = AccountsFixtures.organization_fixture(preload: [:account]).account

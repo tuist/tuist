@@ -33,13 +33,6 @@ defmodule Tuist.Runners.ImageRollout do
   @status_mappings [running: 0, paused: 1, completed: 2, aborted: 3, superseded: 4]
   @mode_mappings [progressive: 0, expedited: 1]
   @platform_mappings [macos: 0, linux: 1]
-  @allowed_status_transitions %{
-    running: [:running, :paused, :completed, :aborted, :superseded],
-    paused: [:paused, :running, :aborted, :superseded],
-    completed: [:completed],
-    aborted: [:aborted],
-    superseded: [:superseded]
-  }
 
   @primary_key {:id, :binary_id, autogenerate: true}
   schema "runner_image_rollouts" do
@@ -50,7 +43,7 @@ defmodule Tuist.Runners.ImageRollout do
     field :current_wave, :integer, default: 0
     field :wave_started_at, :utc_datetime
     field :wave_healthy_since, :utc_datetime
-    field :paused_at, :utc_datetime
+    field :paused_at, :utc_datetime_usec
     field :pause_reason, :string
     field :completed_at, :utc_datetime
 
@@ -75,35 +68,5 @@ defmodule Tuist.Runners.ImageRollout do
     )
   end
 
-  def update_changeset(rollout, attrs) do
-    rollout
-    |> cast(attrs, [
-      :status,
-      :mode,
-      :current_wave,
-      :wave_started_at,
-      :wave_healthy_since,
-      :paused_at,
-      :pause_reason,
-      :completed_at
-    ])
-    |> validate_required([:status, :mode, :current_wave])
-    |> validate_number(:current_wave, greater_than_or_equal_to: 0)
-    |> validate_status_transition()
-  end
-
-  defp validate_status_transition(%Ecto.Changeset{errors: errors} = changeset) do
-    if Keyword.has_key?(errors, :status) do
-      changeset
-    else
-      from = changeset.data.status || :running
-      to = get_field(changeset, :status)
-
-      if to in Map.get(@allowed_status_transitions, from, []) do
-        changeset
-      else
-        add_error(changeset, :status, "cannot transition from #{from} to #{to}")
-      end
-    end
-  end
+  defdelegate update_changeset(rollout, attrs), to: Tuist.RolloutState
 end

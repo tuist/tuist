@@ -55,6 +55,12 @@ defmodule Tuist.Sandboxes.MacosCapacityTest do
     )
   end
 
+  test "a stale placement stops when the sandbox has been removed" do
+    sandbox = sandbox()
+    Repo.delete!(sandbox)
+    assert {:error, :deleted} = Capacity.place(sandbox)
+  end
+
   test "placement atomically records ownership and retains paused VM charges", %{node: node} do
     first = sandbox()
     assert {:ok, name} = Capacity.place(first)

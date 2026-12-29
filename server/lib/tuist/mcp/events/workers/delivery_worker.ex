@@ -27,9 +27,8 @@ defmodule Tuist.MCP.Events.Workers.DeliveryWorker do
           # were separated from event IDs, including any retries in flight.
           deliver(subscription, Map.get(args, "message_id", event_id), body)
         else
-          delete_subscription(subscription.id)
-
-          if subscription.protocol == :extension and DateTime.after?(subscription.refresh_before, DateTime.utc_now()) do
+          if transition(subscription, :remove) == :removed and subscription.protocol == :extension and
+               DateTime.after?(subscription.refresh_before, DateTime.utc_now()) do
             Callback.post(
               subscription.callback_url,
               subscription.signing_secret,
@@ -64,54 +63,75 @@ defmodule Tuist.MCP.Events.Workers.DeliveryWorker do
     end
   end
 
-  defp handle_response({:ok, %{status: status}}, subscription) when status in 200..299 do
-    reset_timeouts(subscription.id)
+  defp handle_response({:ok, %{status: 410}}, %{protocol: :legacy} = subscription) do
+    transition(subscription, :remove)
     :ok
   end
 
-  defp handle_response({:ok, %{status: 410}}, %{protocol: :legacy} = subscription),
-    do: delete_subscription(subscription.id)
+  defp handle_response({:ok, %{status: status}}, subscription) do
+    transition(subscription, :reset)
 
-  defp handle_response({:ok, %{status: 410}}, _subscription), do: {:discard, :event_rejected}
-  defp handle_response({:ok, %{status: 413}}, _subscription), do: {:discard, :payload_rejected}
-  defp handle_response({:ok, %{status: status}}, _subscription), do: {:error, {:callback_status, status}}
+    case status do
+      status when status in 200..299 -> :ok
+      410 -> {:discard, :event_rejected}
+      413 -> {:discard, :payload_rejected}
+      _ -> {:error, {:callback_status, status}}
+    end
+  end
+
+  defp handle_response({:error, %Req.TransportError{reason: :timeout}}, subscription),
+    do: handle_response({:error, :timeout}, subscription)
 
   defp handle_response({:error, :timeout}, subscription) do
-    {_, attempts} =
-      Repo.update_all(
-        from(s in Subscription,
-          where: s.id == ^subscription.id,
-          select: {s.consecutive_timeouts, s.first_timeout_at},
-          update: [
-            inc: [consecutive_timeouts: 1],
-            set: [first_timeout_at: fragment("COALESCE(first_timeout_at, CURRENT_TIMESTAMP)")]
-          ]
-        ),
-        []
-      )
-
-    if subscription.protocol == :legacy and
-         Enum.any?(attempts, fn {count, first_at} ->
-           count >= 3 and DateTime.diff(DateTime.utc_now(), first_at, :second) >= 300
-         end) do
-      delete_subscription(subscription.id)
-    else
-      {:error, :timeout}
-    end
+    if transition(subscription, :timeout) in [:removed, :missing], do: :ok, else: {:error, :timeout}
   end
 
   defp handle_response({:error, :overloaded}, _subscription), do: {:snooze, 5}
   defp handle_response({:error, :invalid_callback_url}, _subscription), do: {:discard, :invalid_callback_url}
-  defp handle_response({:error, reason}, _subscription), do: {:error, reason}
 
-  defp reset_timeouts(id) do
-    Repo.update_all(from(s in Subscription, where: s.id == ^id),
-      set: [consecutive_timeouts: 0, first_timeout_at: nil]
-    )
+  defp handle_response({:error, reason}, subscription) do
+    transition(subscription, :reset)
+    {:error, reason}
   end
 
-  defp delete_subscription(id) do
-    Repo.delete_all(from s in Subscription, where: s.id == ^id)
-    :ok
+  # Lock only after the callback. A refresh can rotate the encrypted secret
+  # without changing the subscription ID or its second-precision deadline.
+  defp transition(sent, event) do
+    {:ok, result} =
+      Repo.transaction(fn ->
+        case Repo.one(from s in Subscription, where: s.id == ^sent.id, lock: "FOR UPDATE") do
+          nil ->
+            :missing
+
+          current when current.refresh_before == sent.refresh_before and current.signing_secret == sent.signing_secret ->
+            advance(current, event)
+
+          _ ->
+            :refreshed
+        end
+      end)
+
+    result
+  end
+
+  defp advance(subscription, :remove) do
+    Repo.delete!(subscription)
+    :removed
+  end
+
+  defp advance(subscription, :reset) do
+    subscription |> Ecto.Changeset.change(consecutive_timeouts: 0, first_timeout_at: nil) |> Repo.update!()
+  end
+
+  defp advance(subscription, :timeout) do
+    now = DateTime.utc_now(:second)
+    first = subscription.first_timeout_at || now
+    count = subscription.consecutive_timeouts + 1
+
+    if subscription.protocol == :legacy and count >= 3 and DateTime.diff(now, first) >= 300 do
+      advance(subscription, :remove)
+    else
+      subscription |> Ecto.Changeset.change(consecutive_timeouts: count, first_timeout_at: first) |> Repo.update!()
+    end
   end
 end

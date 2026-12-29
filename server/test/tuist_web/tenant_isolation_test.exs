@@ -74,10 +74,9 @@ defmodule TuistWeb.TenantIsolationTest do
       stub(Storage, :generate_download_url, fn _, _, _ -> "https://storage.invalid/download" end)
 
       for {own, other} <- [{tenants.alpha, tenants.beta}, {tenants.beta, tenants.alpha}] do
-        own_build = AppBuildsFixtures.app_build_fixture(preview: own.preview)
-        other_build = AppBuildsFixtures.app_build_fixture(preview: other.preview)
+        other_build = AppBuildsFixtures.app_build_fixture(preview: other.preview, upload_completed: false)
         sibling_preview = AppBuildsFixtures.preview_fixture(project: own.sibling, visibility: :private)
-        sibling_build = AppBuildsFixtures.app_build_fixture(preview: sibling_preview)
+        sibling_build = AppBuildsFixtures.app_build_fixture(preview: sibling_preview, upload_completed: false)
 
         for token <- [
               user_token(own.user),
@@ -87,6 +86,8 @@ defmodule TuistWeb.TenantIsolationTest do
             ],
             legacy? <- if(@action == :icon, do: [false], else: [true, false]) do
           conn = bearer(token)
+          # Each credential must exercise publication, not a previous credential's replay.
+          own_build = AppBuildsFixtures.app_build_fixture(preview: own.preview, upload_completed: false)
 
           foreign_ids = [{other.preview, other_build}, {sibling_preview, sibling_build}]
 

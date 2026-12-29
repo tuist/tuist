@@ -150,6 +150,22 @@ defmodule Tuist.Sandboxes.CapacityTest do
   end
 
   describe "place/1" do
+    test "a stale placement cannot reserve a node during or after deletion", %{template: template} do
+      connect(node_name(), template)
+      sandbox = new_sandbox(template)
+
+      deleting =
+        sandbox
+        |> Ecto.Changeset.change(state: :deleted, delete_requested_at: DateTime.utc_now(:second))
+        |> Repo.update!()
+
+      assert {:error, :deleted} = Capacity.place(sandbox)
+      assert is_nil(Repo.reload!(sandbox).node_name)
+
+      Repo.delete!(deleting)
+      assert {:error, :deleted} = Capacity.place(sandbox)
+    end
+
     test "packs sandboxes onto the node already running the most of them while it has room", %{template: template} do
       # Each node budgets 20 GiB less the 512 MiB daemon reserve.
       busy = connect(node_name(), template)

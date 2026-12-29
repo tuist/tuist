@@ -702,6 +702,10 @@ defmodule Tuist.Runners.ImageRolloutsTest do
       {:ok, resumed} = ImageRollouts.resume(paused, "ops@tuist.dev", "ok", expected_paused_at: paused.paused_at)
       assert resumed.status == :running
       assert DateTime.diff(DateTime.utc_now(), resumed.wave_started_at) < 5
+
+      {:ok, again} = ImageRollouts.pause(resumed, "ops@tuist.dev", "new incident")
+      assert {:error, :stale_revision} = ImageRollouts.resume(paused, "ops@tuist.dev", "late retry")
+      assert reload(again).status == :paused
     end
 
     test "expedite promotes a paused rollout on the next tick" do

@@ -135,43 +135,41 @@ defmodule TuistWeb.API.AuthController do
   def device_code(%{path_params: %{"device_code" => device_code_string}} = conn, _params) do
     device_code = Accounts.get_device_code(device_code_string)
 
-    cond do
-      is_nil(device_code) ->
+    case Accounts.device_code_state(device_code) do
+      state when state in [:missing, :pending] ->
         conn
         |> put_status(:accepted)
         |> json(%{})
 
-      Accounts.device_code_expired?(device_code) ->
-        conn
-        |> put_status(:bad_request)
-        |> json(%{message: "The device code has expired."})
+      :expired ->
+        device_code_expired(conn)
 
-      !device_code.authenticated ->
-        conn
-        |> put_status(:accepted)
-        |> json(%{})
-
-      link_code_polled_elsewhere?(conn, device_code) ->
-        Logger.warning(
-          "Device code poll refused: user_id=#{device_code.user_id} device_code_id=#{device_code.id} " <>
-            "approver_ip=#{device_code.requester_ip} poller_ip=#{RemoteIp.get(conn)}"
-        )
-
-        conn
-        |> put_link_sign_in_deprecation(device_code)
-        |> put_status(:bad_request)
-        |> json(%{
-          message:
-            "This sign-in was approved on a different network than the one finishing it. Update Tuist to its latest version and sign in again."
-        })
-
-      Accounts.device_code_used?(device_code) ->
+      :used ->
         device_code_already_used(conn)
 
-      true ->
-        conn
-        |> put_link_sign_in_deprecation(device_code)
-        |> issue_device_code_tokens(device_code)
+      :approved ->
+        poll_approved_code(conn, device_code)
+    end
+  end
+
+  defp poll_approved_code(conn, device_code) do
+    if link_code_polled_elsewhere?(conn, device_code) do
+      Logger.warning(
+        "Device code poll refused: user_id=#{device_code.user_id} device_code_id=#{device_code.id} " <>
+          "approver_ip=#{device_code.requester_ip} poller_ip=#{RemoteIp.get(conn)}"
+      )
+
+      conn
+      |> put_link_sign_in_deprecation(device_code)
+      |> put_status(:bad_request)
+      |> json(%{
+        message:
+          "This sign-in was approved on a different network than the one finishing it. Update Tuist to its latest version and sign in again."
+      })
+    else
+      conn
+      |> put_link_sign_in_deprecation(device_code)
+      |> issue_device_code_tokens(device_code)
     end
   end
 
@@ -221,6 +219,9 @@ defmodule TuistWeb.API.AuthController do
         |> put_status(:ok)
         |> json(tokens)
 
+      {:error, :expired} ->
+        device_code_expired(conn)
+
       {:error, reason} when reason in [:already_used, :credentials_revoked] ->
         device_code_already_used(conn)
     end
@@ -236,6 +237,12 @@ defmodule TuistWeb.API.AuthController do
 
       {:ok, %{access_token: access_token, refresh_token: refresh_token}}
     end
+  end
+
+  defp device_code_expired(conn) do
+    conn
+    |> put_status(:bad_request)
+    |> json(%{message: "The device code has expired."})
   end
 
   defp device_code_already_used(conn) do
@@ -308,18 +315,23 @@ defmodule TuistWeb.API.AuthController do
   # SSO-enforcing organizations. See `Accounts.refresh_sso_claims/2`. A user's
   # token is rotated while the account is locked against a mailbox proof
   # revoking it, and `Authentication.refresh/2` verifies it again under that
-  # lock, so a token revoked meanwhile is refused. Tokens that don't decode to
-  # a user are left to `Authentication.refresh/2` to handle as before.
+  # lock, so a token revoked meanwhile is refused.
   defp refresh_tokens(conn, refresh_token) do
-    case Tuist.Guardian.resource_from_token(refresh_token, %{"typ" => "refresh"}) do
+    case Authentication.refresh_resource(refresh_token) do
       {:ok, %User{} = user, claims} ->
         case Accounts.issue_user_credential(user, fn -> refresh_user_tokens(conn, refresh_token, user, claims) end) do
           {:error, :credentials_revoked} -> {:error, :invalid_refresh_token}
           result -> result
         end
 
-      _ ->
+      {:ok, _, _} ->
         rotate_refresh_token(conn, refresh_token, nil)
+
+      {:error, :invalid_token_type} ->
+        exchange_failed(conn, :invalid_token_type)
+
+      {:error, _} ->
+        {:error, :invalid_refresh_token}
     end
   end
 
@@ -344,14 +356,18 @@ defmodule TuistWeb.API.AuthController do
             {:ok, %{access_token: new_access_token, refresh_token: new_refresh_token}}
 
           {:error, reason} ->
-            Tuist.Analytics.authentication_token_refresh_error(%{
-              reason: if(is_binary(reason), do: reason, else: Atom.to_string(reason)),
-              cli_version: TuistWeb.Headers.get_cli_version_string(conn)
-            })
-
-            {:error, :access_token_exchange_failed}
+            exchange_failed(conn, reason)
         end
     end
+  end
+
+  defp exchange_failed(conn, reason) do
+    Tuist.Analytics.authentication_token_refresh_error(%{
+      reason: to_string(reason),
+      cli_version: TuistWeb.Headers.get_cli_version_string(conn)
+    })
+
+    {:error, :access_token_exchange_failed}
   end
 
   operation(:authenticate,

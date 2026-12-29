@@ -10,6 +10,7 @@ defmodule Tuist.AuthorizationTest do
   alias Tuist.Authorization
   alias Tuist.Authorization.Permissions
   alias Tuist.Environment
+  alias Tuist.Projects
   alias Tuist.Repo
   alias TuistTestSupport.Fixtures.AccountsFixtures
   alias TuistTestSupport.Fixtures.BillingFixtures
@@ -546,6 +547,34 @@ defmodule Tuist.AuthorizationTest do
 
     # When/Then
     assert Authorization.authorize(:project_url_access, user, project) == {:error, :forbidden}
+  end
+
+  test "publishing at any point in a membership's lifetime changes reads, never writes" do
+    organization = AccountsFixtures.organization_fixture(preload: [:account])
+    user = AccountsFixtures.user_fixture()
+    roles = [:outside, :viewer, :user, :viewer, :outside]
+
+    for publish_at <- 0..length(roles) do
+      project = ProjectsFixtures.project_fixture(account_id: organization.account.id, visibility: :private)
+      event = CommandEventsFixtures.command_event_fixture(project_id: project.id)
+
+      Enum.reduce(Enum.with_index(roles), :outside, fn {role, step}, previous ->
+        case {previous, role} do
+          {:outside, :outside} -> :ok
+          {:outside, _} -> :ok = Accounts.add_user_to_organization(user, organization, role: role)
+          {_, :outside} -> :ok = Accounts.remove_user_from_organization(user, organization)
+          _ -> {:ok, _} = Accounts.update_user_role_in_organization(user, organization, role)
+        end
+
+        if step == publish_at, do: {:ok, _} = Projects.update_project(project, %{visibility: :public})
+        current = Repo.reload!(project)
+        read = if role != :outside or step >= publish_at, do: :ok, else: {:error, :forbidden}
+        write = if role == :user, do: :ok, else: {:error, :forbidden}
+        assert Authorization.authorize(:command_event_read, user, event) == read
+        assert Authorization.authorize(:project_cache_create, user, current) == write
+        role
+      end)
+    end
   end
 
   test "can.read.command_event when the subject is a user that belongs to the command event's project organization" do

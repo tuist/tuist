@@ -35,7 +35,13 @@ defmodule Tuist.Push.Workers.NewPreviewWorker do
       |> Enum.map(fn {user_id, _action_types} -> user_id end)
       |> Enum.flat_map(&Push.live_installations(&1, "tuist"))
       |> Enum.filter(&Map.has_key?(payloads, &1.platform))
-      |> Enum.map(&DeliveryWorker.new(%{"registration_id" => &1.id, "payload" => Map.fetch!(payloads, &1.platform)}))
+      |> Enum.map(
+        &DeliveryWorker.new(%{
+          "registration_id" => &1.id,
+          "preview_grant_id" => &1.oauth_grant_id,
+          "payload" => Map.fetch!(payloads, &1.platform)
+        })
+      )
       |> Oban.insert_all()
     end
 

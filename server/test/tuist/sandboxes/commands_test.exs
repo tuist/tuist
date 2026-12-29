@@ -251,6 +251,29 @@ defmodule Tuist.Sandboxes.CommandsTest do
   end
 
   describe "read/3" do
+    test "a command replaced during a guest read is neither returned nor updated" do
+      sandbox = sandbox_fixture(state: :running, node_name: "node-a")
+      other = sandbox_fixture(state: :running)
+      command = running_command(sandbox)
+
+      expect(Nodes, :call, fn node, op, args, opts ->
+        Repo.delete!(command)
+
+        Repo.insert!(%SandboxCommand{
+          id: command.id,
+          sandbox_id: other.id,
+          account_id: other.account_id,
+          command: "other",
+          deadline_at: command.deadline_at
+        })
+
+        guest_read("exited 0 0 0 -", "").(node, op, args, opts)
+      end)
+
+      assert {:error, :not_found} = Commands.read(sandbox, command.id)
+      assert Repo.reload!(command).status == :running
+    end
+
     test "stops a chunk before a split UTF-8 character and resumes from it" do
       sandbox = sandbox_fixture(state: :running, node_name: "node-a", residency_work_id: "commands")
       command = running_command(sandbox)
@@ -837,6 +860,15 @@ defmodule Tuist.Sandboxes.CommandsTest do
   end
 
   describe "CommandWatchWorker" do
+    test "a delayed watcher cannot finish a command whose id now belongs to another sandbox" do
+      previous = sandbox_fixture(state: :paused)
+      current = sandbox_fixture(state: :running)
+      command = running_command(current)
+
+      assert :ok = perform_job(CommandWatchWorker, %{sandbox_id: previous.id, command_id: command.id})
+      assert Repo.reload!(command).status == :running
+    end
+
     test "kills a command still running past its deadline, with a note saying why" do
       sandbox = sandbox_fixture(state: :running, node_name: "node-a", residency_work_id: "commands")
       command = running_command(sandbox, deadline_at: DateTime.add(DateTime.utc_now(:second), -1))

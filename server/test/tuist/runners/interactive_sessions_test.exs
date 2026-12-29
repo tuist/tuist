@@ -103,6 +103,12 @@ defmodule Tuist.Runners.InteractiveSessionsTest do
       assert {:error, :invalid_or_expired} = InteractiveSessions.validate_token(second.token, account, first_user)
       assert {:ok, validated} = InteractiveSessions.validate_token(second.token, account, second_user)
       assert validated.id == second.id
+
+      # An upgrade authorized just before rotation must not attach as the new owner.
+      assert {:error, :closed_session} = InteractiveSessions.mark_active(first)
+      assert {:ok, _} = InteractiveSessions.mark_active(second)
+      assert {:ok, :no_open_session} = InteractiveSessions.close(first, "expired")
+      assert InteractiveSessions.open?(second.id)
     end
 
     test "keeps active connection rows when refreshing an open session token" do
@@ -735,6 +741,54 @@ defmodule Tuist.Runners.InteractiveSessionsTest do
     end
   end
 
+  test "shell and VNC events never move a session backwards, even with stale callbacks" do
+    account = account_fixture()
+    user = user_fixture()
+    events = [:ready, :active, :closed]
+
+    for request <- [&InteractiveSessions.request_shell/3, &InteractiveSessions.request_vnc/3],
+        first <- events,
+        second <- events,
+        third <- events do
+      {:ok, original} = request.(job(account), account, user)
+      trace = [first, second, third]
+
+      # Every callback holds the original snapshot. The furthest event seen wins.
+      Enum.reduce(trace, :requested, fn event, state ->
+        result =
+          case event do
+            :ready when original.kind == :shell -> InteractiveSessions.mark_shell_ready(original)
+            :ready -> InteractiveSessions.mark_vnc_relay_ready(original, "127.0.0.1", 5900)
+            :active -> InteractiveSessions.mark_active(original)
+            :closed -> InteractiveSessions.close(original)
+          end
+
+        expected = Enum.find([:closed, :active, :ready], &(&1 in [state, event]))
+        stored = Repo.reload!(original)
+        assert stored.state == expected, inspect({original.kind, trace, state, event, stored.state})
+        assert is_nil(stored.closed_at) == (expected != :closed)
+
+        if state == :closed and event != :closed do
+          assert result == {:error, :closed_session}
+        else
+          assert {:ok, %{state: ^expected}} = result
+        end
+
+        expected
+      end)
+    end
+  end
+
+  test "hard expiry rejects readiness and connection before the sweep runs" do
+    account = account_fixture()
+    {:ok, session} = InteractiveSessions.request_shell(job(account), account, user_fixture())
+    session |> Ecto.Changeset.change(expires_at: DateTime.utc_now(:second)) |> Repo.update!()
+
+    assert {:error, :closed_session} = InteractiveSessions.mark_active(session)
+    assert {:error, :closed_session} = InteractiveSessions.mark_shell_ready(session)
+    refute Repo.get_by(InteractiveSessionConnection, interactive_session_id: session.id)
+  end
+
   describe "mark_vnc_relay_ready/3" do
     test "marks a requested VNC session ready without touching Kubernetes" do
       account = account_fixture()
@@ -750,6 +804,15 @@ defmodule Tuist.Runners.InteractiveSessionsTest do
   end
 
   describe "close_by_pod_name/3" do
+    test "a late close keeps the first close reason and time" do
+      account = account_fixture()
+      {:ok, session} = InteractiveSessions.request_shell(job(account), account, user_fixture())
+      {:ok, closed} = InteractiveSessions.close_by_pod_name(session.pod_name, ~U[2026-07-06 12:00:00Z])
+
+      assert {:ok, ^closed} = InteractiveSessions.close(session, "expired")
+      assert Repo.reload!(session) == closed
+    end
+
     test "closes open sessions for the stopped pod" do
       account = account_fixture()
       user = user_fixture()
@@ -846,10 +909,12 @@ defmodule Tuist.Runners.InteractiveSessionsTest do
         {:ok,
          %{
            "metadata" => %{
+             "resourceVersion" => "456",
              "annotations" => %{
                InteractiveSessions.vnc_session_id_annotation() => Integer.to_string(active.id),
                InteractiveSessions.vnc_requested_at_annotation() => "2026-07-08T10:00:00Z",
-               InteractiveSessions.vnc_relay_token_hash_annotation() => "relay-token-hash",
+               InteractiveSessions.vnc_relay_token_hash_annotation() =>
+                 Base.url_encode64(active.token_hash, padding: false),
                InteractiveSessions.vnc_state_annotation() => "ready",
                InteractiveSessions.vnc_relay_host_annotation() => "100.88.125.7",
                InteractiveSessions.vnc_relay_port_annotation() => "49152",
@@ -860,6 +925,7 @@ defmodule Tuist.Runners.InteractiveSessionsTest do
       end)
 
       expect(K8sClient, :patch_pod, fn "tuist-runners", ^pod_name, patch ->
+        assert get_in(patch, ["metadata", "resourceVersion"]) == "456"
         annotations = get_in(patch, ["metadata", "annotations"])
 
         assert annotations[InteractiveSessions.vnc_session_id_annotation()] == nil
@@ -932,6 +998,31 @@ defmodule Tuist.Runners.InteractiveSessionsTest do
   end
 
   describe "close_expired/1" do
+    test "does not clear the relay or close a session renewed during the pod lookup" do
+      account = account_fixture()
+      user = user_fixture()
+      job = job(account)
+      {:ok, session} = InteractiveSessions.request_vnc(job, account, user)
+      now = DateTime.utc_now(:second)
+      session |> Ecto.Changeset.change(expires_at: now) |> Repo.update!()
+
+      reject(&K8sClient.patch_pod/3)
+
+      expect(K8sClient, :get_pod, fn _, _ ->
+        {:ok, renewed} = InteractiveSessions.request_vnc(job, account, user)
+
+        annotations = %{
+          InteractiveSessions.vnc_session_id_annotation() => Integer.to_string(renewed.id),
+          InteractiveSessions.vnc_relay_token_hash_annotation() => Base.url_encode64(renewed.token_hash, padding: false)
+        }
+
+        {:ok, %{"metadata" => %{"resourceVersion" => "789", "annotations" => annotations}}}
+      end)
+
+      assert {:ok, 0} = InteractiveSessions.close_expired(now)
+      assert InteractiveSessions.open?(session.id)
+    end
+
     test "closes open sessions whose hard TTL elapsed" do
       account = account_fixture()
       user = user_fixture()

@@ -49,45 +49,29 @@ defmodule Tuist.Runners.InteractiveSessions do
   def vnc_relay_port_annotation, do: @vnc_relay_port_annotation
   def vnc_relay_ready_at_annotation, do: @vnc_relay_ready_at_annotation
 
-  def request_vnc(
-        %{workflow_job_id: workflow_job_id, account_id: account_id} = job,
-        %Account{id: account_id} = account,
-        %User{id: user_id} = user
-      ) do
-    with :ok <- validate_vnc_job(job), :ok <- authorize_secrets(workflow_job_id, account, user) do
-      case current_for_job(account_id, workflow_job_id, :vnc) do
+  def request_vnc(job, account, user), do: request(job, account, user, :vnc)
+  def request_shell(job, account, user), do: request(job, account, user, :shell)
+
+  defp request(
+         %{workflow_job_id: workflow_job_id, account_id: account_id} = job,
+         %Account{id: account_id} = account,
+         %User{id: user_id} = user,
+         kind
+       ) do
+    with :ok <- validate_job(job, kind), :ok <- authorize_secrets(workflow_job_id, account, user) do
+      case current_for_job(account_id, workflow_job_id, kind) do
         %InteractiveSession{} = session ->
           session
           |> refresh_pod_from_job(job)
           |> refresh_token(user_id)
 
         nil ->
-          create_session(job, user_id, :vnc)
+          create_session(job, user_id, kind)
       end
     end
   end
 
-  def request_vnc(_job, _account, _user), do: {:error, :account_mismatch}
-
-  def request_shell(
-        %{workflow_job_id: workflow_job_id, account_id: account_id} = job,
-        %Account{id: account_id} = account,
-        %User{id: user_id} = user
-      ) do
-    with :ok <- validate_shell_job(job), :ok <- authorize_secrets(workflow_job_id, account, user) do
-      case current_for_job(account_id, workflow_job_id, :shell) do
-        %InteractiveSession{} = session ->
-          session
-          |> refresh_pod_from_job(job)
-          |> refresh_token(user_id)
-
-        nil ->
-          create_session(job, user_id, :shell)
-      end
-    end
-  end
-
-  def request_shell(_job, _account, _user), do: {:error, :account_mismatch}
+  defp request(_job, _account, _user, _kind), do: {:error, :account_mismatch}
 
   @doc """
   Whether `user` may reach into the job as far as the account's secrets go:
@@ -270,20 +254,7 @@ defmodule Tuist.Runners.InteractiveSessions do
   end
 
   def mark_shell_ready(%InteractiveSession{kind: :shell, closed_at: nil} = session) do
-    now = now()
-
-    attrs =
-      maybe_put_ready_state(
-        %{
-          last_activity_at: now,
-          updated_at: now
-        },
-        session
-      )
-
-    session
-    |> InteractiveSession.changeset(attrs)
-    |> Repo.update()
+    transition(session, :ready)
   end
 
   def mark_shell_ready(%InteractiveSession{}), do: {:error, :closed_session}
@@ -334,7 +305,7 @@ defmodule Tuist.Runners.InteractiveSessions do
   def mark_vnc_relay_ready(%InteractiveSession{kind: :vnc, closed_at: nil} = session, relay_host, relay_port)
       when is_binary(relay_host) and relay_host != "" and is_integer(relay_port) and relay_port > 0 and
              relay_port <= 65_535 do
-    mark_relay_ready(session, relay_host, relay_port)
+    transition(session, {:relay_ready, relay_host, relay_port})
   end
 
   def mark_vnc_relay_ready(%InteractiveSession{}, _relay_host, _relay_port), do: {:error, :closed_session}
@@ -343,34 +314,9 @@ defmodule Tuist.Runners.InteractiveSessions do
 
   def mark_active(session, connection_id \\ Ecto.UUID.generate())
 
-  def mark_active(%InteractiveSession{closed_at: nil, id: session_id}, connection_id)
+  def mark_active(%InteractiveSession{closed_at: nil} = session, connection_id)
       when is_binary(connection_id) and connection_id != "" do
-    now = now()
-
-    Repo.transaction(fn ->
-      session =
-        InteractiveSession
-        |> where([candidate], candidate.id == ^session_id and is_nil(candidate.closed_at))
-        |> lock("FOR UPDATE")
-        |> Repo.one()
-
-      with %InteractiveSession{} <- session,
-           {:ok, active} <-
-             session
-             |> InteractiveSession.changeset(%{
-               state: :active,
-               connected_at: session.connected_at || now,
-               last_activity_at: now,
-               updated_at: now
-             })
-             |> Repo.update(),
-           {:ok, _connection} <- create_connection(active.id, connection_id, now) do
-        active
-      else
-        nil -> Repo.rollback(:closed_session)
-        {:error, reason} -> Repo.rollback(reason)
-      end
-    end)
+    transition(session, {:connect, connection_id})
   end
 
   def mark_active(%InteractiveSession{}, _connection_id), do: {:error, :closed_session}
@@ -431,7 +377,24 @@ defmodule Tuist.Runners.InteractiveSessions do
   end
 
   def close(%InteractiveSession{} = session, reason \\ "user") do
-    close(session, reason, now())
+    # Pod events belong to the pod, but a client's timer belongs to its grant.
+    query = from(s in InteractiveSession, where: s.id == ^session.id and s.pod_name == ^session.pod_name)
+
+    query =
+      if reason in ["shell_exit", "pod_not_found"],
+        do: query,
+        else: where(query, [s], s.token_hash == ^session.token_hash)
+
+    case close_open(query, reason, now()) do
+      [closed] ->
+        {:ok, closed}
+
+      [] ->
+        case Repo.get(InteractiveSession, session.id) do
+          %InteractiveSession{state: :closed} = closed -> {:ok, closed}
+          _ -> {:ok, :no_open_session}
+        end
+    end
   end
 
   @doc """
@@ -470,37 +433,14 @@ defmodule Tuist.Runners.InteractiveSessions do
       when is_binary(pod_name) and pod_name != "" do
     sessions =
       InteractiveSession
-      |> where([session], session.pod_name == ^pod_name and is_nil(session.closed_at))
-      |> Repo.all()
+      |> where([session], session.pod_name == ^pod_name)
+      |> close_open(reason, closed_at)
 
-    Enum.reduce_while(sessions, {:ok, :no_open_session}, fn session, _acc ->
-      result =
-        session
-        |> InteractiveSession.changeset(%{
-          state: :closed,
-          closed_at: DateTime.truncate(closed_at, :second),
-          close_reason: reason,
-          updated_at: now()
-        })
-        |> Repo.update()
+    for %{kind: :shell} = session <- sessions do
+      :ok = InteractiveShellBroker.broadcast_to_client(session.id, :runner_disconnected)
+    end
 
-      case result do
-        {:ok, updated} ->
-          if updated.kind == :shell do
-            :ok = InteractiveShellBroker.broadcast_to_client(updated.id, :runner_disconnected)
-          end
-
-          {:cont, {:ok, updated}}
-
-        {:error, changeset} ->
-          Logger.warning("runners: failed to close interactive session",
-            pod_name: pod_name,
-            changeset_errors: inspect(changeset.errors)
-          )
-
-          {:halt, {:error, changeset}}
-      end
-    end)
+    {:ok, List.last(sessions, :no_open_session)}
   end
 
   def close_expired(now \\ now()) do
@@ -512,12 +452,14 @@ defmodule Tuist.Runners.InteractiveSessions do
     Enum.reduce_while(sessions, {:ok, 0}, fn session, {:ok, count} ->
       result =
         with :ok <- clear_vnc_relay_request(session) do
-          close(session, "expired", now)
+          InteractiveSession
+          |> where([s], s.id == ^session.id and s.expires_at <= ^now)
+          |> close_open("expired", now)
         end
 
       case result do
-        {:ok, _session} ->
-          {:cont, {:ok, count + 1}}
+        closed when is_list(closed) ->
+          {:cont, {:ok, count + length(closed)}}
 
         {:error, reason} ->
           {:halt, {:error, reason}}
@@ -525,19 +467,8 @@ defmodule Tuist.Runners.InteractiveSessions do
     end)
   end
 
-  def vnc_requestable?(%{fleet_name: fleet_name, status: status, pod_name: pod_name}) do
-    Catalog.fleet_platform(fleet_name) == :macos and status in ["claimed", "running"] and
-      is_binary(pod_name) and pod_name != ""
-  end
-
-  def vnc_requestable?(_), do: false
-
-  def shell_requestable?(%{fleet_name: fleet_name, status: status, pod_name: pod_name}) do
-    Catalog.fleet_platform(fleet_name) in [:macos, :linux] and status in ["claimed", "running"] and
-      is_binary(pod_name) and pod_name != ""
-  end
-
-  def shell_requestable?(_), do: false
+  def vnc_requestable?(job), do: validate_job(job, :vnc) == :ok
+  def shell_requestable?(job), do: validate_job(job, :shell) == :ok
 
   defp sync_vnc_relay_state_from_pod(session, pod) do
     annotations = get_in(pod, ["metadata", "annotations"]) || %{}
@@ -560,7 +491,7 @@ defmodule Tuist.Runners.InteractiveSessions do
         )
       end
 
-      mark_relay_ready(session, relay_host, relay_port)
+      transition(session, {:relay_ready, relay_host, relay_port})
     else
       _ -> {:ok, session}
     end
@@ -599,70 +530,85 @@ defmodule Tuist.Runners.InteractiveSessions do
   defp vnc_relay_changed?(session, {:ok, host, port}), do: {host, port} != {session.relay_host, session.relay_port}
   defp vnc_relay_changed?(_session, :error), do: true
 
-  defp mark_relay_ready(session, relay_host, relay_port) do
-    now = now()
+  # A relay or socket can answer after a connection, pod change or close.
+  # Decide from the locked row, including the TTL after waiting for the lock.
+  defp transition(snapshot, event) do
+    Repo.transact(fn ->
+      session =
+        InteractiveSession
+        |> where(
+          [s],
+          s.id == ^snapshot.id and s.pod_name == ^snapshot.pod_name and s.kind == ^snapshot.kind and
+            s.token_hash == ^snapshot.token_hash and is_nil(s.closed_at)
+        )
+        |> lock("FOR UPDATE")
+        |> Repo.one()
+
+      now = now()
+
+      if session && DateTime.after?(session.expires_at, now) do
+        apply_event(%{session | token: snapshot.token}, event, now)
+      else
+        {:error, :closed_session}
+      end
+    end)
+  end
+
+  defp apply_event(session, {:connect, connection_id}, now) do
+    attrs = %{state: :active, connected_at: session.connected_at || now, last_activity_at: now, updated_at: now}
+
+    with {:ok, active} <- Repo.update(InteractiveSession.changeset(session, attrs)),
+         {:ok, _connection} <- create_connection(active.id, connection_id, now) do
+      {:ok, %{active | token: nil}}
+    end
+  end
+
+  defp apply_event(session, event, now) do
+    state = if session.state == :requested, do: :ready, else: session.state
+    attrs = %{state: state, last_activity_at: now, updated_at: now}
 
     attrs =
-      maybe_put_ready_state(
-        %{
-          relay_host: relay_host,
-          relay_port: relay_port,
-          relay_ready_at: session.relay_ready_at || now,
-          last_activity_at: now,
-          updated_at: now
-        },
-        session
+      case event do
+        :ready ->
+          attrs
+
+        {:relay_ready, host, port} ->
+          Map.merge(attrs, %{relay_host: host, relay_port: port, relay_ready_at: session.relay_ready_at || now})
+      end
+
+    Repo.update(InteractiveSession.changeset(session, attrs))
+  end
+
+  defp validate_job(%{fleet_name: fleet_name, status: status, pod_name: pod_name}, kind) do
+    platforms = if kind == :vnc, do: [:macos], else: [:macos, :linux]
+
+    cond do
+      Catalog.fleet_platform(fleet_name) not in platforms ->
+        {:error, :unsupported_platform}
+
+      status not in ["claimed", "running"] ->
+        {:error, :job_not_running}
+
+      not is_binary(pod_name) or pod_name == "" ->
+        {:error, :pod_unavailable}
+
+      true ->
+        :ok
+    end
+  end
+
+  defp validate_job(_job, _kind), do: {:error, :unsupported_platform}
+
+  defp close_open(query, reason, closed_at) do
+    {_count, closed} =
+      query
+      |> where([s], is_nil(s.closed_at))
+      |> select([s], s)
+      |> Repo.update_all(
+        set: [state: :closed, closed_at: DateTime.truncate(closed_at, :second), close_reason: reason, updated_at: now()]
       )
 
-    session
-    |> InteractiveSession.changeset(attrs)
-    |> Repo.update()
-  end
-
-  defp maybe_put_ready_state(attrs, %{state: :requested}), do: Map.put(attrs, :state, :ready)
-  defp maybe_put_ready_state(attrs, _session), do: attrs
-
-  defp validate_vnc_job(job) do
-    cond do
-      Catalog.fleet_platform(job.fleet_name) != :macos ->
-        {:error, :unsupported_platform}
-
-      job.status not in ["claimed", "running"] ->
-        {:error, :job_not_running}
-
-      not is_binary(job.pod_name) or job.pod_name == "" ->
-        {:error, :pod_unavailable}
-
-      true ->
-        :ok
-    end
-  end
-
-  defp validate_shell_job(job) do
-    cond do
-      Catalog.fleet_platform(job.fleet_name) not in [:macos, :linux] ->
-        {:error, :unsupported_platform}
-
-      job.status not in ["claimed", "running"] ->
-        {:error, :job_not_running}
-
-      not is_binary(job.pod_name) or job.pod_name == "" ->
-        {:error, :pod_unavailable}
-
-      true ->
-        :ok
-    end
-  end
-
-  defp close(%InteractiveSession{} = session, reason, %DateTime{} = closed_at) do
-    session
-    |> InteractiveSession.changeset(%{
-      state: :closed,
-      closed_at: DateTime.truncate(closed_at, :second),
-      close_reason: reason,
-      updated_at: DateTime.truncate(closed_at, :second)
-    })
-    |> Repo.update()
+    closed
   end
 
   defp close_disconnected(session_id, connection_id) do
@@ -710,10 +656,8 @@ defmodule Tuist.Runners.InteractiveSessions do
         :newer_disconnect_pending
 
       true ->
-        case close(session, "browser_disconnect") do
-          {:ok, closed} -> closed
-          {:error, changeset} -> Repo.rollback(changeset)
-        end
+        {:ok, closed} = close(session, "browser_disconnect")
+        closed
     end
   end
 
@@ -764,8 +708,11 @@ defmodule Tuist.Runners.InteractiveSessions do
       {:ok, pod} ->
         annotations = get_in(pod, ["metadata", "annotations"]) || %{}
 
-        if annotations[@vnc_session_id_annotation] == Integer.to_string(session.id) do
-          clear_vnc_relay_annotations(pod_name)
+        # A renewal keeps the session id but replaces the grant. Pin the pod
+        # version too, so a renewal between this lookup and the patch wins.
+        if annotations[@vnc_session_id_annotation] == Integer.to_string(session.id) and
+             annotations[@vnc_relay_token_hash_annotation] == Base.url_encode64(session.token_hash, padding: false) do
+          clear_vnc_relay_annotations(pod_name, get_in(pod, ["metadata", "resourceVersion"]))
         else
           :ok
         end
@@ -780,10 +727,11 @@ defmodule Tuist.Runners.InteractiveSessions do
 
   defp clear_vnc_relay_request(%InteractiveSession{}), do: :ok
 
-  defp clear_vnc_relay_annotations(pod_name) do
+  defp clear_vnc_relay_annotations(pod_name, resource_version) do
     Environment.runners_namespace()
     |> K8sClient.patch_pod(pod_name, %{
       "metadata" => %{
+        "resourceVersion" => resource_version,
         "annotations" => %{
           @vnc_session_id_annotation => nil,
           @vnc_requested_at_annotation => nil,
@@ -854,7 +802,7 @@ defmodule Tuist.Runners.InteractiveSessions do
 
   defp refresh_pod_from_binding(%InteractiveSession{} = session, pod_name, binding) do
     if binding_refreshable?(session, pod_name, binding) do
-      update_session_pod_from_binding(session, binding)
+      refresh_pod_from_candidate(session, binding.pod_name, binding.fleet_name)
     else
       session
     end
@@ -863,40 +811,12 @@ defmodule Tuist.Runners.InteractiveSessions do
   defp binding_refreshable?(_session, _pod_name, nil), do: false
 
   defp binding_refreshable?(session, pod_name, binding) do
-    binding_matches_session?(binding, session) and binding_changed?(session, binding) and
-      requested_pod_matches_binding?(pod_name, binding)
-  end
-
-  defp binding_changed?(session, binding) do
-    session.pod_name != binding.pod_name or session.fleet_name != binding.fleet_name
+    binding_matches_session?(binding, session) and requested_pod_matches_binding?(pod_name, binding)
   end
 
   defp requested_pod_matches_binding?(pod_name, _binding) when not is_binary(pod_name), do: true
   defp requested_pod_matches_binding?("", _binding), do: true
   defp requested_pod_matches_binding?(pod_name, binding), do: pod_name == binding.pod_name
-
-  defp update_session_pod_from_binding(session, binding) do
-    session
-    |> InteractiveSession.changeset(%{
-      pod_name: binding.pod_name,
-      fleet_name: binding.fleet_name,
-      updated_at: now()
-    })
-    |> Repo.update()
-    |> case do
-      {:ok, updated} ->
-        updated
-
-      {:error, changeset} ->
-        Logger.warning("runners: failed to reconcile interactive session pod from live binding",
-          session_id: session.id,
-          workflow_job_id: session.workflow_job_id,
-          changeset_errors: inspect(changeset.errors)
-        )
-
-        session
-    end
-  end
 
   defp refresh_pod_from_candidate(%InteractiveSession{} = session, pod_name, fleet_name)
        when is_binary(pod_name) and pod_name != "" and is_binary(fleet_name) and fleet_name != "" do
@@ -915,7 +835,7 @@ defmodule Tuist.Runners.InteractiveSessions do
           updated
 
         {:error, changeset} ->
-          Logger.warning("runners: failed to reconcile interactive session pod from current job",
+          Logger.warning("runners: failed to reconcile interactive session pod",
             session_id: session.id,
             workflow_job_id: session.workflow_job_id,
             changeset_errors: inspect(changeset.errors)

@@ -88,24 +88,27 @@ defmodule Tuist.Runners.Workers.WebhookRedeliveryWorkerTest do
       assert :ok = WebhookRedeliveryWorker.perform(%Oban.Job{})
     end
 
-    test "skips a GUID whose attempts include any successful one" do
-      # GitHub's documented dedup: the original failure AND the
-      # successful redelivery share a GUID. The successful one is
-      # included in the list response (we don't filter to failures
-      # server-side) so the dedup check sees it and skips.
-      guid = "g-dedup"
+    test "a success on either page prevents redelivery, even after another failure" do
+      stub(Tuist.VCS, :list_github_apps, fn -> [global_app()] end)
+      reject(&GitHubClient.redeliver_app_hook_delivery/2)
 
-      original_failure = delivery(id: 1, guid: guid, status_code: 500, delivered_at: ts_ago(300))
+      for {newest, older} <- [{204, 500}, {500, 204}, {204, 204}] do
+        expect(GitHubClient, :list_app_hook_deliveries, fn _ ->
+          page([delivery(id: 2, status_code: newest, delivered_at: ts_ago(60))], next_url: "next")
+        end)
 
-      successful_redelivery =
-        delivery(id: 2, guid: guid, status_code: 200, status: "OK", redelivery: true, delivered_at: ts_ago(60))
+        expect(GitHubClient, :list_app_hook_deliveries, fn _ ->
+          page([delivery(id: 1, status_code: older, delivered_at: ts_ago(300))])
+        end)
 
+        assert :ok = WebhookRedeliveryWorker.perform(%Oban.Job{})
+      end
+    end
+
+    test "waits for a complete history when a later page could contain a success" do
       expect(Tuist.VCS, :list_github_apps, fn -> [global_app()] end)
-
-      expect(GitHubClient, :list_app_hook_deliveries, fn _opts ->
-        page([successful_redelivery, original_failure])
-      end)
-
+      expect(GitHubClient, :list_app_hook_deliveries, fn _ -> page([delivery([])], next_url: "next") end)
+      expect(GitHubClient, :list_app_hook_deliveries, fn _ -> {:error, :timeout} end)
       reject(&GitHubClient.redeliver_app_hook_delivery/2)
 
       assert :ok = WebhookRedeliveryWorker.perform(%Oban.Job{})

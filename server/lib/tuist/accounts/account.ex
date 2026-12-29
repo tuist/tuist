@@ -54,7 +54,7 @@ defmodule Tuist.Accounts.Account do
     field :current_month_cache_egress_megabytes, :integer
     field :current_month_cache_requests, :integer
     field :free_tier_reset_at, :utc_datetime
-    # See `Tuist.Accounts.account_credentials_revoked?/2`.
+    # See `Tuist.Accounts.credentials_revoked?/2`.
     field :credentials_revoked_at, :utc_datetime
     # Set once a person deleted the organization on their account. See
     # `Tuist.Accounts.organization_deleted?/1`.

@@ -168,11 +168,29 @@ defmodule Tuist.MCP.EventsTest do
 
       case outcome do
         :gone ->
+          expect(Callback, :post, fn _, _, id, ^expected_id, _ ->
+            Repo.update_all(from(s in Subscription, where: s.id == ^id),
+              set: [refresh_before: DateTime.add(subscription.refresh_before, 60)]
+            )
+
+            {:ok, %Req.Response{status: 410}}
+          end)
+
+          assert :ok = DeliveryWorker.perform(delivery)
+          assert Repo.get(Subscription, subscription.id)
+
           expect(Callback, :post, fn _url, _secret, _id, ^expected_id, _body -> {:ok, %Req.Response{status: 410}} end)
           # An already queued pre-upgrade job has no message_id either.
           assert :ok = DeliveryWorker.perform(%{delivery | args: Map.delete(delivery.args, "message_id")})
 
         :timeout ->
+          expect(Callback, :post, fn _, _, _, _, _ -> {:error, %Req.TransportError{reason: :timeout}} end)
+          assert {:error, :timeout} = DeliveryWorker.perform(delivery)
+          assert Repo.get!(Subscription, subscription.id).consecutive_timeouts == 1
+          expect(Callback, :post, fn _, _, _, _, _ -> {:ok, %Req.Response{status: 503}} end)
+          assert {:error, {:callback_status, 503}} = DeliveryWorker.perform(delivery)
+          assert %{consecutive_timeouts: 0, first_timeout_at: nil} = Repo.get!(Subscription, subscription.id)
+
           Repo.update_all(from(s in Subscription, where: s.id == ^subscription.id),
             set: [consecutive_timeouts: 1, first_timeout_at: DateTime.add(DateTime.utc_now(), -301, :second)]
           )
@@ -193,6 +211,35 @@ defmodule Tuist.MCP.EventsTest do
 
       refute Repo.get(Subscription, subscription.id)
     end
+  end
+
+  test "expired subscriptions compete for a slot, live refreshes do not" do
+    user = AccountsFixtures.user_fixture(preload: [:account])
+    token = claimed_token_fixture(user)
+    subject = %AuthenticatedAccount{account: user.account, scopes: token.scopes, all_projects: true, token_id: token.id}
+    conn = %{assigns: %{current_user: user, current_subject: subject}}
+    stub(Callback, :verify, fn _, _, _ -> :ok end)
+
+    params = fn n ->
+      %{
+        "_meta" => @events_meta,
+        "name" => "ci_job.failed",
+        "arguments" => %{"account_handle" => user.account.name},
+        "delivery" => %{
+          "mode" => "webhook",
+          "url" => "https://example.com/#{n}",
+          "secret" => "whsec_" <> Base.encode64(:crypto.strong_rand_bytes(32))
+        }
+      }
+    end
+
+    assert {:ok, %{"id" => id}} = Events.subscribe(conn, params.(0))
+    Repo.update_all(from(s in Subscription, where: s.id == ^id), set: [refresh_before: DateTime.utc_now(:second)])
+    for n <- 1..25, do: assert({:ok, _} = Events.subscribe(conn, params.(n)))
+    assert {:ok, _} = Events.subscribe(conn, params.(25))
+    assert {:error, -32_025, _, _} = Events.subscribe(conn, params.(0))
+    assert {:ok, _} = Events.unsubscribe(conn, params.(25))
+    assert {:ok, %{"id" => ^id}} = Events.subscribe(conn, params.(0))
   end
 
   test "endpoint verification covers refreshes but never another principal" do

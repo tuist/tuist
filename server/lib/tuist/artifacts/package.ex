@@ -161,4 +161,16 @@ defmodule Tuist.Artifacts.Package do
 
   def storage_prefix(project, key), do: "#{project.account_id}/#{project.id}/artifacts/#{key}/"
   def storage_key(project, key, digest), do: storage_prefix(project, key) <> digest
+
+  def publication_key(path, account_id) do
+    account = to_string(account_id)
+
+    with [^account, project, "artifacts", key, digest] <- String.split(path, "/"),
+         {id, ""} when id > 0 and id <= 9_223_372_036_854_775_807 <- Integer.parse(project),
+         true <- project == to_string(id) and valid_digest?(key) and valid_digest?(digest) do
+      {id, key}
+    else
+      _ -> nil
+    end
+  end
 end

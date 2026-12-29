@@ -29,27 +29,21 @@ defmodule Tuist.Storage.BucketArtifactRetention do
           storage_provider
         )
 
-      case Storage.list_objects_from_bucket(bucket_name, list_opts) do
-        {:ok, %{body: body}} ->
-          objects = Map.get(body, :contents, [])
+      with {:ok, %{body: body}} <- Storage.list_objects_from_bucket(bucket_name, list_opts),
+           {:ok, next} <- Storage.next_page(body, continuation_token) do
+        keys =
+          body.contents
+          |> Enum.filter(target.object_matches?)
+          |> expired_objects(target)
+          |> Enum.map(& &1.key)
 
-          objects_to_delete =
-            objects
-            |> Enum.filter(Map.fetch!(target, :object_matches?))
-            |> expired_objects(target)
+        delete_opts =
+          maybe_put_storage_provider(
+            [receive_timeout: @delete_receive_timeout, task_timeout: @delete_task_timeout],
+            storage_provider
+          )
 
-          delete_opts =
-            maybe_put_storage_provider(
-              [receive_timeout: @delete_receive_timeout, task_timeout: @delete_task_timeout],
-              storage_provider
-            )
-
-          with :ok <- Storage.delete_objects_from_bucket(Enum.map(objects_to_delete, & &1.key), bucket_name, delete_opts) do
-            {:ok, next_continuation_token(body)}
-          end
-
-        {:error, reason} ->
-          {:error, reason}
+        with :ok <- Storage.delete_objects_from_bucket(keys, bucket_name, delete_opts), do: {:ok, next}
       end
     end
   end
@@ -58,7 +52,7 @@ defmodule Tuist.Storage.BucketArtifactRetention do
   defp maybe_put_storage_provider(opts, storage_provider), do: Keyword.put(opts, :storage_provider, storage_provider)
 
   defp expired_objects(objects, %{cutoff: cutoff}) do
-    Enum.filter(objects, &(&1 |> last_modified() |> expired?(cutoff)))
+    Enum.filter(objects, &RetentionPolicy.written_before?(&1, cutoff))
   end
 
   defp expired_objects(objects, target) do
@@ -70,27 +64,8 @@ defmodule Tuist.Storage.BucketArtifactRetention do
     Enum.filter(objects, fn object ->
       plan = plan_for_object.(object) || orphaned_account_plan
 
-      cond do
-        plan == :skip ->
-          false
-
-        not is_nil(retention_days) ->
-          cutoff = RetentionPolicy.cutoff(retention_artifact_type, plan || :air, retention_days)
-
-          object
-          |> last_modified()
-          |> expired?(cutoff)
-
-        is_nil(plan) ->
-          false
-
-        true ->
-          cutoff = RetentionPolicy.cutoff(retention_artifact_type, plan)
-
-          object
-          |> last_modified()
-          |> expired?(cutoff)
-      end
+      plan != :skip and (not is_nil(plan) or not is_nil(retention_days)) and
+        RetentionPolicy.written_before?(object, RetentionPolicy.cutoff(retention_artifact_type, plan, retention_days))
     end)
   end
 
@@ -181,24 +156,4 @@ defmodule Tuist.Storage.BucketArtifactRetention do
 
   defp normalize_account_handle(nil), do: nil
   defp normalize_account_handle(account_handle), do: String.downcase(account_handle)
-
-  defp last_modified(%{last_modified: %DateTime{} = last_modified}), do: last_modified
-
-  defp last_modified(%{last_modified: last_modified}) when is_binary(last_modified) do
-    case DateTime.from_iso8601(last_modified) do
-      {:ok, datetime, _offset} -> datetime
-      {:error, _reason} -> nil
-    end
-  end
-
-  defp last_modified(_object), do: nil
-
-  defp expired?(nil, _cutoff), do: false
-  defp expired?(last_modified, cutoff), do: DateTime.before?(last_modified, cutoff)
-
-  defp next_continuation_token(body) do
-    if Map.get(body, :is_truncated) in [true, "true"] do
-      Map.get(body, :next_continuation_token)
-    end
-  end
 end

@@ -76,12 +76,17 @@ defmodule Tuist.Notifications do
   def create_rule(%User{id: user_id} = user, attrs) when is_map(attrs) do
     attrs = stringify(attrs)
 
-    with :ok <- check_rule_limit(user_id),
-         {:ok, projects} <- authorized_projects(user, attrs["event"], Map.get(attrs, "projects", [])) do
-      %Rule{user_id: user_id}
-      |> Rule.changeset(attrs, projects)
-      |> Repo.insert()
-      |> preload_result()
+    with {:ok, projects} <- authorized_projects(user, attrs["event"], Map.get(attrs, "projects", [])) do
+      Repo.transact(fn ->
+        Repo.one!(from u in User, where: u.id == ^user_id, select: u.id, lock: "FOR NO KEY UPDATE")
+
+        with :ok <- check_rule_limit(user_id) do
+          %Rule{user_id: user_id}
+          |> Rule.changeset(attrs, projects)
+          |> Repo.insert()
+          |> preload_result()
+        end
+      end)
     end
   end
 
@@ -91,25 +96,31 @@ defmodule Tuist.Notifications do
   """
   def update_rule(%User{id: user_id} = user, %Rule{user_id: user_id} = rule, attrs) when is_map(attrs) do
     attrs = attrs |> stringify() |> Map.delete("event")
-    rule = Repo.preload(rule, projects: :account)
 
-    projects =
-      case Map.fetch(attrs, "projects") do
-        {:ok, handles} -> authorized_projects(user, rule.event, handles)
-        :error -> {:ok, rule.projects}
+    Repo.transact(fn ->
+      # Ecto computes association replacements against the loaded project list.
+      # A stale list can leave projects from a concurrent edit subscribed.
+      current =
+        Repo.one(
+          from r in Rule, where: r.id == ^rule.id and r.user_id == ^user_id, lock: "FOR UPDATE", preload: [:projects]
+        )
+
+      with %Rule{} <- current,
+           {:ok, projects} <- rule_projects(user, current, attrs) do
+        current |> Rule.changeset(attrs, projects) |> Repo.update() |> preload_result()
+      else
+        nil -> {:error, :not_found}
+        error -> error
       end
-
-    with {:ok, projects} <- projects do
-      rule
-      |> Rule.changeset(attrs, projects)
-      |> Repo.update()
-      |> preload_result()
-    end
+    end)
   end
+
+  defp rule_projects(user, rule, %{"projects" => handles}), do: authorized_projects(user, rule.event, handles)
+  defp rule_projects(_, rule, _), do: {:ok, rule.projects}
 
   @doc "Deletes one of `user`'s rules."
   def delete_rule(%User{id: user_id}, %Rule{user_id: user_id} = rule) do
-    {:ok, _rule} = Repo.delete(rule)
+    Repo.delete_all(from r in Rule, where: r.id == ^rule.id and r.user_id == ^user_id)
     :ok
   end
 
@@ -141,6 +152,7 @@ defmodule Tuist.Notifications do
   end
 
   @doc "A sentence describing why `create_rule/2` or `update_rule/3` failed."
+  def error_message(:not_found), do: "Notification rule not found."
   def error_message(:limit_reached), do: "You can have at most #{@max_rules_per_user} notification rules."
   def error_message({:invalid, message}), do: message
 
@@ -174,15 +186,18 @@ defmodule Tuist.Notifications do
   event for the project right now. `action_types` is the union of their
   matching rules' action types, so several matching rules notify once.
   """
-  def recipients(event, %Project{} = project, subject) do
+  def recipients(event, %Project{} = project, subject, user_id \\ nil) do
     project = Repo.preload(project, :account)
     event_id = event.id()
     project_id = project.id
+    candidates = if user_id, do: [user_id], else: member_ids(project.account)
 
     rules =
       Rule
       |> from(as: :rule)
-      |> where([r], r.user_id in ^member_ids(project.account) and r.event == ^event_id and r.enabled)
+      |> where([r], r.user_id in ^candidates and r.event == ^event_id and r.enabled)
+      |> join(:inner, [r], user in User, on: user.id == r.user_id and user.active)
+      |> select([r, user], {user, r})
       |> where(
         [r],
         not exists(from(rp in "notification_rule_projects", where: rp.rule_id == parent_as(:rule).id, select: 1)) or
@@ -195,14 +210,10 @@ defmodule Tuist.Notifications do
       )
       |> Repo.all()
 
-    users = User |> where([u], u.id in ^Enum.map(rules, & &1.user_id)) |> Repo.all() |> Map.new(&{&1.id, &1})
-
     rules
-    |> Enum.group_by(& &1.user_id)
-    |> Enum.filter(fn {user_id, _rules} ->
-      Authorization.authorize(event.authorization_action(), Map.fetch!(users, user_id), project) == :ok
-    end)
-    |> Enum.flat_map(fn {user_id, rules} ->
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+    |> Enum.filter(fn {user, _rules} -> Authorization.authorize(event.authorization_action(), user, project) == :ok end)
+    |> Enum.flat_map(fn {%User{id: user_id}, rules} ->
       action_types =
         rules
         |> Enum.filter(&event.matches?(&1.conditions, subject, user_id))

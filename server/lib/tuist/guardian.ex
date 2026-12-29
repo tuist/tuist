@@ -92,7 +92,7 @@ defmodule Tuist.Guardian do
   end
 
   defp credentials_revoked?(account, user, claims) do
-    Accounts.account_credentials_revoked?(account, claims) or
+    Accounts.credentials_revoked?(account, claims) or
       (not is_nil(user) and Accounts.credentials_revoked?(user, claims)) or snapshot_build_ended?(claims) or
       not connection_stands?(claims, account)
   end
@@ -132,9 +132,7 @@ defmodule Tuist.Guardian do
   defp extract_project_ids(%{"project_id" => project_id}) when not is_nil(project_id), do: [project_id]
   defp extract_project_ids(_), do: nil
 
-  # A user's tokens are issued only while the account still has the password
-  # it was authenticated with, so they can't outlive a revocation that lands
-  # meanwhile. See `Accounts.issue_user_credential/2`.
+  # Check the sign-in still stands under the user lock before storing a token.
   def after_encode_and_sign(%User{} = user, claims, token, options) do
     Accounts.issue_user_credential(user, fn -> store_token(user, claims, token, options) end)
   end

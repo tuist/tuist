@@ -234,6 +234,20 @@ defmodule Tuist.BillingTest do
       assert [_one] = all_enqueued(worker: SubscriptionUnpaidNotificationWorker)
     end
 
+    test "a failed notification enqueue leaves the unpaid transition retryable" do
+      AccountsFixtures.user_fixture(customer_id: "customer_id")
+      Billing.on_subscription_change(pro_subscription_payload("past_due"))
+      stub(Oban, :insert!, &Mimic.call_original(Oban, :insert!, [&1]))
+      expect(Oban, :insert!, fn _job -> raise "queue unavailable" end)
+
+      assert_raise RuntimeError, "queue unavailable", fn ->
+        Billing.on_subscription_change(pro_subscription_payload("unpaid"))
+      end
+
+      Billing.on_subscription_change(pro_subscription_payload("unpaid"))
+      assert [_one] = all_enqueued(worker: SubscriptionUnpaidNotificationWorker)
+    end
+
     test "does not email while the payment is still being retried" do
       AccountsFixtures.user_fixture(customer_id: "customer_id")
       Billing.on_subscription_change(pro_subscription_payload("active"))

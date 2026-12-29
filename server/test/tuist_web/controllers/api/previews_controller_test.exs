@@ -102,6 +102,18 @@ defmodule TuistWeb.PreviewsControllerTest do
       assert first_build.preview_id == preview_id
       assert second_build.preview_id == preview_id
       assert Repo.get!(Preview, preview_id).visibility == :private
+
+      # Once storage no longer verifies an upload, a replay needs read access.
+      stub(AppBuilds, :authorize_preview_read, fn _, _, _ -> {:error, :forbidden} end)
+      reject(&Storage.generate_download_url/3)
+
+      conn
+      |> put_req_header("content-type", "application/json")
+      |> post(~p"/api/projects/#{account.name}/#{project.name}/previews/complete",
+        preview_id: first_build.id,
+        multipart_upload_parts: %{upload_id: "unrelated", parts: []}
+      )
+      |> json_response(:not_found)
     end
 
     test "a remote build of unchanged source keeps the Preview of the earlier build with its binary", %{
@@ -1272,6 +1284,37 @@ defmodule TuistWeb.PreviewsControllerTest do
   end
 
   describe "POST /api/projects/:account_handle/:project_handle/previews/complete" do
+    test "a late storage response cannot publish a build taken over by another preview", %{
+      conn: conn,
+      user: user,
+      project: project,
+      account: account
+    } do
+      preview = AppBuildsFixtures.preview_fixture(project: project)
+      replacement = AppBuildsFixtures.preview_fixture(project: project)
+      build = AppBuildsFixtures.app_build_fixture(preview: preview, upload_completed: false)
+
+      expect(Storage, :multipart_complete_upload, fn _, _, _, _ ->
+        build |> Ecto.Changeset.change(preview_id: replacement.id) |> Repo.update!()
+        :ok
+      end)
+
+      reject(&Tuist.Push.notify_new_preview/1)
+      reject(&Dispatcher.dispatch_project_events/3)
+
+      conn =
+        conn
+        |> Authentication.put_current_user(user)
+        |> put_req_header("content-type", "application/json")
+        |> post(~p"/api/projects/#{account.name}/#{project.name}/previews/complete",
+          preview_id: build.id,
+          multipart_upload_parts: %{parts: [], upload_id: "old"}
+        )
+
+      refute Repo.reload!(build).upload_completed
+      assert json_response(conn, :conflict)
+    end
+
     test "completes multipart upload", %{
       conn: conn,
       user: user,
@@ -1288,8 +1331,7 @@ defmodule TuistWeb.PreviewsControllerTest do
           git_branch: "main"
         )
 
-      app_build =
-        AppBuildsFixtures.app_build_fixture(preview: preview)
+      app_build = AppBuildsFixtures.app_build_fixture(preview: preview, upload_completed: false)
 
       expect(Dispatcher, :dispatch_project_events, fn "preview.published", project_id, [{data, source_id}] ->
         assert project_id == project.id
@@ -1314,24 +1356,17 @@ defmodule TuistWeb.PreviewsControllerTest do
         :ok
       end)
 
-      expect(Storage, :generate_download_url, fn _object_key, _actor, _opts -> "https://mocked-url.com" end)
+      stub(Storage, :generate_download_url, fn _object_key, _actor, _opts -> "https://mocked-url.com" end)
 
-      conn = Authentication.put_current_user(conn, user)
+      conn = conn |> Authentication.put_current_user(user) |> put_req_header("content-type", "application/json")
+      path = ~p"/api/projects/#{account.name}/#{project.name}/previews/complete"
+      params = %{preview_id: app_build.id, multipart_upload_parts: %{parts: parts, upload_id: upload_id}}
+      response = json_response(post(conn, path, params), :ok)
 
-      # When
-      conn =
-        conn
-        |> put_req_header("content-type", "application/json")
-        |> post(~p"/api/projects/#{account.name}/#{project.name}/previews/complete",
-          preview_id: app_build.id,
-          multipart_upload_parts: %{
-            parts: parts,
-            upload_id: upload_id
-          }
-        )
-
-      # Then
-      response = json_response(conn, :ok)
+      reject(&Storage.multipart_complete_upload/4)
+      reject(&Dispatcher.dispatch_project_events/3)
+      reject(&Tuist.Push.notify_new_preview/1)
+      assert ^response = json_response(post(conn, path, params), :ok)
 
       assert response == %{
                "id" => preview.id,
@@ -1389,8 +1424,7 @@ defmodule TuistWeb.PreviewsControllerTest do
           track: "beta"
         )
 
-      app_build =
-        AppBuildsFixtures.app_build_fixture(preview: preview)
+      app_build = AppBuildsFixtures.app_build_fixture(preview: preview, upload_completed: false)
 
       expect(Storage, :multipart_complete_upload, fn _object_key, _upload_id, _parts, _actor ->
         :ok
@@ -1441,6 +1475,7 @@ defmodule TuistWeb.PreviewsControllerTest do
         AppBuildsFixtures.app_build_fixture(
           preview: preview,
           type: :apk,
+          upload_completed: false,
           supported_platforms: [:android]
         )
 

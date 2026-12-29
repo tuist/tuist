@@ -1345,6 +1345,7 @@ defmodule Tuist.Sandboxes do
       |> with_rootfs_source(source)
 
     deadline = System.monotonic_time(:millisecond) + capacity_wait_ms
+    restored = match?({:archive, _}, source)
 
     case place_and_create_waiting(sandbox, args, source, prefer, deadline) do
       {:ok, node_name, data} ->
@@ -1360,7 +1361,7 @@ defmodule Tuist.Sandboxes do
           disk_snapshot_id: data["disk_snapshot_id"],
           disk_snapshot_copy: data["disk_snapshot_copy"],
           memory_restored: data["memory_restored"] == true,
-          from_archive: match?({:archive, _}, source),
+          from_archive: restored,
           cache_offered: Map.has_key?(args, :caches),
           cache_offered_volume_id: List.first(caches)[:volume_id],
           cache_skipped: cache_skip_reason(caches, args, data),
@@ -1380,11 +1381,9 @@ defmodule Tuist.Sandboxes do
         # An archive restore boots the sandbox's own disks with no cache grant,
         # so it keeps the record of the cache those disks received.
         cache_attrs =
-          if match?({:archive, _}, source),
+          if restored,
             do: %{},
             else: %{cache_volume_id: cache_volume_id, cache_generation: cache_generation}
-
-        restored = match?({:archive, _}, source)
 
         result =
           mark_created(
@@ -1411,6 +1410,9 @@ defmodule Tuist.Sandboxes do
 
         with {:ok, running} <- result, do: {:ok, %{running | booted_disk_snapshot_id: data["disk_snapshot_id"]}}
 
+      {:error, :deleted} = deleted ->
+        deleted
+
       # The archive is the only copy of the sandbox, so a failed restore
       # leaves it archived for the next spawn to retry. Placement set
       # `node_name` on the row behind this struct, hence the reload.
@@ -1421,7 +1423,7 @@ defmodule Tuist.Sandboxes do
       # `count_refusal/3`. Without it, a resume refused while a Mac pulled the
       # archive's image (2026-12-17) or failed on its host was missing from
       # `sandbox_events`.
-      {:error, reason} when is_tuple(source) and elem(source, 0) == :archive ->
+      {:error, reason} when restored ->
         Logger.warning("sandboxes: restoring an archived sandbox failed",
           sandbox_id: sandbox.id,
           reason: inspect(reason),
@@ -1569,12 +1571,8 @@ defmodule Tuist.Sandboxes do
           Process.sleep(poll_ms)
 
           # A sandbox deleted while its create waited for room is not placed.
-          case Repo.reload(sandbox) do
-            %Sandbox{state: state} = waiting when state != :deleted ->
-              waiting |> release_node() |> place_and_create_waiting(args, source, prefer, deadline)
-
-            _deleted ->
-              {:error, :deleted}
+          with {:ok, waiting} <- reload_for_create(sandbox) do
+            waiting |> release_node() |> place_and_create_waiting(args, source, prefer, deadline)
           end
         else
           refused
@@ -1648,7 +1646,7 @@ defmodule Tuist.Sandboxes do
 
     with {:ok, node_name} <- placed,
          :ok <- install_template(node_name, sandbox),
-         sandbox = Repo.reload!(sandbox),
+         {:ok, sandbox} <- reload_for_create(sandbox),
          {:ok, data} <- node_call(%{sandbox | node_name: node_name}, "create", args, timeout: @create_timeout) do
       {:ok, node_name, data}
     end
@@ -1760,6 +1758,9 @@ defmodule Tuist.Sandboxes do
             create_after_failed_clone(sandbox, args, node_name, disk_snapshot, reason)
         end
 
+      {:error, :deleted} = deleted ->
+        deleted
+
       {:error, reason} ->
         Logger.info("sandboxes: disk snapshot node cannot take the sandbox, booting elsewhere",
           sandbox_id: sandbox.id,
@@ -1792,9 +1793,9 @@ defmodule Tuist.Sandboxes do
   # create's record on that host, so the template boots on another.
   defp create_from_macos_snapshot_archive(sandbox, args, %DiskSnapshot{archived_at: %DateTime{}} = disk_snapshot, refused) do
     with {:ok, source} <- Archives.restore_source(disk_snapshot),
-         {:ok, node_name} <- place_macos_restore(sandbox, refused, disk_snapshot) do
+         {:ok, node_name} <- place_macos_restore(sandbox, refused, disk_snapshot),
+         {:ok, sandbox} <- reload_for_create(sandbox) do
       restore_args = Map.merge(args, %{from_archive: source, template_tag: disk_snapshot.template_tag})
-      sandbox = Repo.reload!(sandbox)
 
       case node_call(%{sandbox | node_name: node_name}, "create", restore_args, timeout: @macos_restore_timeout) do
         {:ok, data} ->
@@ -1830,6 +1831,9 @@ defmodule Tuist.Sandboxes do
           end
       end
     else
+      {:error, :deleted} = error ->
+        error
+
       {:error, reason} = error ->
         Logger.info("sandboxes: no macOS host can restore the disk snapshot archive",
           sandbox_id: sandbox.id,
@@ -1855,9 +1859,8 @@ defmodule Tuist.Sandboxes do
   # instead of failing. Placement recorded the host's incarnation, which
   # the host checks.
   defp create_on_macos_host(sandbox, args, place, timeout, refused) do
-    with {:ok, node_name} <- place.(sandbox, refused) do
-      sandbox = Repo.reload!(sandbox)
-
+    with {:ok, node_name} <- place.(sandbox, refused),
+         {:ok, sandbox} <- reload_for_create(sandbox) do
       case macos_create_call(%{sandbox | node_name: node_name}, args, timeout, @macos_create_reconnects) do
         {:ok, data} ->
           {:ok, node_name, data}
@@ -2021,30 +2024,32 @@ defmodule Tuist.Sandboxes do
   defp create_from_held_macos_snapshot(sandbox, args, disk_snapshot, retry_reconnect?) do
     held = DiskSnapshots.held_nodes(disk_snapshot)
 
-    case Capacity.place(sandbox, &(&1.name in held), disk_snapshot: disk_snapshot.id) do
-      {:ok, node_name} ->
-        clone_args = Map.put(args, :from_disk_snapshot, disk_snapshot.id)
-        sandbox = Repo.reload!(sandbox)
+    with {:ok, node_name} <- Capacity.place(sandbox, &(&1.name in held), disk_snapshot: disk_snapshot.id),
+         {:ok, sandbox} <- reload_for_create(sandbox) do
+      clone_args = Map.put(args, :from_disk_snapshot, disk_snapshot.id)
 
-        case node_call(%{sandbox | node_name: node_name}, "create", clone_args, timeout: @create_timeout) do
-          {:ok, data} ->
-            DiskSnapshots.touch(disk_snapshot, node_name)
-            {:ok, node_name, Map.put(data, "disk_snapshot_id", disk_snapshot.id)}
+      case node_call(%{sandbox | node_name: node_name}, "create", clone_args, timeout: @create_timeout) do
+        {:ok, data} ->
+          DiskSnapshots.touch(disk_snapshot, node_name)
+          {:ok, node_name, Map.put(data, "disk_snapshot_id", disk_snapshot.id)}
 
-          {:error, reason} ->
-            Logger.warning("sandboxes: create from a macOS disk snapshot failed",
-              sandbox_id: sandbox.id,
-              disk_snapshot_id: disk_snapshot.id,
-              node: node_name,
-              reason: inspect(reason)
-            )
+        {:error, reason} ->
+          Logger.warning("sandboxes: create from a macOS disk snapshot failed",
+            sandbox_id: sandbox.id,
+            disk_snapshot_id: disk_snapshot.id,
+            node: node_name,
+            reason: inspect(reason)
+          )
 
-            DiskSnapshots.forget_if_missing(disk_snapshot, node_name, reason)
+          DiskSnapshots.forget_if_missing(disk_snapshot, node_name, reason)
 
-            sandbox
-            |> release_node()
-            |> create_after_failed_macos_clone(args, disk_snapshot, node_name, reason, retry_reconnect?)
-        end
+          sandbox
+          |> release_node()
+          |> create_after_failed_macos_clone(args, disk_snapshot, node_name, reason, retry_reconnect?)
+      end
+    else
+      {:error, :deleted} = error ->
+        error
 
       {:error, reason} ->
         Logger.info("sandboxes: no macOS host holding the disk snapshot can take the sandbox",
@@ -2135,7 +2140,7 @@ defmodule Tuist.Sandboxes do
     sandbox = release_node(sandbox)
 
     with {:ok, other} <- Capacity.place(sandbox, &(&1.name != node_name)),
-         sandbox = Repo.reload!(sandbox),
+         {:ok, sandbox} <- reload_for_create(sandbox),
          {:ok, data} <- node_call(%{sandbox | node_name: other}, "create", args, timeout: @create_timeout) do
       {:ok, other, data}
     end
@@ -2183,6 +2188,9 @@ defmodule Tuist.Sandboxes do
             else: create_template_after_failure(sandbox, args, node_name, reason)
       end
     else
+      {:error, :deleted} = deleted ->
+        deleted
+
       # A user snapshot's refusal is the create's to wait out.
       {:error, reason} = error ->
         Logger.info("sandboxes: no node can create the sandbox from the disk snapshot archive",
@@ -3383,6 +3391,13 @@ defmodule Tuist.Sandboxes do
     |> schedule_idle_pause(:start)
   end
 
+  # Placement and template installation can outlive a delete. Check before
+  # sending the boot, then check again under lock when the host answers.
+  defp reload_for_create(sandbox), do: create_row(Repo.reload(sandbox))
+
+  defp create_row(%Sandbox{state: state, delete_requested_at: nil} = current) when state != :deleted, do: {:ok, current}
+  defp create_row(_), do: {:error, :deleted}
+
   # Runs `update` on the create's row, locked, unless a delete was asked for
   # meanwhile, as `mark_created/4` describes; then it finishes that delete
   # and answers `{:error, :deleted}`. A failed create checks the same: a Mac
@@ -3391,9 +3406,11 @@ defmodule Tuist.Sandboxes do
   defp unless_deleted(%Sandbox{} = sandbox, created, update) do
     {:ok, outcome} =
       Repo.transaction(fn ->
-        case Repo.one(from(s in Sandbox, where: s.id == ^sandbox.id, lock: "FOR UPDATE")) do
-          %Sandbox{state: state, delete_requested_at: nil} = current when state != :deleted -> update.(current)
-          current -> {:delete_requested, current}
+        current = Repo.one(from(s in Sandbox, where: s.id == ^sandbox.id, lock: "FOR UPDATE"))
+
+        case create_row(current) do
+          {:ok, current} -> update.(current)
+          {:error, :deleted} -> {:delete_requested, current}
         end
       end)
 

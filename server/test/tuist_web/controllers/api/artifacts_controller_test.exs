@@ -612,6 +612,35 @@ defmodule TuistWeb.API.ArtifactsControllerTest do
     refute Enum.any?(Agent.get(context.store, &Map.keys/1), &String.contains?(&1, "/previews/"))
   end
 
+  test "a former owner's short retention window cannot expire a transferred project", context do
+    old_owner = AccountsFixtures.user_fixture().account
+    key = Package.digest("publication")
+    inserted_at = DateTime.add(DateTime.utc_now(:second), -5, :day)
+
+    publication =
+      Repo.insert!(%Publication{
+        project_id: context.project.id,
+        key: key,
+        intent: %{},
+        contents: %{},
+        inserted_at: inserted_at
+      })
+
+    path = Package.storage_key(%{context.project | account_id: old_owner.id}, key, Package.digest("data"))
+
+    stub(Storage, :list_objects, fn _, _, _ ->
+      {:ok, %{body: %{contents: [%{key: path, last_modified: inserted_at}], is_truncated: false}}}
+    end)
+
+    expect(Storage, :delete_objects, fn [^path], %{id: id} ->
+      assert id == old_owner.id
+      :ok
+    end)
+
+    assert :ok = RetentionWorker.perform(%Oban.Job{args: %{"account_id" => old_owner.id, "retention_days" => 1}})
+    refute Repo.reload!(publication).expired
+  end
+
   test "retention removes expired and abandoned bytes but preserves retained closures", context do
     stub(Tuist.Environment, :tuist_hosted?, fn -> true end)
     {intent, blobs} = package([{"example.report.v1", %{}}])

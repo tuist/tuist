@@ -7,6 +7,7 @@ defmodule Tuist.BuildReleasesTest do
   alias Tuist.Mix
   alias Tuist.OnceEvents
   alias Tuist.Projects
+  alias Tuist.Repo
   alias TuistTestSupport.Fixtures.GradleFixtures
   alias TuistTestSupport.Fixtures.ProjectsFixtures
 
@@ -44,6 +45,18 @@ defmodule Tuist.BuildReleasesTest do
     assert {:ok, gradle} = BuildReleases.record(project, %{build_id: uuid, version: "2"})
     {:ok, project} = Projects.update_project(project, %{build_system: :once})
     assert {:ok, %{releases: [^gradle]}} = BuildReleases.list(project, %{build_id: String.upcase(uuid)})
+  end
+
+  test "after build retention, only an exact replay of an existing channel succeeds" do
+    project = ProjectsFixtures.project_fixture(build_system: :once)
+    attrs = %{build_id: build(:once, project), version: "1", channel: "beta"}
+    assert {:ok, release} = BuildReleases.record(project, attrs)
+    Repo.delete!(OnceEvents.get_run(project.id, attrs.build_id))
+
+    assert {:error, :conflict} = BuildReleases.record(project, %{attrs | version: "2"})
+    assert {:error, :not_found} = BuildReleases.record(project, %{attrs | channel: "production"})
+    assert {:ok, ^release} = BuildReleases.record(project, attrs)
+    assert {:ok, %{releases: [^release]}} = BuildReleases.list(project, %{})
   end
 
   test "concurrent reports agree on one release, with stable pages for equal release times" do

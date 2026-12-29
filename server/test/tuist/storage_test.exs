@@ -893,7 +893,7 @@ defmodule Tuist.StorageTest do
       account = %Account{name: "acme"}
 
       stub(Environment, :object_storage_provider, fn -> :azure_blob end)
-      stub(AzureBlob, :delete_all_objects, fn ^project_slug -> :ok end)
+      stub(AzureBlob, :list_objects, fn _, _ -> {:ok, %{body: %{contents: [], is_truncated: false}}} end)
 
       # When
       log =
@@ -934,7 +934,7 @@ defmodule Tuist.StorageTest do
       account = %Account{name: "acme"}
 
       stub(Environment, :object_storage_provider, fn -> :azure_blob end)
-      stub(AzureBlob, :delete_all_objects, fn ^project_slug -> {:error, :list_failed} end)
+      stub(AzureBlob, :list_objects, fn _, _ -> {:error, :list_failed} end)
 
       # When
       log =
@@ -947,7 +947,57 @@ defmodule Tuist.StorageTest do
     end
   end
 
-  describe "delete_all_objects/1" do
+  describe "delete_all_objects/2" do
+    test "prefix deletion stops at the first failed page, including after an empty page" do
+      stub(Environment, :object_storage_provider, fn -> :azure_blob end)
+
+      for first <- [:empty, :ok, :failed], second <- [:ok, :failed] do
+        stub(AzureBlob, :list_objects, fn _, opts ->
+          case opts[:continuation_token] do
+            nil ->
+              contents = if first == :empty, do: [], else: [%{key: "plan/a"}]
+              {:ok, %{body: %{contents: contents, is_truncated: true, next_continuation_token: "b"}}}
+
+            "b" ->
+              refute first == :failed
+              {:ok, %{body: %{contents: [%{key: "plan/b"}], is_truncated: false}}}
+          end
+        end)
+
+        stub(AzureBlob, :delete_objects, fn [key], _ ->
+          send(self(), {:delete, key})
+          result = if key == "plan/a", do: first, else: second
+          if result == :failed, do: {:error, key}, else: :ok
+        end)
+
+        expected =
+          cond do
+            first == :failed -> {:error, "plan/a"}
+            second == :failed -> {:error, "plan/b"}
+            true -> :ok
+          end
+
+        assert Storage.delete_all_objects("plan/", :test) == expected
+        if first != :empty, do: assert_received({:delete, "plan/a"})
+        if first != :failed, do: assert_received({:delete, "plan/b"})
+        refute_received {:delete, _}
+      end
+    end
+
+    test "a partial S3 delete cannot complete a prefix" do
+      stub(Environment, :s3_bucket_name, fn -> "bucket" end)
+      page = %{contents: [%{key: "plan/a"}], is_truncated: false}
+      error = %{key: "plan/a", code: "AccessDenied"}
+      response = %{status_code: 200, body: %{errors: [error]}}
+
+      stub(ExAws, :request, fn
+        %S3{http_method: :get}, _ -> {:ok, %{body: page}}
+        %S3{http_method: :post}, _ -> {:ok, response}
+      end)
+
+      assert {:error, {:delete_objects_failed, [^error]}} = Storage.delete_all_objects("plan/", :test)
+    end
+
     test "returns Azure Blob deletion errors instead of hiding them" do
       # Given
       event_name =
@@ -960,7 +1010,8 @@ defmodule Tuist.StorageTest do
 
       expect(Environment, :object_storage_provider, fn -> :azure_blob end)
 
-      expect(AzureBlob, :delete_all_objects, fn ^project_slug ->
+      expect(AzureBlob, :list_objects, fn _, opts ->
+        assert opts[:prefix] == project_slug
         {:error, :list_failed}
       end)
 
@@ -995,21 +1046,17 @@ defmodule Tuist.StorageTest do
         list_operation
       end)
 
-      stub(ExAws, :request!, fn ^list_operation, ^config ->
-        %S3{body: %{contents: [%{}]}}
-      end)
-
-      stub(ExAws, :stream!, fn ^list_operation, ^config ->
-        [%{key: object_key}] |> Stream.cycle() |> Stream.take(1)
+      expect(ExAws, :request, fn ^list_operation, %{test: :config} ->
+        {:ok, %{body: %{contents: [%{key: object_key}], is_truncated: "false"}}}
       end)
 
       delete_operation = %S3{body: UUIDv7.generate()}
 
-      expect(ExAws.S3, :delete_all_objects, fn ^bucket_name, _ ->
+      expect(ExAws.S3, :delete_multiple_objects, fn ^bucket_name, [^object_key] ->
         delete_operation
       end)
 
-      expect(ExAws, :request, fn ^delete_operation, ^config -> {:ok, %{}} end)
+      expect(ExAws, :request, fn ^delete_operation, %{test: :config} -> {:ok, %{status_code: 200}} end)
 
       # When
       assert Storage.delete_all_objects(project_slug, :test) == :ok
@@ -1041,8 +1088,8 @@ defmodule Tuist.StorageTest do
         list_operation
       end)
 
-      stub(ExAws, :request!, fn ^list_operation, ^config ->
-        %S3{body: %{contents: []}}
+      expect(ExAws, :request, fn ^list_operation, %{test: :config} ->
+        {:ok, %{body: %{contents: [], is_truncated: false}}}
       end)
 
       # When
@@ -1744,25 +1791,20 @@ defmodule Tuist.StorageTest do
         list_operation
       end)
 
-      stub(ExAws, :request!, fn ^list_operation, config ->
+      expect(ExAws, :request, fn ^list_operation, config ->
         assert config.access_key_id == "CUSTOM_ACCESS_KEY"
-        %S3{body: %{contents: [%{}]}}
-      end)
-
-      stub(ExAws, :stream!, fn ^list_operation, config ->
-        assert config.access_key_id == "CUSTOM_ACCESS_KEY"
-        [%{key: object_key}] |> Stream.cycle() |> Stream.take(1)
+        {:ok, %{body: %{contents: [%{key: object_key}], is_truncated: false}}}
       end)
 
       delete_operation = %S3{body: UUIDv7.generate()}
 
-      expect(ExAws.S3, :delete_all_objects, fn "custom-bucket", _ ->
+      expect(ExAws.S3, :delete_multiple_objects, fn "custom-bucket", [^object_key] ->
         delete_operation
       end)
 
       expect(ExAws, :request, fn ^delete_operation, config ->
         assert config.access_key_id == "CUSTOM_ACCESS_KEY"
-        {:ok, %{}}
+        {:ok, %{status_code: 200}}
       end)
 
       # When

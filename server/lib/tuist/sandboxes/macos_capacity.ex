@@ -47,6 +47,7 @@ defmodule Tuist.Sandboxes.MacosCapacity do
       Enum.reduce_while(nodes, {{:error, :no_capacity}, %{}}, fn node, {_result, refused} ->
         case reserve(sandbox, node, :creating) do
           {:ok, _sandbox} -> {:halt, {{:ok, node.name}, refused}}
+          {:error, :deleted} = deleted -> {:halt, {deleted, refused}}
           {:error, reason} -> {:cont, {{:error, :no_capacity}, Map.put(refused, node.name, reason)}}
         end
       end)
@@ -380,7 +381,8 @@ defmodule Tuist.Sandboxes.MacosCapacity do
   defp reserve(sandbox, node, state) do
     Repo.transaction(fn ->
       Repo.query!("SELECT pg_advisory_xact_lock($1::integer, hashtext($2))", [7302, node.name])
-      current = Repo.get!(Sandbox, sandbox.id)
+
+      current = Repo.one(lock(Capacity.reservation_query(sandbox), "FOR UPDATE")) || Repo.rollback(:deleted)
 
       if current.state not in [:creating, :paused, :resuming] or not allowed?(node) or not room?(node, current),
         do: Repo.rollback(:no_capacity)

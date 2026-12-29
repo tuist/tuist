@@ -6,6 +6,7 @@ defmodule Tuist.Billing.Workers.SubscriptionUnpaidNotificationWorkerTest do
 
   alias Tuist.Accounts
   alias Tuist.Accounts.UserNotifier
+  alias Tuist.Billing.Workers.PaymentFailedNotificationWorker
   alias Tuist.Billing.Workers.SubscriptionUnpaidNotificationWorker
   alias TuistTestSupport.Fixtures.AccountsFixtures
   alias TuistTestSupport.Fixtures.BillingFixtures
@@ -27,6 +28,12 @@ defmodule Tuist.Billing.Workers.SubscriptionUnpaidNotificationWorkerTest do
       subject: "#{account.name} moved to the Air plan because its subscription payment failed",
       text_body: ~r{free tier of the Air plan.*/#{account.name}/billing/pay}s
     )
+  end
+
+  test "a delayed first failure cannot promise more retries after the plan was lost", %{args: args} do
+    stub(Stripe.Invoice, :retrieve, fn _ -> {:ok, %Stripe.Invoice{status: "open"}} end)
+    reject(UserNotifier, :deliver_payment_failed_notification, 2)
+    assert :ok = perform_job(PaymentFailedNotificationWorker, Map.put(args, :invoice_id, "in_unpaid"))
   end
 
   test "sends nothing once the invoice was paid", %{account: account, args: args} do

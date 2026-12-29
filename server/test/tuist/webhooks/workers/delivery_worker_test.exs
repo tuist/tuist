@@ -82,8 +82,9 @@ defmodule Tuist.Webhooks.Workers.DeliveryWorkerTest do
     rate_limited = {:ok, %Req.Response{status: 429, headers: %{"retry-after" => ["17"]}, body: ""}}
     stub(Req, :post, fn _url, _opts -> rate_limited end)
 
-    assert {:snooze, 17} = DeliveryWorker.perform(%Oban.Job{args: args, attempt: 1})
-    assert {:error, "HTTP 429"} = DeliveryWorker.perform(%Oban.Job{args: args, attempt: 31})
+    job = %Oban.Job{args: args, attempt: 3, meta: %{"snoozed" => 27}}
+    assert {:snooze, 17} = DeliveryWorker.perform(job)
+    assert {:error, "HTTP 429"} = DeliveryWorker.perform(%{job | meta: %{"snoozed" => 28}})
   end
 
   test "returns {:error, _} on a network error", %{args: args} do
@@ -91,10 +92,29 @@ defmodule Tuist.Webhooks.Workers.DeliveryWorkerTest do
     assert {:error, :timeout} = DeliveryWorker.perform(%Oban.Job{args: args, attempt: 1})
   end
 
-  test "gives up on a receiver that keeps the response going past the delivery deadline", %{args: args} do
+  defp listen_for_delivery do
     {:ok, listen} = :gen_tcp.listen(0, [:binary, active: false])
     {:ok, port} = :inet.port(listen)
     stub(SSRFGuard, :pin, fn _url -> {:ok, "http://127.0.0.1:#{port}/hook", "127.0.0.1"} end)
+    listen
+  end
+
+  test "a malformed JSON body cannot turn an accepted delivery into a retry", %{args: args} do
+    listen = listen_for_delivery()
+
+    receiver =
+      Task.async(fn ->
+        {:ok, socket} = :gen_tcp.accept(listen)
+        {:ok, _request} = :gen_tcp.recv(socket, 0)
+        :gen_tcp.send(socket, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\nok")
+      end)
+
+    assert :ok = DeliveryWorker.perform(%Oban.Job{args: args, attempt: 1})
+    assert :ok = Task.await(receiver)
+  end
+
+  test "gives up on a receiver that keeps the response going past the delivery deadline", %{args: args} do
+    listen = listen_for_delivery()
 
     # Each 1xx arrives well within receive_timeout, so only a total deadline ends the delivery.
     receiver =

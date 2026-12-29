@@ -66,6 +66,17 @@ defmodule Tuist.Storage.RetentionPolicy do
     DateTime.add(DateTime.utc_now(), -days, :day)
   end
 
+  def written_before?(%{last_modified: %DateTime{} = modified}, cutoff), do: DateTime.before?(modified, cutoff)
+
+  def written_before?(%{last_modified: modified}, cutoff) when is_binary(modified) do
+    case DateTime.from_iso8601(modified) do
+      {:ok, datetime, _} -> DateTime.before?(datetime, cutoff)
+      _ -> false
+    end
+  end
+
+  def written_before?(_, _), do: false
+
   defp active_subscription_plans_by_account_id([]), do: %{}
 
   defp active_subscription_plans_by_account_id(account_ids) do

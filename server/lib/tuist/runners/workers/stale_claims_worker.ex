@@ -1,7 +1,7 @@
 defmodule Tuist.Runners.Workers.StaleClaimsWorker do
   @moduledoc """
   Recovers Postgres `runner_claims` rows **in `lifecycle_state =
-  'claimed'`** stuck past the recovery threshold. `Claims.release/2`
+  'claimed'`** stuck past the recovery threshold. `Claims.release_stale/2`
   deletes the claim and moves the workflow_job's lifecycle row back
   to `queued` in one transaction, so the job is immediately
   claimable again.
@@ -17,10 +17,9 @@ defmodule Tuist.Runners.Workers.StaleClaimsWorker do
 
   ## Second pass: claims held past a recorded completion
 
-  A `running` claim IS released when its workflow_job has a
-  `runner_job_completions` row (`Claims.release_completed/1`). That is
-  proof the job is over rather than a timeout, so the objection above
-  does not apply.
+  `Claims.release_completed/1` requires recorded execution and completion
+  of every job still attached to the claim. The claimed job alone may
+  have finished on a different runner.
 
   This pass exists because such a claim is invisible to every other
   recovery path: the sweep above only sees `claimed`, and
@@ -109,14 +108,6 @@ defmodule Tuist.Runners.Workers.StaleClaimsWorker do
   end
 
   defp recover_one(%{workflow_job_id: id, claimed_at: handle}) do
-    case Claims.release(id, handle, "stale_claim") do
-      :ok ->
-        true
-
-      {:error, :stale_claim} ->
-        # Someone else released + re-claimed between our list_stale
-        # and our release; the new claim has a newer claimed_at.
-        false
-    end
+    Claims.release_stale(id, handle) == :ok
   end
 end

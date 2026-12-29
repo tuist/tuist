@@ -288,25 +288,6 @@ defmodule TuistWeb.API.AuthControllerTest do
              })
     end
 
-    test "returns unautheticated if the refresh token is expired", %{conn: conn} do
-      # Given
-      refresh_token = "refresh_token"
-
-      expect(Tuist.Authentication, :refresh, fn ^refresh_token, [ttl: {4, :weeks}, sso_claims: nil, origin: _origin] ->
-        {:error, :expired_token}
-      end)
-
-      # When
-      conn =
-        conn
-        |> put_req_header("content-type", "application/json")
-        |> post("/api/auth/refresh_token", %{refresh_token: refresh_token})
-
-      # Then
-      response = json_response(conn, :unauthorized)
-      assert response["message"] == "The refresh token is expired or invalid"
-    end
-
     test "returns bad request if the request has no body", %{conn: conn} do
       # When
       conn = post(conn, "/api/auth/refresh_token")
@@ -315,19 +296,8 @@ defmodule TuistWeb.API.AuthControllerTest do
       assert json_response(conn, :bad_request) == %{"message" => "Missing header: content-type"}
     end
 
-    test "returns unautheticated if the refresh token is invalid", %{conn: conn} do
-      # Given
-      refresh_token = "refresh_token"
-
-      # When
-      conn =
-        conn
-        |> put_req_header("content-type", "application/json")
-        |> post("/api/auth/refresh_token", %{refresh_token: refresh_token})
-
-      # Then
-      response = json_response(conn, :unauthorized)
-      assert response["message"] == "The refresh token is expired or invalid"
+    test "rejects a malformed refresh token", %{conn: conn} do
+      assert %{"message" => "The refresh token is expired or invalid"} = refresh(conn, "refresh_token", :unauthorized)
     end
 
     @tag telemetry_listen: [:analytics, :authentication, :token_refresh, :error]
@@ -464,23 +434,26 @@ defmodule TuistWeb.API.AuthControllerTest do
       refute rotated_refresh_token == new_refresh_token
     end
 
-    test "rejects a spent refresh token replayed after the window", %{conn: conn} do
-      # Given
+    test "replay ends on rotation, revocation or the window deadline" do
       user = AccountsFixtures.user_fixture()
-      refresh_token = refresh_token_fixture(user)
-      assert %{"access_token" => _} = refresh(conn, refresh_token)
+      now = DateTime.utc_now(:second)
+      deadline = DateTime.add(now, RefreshReplays.window_seconds())
 
-      after_window = DateTime.add(DateTime.utc_now(), RefreshReplays.window_seconds() + 1, :second)
-      stub(Tuist.Time, :utc_now, fn -> after_window end)
+      for event <- [:rotate, :revoke, :expire] do
+        stub(Tuist.Time, :utc_now, fn -> now end)
+        original = refresh_token_fixture(user)
+        %{"refresh_token" => replacement} = pair = refresh(build_conn(), original)
+        stub(Tuist.Time, :utc_now, fn -> DateTime.add(deadline, -1) end)
+        assert refresh(build_conn(), original) == pair
 
-      # When
-      conn =
-        build_conn()
-        |> put_req_header("content-type", "application/json")
-        |> post("/api/auth/refresh_token", %{refresh_token: refresh_token})
+        case event do
+          :rotate -> refresh(build_conn(), replacement)
+          :revoke -> {:ok, _} = Tuist.Authentication.revoke(replacement)
+          :expire -> stub(Tuist.Time, :utc_now, fn -> deadline end)
+        end
 
-      # Then
-      assert json_response(conn, :unauthorized) == %{"message" => "The refresh token is expired or invalid"}
+        assert %{"message" => "The refresh token is expired or invalid"} = refresh(build_conn(), original, :unauthorized)
+      end
     end
 
     test "doesn't replay one refresh token's response for another", %{conn: conn} do
@@ -519,26 +492,16 @@ defmodule TuistWeb.API.AuthControllerTest do
                ])
     end
 
-    test "handles token_expired error", %{conn: conn} do
-      # Given
+    test "rejects an expired refresh token", %{conn: conn} do
       user = AccountsFixtures.user_fixture()
 
       {:ok, refresh_token, _claims} =
         Tuist.Authentication.encode_and_sign(user, %{},
           token_type: :refresh,
-          ttl: {-1, :seconds}
+          ttl: {-10, :minute}
         )
 
-      # When
-      conn =
-        conn
-        |> put_req_header("content-type", "application/json")
-        |> post("/api/auth/refresh_token", %{refresh_token: refresh_token})
-
-      # Then
-      assert json_response(conn, :unauthorized) == %{
-               "message" => "The refresh token is expired or invalid"
-             }
+      assert %{"message" => "The refresh token is expired or invalid"} = refresh(conn, refresh_token, :unauthorized)
     end
 
     test "rejects refresh tokens of deactivated users", %{conn: conn} do
@@ -1005,11 +968,11 @@ defmodule TuistWeb.API.AuthControllerTest do
     refresh_token
   end
 
-  defp refresh(conn, refresh_token) do
+  defp refresh(conn, refresh_token, status \\ :ok) do
     conn
     |> put_req_header("content-type", "application/json")
     |> post("/api/auth/refresh_token", %{refresh_token: refresh_token})
-    |> json_response(:ok)
+    |> json_response(status)
   end
 
   defp session(user, auth) do

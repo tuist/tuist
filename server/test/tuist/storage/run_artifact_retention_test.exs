@@ -12,6 +12,20 @@ defmodule Tuist.Storage.RunArtifactRetentionTest do
   setup :set_mimic_from_context
 
   describe "delete_expired/1" do
+    test "truncated pages must advance before account cleanup can delete or finish" do
+      stub(Environment, :s3_bucket_name, fn -> "bucket" end)
+      reject(&Storage.delete_objects_from_bucket/3)
+
+      for token <- [nil, "", "current"] do
+        stub(Storage, :list_objects_from_bucket, fn _, _ ->
+          {:ok, %{body: %{contents: [], is_truncated: "true", next_continuation_token: token}}}
+        end)
+
+        assert {:error, :invalid_continuation_token} =
+                 RunArtifactRetention.delete_written_before("acme", DateTime.utc_now(), continuation_token: "current")
+      end
+    end
+
     test "deletes expired run artifacts regardless of which run they belong to" do
       test_run_bundle_key = "tuist/app/runs/018fb6aa-c19d-7829-8ed3-934375dfba53/result_bundle.zip"
       command_event_session_key = "tuist/app/runs/0123456789abcdef0123456789abcdef/session.zip"

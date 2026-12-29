@@ -107,14 +107,14 @@ defmodule TuistWeb.Internal.AtlasKuraRolloutsControllerTest do
       assert Rollouts.get_rollout(rollout.id).status == :running
     end
 
-    test "refuses when the rollout paused again after the caller read it", %{conn: conn} do
+    test "rejects a pause revision even one microsecond off", %{conn: conn} do
       rollout = paused_rollout()
-      earlier = rollout.paused_at |> DateTime.add(-60, :second) |> DateTime.to_iso8601()
+      stale = rollout.paused_at |> DateTime.add(1, :microsecond) |> DateTime.to_iso8601()
 
       assert %{"error" => "stale_revision"} =
                conn
                |> authed()
-               |> post(resume_path(rollout), resume_body(rollout, %{"expected_paused_at" => earlier}))
+               |> post(resume_path(rollout), resume_body(rollout, %{"expected_paused_at" => stale}))
                |> json_response(409)
 
       assert Rollouts.get_rollout(rollout.id).status == :paused

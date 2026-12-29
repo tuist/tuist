@@ -647,7 +647,6 @@ defmodule Tuist.Runners.ImageRollouts do
       rollout
       |> ImageRollout.update_changeset(%{
         status: :paused,
-        paused_at: now(),
         pause_reason: reason,
         wave_healthy_since: nil
       })
@@ -902,7 +901,6 @@ defmodule Tuist.Runners.ImageRollouts do
           rollout
           |> ImageRollout.update_changeset(%{
             status: :paused,
-            paused_at: now(),
             pause_reason: "manual",
             wave_healthy_since: nil
           })
@@ -918,15 +916,15 @@ defmodule Tuist.Runners.ImageRollouts do
 
   @doc """
   Resumes a paused rollout. The wave's clock restarts, so it gets a full
-  deadline again. Pass `expected_paused_at:` to resume only the pause the
-  caller read.
+  deadline again. The pause must match `expected_paused_at:` or, by default,
+  the pause on the caller's copy.
   """
   def resume(%ImageRollout{} = rollout, actor, reason, opts \\ []) when is_binary(actor) do
-    expected_paused_at = Keyword.get(opts, :expected_paused_at)
+    expected_paused_at = Keyword.get(opts, :expected_paused_at, rollout.paused_at)
 
     with_locked_rollout(rollout.id, fn
       %ImageRollout{status: :paused, paused_at: paused_at}
-      when not is_nil(expected_paused_at) and paused_at != expected_paused_at ->
+      when paused_at != expected_paused_at ->
         {:error, :stale_revision}
 
       %ImageRollout{status: :paused} = rollout ->
@@ -934,8 +932,6 @@ defmodule Tuist.Runners.ImageRollouts do
           rollout
           |> ImageRollout.update_changeset(%{
             status: :running,
-            paused_at: nil,
-            pause_reason: nil,
             wave_started_at: rollout.wave_started_at && now(),
             wave_healthy_since: nil
           })
@@ -964,8 +960,6 @@ defmodule Tuist.Runners.ImageRollouts do
           |> ImageRollout.update_changeset(%{
             status: :running,
             mode: :expedited,
-            paused_at: nil,
-            pause_reason: nil,
             wave_healthy_since: nil
           })
           |> Repo.update!()
