@@ -43,7 +43,9 @@ env:
 jobs:
   prepare:
     name: Resolve stable version
-    if: github.repository == 'tuist/tuist'
+    if: github.repository == 'tuist/tuist' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
     runs-on: tuist-linux
     timeout-minutes: 10
     outputs:
@@ -66,13 +68,17 @@ jobs:
         run: |
           set -euo pipefail
           mise run --no-deps --skip-tools kura:release:channel-version -- promote "$BRANCH"
-      - name: Check the resolver reached a publish decision
+      - name: Verify promotion source
         env:
           SHOULD_PUBLISH: ${{ steps.resolve.outputs.should_publish }}
+          BRANCH: ${{ steps.resolve.outputs.branch }}
+          RC_TAG: ${{ steps.resolve.outputs.rc_tag }}
+          SHA: ${{ steps.resolve.outputs.sha }}
         run: |
           set -euo pipefail
           case "$SHOULD_PUBLISH" in
-            true | false) ;;
+            true) bash .github/scripts/promotion-source-guard.sh ;;
+            false) ;;
             *)
               echo "::error::The resolver recorded no publish decision (should_publish='${SHOULD_PUBLISH}'), so the build would be skipped and this run would report success having promoted nothing."
               exit 1

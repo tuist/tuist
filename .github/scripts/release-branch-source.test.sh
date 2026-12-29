@@ -50,7 +50,7 @@ resolve() { # <component> <branch>: prints the SHA to build, from a checkout of 
     yq -e '.jobs.prepare.steps[] | select(.id == "resolve") | .run' "$root/.github/workflows/cli-backport.yml" >"$scratch/resolve"
     (cd "$checkout" && BRANCH="$2" VERSION_OVERRIDE='' GITHUB_OUTPUT="$scratch/output" bash "$scratch/resolve")
   else
-    (cd "$checkout" && GITHUB_OUTPUT="$scratch/output" bash "$root/mise/tasks/$1/release/channel-version.sh" rc "$2")
+    (cd "$checkout" && GITHUB_OUTPUT="$scratch/output" bash "$root/mise/tasks/$1/release/channel-version.sh" "${3:-rc}" "$2")
   fi
 }
 builds() { # <component> <branch> <version> <sha>
@@ -80,6 +80,49 @@ for case in cli-rc:cli: kura-rc:kura:kura- server-rc:server:server- pulse-rc:pul
   commit "main moves past $branch" >/dev/null
   expect pass "$workflow builds the head of $branch, not main" builds "$component" "$branch" "$version" "$head"
   expect fail "$workflow refuses a line without a branch" resolve "$component" "releases/${prefix}9.9.x"
+done
+
+# Run each promotion's decision step with the real resolver outputs. Stub only
+# GitHub's read endpoints, matching the expected component and latest RC.
+cat >"$scratch/bin/gh" <<'EOF'
+#!/bin/sh
+case "$2" in
+  "repos/tuist/tuist/branches/$EXPECTED_BRANCH") echo "$BRANCH_JSON" ;;
+  "repos/tuist/tuist/releases/tags/$EXPECTED_TAG") echo "$RELEASE_JSON" ;;
+  *) exit 1 ;;
+esac
+EOF
+promote() {
+  (cd "$root" && PATH="$scratch/bin:$PATH" GITHUB_REPOSITORY=tuist/tuist \
+    EXPECTED_BRANCH="$branch" EXPECTED_TAG="$tag" BRANCH_JSON="$1" RELEASE_JSON="$2" \
+    BRANCH="$(sed -n 's/^branch=//p' "$scratch/output")" RC_TAG="$(sed -n 's/^rc_tag=//p' "$scratch/output")" \
+    SHA="$(sed -n 's/^sha=//p' "$scratch/output")" SHOULD_PUBLISH="$(sed -n 's/^should_publish=//p' "$scratch/output")" \
+    bash "$scratch/decision")
+}
+for prefix in '' kura server pulse; do
+  component=${prefix:-cli}
+  branch="releases/${prefix:+$prefix-}1.2.x"
+  tag="${prefix:+$prefix@}1.2.0-rc.2"
+  head=$(git -C "$origin" rev-parse "$branch")
+  git -C "$origin" tag "$tag" "$head"
+  yq -e '.jobs.prepare.steps[-1].run' "$root/.github/workflows/$component-promote.yml" >"$scratch/decision"
+  protected=$(jq -nc --arg sha "$head" '{protected:true,commit:{sha:$sha}}')
+  release=$(jq -nc --arg sha "$head" --arg tag "$tag" '{author:{id:294819955},target_commitish:$sha,tag_name:$tag,prerelease:true,draft:false,published_at:"2026-12-01"}')
+  resolve "$component" '' promote
+  expect pass "$component schedule accepts the published RC" promote "$protected" "$release"
+  expect fail "$component refuses unprotected branch" promote "$(jq '.protected=false' <<<"$protected")" "$release"
+  expect fail "$component refuses moved branch" promote "$(jq '.commit.sha="other"' <<<"$protected")" "$release"
+  expect fail "$component refuses tag alone" promote "$protected" '{}'
+  expect fail "$component refuses wrong publisher" promote "$protected" "$(jq '.author.id=1' <<<"$release")"
+  expect fail "$component refuses mismatched release" promote "$protected" "$(jq '.target_commitish="other"' <<<"$release")"
+  resolve "$component" "$branch" promote
+  expect pass "$component dispatch accepts the published RC" promote "$protected" "$release"
+  expect fail "$component dispatch refuses draft" promote "$protected" "$(jq '.draft=true' <<<"$release")"
+  git -C "$origin" tag "${prefix:+$prefix@}1.2.0" "$head"
+  resolve "$component" '' promote
+  expect pass "$component skips when already promoted" promote '{}' '{}'
+  : >"$scratch/output"
+  expect fail "$component refuses missing decision" promote '{}' '{}'
 done
 
 [ "$failures" -eq 0 ]
