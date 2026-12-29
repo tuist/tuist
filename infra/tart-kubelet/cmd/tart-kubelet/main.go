@@ -165,7 +165,7 @@ func main() {
 	flag.StringVar(&actionsCacheStore, "actions-cache-store", envOr("TART_KUBELET_ACTIONS_CACHE_STORE", ""),
 		"Endpoint of the store holding this site's GitHub Actions cache entries. Set, with --custom-cache-url, it serves the Actions cache to this host's runner VMs on "+podagent.ActionsCacheGuestURL)
 	flag.StringVar(&vmNetworkGuard, "vm-network-guard", "off",
-		"Pin each VM to its own MAC and address on the vmnet bridge: off, observe (report only) or enforce. Enforcing, the Actions cache answers only a pinned VM; any other job uses GitHub's cache.")
+		"Pin each VM to its own MAC and address on the vmnet bridge: off, observe (report only), enforce, or replace, which enforces and also replaces an idle runner VM given another VM's address. Enforcing, the Actions cache answers only a pinned VM; any other job uses GitHub's cache.")
 	flag.BoolVar(&blockCacheVolumes, "block-cache-volumes", false, "Serve the custom cache volumes guests ask for as USB disks Tart hot-plugs (needs a Tart built from infra/tart-build)")
 	flag.StringVar(&customCacheNamespace, "custom-cache-namespace", "tuist-runners", "Runner namespace")
 	flag.StringVar(&customCacheSA, "custom-cache-service-account", "tuist-runner-cache-volumes", "Trusted cache agent service account")
@@ -455,12 +455,16 @@ func main() {
 		setupLog.Error(err, "add macOS sandbox service")
 		os.Exit(1)
 	}
+	replaceConflicted := vmNetworkGuard == "replace"
+	if replaceConflicted {
+		vmNetworkGuard = string(guestnet.Enforce)
+	}
 	networkGuard := &guestnet.Guard{Mode: guestnet.Mode(vmNetworkGuard), Log: slog.New(logr.ToSlogHandler(ctrl.Log.WithName("vm-network-guard"))),
 		Guests: podagent.NetworkGuests(store, tartClient, &tart.Client{HomeDir: filepath.Join(sandboxRoot, "tart")})}
 	switch networkGuard.Mode {
 	case guestnet.Off, guestnet.Observe, guestnet.Enforce:
 	default:
-		setupLog.Error(fmt.Errorf("--vm-network-guard=%q", vmNetworkGuard), "want off, observe or enforce")
+		setupLog.Error(fmt.Errorf("--vm-network-guard=%q", vmNetworkGuard), "want off, observe, enforce or replace")
 		os.Exit(1)
 	}
 	if err := mgr.Add(networkGuard); err != nil {
@@ -551,6 +555,9 @@ func main() {
 		Prefetch:      prefetch,
 		Recorder:      mgr.GetEventRecorderFor("tart-kubelet"),
 		Images:        images,
+	}
+	if replaceConflicted {
+		networkGuard.Replace = reconciler.ReplaceConflicted
 	}
 	if err := reconciler.SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "setup pod reconciler")

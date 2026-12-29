@@ -1046,5 +1046,92 @@
     "ruleGroup": "Runner host health",
     "title": "Runner macOS host kernel wired memory high",
     "uid": "runner-macos-wired-memory-can"
+  },
+  {
+    "annotations": {
+      "summary": "{{ $labels.instance }} has a VM without a network because another VM holds its address",
+      "description": "macOS gave a new VM an address another VM on the host uses. On a host whose vmNetworkGuard is replace, tart-kubelet replaces such a VM once if it has no job, so there this one was given the address again, or could not be replaced. It gets a network when the other VM stops. tuist_vm_dhcp_duplicate_addresses above 0 means the DHCP server's lease list has an address twice, which causes this.",
+      "runbook_url": "https://github.com/tuist/tuist/blob/main/infra/tart-kubelet/AGENTS.md#vm-network-guard"
+    },
+    "condition": "C",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 600,
+          "to": 0
+        },
+        "datasourceUid": "cg3i1jh2k1v5sb",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "cg3i1jh2k1v5sb"
+          },
+          "editorMode": "code",
+          "expr": "max by (instance, job, cluster, env) (tuist_vm_network_guard_ports{state=\"address_conflict\"})",
+          "instant": true,
+          "intervalMs": 1000,
+          "legendFormat": "__auto",
+          "maxDataPoints": 43200,
+          "range": false,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "expression",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [
+                  0
+                ],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "C"
+                ]
+              },
+              "reducer": {
+                "type": "last"
+              }
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "A",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "C",
+          "type": "threshold"
+        }
+      }
+    ],
+    "execErrState": "KeepLast",
+    "folderUID": "df5dn1g4rckxsf",
+    "for": "10m",
+    "isPaused": false,
+    "keep_firing_for": "0s",
+    "labels": {
+      "severity": "warning"
+    },
+    "noDataState": "OK",
+    "orgID": 1,
+    "ruleGroup": "Runner host health",
+    "title": "Runner macOS VM address conflict",
+    "uid": "runner-macos-address-conflict-prod"
   }
 ]

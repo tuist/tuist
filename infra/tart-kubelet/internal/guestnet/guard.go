@@ -45,6 +45,12 @@ const (
 	commandTimeout = 2 * time.Second
 	// releaseRetry spaces the attempts of a guard that is off.
 	releaseRetry = time.Minute
+	// conflictWait is how long a guest stays refused its address before Replace
+	// is asked, and between two times it is asked. The guest's first poll needs
+	// up to 10 seconds to fail, and a sibling about to stop frees the address.
+	conflictWait = 30 * time.Second
+	// leaseInterval spaces the reads of the DHCP server's lease list.
+	leaseInterval = time.Minute
 )
 
 var portStates = []string{"pinned", "mac_only", "ready", "unpinned", "unattributed", "not_private", "address_changed", "address_conflict", "failed"}
@@ -54,7 +60,12 @@ var ports = prometheus.NewGaugeVec(prometheus.GaugeOpts{
 	Help: "Guest ports on the vmnet bridge by state. Enforcing, a runner VM is pinned and a sandbox mac_only once booted; observing, both are ready.",
 }, []string{"state"})
 
-func init() { metrics.Registry.MustRegister(ports) }
+var replacements = prometheus.NewCounter(prometheus.CounterOpts{
+	Name: "tuist_vm_network_guard_replacements_total",
+	Help: "Guests replaced because the address they were given belongs to another guest.",
+})
+
+func init() { metrics.Registry.MustRegister(ports, replacements, duplicateLeases) }
 
 // ErrNotPinned means the host cannot tell which guest an address belongs to.
 var ErrNotPinned = errors.New("address is not pinned to a guest")
@@ -87,7 +98,13 @@ type Guard struct {
 	Mode Mode
 	// Guests lists the VMs this host has, running or not.
 	Guests func(ctx context.Context) ([]Guest, error)
-	Log    *slog.Logger
+	// Replace is asked, while enforcing, to replace a guest that was given an
+	// address another guest holds, which leaves it without a network. macOS's
+	// DHCP server does that when its lease list has an address twice. It is
+	// asked until it agrees, and then not again while the same guest holds the
+	// address: the next guest may be given it too.
+	Replace func(ctx context.Context, guest Guest) bool
+	Log     *slog.Logger
 
 	// run executes a command, as root when asked; bridge names the interface.
 	// Tests replace both.
@@ -102,6 +119,14 @@ type Guard struct {
 	last  map[string]string
 	seen  map[string]time.Time
 	owner map[string]portInstance
+	// conflicts is when each refused MAC was first seen, or Replace last asked.
+	// replaced holds the conflicts a guest was already replaced for, and refused
+	// the address of each guest being replaced, by MAC. Both stay small: a MAC
+	// is one VM's, and a conflict is rare.
+	conflicts map[string]time.Time
+	replaced  map[conflict]bool
+	refused   map[string]string
+	leasesAt  time.Time
 
 	mu     sync.Mutex
 	latest *state
@@ -116,6 +141,10 @@ func (g *Guard) Start(ctx context.Context) error {
 	defer ticker.Stop()
 	released := g.Mode == Enforce
 	for {
+		if g.Mode != Off && time.Since(g.leasesAt) >= leaseInterval {
+			g.leasesAt = time.Now()
+			g.reportLeases(leaseFile)
+		}
 		var err error
 		if !released {
 			err = g.release(ctx)
@@ -226,7 +255,7 @@ func (g *Guard) reconcile(ctx context.Context) error {
 				continue
 			}
 			guest := byMAC[mac]
-			if err := g.pin(ctx, s, p, mac, guest, g.own(name, mac, guest) && g.explained(s, owners, guest)); err != nil {
+			if err := g.pin(ctx, s, p, mac, guest, g.own(name, mac, guest) && g.explained(s, owners, guest) && g.refused[mac] == ""); err != nil {
 				failed[name] = true
 				errs = append(errs, fmt.Errorf("%s: %w", name, err))
 			}
@@ -236,9 +265,51 @@ func (g *Guard) reconcile(ctx context.Context) error {
 		if s, err = g.refresh(ctx); err != nil {
 			return errors.Join(append(errs, err)...)
 		}
+		g.resolve(ctx, s, byMAC)
 	}
 	g.report(s, byMAC, failed)
 	return errors.Join(errs...)
+}
+
+// conflict is an address and the MAC of the guest that holds it.
+type conflict struct{ ip, holder string }
+
+// resolve has a guest replaced once its address has been another's for
+// conflictWait. From then on the guest never gets a network, even if the other
+// one stops first, so it cannot take a job while it is being stopped: pin gives
+// it no address, and sweep keeps the entry that sends its replies elsewhere.
+func (g *Guard) resolve(ctx context.Context, s *state, byMAC map[string]Guest) {
+	waiting := map[string]time.Time{}
+	for name, mac := range s.attribute(byMAC) {
+		guest, p := byMAC[mac], s.ports[name]
+		if guest.IP == "" || p.filterIP != "" || g.refused[mac] != "" {
+			continue
+		}
+		// Only while both ports have every setting: without them the guest may
+		// have a network, or get one once the other guest stops.
+		holder := s.holder(guest.IP, p)
+		if holder == nil || !s.pinned(holder) || !s.held(p) || g.replaced[conflict{guest.IP, holder.filterMAC}] {
+			continue
+		}
+		since, known := g.conflicts[mac]
+		if !known {
+			since = time.Now()
+		}
+		if g.Replace != nil && time.Since(since) >= conflictWait {
+			if g.Replace(ctx, guest) {
+				if g.replaced == nil {
+					g.replaced, g.refused = map[conflict]bool{}, map[string]string{}
+				}
+				g.replaced[conflict{guest.IP, holder.filterMAC}] = true
+				g.refused[mac] = guest.IP
+				replacements.Inc()
+				continue
+			}
+			since = time.Now()
+		}
+		waiting[mac] = since
+	}
+	g.conflicts = waiting
 }
 
 // portInstance tells a port from a later one with its name.
@@ -307,7 +378,7 @@ func (g *Guard) pin(ctx context.Context, s *state, p *port, mac string, guest Gu
 	// could move it could move it onto a sibling's.
 	ip := p.filterIP
 	if ip == "" {
-		if !address || !p.private || guest.IP == "" || s.addressTaken(guest.IP, p) {
+		if !address || !p.private || guest.IP == "" || s.holder(guest.IP, p) != nil {
 			return nil
 		}
 		ip = guest.IP
@@ -359,7 +430,7 @@ func (g *Guard) classify(s *state, p *port, mac string, guest Guest) string {
 		return "address_changed"
 	case s.pinned(p):
 		return "pinned"
-	case guest.IP != "" && s.addressTaken(guest.IP, p):
+	case guest.IP != "" && s.holder(guest.IP, p) != nil:
 		return "address_conflict"
 	case g.Mode != Enforce:
 		return "ready"
@@ -370,11 +441,13 @@ func (g *Guard) classify(s *state, p *port, mac string, guest Guest) string {
 }
 
 // sweep deletes the permanent ARP entries of guests that are gone, which would
-// cut off the next VM vmnet gives the address to.
+// cut off the next VM vmnet gives the address to. It leaves the one a refused
+// guest was given until that guest is gone too.
 func (g *Guard) sweep(ctx context.Context, s *state) error {
 	held := map[string]bool{}
 	for _, p := range s.ports {
 		held[p.filterIP] = true
+		held[g.refused[p.filterMAC]] = true
 	}
 	var errs []error
 	for ip := range s.arp {
@@ -532,13 +605,14 @@ func (s *state) attribute(byMAC map[string]Guest) map[string]string {
 	return owners
 }
 
-func (s *state) addressTaken(ip string, by *port) bool {
-	for _, p := range s.ports {
-		if p != by && p.filterIP == ip {
-			return true
+// holder returns the port other than p that has ip, nil when none does.
+func (s *state) holder(ip string, p *port) *port {
+	for _, other := range s.ports {
+		if other != p && other.filterIP == ip {
+			return other
 		}
 	}
-	return false
+	return nil
 }
 
 // held reports whether p can only send as its own MAC and gets no other's

@@ -74,6 +74,24 @@ jq --arg rules "${temporary}/rules.json" '
           exp_alerts: (if $time == "61m" and $firing then [{exp_labels: ($labels + $ruleset[$wired].labels)}] else [] end)
         }]
       })
+  ) + (
+    ($ruleset | map(.uid) | index("runner-macos-address-conflict-prod")) as $conflict |
+    [
+      ["conflict_lasts", "0+0x2 1+0x20", true],
+      ["conflict_replaced", "0+0x2 1+0x2 0+0x18", false]
+    ] | map(. as [$name,$values,$firing] |
+      {instance: $name, job: "tuist-macos-tart-kubelet", cluster: "tuist-production", env: "production"} as $labels |
+      ($labels | to_entries | map("\(.key)=\(.value|tojson)") | join(",")) as $encoded |
+      {
+        name: $name, interval: "1m", input_series: [
+          {series: "tuist_vm_network_guard_ports{\($encoded),state=\"address_conflict\"}", values: $values},
+          {series: "tuist_vm_network_guard_ports{\($encoded),state=\"pinned\"}", values: "1+0x22"}
+        ],
+        alert_rule_test: [["11m", "15m"][] as $time | {
+          eval_time: $time, alertname: $ruleset[$conflict].uid,
+          exp_alerts: (if $time == "15m" and $firing then [{exp_labels: ($labels + $ruleset[$conflict].labels)}] else [] end)
+        }]
+      })
   ) | . + [{name: "missing_metrics", interval: "1m", input_series: [],
     alert_rule_test: [$ruleset[] | {eval_time: "20m", alertname: .uid, exp_alerts: []}]
   }] | {rule_files: [$rules], evaluation_interval: "1m", tests: .}

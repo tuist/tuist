@@ -1801,13 +1801,15 @@ rackFleet:
   # Every ber1 and larch rack Mac that serves production enforces; `observe`
   # only reports.
   # See "VM network guard" in infra/tart-kubelet/AGENTS.md. Roll back with
-  # `off`, not an older binary.
+  # `off`, not an older binary. ber1-runner-b05 and b07, whose DHCP lease lists
+  # hold an address twice and give out addresses in use, try `replace` before
+  # the other Macs.
   vmNetworkGuard:
     ber1-runner-b03: enforce
     ber1-runner-b04: enforce
-    ber1-runner-b05: enforce
+    ber1-runner-b05: replace
     ber1-runner-b06: enforce
-    ber1-runner-b07: enforce
+    ber1-runner-b07: replace
     ber1-runner-b08: enforce
     ber1-runner-b09: enforce
     ber1-runner-b10: enforce

@@ -480,7 +480,7 @@ type Config struct {
 	// Actions cache to the host's guests and the VM guard lets them reach it.
 	ActionsCacheStoreURL string
 
-	// VMNetworkGuard is tart-kubelet's --vm-network-guard: observe or enforce.
+	// VMNetworkGuard is tart-kubelet's --vm-network-guard: observe, enforce or replace.
 	// Empty leaves it off.
 	VMNetworkGuard string
 

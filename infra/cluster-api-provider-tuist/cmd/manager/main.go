@@ -495,12 +495,12 @@ func main() {
 	flag.String("rackhost-metrics-job-repair-hosts", "", "Ignored: every Mac gets the metrics job repairs.")
 	rackHostVMNetworkGuards := map[string]string{}
 	flag.Func("rackhost-vm-network-guard",
-		"<host>=<off|observe|enforce>: how the tart-kubelet of RackHost <host>, or * for every host not named, pins its VMs to their "+
+		"<host>=<off|observe|enforce|replace>: how the tart-kubelet of RackHost <host>, or * for every host not named, pins its VMs to their "+
 			"addresses (--vm-network-guard). Repeatable. Flows from the chart's rackFleet.vmNetworkGuard.",
 		func(v string) error {
 			host, mode, ok := strings.Cut(v, "=")
-			if !ok || host == "" || !slices.Contains([]string{"off", "observe", "enforce"}, mode) {
-				return fmt.Errorf("want <host>=<off|observe|enforce>, got %q", v)
+			if !ok || host == "" || !slices.Contains([]string{"off", "observe", "enforce", "replace"}, mode) {
+				return fmt.Errorf("want <host>=<off|observe|enforce|replace>, got %q", v)
 			}
 			if mode == "off" {
 				mode = ""

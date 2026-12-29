@@ -525,7 +525,7 @@ workflow code runs in the guest. Never expose host credentials or masters.
 
 vmnet puts every VM of a host on one bridge and filters no source address, so a
 VM can take a sibling's. `internal/guestnet` pins each port with
-`--vm-network-guard` (`off`, `observe`, `enforce`; the chart's
+`--vm-network-guard` (`off`, `observe`, `enforce`, `replace`; the chart's
 `rackFleet.vmNetworkGuard`, by host).
 
 - Four bridge settings and a permanent ARP entry work together, because macOS's
@@ -552,6 +552,24 @@ VM can take a sibling's. `internal/guestnet` pins each port with
   runner VM reads `pinned` and a sandbox `mac_only`. An `unattributed` port
   keeps VMs started before it appeared from getting an address, and their jobs
   on GitHub's cache. Alert when one lasts over two minutes.
+- macOS's DHCP server gives a new VM an address another VM uses when its lease
+  list (`/var/db/dhcpd_leases`) has the address twice
+  (`tuist_vm_dhcp_duplicate_addresses`). Enforcing, the new VM reads
+  `address_conflict` and has no network until the other one stops. In `replace`
+  mode, which is `enforce` in every other way, the guard has it replaced after
+  30 s (`Guard.Replace`, `Reconciler.ReplaceConflicted`): the host stops the VM
+  and the runners-controller starts another. Only a runner whose
+  guest reports that it is polling and that its first requests did not connect is
+  stopped, and only one for as long as the same VM holds the address, because the
+  next VM may be given it too. The alert `runner-macos-address-conflict-prod`
+  covers a conflict that outlasts that. Neither sees one that was going on when
+  the agent restarted: the adopted VM has no known address, reads `mac_only`, and
+  waits for the other VM to stop.
+- Until a VM being replaced is gone, the guard gives it no address and keeps the
+  other VM's ARP entry, even if that VM stops first. Without both it would get a
+  network and could take a job while it is being stopped.
+- Do not delete such a Pod from the host: its ServiceAccount is only cleaned up
+  when the runners-controller reaps the finished Pod.
 - Roll back by setting `off`, not by deploying an older binary, which leaves the
   ARP entries behind.
 
