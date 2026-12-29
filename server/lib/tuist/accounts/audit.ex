@@ -1,6 +1,6 @@
 defmodule Tuist.Accounts.Audit do
   @moduledoc """
-  Records who changed an account's trust policies, webhook endpoints and
+  Records who changed an account's trust policies, Amp connections, webhook endpoints and
   account images (`account_audit_events`).
 
   The actor is described, never authenticated, here: callers pass the subject
@@ -53,6 +53,8 @@ defmodule Tuist.Accounts.Audit do
         "account_id" => subject.account && subject.account.id,
         "token_id" => subject.token_id,
         "issued_by_user_id" => subject.issued_by && subject.issued_by.id,
+        "client_id" => subject.client_id,
+        "connection" => AuthenticatedAccount.connection_identity(subject),
         "agent_registration_id" => subject.agent_registration_id,
         "workload_issuer" => subject.workload_issuer,
         "workload_subject" => subject.workload_subject,

@@ -143,8 +143,10 @@ defmodule Tuist.MCP.Components.Tools.ConnectAmpWorkspace do
   end
 
   defp connect(assigns, account, attrs) do
-    Accounts.issue_account_access(MCPTool.authenticated_subject(assigns), fn ->
-      Accounts.create_amp_workspace_connection(account, attrs)
+    actor = MCPTool.authenticated_subject(assigns)
+
+    Accounts.issue_account_access(actor, fn ->
+      Accounts.create_amp_workspace_connection(account, attrs, actor)
     end)
   end
 
@@ -193,7 +195,8 @@ defmodule Tuist.MCP.Components.Tools.DisconnectAmpWorkspace do
   def call(conn, %{"connection_id" => connection_id} = arguments) do
     with :ok <- MCPTool.validate_input(__MODULE__, arguments),
          {:ok, account} <- AmpWorkspaceTools.authorize_account(arguments, conn.assigns),
-         {:ok, connection} <- Accounts.delete_amp_workspace_connection(account, connection_id) do
+         {:ok, connection} <-
+           Accounts.delete_amp_workspace_connection(account, connection_id, MCPTool.authenticated_subject(conn.assigns)) do
       MCPTool.json_response(AmpWorkspaceTools.serialize(connection), __MODULE__)
     else
       {:error, :not_found} -> EMCP.Tool.error("Amp workspace connection not found: #{connection_id}")

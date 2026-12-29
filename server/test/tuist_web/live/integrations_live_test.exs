@@ -90,7 +90,7 @@ defmodule TuistWeb.IntegrationsLiveTest do
   end
 
   describe "Amp workspaces" do
-    test "connects a workspace by its ID and disconnects it", %{conn: conn, account: account} do
+    test "connects a workspace by its ID and disconnects it", %{conn: conn, account: account, user: user} do
       workspace_id = "8e5f0d8f-a1a5-429d-843d-6096a60fa0a1"
       {:ok, lv, _html} = live(conn, ~p"/#{account.name}/settings/integrations")
       component = with_target(lv, "#amp-workspaces")
@@ -126,6 +126,10 @@ defmodule TuistWeb.IntegrationsLiveTest do
 
       assert [%{project_id: ^project_id}] = Tuist.Accounts.list_amp_workspace_connections(account)
       refute has_element?(lv, "#amp-workspace-#{connection.id}")
+
+      events = Tuist.Accounts.Audit.list(account)
+      assert Enum.sort(Enum.map(events, & &1.action)) == ["created", "created", "deleted"]
+      assert Enum.all?(events, &(&1.actor == %{"type" => "user", "id" => user.id}))
     end
   end
 

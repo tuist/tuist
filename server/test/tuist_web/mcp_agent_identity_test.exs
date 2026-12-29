@@ -67,7 +67,7 @@ defmodule TuistWeb.MCPAgentIdentityTest do
 
       token = amp_token()
 
-      assert %{"created" => true, "job" => %{"job_name" => "gradle :app:assembleDebug"}} =
+      assert %{"created" => true, "job" => %{"job_name" => "gradle :app:assembleDebug", "workflow_job_id" => job_id}} =
                token
                |> call_tool(
                  "start_remote_build",
@@ -78,6 +78,10 @@ defmodule TuistWeb.MCPAgentIdentityTest do
                  })
                )
                |> structured()
+
+      [connection] = Accounts.list_amp_workspace_connections(account)
+      build = Tuist.Repo.get!(Tuist.Runners.RemoteBuilds.RemoteBuild, job_id)
+      assert build.created_by_connection == %{"type" => "amp_workspace_connection", "id" => connection.id}
 
       assert error_text(token, "create_runner_profile", %{
                "account_handle" => account.name,

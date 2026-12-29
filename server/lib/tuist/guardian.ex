@@ -65,6 +65,7 @@ defmodule Tuist.Guardian do
                all_projects: Map.get(claims, "all_projects", false),
                project_ids: extract_project_ids(claims),
                issued_by: user,
+               client_id: claims["client_id"],
                agent_registration_id: claims["agent_registration_id"],
                resource: claims["resource"],
                connection: connection(claims),

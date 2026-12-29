@@ -132,8 +132,11 @@ defmodule Tuist.Accounts do
     as: :exchange
 
   defdelegate list_amp_workspace_connections(account), to: AmpWorkspaceConnections, as: :list
-  defdelegate create_amp_workspace_connection(account, attrs), to: AmpWorkspaceConnections, as: :create
-  defdelegate delete_amp_workspace_connection(account, connection_id), to: AmpWorkspaceConnections, as: :delete
+  defdelegate create_amp_workspace_connection(account, attrs, actor \\ nil), to: AmpWorkspaceConnections, as: :create
+
+  defdelegate delete_amp_workspace_connection(account, connection_id, actor \\ nil),
+    to: AmpWorkspaceConnections,
+    as: :delete
 
   defdelegate amp_workspace_account(workspace_id, project_id, account_handle),
     to: AmpWorkspaceConnections,

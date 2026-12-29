@@ -28,10 +28,10 @@ defmodule TuistWeb.MCPOAuthSessionTest do
     {:ok, admin: admin, organization: organization, project: project}
   end
 
-  defp oauth_access_token(user, scope) do
+  defp oauth_access_token(user, scope, client_id \\ UUIDv7.generate()) do
     TokenGenerator.generate(:access_token, %Token{
       sub: Integer.to_string(user.id),
-      client_id: UUIDv7.generate(),
+      client_id: client_id,
       scope: scope
     })
   end
@@ -72,6 +72,60 @@ defmodule TuistWeb.MCPOAuthSessionTest do
   end
 
   describe "a session authorized with the mcp scope" do
+    test "audits the client and admin connecting and disconnecting Amp", %{conn: conn, admin: admin, organization: org} do
+      client_id = UUIDv7.generate()
+      token = oauth_access_token(admin, "mcp", client_id)
+      workspace_id = UUIDv7.generate()
+      project_id = UUIDv7.generate()
+      args = %{"account_handle" => org.account.name, "workspace_id" => workspace_id, "project_id" => project_id}
+      assert %{"structuredContent" => %{"id" => id}} = call_tool(conn, token, "connect_amp_workspace", args)
+      assert [%{id: ^id}] = Accounts.list_amp_workspace_connections(org.account)
+
+      user_id = admin.id
+      resource_id = to_string(id)
+
+      assert [
+               %{
+                 action: "created",
+                 resource_type: "amp_workspace_connection",
+                 resource_id: ^resource_id,
+                 actor: %{"issued_by_user_id" => ^user_id, "client_id" => ^client_id} = actor,
+                 metadata: %{"workspace_id" => ^workspace_id, "project_id" => ^project_id} = metadata
+               }
+             ] = Accounts.Audit.list(org.account)
+
+      disconnect = %{"account_handle" => org.account.name, "connection_id" => id}
+      assert %{"structuredContent" => %{"id" => ^id}} = call_tool(conn, token, "disconnect_amp_workspace", disconnect)
+      assert Accounts.list_amp_workspace_connections(org.account) == []
+
+      assert [%{actor: ^actor, metadata: ^metadata, resource_id: ^resource_id}] =
+               Enum.filter(Accounts.Audit.list(org.account), &(&1.action == "deleted"))
+    end
+
+    test "audits the OAuth client that creates a webhook", %{conn: conn, admin: admin, organization: org} do
+      client_id = UUIDv7.generate()
+      token = oauth_access_token(admin, "mcp", client_id)
+
+      assert %{"structuredContent" => %{"id" => id}} =
+               call_tool(conn, token, "create_webhook_endpoint", %{
+                 "account_handle" => org.account.name,
+                 "name" => "events",
+                 "url" => "https://ampcode.com/hook",
+                 "event_types" => ["automation.triggered"]
+               })
+
+      user_id = admin.id
+
+      assert [
+               %{
+                 resource_type: "webhook_endpoint",
+                 resource_id: ^id,
+                 action: "created",
+                 actor: %{"issued_by_user_id" => ^user_id, "client_id" => ^client_id}
+               }
+             ] = Accounts.Audit.list(org.account)
+    end
+
     test "lets an organization admin read the organization's webhook endpoints", %{
       conn: conn,
       admin: admin,

@@ -185,6 +185,7 @@ defmodule TuistWeb.API.RunnersAndWebhooksControllerTest do
       agent_conn =
         assign(conn, :current_subject, %AuthenticatedAccount{
           account: account,
+          connection: {:agent_environment, 19},
           all_projects: true,
           scopes: ["ci", "account:sandboxes:write", "account:remote_builds:write"]
         })
@@ -202,6 +203,8 @@ defmodule TuistWeb.API.RunnersAndWebhooksControllerTest do
           commit_sha: String.duplicate("a", 40)
         })
         |> json_response(:created)
+
+      assert Tuist.Repo.get!(RemoteBuild, job_id).created_by_connection == %{"type" => "agent_environment", "id" => 19}
 
       assert agent_conn
              |> post(~p"/api/accounts/#{account.name}/runners/remote-builds/sources")

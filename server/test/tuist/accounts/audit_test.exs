@@ -103,6 +103,7 @@ defmodule Tuist.Accounts.AuditTest do
       account: account,
       scopes: ["account:webhooks:write"],
       token_id: AccountsFixtures.account_token_fixture(account: account).id,
+      connection: {:oidc_trust_policy, 7},
       workload_issuer: "https://identity.anthropic.com/issuers/iss_abc",
       workload_subject: "agent/agent_011",
       oidc_trust_policy_id: 7
@@ -121,6 +122,7 @@ defmodule Tuist.Accounts.AuditTest do
     assert actor["token_id"] == subject.token_id
     assert actor["workload_subject"] == "agent/agent_011"
     assert actor["oidc_trust_policy_id"] == 7
+    assert actor["connection"] == %{"type" => "oidc_trust_policy", "id" => 7}
   end
 
   test "account image registration, build requests and deletion are recorded", %{

@@ -1277,7 +1277,8 @@ defmodule Tuist.MCP.Components.Tools.StartRemoteBuild do
         # No CLI queued it, so the newest release shares a Gradle build's APK.
         cli_version: if(arguments["action"] == "gradle", do: Docs.CLI.latest_release()),
         created_by_user_id: user_id(conn.assigns),
-        created_by_token_id: token_id(conn.assigns)
+        created_by_token_id: token_id(conn.assigns),
+        created_by_connection: AuthenticatedAccount.connection_identity(conn.assigns[:current_subject])
       })
 
     project = Repo.preload(project, :account)
