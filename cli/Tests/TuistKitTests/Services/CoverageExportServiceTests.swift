@@ -56,7 +56,6 @@ struct CoverageExportServiceTests {
         #expect(records[0].functions.map(\.line) == [3, 8, 14])
         #expect(records[0].counts["$s3Lib10CalculatorV3add_ySi_SitF"] == 2)
         #expect(records[1].lines.map(\.count) == [1, 1])
-        #expect(try CoverageExport.functionNames(in: try write(lcov)).count == 4)
     }
 
     @Test func countsFunctionsLinesWithinTheirSpanOrUntilTheNextFunction() {
@@ -145,7 +144,19 @@ struct CoverageExportServiceTests {
     @Test(.inTemporaryDirectory) func writesTheReportsFirstListingOfEachFile() async throws {
         let first = try write(lcov, named: "0.lcov")
         let second = try write(
-            "SF:/repo/Sources/Lib/Calculator.swift\nDA:3,2\nend_of_record\nSF:/repo/Sources/Lib/Other.swift\nDA:1,0\nend_of_record\n",
+            """
+            SF:/repo/Sources/Lib/Calculator.swift
+            FN:3,$s3Lib9duplicateyyF
+            FNDA:7,$s3Lib9duplicateyyF
+            DA:3,7
+            end_of_record
+            SF:/repo/Sources/Lib/Other.swift
+            FN:1,$s3Lib5otheryyF
+            FNDA:0,$s3Lib5otheryyF
+            DA:1,0
+            end_of_record
+
+            """,
             named: "1.lcov"
         )
         let output = try #require(FileSystem.temporaryTestDirectory).appending(component: CoverageExport.fileName)
@@ -168,10 +179,13 @@ struct CoverageExportServiceTests {
         ])
         #expect(files[0].executableLines == 8)
         #expect(files[0].functions.map(\.name).first == "demangled $s3Lib10CalculatorV3add_ySi_SitF")
+        #expect(files[0].executionCounts.first == 2)
+        #expect(files[2].functions.map(\.name) == ["demangled $s3Lib5otheryyF"])
+        // Demangling starts a process, so it happens once for all the reports, and only for the files kept.
         #expect(demangled == [[
             "$s3Lib10CalculatorV3add_ySi_SitF", "$s3Lib10CalculatorV3add_ySi_SitFyycfU_",
-            "$s3Lib10CalculatorV8subtract_ySi_SitF", "$s8LibTests0A5TestsC7testAddyyF",
-        ], []])
+            "$s3Lib10CalculatorV8subtract_ySi_SitF", "$s3Lib5otheryyF", "$s8LibTests0A5TestsC7testAddyyF",
+        ]])
         #expect(try CoverageExport.paths(of: output) == files.map(\.path))
     }
 

@@ -695,13 +695,21 @@ public enum CoverageExport {
         var counts: [String: UInt64] = [:]
     }
 
-    /// Reads an LCOV report one section at a time.
-    static func forEachRecord(in report: AbsolutePath, _ body: (LCOVRecord) throws -> Void) throws {
+    /// Reads an LCOV report one section at a time, decoding only those `keeps` accepts by path.
+    static func forEachRecord(
+        in report: AbsolutePath,
+        where keeps: (String) -> Bool = { _ in true },
+        _ body: (LCOVRecord) throws -> Void
+    ) throws {
         var record: LCOVRecord?
-        try forEachLine(of: report) { line in
-            if line.hasPrefix("SF:") {
-                record = LCOVRecord(path: String(line.dropFirst(3)))
-            } else if line.hasPrefix("DA:") {
+        try forEachLineBytes(of: report) { bytes in
+            if let path = path(ofSection: bytes) {
+                record = keeps(path) ? LCOVRecord(path: path) : nil
+                return
+            }
+            guard record != nil else { return }
+            let line = Substring(String(decoding: bytes, as: UTF8.self))
+            if line.hasPrefix("DA:") {
                 let fields = line.dropFirst(3).split(separator: ",", maxSplits: 2)
                 guard fields.count >= 2, let number = Int(fields[0]), let count = UInt64(fields[1]) else { return }
                 record?.lines.append((number, count))
@@ -718,25 +726,24 @@ public enum CoverageExport {
         }
     }
 
-    /// The files an LCOV report lists under a path the compiler recorded with Xcode's prefix
-    /// mapping (`/^src/…`).
-    static func aliasedPaths(in report: AbsolutePath) throws -> [String] {
+    /// The file an LCOV line opens a section for (`SF:<file>`), nil for any other line.
+    private static func path(ofSection line: UnsafeRawBufferPointer) -> String? {
+        line.starts(with: "SF:".utf8) ? String(decoding: line.dropFirst(3), as: UTF8.self) : nil
+    }
+
+    /// The file of every section an LCOV report holds, in order.
+    static func paths(inReport report: AbsolutePath) throws -> [String] {
         var paths: [String] = []
-        try forEachLine(of: report) { line in
-            guard line.hasPrefix("SF:/^") else { return }
-            paths.append(String(line.dropFirst(3)))
+        try forEachLineBytes(of: report) { line in
+            if let path = path(ofSection: line) { paths.append(path) }
         }
         return paths
     }
 
-    /// The function names an LCOV report lists.
-    static func functionNames(in report: AbsolutePath) throws -> [String] {
-        var names: Set<String> = []
-        try forEachLine(of: report) { line in
-            guard line.hasPrefix("FN:"), let comma = line.firstIndex(of: ",") else { return }
-            names.insert(String(line[line.index(after: comma)...]))
-        }
-        return names.sorted()
+    /// The files an LCOV report lists under a path the compiler recorded with Xcode's prefix
+    /// mapping (`/^src/…`).
+    static func aliasedPaths(in report: AbsolutePath) throws -> [String] {
+        try paths(inReport: report).filter { $0.hasPrefix("/^") }
     }
 
     /// Instrumented code bumps its counters without atomics unless the build asked for them, so
@@ -750,6 +757,10 @@ public enum CoverageExport {
     /// image reports the same lines for a file): its lines and counts, and its functions with
     /// their executable and covered lines within the span the mapping gives them, or until the
     /// next function starts when the mapping has none.
+    ///
+    /// A statically linked image lists every file of the libraries in it, so most sections repeat
+    /// one of an earlier report. Which sections to keep is settled from their paths alone, only
+    /// those are decoded, and their functions are demangled together.
     static func write(
         reports: [AbsolutePath],
         attribution: Attribution,
@@ -763,16 +774,36 @@ public enum CoverageExport {
         }
         let handle = try FileHandle(forWritingTo: URL(fileURLWithPath: output.pathString))
         defer { try? handle.close() }
-        let encoder = JSONEncoder()
+        let limit = max(1, ProcessInfo.processInfo.activeProcessorCount)
+        let sections = try await reports.concurrentMap(maxConcurrentTasks: limit) { try paths(inReport: $0) }
+        // Xcode's prefix mapping records `/^src/…`; the file is emitted under the path it maps back
+        // to, while the mapping's spans know it by the recorded one.
         var emitted: Set<String> = []
-        for (index, report) in reports.enumerated() {
-            let demangled = try await demangle(functionNames(in: report))
-            try forEachRecord(in: report) { record in
-                // Xcode's prefix mapping records `/^src/…`; the file is emitted under the path it
-                // maps back to, while the mapping's spans know it by the recorded one.
-                let path = remap(record.path, index)
-                guard emitted.insert(path).inserted else { return }
-                let file = Self.file(record, path: path, attribution: attribution, spans: spans, demangled: demangled)
+        let emittedPaths = sections.enumerated().map { index, recordedPaths in
+            recordedPaths.reduce(into: [String: String]()) { kept, recorded in
+                let path = remap(recorded, index)
+                if emitted.insert(path).inserted { kept[recorded] = path }
+            }
+        }
+        let records = try await Array(zip(reports, emittedPaths)).concurrentMap(maxConcurrentTasks: limit) { report, kept in
+            guard !kept.isEmpty else { return [LCOVRecord]() }
+            var pending = kept
+            var records: [LCOVRecord] = []
+            try forEachRecord(in: report, where: { pending.removeValue(forKey: $0) != nil }) { records.append($0) }
+            return records
+        }
+        let names = Set(records.joined().lazy.flatMap(\.functions).map(\.name))
+        let demangled = try await demangle(names.sorted())
+        let encoder = JSONEncoder()
+        for (kept, records) in zip(emittedPaths, records) {
+            for record in records {
+                let file = Self.file(
+                    record,
+                    path: kept[record.path],
+                    attribution: attribution,
+                    spans: spans,
+                    demangled: demangled
+                )
                 try autoreleasepool {
                     try handle.write(contentsOf: try encoder.encode(file))
                     try handle.write(contentsOf: Data([UInt8(ascii: "\n")]))
@@ -884,6 +915,22 @@ public enum CoverageExport {
             }
         }
         return XcodeCoverageSummary(partial: manifest.partial, fileCount: fileCount)
+    }
+
+    /// Hands over a file's lines as bytes, without copying them, so a line that isn't kept costs no
+    /// decoding. The file is mapped, so its pages don't count as the process's memory.
+    private static func forEachLineBytes(of path: AbsolutePath, _ body: (UnsafeRawBufferPointer) throws -> Void) throws {
+        let data = try Data(contentsOf: URL(fileURLWithPath: path.pathString), options: .alwaysMapped)
+        try data.withUnsafeBytes { buffer in
+            guard let base = buffer.baseAddress else { return }
+            var start = 0
+            while start < buffer.count {
+                let end = memchr(base + start, 0x0A, buffer.count - start)
+                    .map { base.distance(to: UnsafeRawPointer($0)) } ?? buffer.count
+                try body(UnsafeRawBufferPointer(rebasing: buffer[start ..< end]))
+                start = end + 1
+            }
+        }
     }
 
     /// Reads a file one line at a time, split on bytes so a chunk boundary inside a multibyte

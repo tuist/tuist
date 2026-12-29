@@ -1,16 +1,54 @@
 import FileSystem
 import FileSystemTesting
 import Foundation
+import Mockable
+import Path
 import TestCoverageAttribution
 import Testing
 import TuistConfig
 import TuistCore
 import TuistEnvironment
+import TuistProcess
 import TuistTesting
+import TuistXCResultService
 import XcodeGraph
 import XCResultParser
 @testable import TuistCoverageMapping
 @testable import TuistKit
+
+/// Reports `/repo/<image>.swift` with `run<image>` for each `llvm-cov` export, holding the first one
+/// until a second starts, or for ten seconds when none does.
+private actor PairedCoverageCommandRunner: CommandRunning {
+    private(set) var mostExportsAtOnce = 0
+    private var exports = 0
+
+    nonisolated func run(
+        arguments: [String],
+        environment _: [String: String],
+        workingDirectory _: Path.AbsolutePath?
+    ) -> AsyncThrowingStream<ProcessEvent, any Error> {
+        AsyncThrowingStream { continuation in
+            Task {
+                if arguments.contains("llvm-cov"), let image = arguments.last.map({ ($0 as NSString).lastPathComponent }) {
+                    await meetAnotherExport()
+                    let report = "SF:/repo/\(image).swift\nFN:1,run\(image)\nDA:1,1\nend_of_record\n"
+                    continuation.yield(.standardOutput(Array(report.utf8)))
+                }
+                continuation.finish()
+            }
+        }
+    }
+
+    private func meetAnotherExport() async {
+        exports += 1
+        mostExportsAtOnce = max(mostExportsAtOnce, exports)
+        let deadline = ContinuousClock.now + .seconds(10)
+        while mostExportsAtOnce < 2, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        exports -= 1
+    }
+}
 
 @Suite(.coverageAttribution)
 struct TestCoverageEvidenceServiceTests {
@@ -439,6 +477,60 @@ struct TestCoverageEvidenceServiceTests {
         )
 
         #expect(evidence == TestCoverageEvidence(paths: [], scopes: [], status: .failed))
+    }
+
+    @Test(.inTemporaryDirectory) func readsTheImagesConcurrentlyAndKeepsEachOnesFiles() async throws {
+        let directory = try #require(FileSystem.temporaryTestDirectory)
+        let bundle = directory.appending(component: "Run.xcresult")
+        let process = directory.appending(components: "output", "4242")
+        let derivedData = directory.appending(component: "DerivedData")
+        let profile = derivedData.appending(components: "Build", "ProfileData", "device", "Coverage.profdata")
+        for created in [bundle, process, profile.parentDirectory] {
+            try FileManager.default.createDirectory(atPath: created.pathString, withIntermediateDirectories: true)
+        }
+        try Data().write(to: URL(fileURLWithPath: profile.pathString))
+        func write(_ data: Data, named name: String) throws {
+            try data.write(to: URL(fileURLWithPath: process.appending(component: name).pathString))
+        }
+        func bytes(_ value: some FixedWidthInteger) -> Data { withUnsafeBytes(of: value.littleEndian) { Data($0) } }
+        func string(_ value: String) -> Data { bytes(UInt32(value.utf8.count)) + Data(value.utf8) }
+
+        // Two images, each with one function of its own that one test ran.
+        var records = Data()
+        var table = ""
+        for (index, name) in ["Cart", "Search"].enumerated() {
+            let image = directory.appending(component: name).pathString
+            try Data().write(to: URL(fileURLWithPath: image))
+            table += "\(index)\t8\t\(0x1000)\t\(0x2000)\t\(image)\n"
+            let function = Data("run\(name)".utf8)
+            try write(
+                bytes(ProfileData.nameReference("run\(name)")) + bytes(UInt64(0)) + bytes(UInt64(0x1000))
+                    + Data(count: 24) + bytes(UInt32(1)) + Data(count: 12),
+                named: "\(index).data"
+            )
+            try write(Data([UInt8(function.count), 0]) + function, named: "\(index).names")
+            records += Data([2, 0, 1, 0]) + string("AppTests") + string("\(name)Tests") + string("runs()") + bytes(UInt32(1))
+                + bytes(UInt32(index)) + bytes(UInt32(1)) + bytes(UInt32(0)) + bytes(UInt64(1))
+        }
+        try write(Data(table.utf8), named: "images.tsv")
+        try write(records, named: "records.bin")
+        let xcResultService = MockXCResultServicing()
+        given(xcResultService).coverageTargets(path: .any).willReturn(nil)
+        let commandRunner = PairedCoverageCommandRunner()
+
+        let evidence = try #require(await TestCoverageEvidenceService(
+            commandRunner: commandRunner,
+            xcResultService: xcResultService
+        ).record(
+            session: TestCoverageEvidenceSession(directory: process.parentDirectory, environment: [:]),
+            resultBundlePath: bundle,
+            derivedDataDirectory: derivedData
+        ))
+
+        #expect(await commandRunner.mostExportsAtOnce == 2)
+        #expect(evidence.status == .collected)
+        #expect(evidence.scopes.map(\.suite) == ["CartTests", "SearchTests"])
+        #expect(evidence.scopes.map { $0.files.map { evidence.paths[$0] } } == [["/repo/Cart.swift"], ["/repo/Search.swift"]])
     }
 
     @Test(.withMockedEnvironment()) func recordsOnlyWithCoverageScopedToTests() async throws {

@@ -281,15 +281,22 @@ public struct TestCoverageEvidenceService: TestCoverageEvidenceServicing { // sw
             let profileCounts = await profileCounts(profile: profile)
             let images = Set(outputs.flatMap { $0.images.values.map(\.path) })
             let architecture = CoverageExportService.architecture(ofImages: images.sorted())
-            for image in images {
+            // Each image is read on its own, so they're read on every core.
+            let read = try await Array(images).concurrentMap(
+                maxConcurrentTasks: max(1, ProcessInfo.processInfo.activeProcessorCount)
+            ) { image in
                 let target = CompilationPrefixMaps.targetName(ofProduct: image)
                 let remap: (String) -> String = { prefixMaps.remap($0, target: target) }
                 let table = await lcovTable(image: image, profile: profile, architecture: architecture, remap: remap)
-                filesByFunction[image] = table.filesByFunction
-                if table.failed { unreadImages += 1 }
-                if let mapping = CoverageMapping(imagePath: image)?.remappingFiles(remap) {
-                    mappings[image] = VerifiedCoverageMapping(mapping: mapping, report: table, profileCounts: profileCounts)
+                let mapping = (CoverageMapping(imagePath: image)?.remappingFiles(remap)).map {
+                    VerifiedCoverageMapping(mapping: $0, report: table, profileCounts: profileCounts)
                 }
+                return (image: image, filesByFunction: table.filesByFunction, failed: table.failed, mapping: mapping)
+            }
+            for image in read {
+                filesByFunction[image.image] = image.filesByFunction
+                if image.failed { unreadImages += 1 }
+                mappings[image.image] = image.mapping
             }
             let processCoverage = await fromProcesses
             // A test that moved no repository file's counters ran only code outside the
